@@ -41,6 +41,7 @@ flow is a program in Rust, edition 2024, built with the latest stable Rust. The 
   for tests and for invariants the code itself guarantees, with an `expect` message saying which.
 - Errors implement `std::error::Error` and `Display`. Their message is lowercase, with no final period, and keeps its
   `source()`.
+- A `Drop` never panics: during another panic, it would abort the program and hide the first one.
 - `?` carries an error up. `map_err` adds what the caller needs to know, and an error is never silently dropped.
 - What checks a file or a report gives every problem, each with its place, not only the first. The form of a file is
   serde's, which stops at the first.

@@ -1,0 +1,33 @@
+//! The routes. Each one is an MCP tool, whose description is its doc: the agents get those of `Task`, and the maintainer
+//! those of `Runs`.
+
+use crate::{NewRun, Report, Run, RunDetail};
+
+quoll::api! {
+    /// flow takes issues through workflows, with a team of coding agents.
+    pub api Api = "/api";
+
+    /// What an agent does. Its token is the name of its run.
+    #[auth(Bearer)]
+    pub group Task {
+        /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again.
+        POST "/report" => report(report: Report) -> String;
+    }
+
+    /// What the maintainer does.
+    pub group Runs {
+        /// Starts a run, up to the start of its first agent.
+        POST "/runs" => start(run: NewRun) -> Run;
+        /// Every run, the ended ones too.
+        GET "/runs" => list() -> Vec<Run>;
+        /// A run, with the last report of its agents and the questions that wait for the maintainer.
+        GET "/runs/{run}" => show(run: String) -> RunDetail;
+        /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
+        /// works. `body` is the maintainer's words, as they are.
+        POST "/runs/{run}/say" => say(run: String, words: String) -> Run;
+        /// Starts the task of a paused run again, or goes on from its report when the task was done.
+        POST "/runs/{run}/restart" => restart(run: String) -> Run;
+        /// Stops a run and its agents for good. Its branch, its worktree and its pull request stay.
+        POST "/runs/{run}/stop" => stop(run: String) -> Run;
+    }
+}

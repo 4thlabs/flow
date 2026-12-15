@@ -192,9 +192,9 @@ What the maintainer said: {{said}}
 
 ## The agents
 
-flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs, stop it.
-`Orca` is its one runner today, which runs each agent in a terminal, in the worktree of its run, through the program
-`orca`. Each choice here was tried in Orca 1.4.310:
+flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs and when it
+ends, stop it. `Orca` is its one runner today, which runs each agent in a terminal, in the worktree of its run, through
+the program `orca`. Each choice here was tried in Orca 1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
@@ -205,6 +205,10 @@ flow reaches an agent only through the trait `Runner`: start it, send it a messa
 - **An agent has started once Orca sees it work.** Orca takes a message sent before, and the agent never gets it.
 - **A message is typed** with `orca terminal send`. An agent at work reads it without stopping. The mail of Orca needs a
   terminal that sends it, and flow has none.
+- **Orca tells when an agent ends**, with `orca terminal wait --for exit`, a crash too: flow does not ask again and again.
+  Only at the start of an agent does it look, 4 times a second, until it works: Orca has nothing sure that tells it.
+- **An agent has no other MCP server than flow**, with `--strict-mcp-config`: one that the maintainer added could hold the
+  tools that answer an agent.
 - **An agent asks for no permission**: flow starts it with `--permission-mode bypassPermissions`, as nobody is at its
   terminal to allow a command. So it can run anything that the user of flow can.
 - **The maintainer opens each repository once in Claude Code**, to trust it: its worktrees are then trusted too. Else the
@@ -229,6 +233,33 @@ A run takes one subject through a workflow, in a worktree made for it. It has a 
 - **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the
   agent is still there. When flow stopped while it started an agent, the run is paused, as that agent may be there with
   flow not knowing it: it never starts a second one on its own.
+
+## The tools
+
+`flow serve flow.toml` serves the runs, on this machine only:
+
+```toml
+listen    = "127.0.0.1:4170"
+workflows = "workflows"  # a relative path starts from the folder of this file
+runs      = "runs"
+language  = "French"
+orca      = "orca"       # the program of Orca
+```
+
+Each tool is a route of the contract, in `src/api/src/api.rs`. There are two addresses:
+
+| Address | For | Tools |
+| --- | --- | --- |
+| `/agent/mcp` | the agents | `task_report` |
+| `/mcp` | the maintainer | `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
+
+- **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
+  maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
+- **An agent gets its address as it starts**, with the name of its run as its token. So a report never says its run.
+- **The maintainer makes the worktree**, and gives its path to `runs_start`. Two runs never work in one worktree.
+- **flow tells the maintainer nothing on its own**: `runs_show` gives the question that waits.
+- **flow does not start when a run that is not over cannot be opened**, such as after a mistake in its workflow: its agent
+  may still be at work, and nobody could stop it.
 
 ## The let expressions
 

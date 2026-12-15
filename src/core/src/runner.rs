@@ -14,9 +14,9 @@ use crate::workflow::Agent;
 pub use orca::{Orca, Terminal};
 
 /// Starts agents, talks to them and stops them. The rest of flow knows no other way to reach one.
-pub trait Runner: Send + Sync {
+pub trait Runner: Clone + Send + Sync + 'static {
     /// An agent that was started. flow keeps it on the disk, to find the agent again after a stop.
-    type Session: Clone + fmt::Debug + Serialize + DeserializeOwned + Send + Sync;
+    type Session: Clone + fmt::Debug + Serialize + DeserializeOwned + Send + Sync + 'static;
 
     /// Starts an agent, and returns once it has begun its first prompt. Its files are no longer read then.
     ///
@@ -50,6 +50,16 @@ pub trait Runner: Send + Sync {
         session: &Self::Session,
     ) -> impl Future<Output = Result<bool, RunnerError>> + Send;
 
+    /// Returns once an agent has ended, whatever ended it. It may take days, and can be dropped at any time.
+    ///
+    /// # Errors
+    ///
+    /// When the runner can no longer tell.
+    fn ended(
+        &self,
+        session: &Self::Session,
+    ) -> impl Future<Output = Result<(), RunnerError>> + Send;
+
     /// Stops an agent, at work or not, and returns once it has ended. One that has ended already is stopped.
     ///
     /// # Errors
@@ -62,6 +72,8 @@ pub trait Runner: Send + Sync {
 /// An agent to start.
 #[derive(Debug, Clone, Copy)]
 pub struct Start<'a> {
+    /// The name of its run, which the agent gives to flow with its report.
+    pub run: &'a str,
     /// Its title, for the maintainer.
     pub title: &'a str,
     /// The folder it works in.

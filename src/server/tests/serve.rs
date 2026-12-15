@@ -1,0 +1,362 @@
+//! Runs the program, with a made-up `orca`, and calls its tools as an agent and as the maintainer.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::process::Child;
+
+const WORKFLOW: &str = r#"
+first = "Write"
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+read  = { prompt = "read.md", agent = "writer" }
+
+[state.Write]
+do = "write"
+next = [{ id = "W", to = "Read" }]
+
+[state.Read]
+do = "read"
+next = [{ id = "R", to = "End" }]
+
+[state.End]
+"#;
+
+/// Its paths start from its folder, not from the one of the tests.
+const SETTINGS: &str = "
+listen    = '127.0.0.1:0'
+workflows = 'workflows'
+runs      = 'runs'
+language  = 'French'
+orca      = './orca'
+";
+
+/// The folders of a test: the settings, a workflow and a worktree.
+struct Place(TempDir);
+
+/// The program, which ends with the test.
+struct Flow {
+    program: Child,
+    url: String,
+}
+
+impl Place {
+    fn new() -> Self {
+        let place = Self(tempfile::tempdir().expect("a folder"));
+        let orca = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/orca.sh");
+        fs::create_dir_all(place.path("workflows/small")).expect("a folder");
+        fs::create_dir(place.path("worktree")).expect("a folder");
+        std::os::unix::fs::symlink(orca, place.path("orca")).expect("a link");
+
+        for (file, text) in [
+            ("flow.toml", SETTINGS),
+            ("workflows/small/workflow.toml", WORKFLOW),
+            (
+                "workflows/small/write.md",
+                "Write {{run.subject}} in {{run.language}}.",
+            ),
+            ("workflows/small/read.md", "Read."),
+        ] {
+            fs::write(place.path(file), text).expect("it writes");
+        }
+
+        place.git(&["init", "--quiet", "--initial-branch=issue-12"]);
+        place.git(&[
+            "-c",
+            "user.name=x",
+            "-c",
+            "user.email=x@example.com",
+            "commit",
+            "--quiet",
+            "--allow-empty",
+            "--message=x",
+        ]);
+        place
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.0.path().join(name)
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let mut git = Command::new("git");
+
+        // Set in a hook, they would send the commit of the test to its repository.
+        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+            git.env_remove(name);
+        }
+
+        let output = git.arg("-C").arg(self.path("worktree")).args(args).output();
+        let output = output.expect("git runs");
+
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout)
+            .expect("UTF-8")
+            .trim()
+            .to_owned()
+    }
+
+    /// Starts the program, and waits until it listens.
+    async fn serve(&self) -> Flow {
+        let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_flow"))
+            .arg("serve")
+            .arg(self.path("flow.toml"))
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .expect("it starts");
+        let mut log = BufReader::new(program.stderr.take().expect("its log")).lines();
+
+        let url = loop {
+            let line = log.next_line().await.expect("UTF-8").expect("it listens");
+
+            if let Some((_, url)) = line.split_once("the tools of flow are at ") {
+                break url.trim_end_matches("/mcp").to_owned();
+            }
+        };
+
+        // The program goes on writing its log, to nobody.
+        tokio::spawn(async move { while let Ok(Some(_)) = log.next_line().await {} });
+        Flow { program, url }
+    }
+
+    fn report(&self, task: &str, outcome: &str, points: Value) -> Value {
+        let head = self.git(&["rev-parse", "HEAD"]);
+
+        json!({"body": {
+            "task": task, "outcome": outcome, "head": head, "summary": "It is so.", "points": points,
+        }})
+    }
+}
+
+impl Flow {
+    /// The result of `method`, for the agent of the run `token`, or else for the maintainer.
+    async fn ask(&self, token: Option<&str>, method: &str, params: Value) -> Value {
+        let path = if token.is_some() {
+            "/agent/mcp"
+        } else {
+            "/mcp"
+        };
+        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
+        let mut request = reqwest::Client::new()
+            .post(format!("{}{path}", self.url))
+            .header("accept", "application/json, text/event-stream")
+            .header("content-type", "application/json")
+            .body(body.to_string());
+
+        if let Some(token) = token {
+            request = request.bearer_auth(token);
+        }
+
+        let answer = request.send().await.expect("it answers");
+        let answer = answer.text().await.expect("it ends");
+        let found = answer
+            .lines()
+            .map(|line| line.strip_prefix("data:").unwrap_or(line))
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|message| message["id"] == 1);
+
+        found.unwrap_or_else(|| panic!("{method}: {answer}"))["result"].take()
+    }
+
+    /// The names of the tools.
+    async fn tools(&self, token: Option<&str>) -> Vec<String> {
+        let list = self.ask(token, "tools/list", json!({})).await;
+        let tools = list["tools"].as_array().expect("tools").iter();
+
+        tools
+            .map(|tool| tool["name"].as_str().expect("a name").to_owned())
+            .collect()
+    }
+
+    /// What the tool `name` answers, or its error.
+    async fn call(
+        &self,
+        token: Option<&str>,
+        name: &str,
+        arguments: Value,
+    ) -> Result<Value, String> {
+        let params = json!({"name": name, "arguments": arguments});
+        let result = self.ask(token, "tools/call", params).await;
+        let text = result["content"][0]["text"].as_str().unwrap_or_default();
+
+        match result["isError"] == true {
+            true => Err(text.to_owned()),
+            false => Ok(serde_json::from_str(text).unwrap_or_else(|_| json!(text))),
+        }
+    }
+
+    async fn show(&self) -> Value {
+        let run = json!({"run": "flow-12"});
+
+        self.call(None, "runs_show", run).await.expect("the run")
+    }
+}
+
+#[tokio::test]
+async fn an_issue_goes_through_its_workflow_by_the_tools() {
+    let place = Place::new();
+    let mut flow = place.serve().await;
+    let agent = Some("flow-12");
+    let run = json!({"run": "flow-12"});
+    let new = json!({"body": {
+        "workflow": "small", "repo": "4thlabs/flow", "subject": "12", "worktree": place.path("worktree"),
+    }});
+
+    // An agent cannot answer its own question, nor stop a run.
+    assert_eq!(flow.tools(agent).await, ["task_report"]);
+    assert_eq!(
+        flow.tools(None).await,
+        [
+            "runs_list",
+            "runs_start",
+            "runs_show",
+            "runs_restart",
+            "runs_say",
+            "runs_stop"
+        ]
+    );
+
+    let started = flow.call(None, "runs_start", new.clone()).await;
+
+    assert_eq!(started.expect("it starts")["status"], "working");
+
+    // The agent has its prompt, and where to report.
+    let calls = fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
+    let prompt = fs::read_to_string(place.path("runs/flow-12/prompts/1-write.md"));
+
+    assert!(
+        calls.contains(&format!("{}/agent/mcp", flow.url)),
+        "{calls}"
+    );
+    assert!(calls.contains("Bearer flow-12"), "{calls}");
+    assert_eq!(prompt.expect("the prompt"), "Write 12 in French.");
+
+    // No second run in the same worktree.
+    let error = flow.call(None, "runs_start", new).await.expect_err("twice");
+
+    assert!(
+        error.contains("flow-12 is in this worktree already"),
+        "{error}"
+    );
+
+    // A wrong report says what to mend.
+    let wrong = place.report("read", "done", json!([]));
+    let error = flow
+        .call(agent, "task_report", wrong)
+        .await
+        .expect_err("another task");
+
+    assert!(error.contains("write"), "{error}");
+
+    let nobody = place.report("write", "done", json!([]));
+
+    flow.call(Some("flow-13"), "task_report", nobody)
+        .await
+        .expect_err("no such run");
+
+    // A question, and its answer.
+    let points = json!([{"kind": "question", "text": "Which one?", "options": ["a", "b"]}]);
+    let asks = place.report("write", "needs_decision", points);
+
+    flow.call(agent, "task_report", asks)
+        .await
+        .expect("it is right");
+
+    let shown = flow.show().await;
+
+    assert_eq!(shown["run"]["status"], "asking");
+    assert_eq!(shown["last_report"]["points"][0]["text"], "Which one?");
+
+    let answer = json!({"run": "flow-12", "body": "a"});
+    let said = flow
+        .call(None, "runs_say", answer)
+        .await
+        .expect("it is sent");
+
+    assert_eq!(said["status"], "working");
+
+    let done = place.report("write", "done", json!([]));
+
+    flow.call(agent, "task_report", done)
+        .await
+        .expect("it is right");
+    assert_eq!(flow.show().await["run"]["state"], "Read");
+
+    // flow stops, and finds its run again.
+    flow.program.kill().await.expect("it stops");
+
+    let flow = place.serve().await;
+    let listed = flow
+        .call(None, "runs_list", json!({}))
+        .await
+        .expect("the runs");
+
+    assert_eq!(listed[0]["name"], "flow-12");
+    assert_eq!(listed[0]["state"], "Read");
+
+    let stopped = flow
+        .call(None, "runs_stop", run.clone())
+        .await
+        .expect("it stops");
+
+    assert_eq!(stopped["status"], "stopped");
+
+    let error = flow
+        .call(None, "runs_restart", run)
+        .await
+        .expect_err("it is over");
+
+    assert!(error.contains("the run is stopped"), "{error}");
+}
+
+#[tokio::test]
+async fn a_page_of_a_browser_is_refused() {
+    let place = Place::new();
+    let flow = place.serve().await;
+    let request = reqwest::Client::new()
+        .post(format!("{}/mcp", flow.url))
+        .header("origin", "https://example.com")
+        .header("content-type", "application/json")
+        .body("{}");
+    let answer = request.send().await.expect("it answers");
+
+    assert_eq!(answer.status(), 403);
+
+    let route = reqwest::get(format!("{}/api/runs", flow.url)).await;
+
+    assert_eq!(route.expect("it answers").status(), 404);
+}
+
+#[test]
+fn wrong_settings_are_refused() {
+    let place = Place::new();
+    let file = place.path("flow.toml");
+    let right = fs::read_to_string(&file).expect("the settings");
+
+    for (from, to, expected) in [
+        (
+            "127.0.0.1:0",
+            "0.0.0.0:0",
+            "other machines could reach flow",
+        ),
+        ("language", "langage", "unknown field `langage`"),
+    ] {
+        fs::write(&file, right.replace(from, to)).expect("it writes");
+
+        let mut program = Command::new(env!("CARGO_BIN_EXE_flow"));
+        let output = program.arg("serve").arg(&file).output().expect("it runs");
+        let error = String::from_utf8(output.stderr).expect("UTF-8");
+
+        assert!(!output.status.success());
+        assert!(error.contains(expected), "{error}");
+    }
+}

@@ -7,19 +7,21 @@ use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+pub use flow_api::Status;
 use flow_api::{Outcome, Report};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::check::{Refused, check};
 use crate::journal::{Entry, Journal, What};
 use crate::runner::{Runner, RunnerError, Start};
-use crate::workflow::{EvalError, Facts, Loaded, State};
+use crate::workflow::{EvalError, Facts, LoadError, Loaded, State};
 
 /// The file of what flow needs to go on after it stopped. No guard sees it.
-const KEPT: &str = "run.json";
+pub(crate) const KEPT: &str = "run.json";
 
 /// A run, kept in a folder of its own: its journal, its prompts, and what its agents write out of the worktree.
 ///
@@ -31,11 +33,14 @@ pub struct Run<R: Runner> {
     folder: PathBuf,
     journal: Arc<Mutex<Journal>>,
     kept: Kept<R::Session>,
+    at_work: watch::Sender<Option<R::Session>>,
 }
 
 /// What a run works on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Opening {
+    /// The name of its workflow: a folder, among those of the workflows.
+    pub workflow: String,
     /// The repository, as the forge names it, such as `4thlabs/flow`.
     pub repo: String,
     /// What the run works on, such as the number of an issue.
@@ -46,25 +51,6 @@ pub struct Opening {
     pub language: String,
 }
 
-/// Where a run is.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Status {
-    /// An agent is at work on the task of the state.
-    Working,
-    /// The agent waits for the answer of the maintainer. Its questions are in the last report.
-    Asking,
-    /// Nothing goes on until the maintainer restarts the task, or stops the run.
-    Paused {
-        /// What happened.
-        why: String,
-    },
-    /// The run came to the end of its workflow.
-    Ended,
-    /// The maintainer stopped the run.
-    Stopped,
-}
-
 /// Why a run did not do what it was asked.
 #[derive(Debug)]
 pub enum RunError {
@@ -72,6 +58,10 @@ pub enum RunError {
     NotNow(String),
     /// The report is wrong, and the agent must mend it.
     Report(Refused),
+    /// The files of the workflow are wrong.
+    Workflow(LoadError),
+    /// Runs that are not over cannot be opened.
+    Broken(Vec<(String, RunError)>),
     /// The runner failed.
     Runner(RunnerError),
     /// These agents cannot be stopped, and may still run.
@@ -97,19 +87,20 @@ struct Kept<S> {
 }
 
 impl<R: Runner> Run<R> {
-    /// Starts a run of `loaded` in `folder`, which is created, up to the start of its first agent. When that one does
+    /// Starts a run in `folder`, which is created, with one of the workflows of the folder `workflows`, up to the start of its first agent. When that one does
     /// not start, the run is there, and is paused.
     ///
     /// # Errors
     ///
-    /// When `folder` has a run already, the worktree has no branch, or a file cannot be written.
+    /// When the workflow is wrong, `folder` has a run already, the worktree has no branch, or a file cannot be written.
     pub async fn start(
         runner: R,
-        loaded: Loaded,
+        workflows: &Path,
         folder: PathBuf,
         mut opening: Opening,
     ) -> Result<Self, RunError> {
         let folder = absolute(&folder)?;
+        let loaded = load(workflows, &opening.workflow).await?;
 
         opening.worktree = absolute(&opening.worktree)?;
         git::branch(&opening.worktree).await?;
@@ -141,9 +132,16 @@ impl<R: Runner> Run<R> {
             journal,
             folder,
             kept,
+            at_work: watch::Sender::default(),
         };
 
-        run.enter().await?;
+        if let Err(error) = run.enter().await {
+            // Nobody has the run, so nobody could stop its agent.
+            run.dismiss(run.agents()).await?;
+
+            return Err(error);
+        }
+
         Ok(run)
     }
 
@@ -152,8 +150,8 @@ impl<R: Runner> Run<R> {
     ///
     /// # Errors
     ///
-    /// When a file of the run cannot be read, or `loaded` no longer has the state of the run.
-    pub async fn open(runner: R, loaded: Loaded, folder: PathBuf) -> Result<Self, RunError> {
+    /// When a file of the run cannot be read, its workflow is wrong, or no longer has the state of the run.
+    pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
         let folder = absolute(&folder)?;
         // First, as another flow may still write the rest.
         let journal = open_journal(&folder).await?;
@@ -161,6 +159,7 @@ impl<R: Runner> Run<R> {
         let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
         let mut kept: Kept<R::Session> =
             serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
+        let loaded = load(workflows, &kept.opening.workflow).await?;
 
         if !loaded.workflow.states.contains_key(&kept.state) {
             let state = &kept.state;
@@ -179,13 +178,17 @@ impl<R: Runner> Run<R> {
             kept.status = Status::Working;
         }
 
-        Ok(Self {
+        let run = Self {
             runner,
             loaded,
             journal,
             folder,
             kept,
-        })
+            at_work: watch::Sender::default(),
+        };
+
+        run.tell();
+        Ok(run)
     }
 
     /// Where the run is.
@@ -198,6 +201,21 @@ impl<R: Runner> Run<R> {
         &self.kept.state
     }
 
+    /// Whether nothing can go on in it any more.
+    pub fn is_over(&self) -> bool {
+        matches!(self.kept.status, Status::Ended | Status::Stopped)
+    }
+
+    /// The folder where it is kept.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
+    /// The agent on the task of the state, while it works or waits for an answer. It tells each change.
+    pub fn at_work(&self) -> watch::Receiver<Option<R::Session>> {
+        self.at_work.subscribe()
+    }
+
     /// What it works on.
     pub fn opening(&self) -> &Opening {
         &self.kept.opening
@@ -208,8 +226,8 @@ impl<R: Runner> Run<R> {
         self.journal().entries().to_vec()
     }
 
-    /// Takes the report of the agent at work. The run does not act on it yet: [`Run::advance`] does, once the agent has
-    /// its answer, as it may stop that agent.
+    /// Takes the report of the agent at work. The run does not act on it yet: [`Run::advance`] does, which may take
+    /// a while, and the agent need not wait for it.
     ///
     /// An agent that asked may report too: flow may have stopped after it sent the answer, and before it kept it.
     ///
@@ -338,13 +356,11 @@ impl<R: Runner> Run<R> {
     ///
     /// When the run is over, or an agent cannot be stopped: the others are, and the run is paused.
     pub async fn stop(&mut self) -> Result<(), RunError> {
-        if matches!(self.kept.status, Status::Ended | Status::Stopped) {
+        if self.is_over() {
             return Err(self.not_now("it is over"));
         }
 
-        let agents = self.kept.sessions.keys().cloned().collect();
-
-        if let Err(error) = self.dismiss(agents).await {
+        if let Err(error) = self.dismiss(self.agents()).await {
             self.pause(error.to_string()).await?;
 
             return Err(error);
@@ -404,7 +420,8 @@ impl<R: Runner> Run<R> {
     /// Gives the task of the state to its agent: to the one that kept its conversation, or to a new one.
     async fn begin(&mut self) -> Result<(), RunError> {
         let (task, agent) = self.task()?;
-        let (name, scratch) = self.new_scratch(&task).await?;
+        let name = format!("{}-{task}", self.journal().entries().len() + 1);
+        let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
         let prompt = self.folder.join("prompts").join(format!("{name}.md"));
         let text = self.fill(&task, &scratch).await?;
 
@@ -423,6 +440,12 @@ impl<R: Runner> Run<R> {
 
         let opening = &self.kept.opening;
         let start = Start {
+            // Its name, which is the one of its folder.
+            run: &self
+                .folder
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy(),
             title: &format!("{} #{} {task}", opening.repo, opening.subject),
             worktree: &opening.worktree,
             agent: &self.loaded.workflow.agents[&agent],
@@ -433,34 +456,6 @@ impl<R: Runner> Run<R> {
 
         self.kept.sessions.insert(agent, session);
         Ok(())
-    }
-
-    /// A folder that no other try of a task had, and its name.
-    async fn new_scratch(&self, task: &str) -> Result<(String, PathBuf), RunError> {
-        let folder = self.folder.join("scratch");
-        let first = format!("{}-{task}", self.journal().entries().len() + 1);
-        let mut name = first.clone();
-        let mut tries = 1;
-
-        tokio::fs::create_dir_all(&folder)
-            .await
-            .map_err(in_file(&folder))?;
-
-        loop {
-            let scratch = folder.join(&name);
-
-            match tokio::fs::create_dir(&scratch).await {
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-                    tries += 1;
-                    name = format!("{first}-{tries}");
-                }
-                created => {
-                    created.map_err(in_file(&scratch))?;
-
-                    return Ok((name, scratch));
-                }
-            }
-        }
     }
 
     /// The prompt of `task`, filled.
@@ -568,7 +563,21 @@ impl<R: Runner> Run<R> {
 
     async fn set(&mut self, status: Status) -> Result<(), RunError> {
         self.kept.status = status;
+        self.tell();
         self.save().await
+    }
+
+    /// Tells who is at work.
+    fn tell(&self) {
+        let agent = self.task().ok().filter(|_| self.has_agent());
+        let session = agent.and_then(|(_, agent)| self.kept.sessions.get(&agent).cloned());
+
+        self.at_work.send_replace(session);
+    }
+
+    /// The agents that have a conversation.
+    fn agents(&self) -> Vec<String> {
+        self.kept.sessions.keys().cloned().collect()
     }
 
     /// Writes what is kept, whole or not at all, even when the machine stops.
@@ -602,6 +611,66 @@ impl<R: Runner> Run<R> {
     }
 }
 
+/// Whether the run kept in `folder` was over, when its file still tells it.
+pub(crate) async fn was_over(folder: &Path) -> bool {
+    #[derive(Deserialize)]
+    struct Last {
+        status: Status,
+    }
+
+    let text = tokio::fs::read(folder.join(KEPT)).await;
+    let last = text
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok());
+
+    last.is_some_and(|Last { status }| matches!(status, Status::Ended | Status::Stopped))
+}
+
+/// The workflow `name`, from the folder `workflows`.
+async fn load(workflows: &Path, name: &str) -> Result<Loaded, RunError> {
+    let mut parts = Path::new(name).components();
+
+    if !matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    ) {
+        return Err(RunError::NotNow(format!("{name:?} names no workflow")));
+    }
+
+    let folder = workflows.join(name);
+    let loaded = blocking(move || Ok(Loaded::open(&folder))).await;
+
+    loaded
+        .map_err(in_file(workflows))?
+        .map_err(RunError::Workflow)
+}
+
+/// Makes a folder that was never there in `parent`, named `name` or close to it, and gives its name.
+pub(crate) async fn new_folder(parent: &Path, name: &str) -> Result<(String, PathBuf), RunError> {
+    let mut free = name.to_owned();
+    let mut tries = 1;
+
+    tokio::fs::create_dir_all(parent)
+        .await
+        .map_err(in_file(parent))?;
+
+    loop {
+        let folder = parent.join(&free);
+
+        match tokio::fs::create_dir(&folder).await {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                tries += 1;
+                free = format!("{name}-{tries}");
+            }
+            created => {
+                created.map_err(in_file(&folder))?;
+
+                return Ok((free, folder));
+            }
+        }
+    }
+}
+
 async fn open_journal(folder: &Path) -> Result<Arc<Mutex<Journal>>, RunError> {
     let file = folder.join("journal.jsonl");
     let path = file.clone();
@@ -611,7 +680,7 @@ async fn open_journal(folder: &Path) -> Result<Arc<Mutex<Journal>>, RunError> {
 }
 
 /// The path of `file` from the root: an agent works in another folder than flow.
-fn absolute(file: &Path) -> Result<PathBuf, RunError> {
+pub(crate) fn absolute(file: &Path) -> Result<PathBuf, RunError> {
     std::path::absolute(file).map_err(in_file(file))
 }
 
@@ -638,22 +707,10 @@ fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
 }
 
 /// Names the file of an error.
-fn in_file(file: &Path) -> impl Fn(io::Error) -> RunError {
+pub(crate) fn in_file(file: &Path) -> impl Fn(io::Error) -> RunError {
     let file = file.to_owned();
 
     move |error| RunError::File(file.clone(), error)
-}
-
-impl fmt::Display for Status {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Working => f.write_str("at work"),
-            Self::Asking => f.write_str("waiting for an answer"),
-            Self::Paused { why } => write!(f, "paused ({why})"),
-            Self::Ended => f.write_str("ended"),
-            Self::Stopped => f.write_str("stopped"),
-        }
-    }
 }
 
 impl fmt::Display for RunError {
@@ -661,6 +718,14 @@ impl fmt::Display for RunError {
         match self {
             Self::NotNow(why) | Self::Git(why) => f.write_str(why),
             Self::Report(refused) => refused.fmt(f),
+            Self::Workflow(error) => error.fmt(f),
+            Self::Broken(runs) => {
+                for (name, error) in runs {
+                    writeln!(f, "the run {name} cannot be opened: {error}")?;
+                }
+
+                f.write_str("mend each one, or move its folder away")
+            }
             Self::Runner(error) => error.fmt(f),
             Self::Stop(left) => {
                 let left = left.iter();
@@ -681,6 +746,8 @@ impl Error for RunError {
         match self {
             Self::NotNow(_) | Self::Git(_) => None,
             Self::Report(refused) => Some(refused),
+            Self::Workflow(error) => Some(error),
+            Self::Broken(runs) => runs.first().map(|(_, error)| error as _),
             Self::Runner(error) => Some(error),
             Self::Stop(left) => left.first().map(|(_, error)| error as _),
             Self::Value(error) => Some(error),

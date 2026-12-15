@@ -11,8 +11,9 @@ use flow_core::journal::What;
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
 use flow_core::workflow::Loaded;
-use flow_core::{Run, Runner};
+use flow_core::{Run, Runner, Runs};
 use tempfile::TempDir;
+use tokio::sync::Notify;
 
 /// A workflow where `writer` keeps its conversation, and `reader` does not.
 const WORKFLOW: &str = r#"
@@ -50,7 +51,15 @@ next = [{ id = "M", to = "Read" }]
 
 /// A runner whose agents do nothing. An agent is its number, from 1.
 #[derive(Debug, Clone, Default)]
-struct Stage(Arc<Mutex<Scene>>);
+struct Stage {
+    scene: Arc<Mutex<Scene>>,
+    /// An agent of a slow stage begins to start.
+    begins: Arc<Notify>,
+    /// It may go on.
+    goes_on: Arc<Notify>,
+    /// An agent ended.
+    ends: Arc<Notify>,
+}
 
 #[derive(Debug, Default)]
 struct Scene {
@@ -60,6 +69,8 @@ struct Scene {
     there: BTreeSet<u32>,
     /// The agents that cannot be stopped.
     stubborn: BTreeSet<u32>,
+    /// Whether each start waits for `goes_on`.
+    is_slow: bool,
     /// Why the next start fails.
     fails: Option<String>,
 }
@@ -67,21 +78,22 @@ struct Scene {
 impl Stage {
     /// What was asked since the last time.
     fn calls(&self) -> Vec<String> {
-        std::mem::take(&mut self.0.lock().expect("the scene").calls)
+        std::mem::take(&mut self.scene.lock().expect("the scene").calls)
     }
 
     /// The agent `session` ends on its own.
     fn crash(&self, session: u32) {
-        self.0.lock().expect("the scene").there.remove(&session);
+        self.scene.lock().expect("the scene").there.remove(&session);
+        self.ends.notify_waiters();
     }
 
     /// Only the agents `sessions` cannot be stopped.
     fn hold(&self, sessions: &[u32]) {
-        self.0.lock().expect("the scene").stubborn = sessions.iter().copied().collect();
+        self.scene.lock().expect("the scene").stubborn = sessions.iter().copied().collect();
     }
 
     fn fail_next(&self, why: &str) {
-        self.0.lock().expect("the scene").fails = Some(why.to_owned());
+        self.scene.lock().expect("the scene").fails = Some(why.to_owned());
     }
 }
 
@@ -97,7 +109,14 @@ impl Runner for Stage {
         let system = start
             .system
             .map(|file| fs::read_to_string(file).expect("the system"));
-        let mut scene = self.0.lock().expect("the scene");
+        let is_slow = self.scene.lock().expect("the scene").is_slow;
+
+        if is_slow {
+            self.begins.notify_one();
+            self.goes_on.notified().await;
+        }
+
+        let mut scene = self.scene.lock().expect("the scene");
 
         if let Some(why) = scene.fails.take() {
             return Err(RunnerError::Start(why));
@@ -117,7 +136,7 @@ impl Runner for Stage {
     }
 
     async fn send(&self, session: &u32, text: &str) -> Result<(), RunnerError> {
-        let mut scene = self.0.lock().expect("the scene");
+        let mut scene = self.scene.lock().expect("the scene");
 
         if !scene.there.contains(session) {
             return Err(RunnerError::NoAnswer("it has ended".to_owned()));
@@ -128,17 +147,36 @@ impl Runner for Stage {
     }
 
     async fn is_running(&self, session: &u32) -> Result<bool, RunnerError> {
-        Ok(self.0.lock().expect("the scene").there.contains(session))
+        Ok(self
+            .scene
+            .lock()
+            .expect("the scene")
+            .there
+            .contains(session))
+    }
+
+    async fn ended(&self, session: &u32) -> Result<(), RunnerError> {
+        loop {
+            // Before the look, so that no end comes between the two.
+            let ends = self.ends.notified();
+
+            if !self.is_running(session).await? {
+                return Ok(());
+            }
+
+            ends.await;
+        }
     }
 
     async fn stop(&self, session: &u32) -> Result<(), RunnerError> {
-        let mut scene = self.0.lock().expect("the scene");
+        let mut scene = self.scene.lock().expect("the scene");
 
         if scene.stubborn.contains(session) {
             return Err(RunnerError::NoAnswer("it holds on".to_owned()));
         }
 
         scene.there.remove(session);
+        self.ends.notify_waiters();
         scene.calls.push(format!("stop {session}"));
         Ok(())
     }
@@ -174,23 +212,24 @@ impl Place {
         self.0.path().join(name)
     }
 
-    fn loaded(&self) -> Loaded {
-        Loaded::open(&self.path("workflow")).unwrap_or_else(|error| panic!("{error}"))
-    }
-
-    async fn start(&self, stage: &Stage) -> Result<Run<Stage>, RunError> {
-        let opening = Opening {
+    fn opening(&self) -> Opening {
+        Opening {
+            workflow: "workflow".to_owned(),
             repo: "4thlabs/flow".to_owned(),
             subject: "12".to_owned(),
             worktree: self.path("worktree"),
             language: "French".to_owned(),
-        };
+        }
+    }
 
-        Run::start(stage.clone(), self.loaded(), self.path("run"), opening).await
+    async fn start(&self, stage: &Stage) -> Result<Run<Stage>, RunError> {
+        let opening = self.opening();
+
+        Run::start(stage.clone(), self.0.path(), self.path("run"), opening).await
     }
 
     async fn reopen(&self, stage: &Stage) -> Run<Stage> {
-        let run = Run::open(stage.clone(), self.loaded(), self.path("run")).await;
+        let run = Run::open(stage.clone(), self.0.path(), self.path("run")).await;
 
         run.unwrap_or_else(|error| panic!("{error}"))
     }
@@ -637,15 +676,176 @@ async fn a_relative_folder_is_made_absolute() {
         up.join(path.strip_prefix("/").expect("it is absolute"))
     };
     let opening = Opening {
+        workflow: "workflow".to_owned(),
         repo: "4thlabs/flow".to_owned(),
         subject: "12".to_owned(),
         worktree: relative("worktree"),
         language: "French".to_owned(),
     };
-    let run = Run::start(stage.clone(), place.loaded(), relative("run"), opening).await;
+    let run = Run::start(stage.clone(), place.0.path(), relative("run"), opening).await;
 
     // The runner checks the paths that it gets.
     assert_eq!(run.expect("it starts").status(), &Status::Working);
+}
+
+#[tokio::test]
+async fn runs_are_named_found_again_and_watched() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let (workflows, folder) = (place.0.path(), place.path("runs"));
+    let opening = |subject: &str| Opening {
+        subject: subject.to_owned(),
+        ..place.opening()
+    };
+    let open = async || {
+        let opened = Runs::open(stage.clone(), workflows, &folder).await;
+
+        opened.expect("the folder")
+    };
+    let (runs, _) = open().await;
+
+    assert_eq!(
+        runs.start(opening("12")).await.expect("it starts"),
+        "flow-12"
+    );
+
+    let error = runs.start(opening("13")).await.expect_err("one worktree");
+
+    assert_eq!(
+        error.to_string(),
+        "the run flow-12 is in this worktree already"
+    );
+
+    let link = place.path("link");
+
+    std::os::unix::fs::symlink(place.path("worktree"), &link).expect("a link");
+
+    let linked = Opening {
+        worktree: link,
+        ..opening("13")
+    };
+
+    runs.start(linked).await.expect_err("the same by a link");
+
+    // The same subject again, once the first run is over.
+    runs.run("flow-12")
+        .await
+        .expect("it is there")
+        .stop()
+        .await
+        .expect("it stops");
+    assert_eq!(
+        runs.start(opening("12")).await.expect("it starts"),
+        "flow-12-2"
+    );
+
+    // Nothing is left of a run that cannot start.
+    runs.run("flow-12-2")
+        .await
+        .expect("it is there")
+        .stop()
+        .await
+        .expect("it stops");
+
+    let wrong = Opening {
+        workflow: "../workflow".to_owned(),
+        ..opening("14")
+    };
+    let error = runs.start(wrong).await.expect_err("a path");
+
+    assert_eq!(error.to_string(), "\"../workflow\" names no workflow");
+    assert!(!folder.join("flow-14").exists());
+
+    // flow stops, and an agent ends meanwhile. What is no run is not looked at, and a run that is over may be broken.
+    assert_eq!(
+        runs.start(opening("15")).await.expect("it starts"),
+        "flow-15"
+    );
+    drop(runs);
+    fs::write(folder.join("notes.txt"), "x").expect("it writes");
+
+    let over = folder.join("flow-12/run.json");
+    let text = fs::read_to_string(&over).expect("it is there");
+
+    fs::write(&over, text.replace("Write", "Gone")).expect("it writes");
+    stage.crash(3);
+
+    let (runs, left_out) = open().await;
+
+    assert_eq!(runs.names(), ["flow-12-2", "flow-15"]);
+    assert_eq!(left_out[0].0, "flow-12");
+    is_paused(&runs, "flow-15").await;
+
+    // One that is not over may have an agent: flow does not go on without it.
+    drop(runs);
+    fs::remove_dir_all(folder.join("flow-12")).expect("it is there");
+    fs::write(place.path("workflow").join("workflow.toml"), "").expect("it writes");
+
+    let error = Runs::open(stage.clone(), workflows, &folder).await;
+    let error = error.expect_err("a run that is paused").to_string();
+
+    assert!(
+        error.contains("the run flow-15 cannot be opened"),
+        "{error}"
+    );
+}
+
+/// Waits until the run `name` has no agent at work, and checks that it tells why.
+async fn is_paused(runs: &Runs<Stage>, name: &str) {
+    let mut at_work = runs.run(name).await.expect("it is there").at_work();
+
+    at_work
+        .wait_for(Option::is_none)
+        .await
+        .expect("it is there");
+    assert_eq!(
+        runs.run(name).await.expect("it is there").status(),
+        &paused("the agent of write ended with no report")
+    );
+}
+
+#[tokio::test]
+async fn a_run_sees_its_agent_end() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = Runs::open(stage.clone(), place.0.path(), &place.path("runs")).await;
+    let (runs, _) = runs.expect("the folder");
+    let name = runs.start(place.opening()).await.expect("it starts");
+
+    stage.crash(1);
+    is_paused(&runs, &name).await;
+
+    // The next one is seen too.
+    runs.run(&name)
+        .await
+        .expect("it is there")
+        .restart()
+        .await
+        .expect("it restarts");
+    stage.crash(2);
+    is_paused(&runs, &name).await;
+}
+
+#[tokio::test]
+async fn a_report_waits_for_the_start_of_its_run() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = Runs::open(stage.clone(), place.0.path(), &place.path("runs")).await;
+    let (runs, _) = runs.expect("the folder");
+    let report = async {
+        stage.begins.notified().await;
+        assert_eq!(runs.names(), ["flow-12"]);
+        stage.goes_on.notify_one();
+
+        let mut run = runs.run("flow-12").await.expect("it is there");
+
+        run.report(place.report("write", Outcome::Done, vec![]))
+            .await
+    };
+
+    stage.scene.lock().expect("the scene").is_slow = true;
+
+    let (started, reported) = tokio::join!(runs.start(place.opening()), report);
+
+    assert_eq!(started.expect("it starts"), "flow-12");
+    reported.expect("it is right");
 }
 
 #[tokio::test]

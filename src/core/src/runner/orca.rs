@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -15,6 +15,9 @@ use crate::workflow::{Agent, Cli};
 
 /// The longest that a call of `orca` runs.
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+/// The time that one wait for the end of an agent lasts, before the next one.
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// The longest that an agent takes to begin its first prompt.
 const START: Duration = Duration::from_secs(60);
@@ -38,6 +41,7 @@ const LONGEST_PROMPT: usize = 120 * 1024;
 #[derive(Debug, Clone)]
 pub struct Orca {
     program: PathBuf,
+    tools: String,
 }
 
 /// The terminal of an agent. It ends with the agent.
@@ -69,11 +73,12 @@ struct Refusal {
 }
 
 impl Orca {
-    /// Calls `program`: `orca`, or its path.
-    pub fn new(program: impl Into<PathBuf>) -> Self {
-        let program = program.into();
-
-        Self { program }
+    /// Calls `program`: `orca`, or its path. The agents get their tools of flow at the URL `tools`, by MCP.
+    pub fn new(program: impl Into<PathBuf>, tools: impl Into<String>) -> Self {
+        Self {
+            program: program.into(),
+            tools: tools.into(),
+        }
     }
 
     /// Waits until the agent of `terminal` has begun its first prompt: before, a message to it would be lost. Else says
@@ -125,11 +130,22 @@ impl Orca {
         command: &str,
         options: &[OsString],
     ) -> Result<Value, RunnerError> {
+        self.call_in_for(TIMEOUT, terminal, command, options).await
+    }
+
+    /// As [`Self::call_in`], for a call that runs `limit` at most.
+    async fn call_in_for(
+        &self,
+        limit: Duration,
+        terminal: &Terminal,
+        command: &str,
+        options: &[OsString],
+    ) -> Result<Value, RunnerError> {
         let call = async |handle: &str| {
             let mut args = vec![flag("--terminal=", handle)];
 
             args.extend_from_slice(options);
-            self.call(["terminal", command], &args).await
+            self.call_for(limit, ["terminal", command], &args).await
         };
         let error = match call(&terminal.handle).await {
             Err(error) if is_gone(&error) => error,
@@ -150,6 +166,16 @@ impl Orca {
 
     /// The result of `orca <command> <args>`.
     async fn call(&self, command: [&str; 2], args: &[OsString]) -> Result<Value, RunnerError> {
+        self.call_for(TIMEOUT, command, args).await
+    }
+
+    /// As [`Self::call`], for a call that runs `limit` at most.
+    async fn call_for(
+        &self,
+        limit: Duration,
+        command: [&str; 2],
+        args: &[OsString],
+    ) -> Result<Value, RunnerError> {
         let mut orca = Command::new(&self.program);
 
         orca.args(command)
@@ -164,9 +190,9 @@ impl Orca {
 
         let no_answer =
             |why: String| RunnerError::NoAnswer(format!("orca {} {why}", command.join(" ")));
-        let output = timeout(TIMEOUT, orca.output())
+        let output = timeout(limit, orca.output())
             .await
-            .map_err(|_| no_answer(format!("did not end in {TIMEOUT:?}")))?
+            .map_err(|_| no_answer(format!("did not end in {limit:?}")))?
             .map_err(|error| no_answer(format!("did not run: {error}")))?;
         let answer: Answer = serde_json::from_slice(&output.stdout).map_err(|error| {
             let stderr = String::from_utf8_lossy(&output.stderr);
@@ -190,7 +216,7 @@ impl Runner for Orca {
         let args = [
             in_worktree(start.worktree),
             flag("--title=", start.title),
-            flag("--command=", command(start)?),
+            flag("--command=", command(start, &self.tools)?),
         ];
         let result = self.call(["terminal", "create"], &args).await?;
         let read = |key: &str| text(&result, &format!("/terminal/{key}"));
@@ -225,6 +251,29 @@ impl Runner for Orca {
         match self.call_in(terminal, "show", &[]).await {
             Err(error) if is_gone(&error) => Ok(false),
             result => yes(&result?, "/terminal/connected"),
+        }
+    }
+
+    async fn ended(&self, terminal: &Terminal) -> Result<(), RunnerError> {
+        let exit = [
+            "--for=exit".into(),
+            flag("--timeout-ms=", DAY.as_millis().to_string()),
+        ];
+
+        loop {
+            let waited = self
+                .call_in_for(DAY + TIMEOUT, terminal, "wait", &exit)
+                .await;
+
+            let result = match waited {
+                Err(error) if is_gone(&error) => return Ok(()),
+                Err(RunnerError::Refused { code, .. }) if code == "timeout" => continue,
+                result => result?,
+            };
+
+            if yes(&result, "/wait/satisfied")? {
+                return Ok(());
+            }
         }
     }
 
@@ -340,7 +389,7 @@ async fn check_files(start: Start<'_>) -> Result<(), RunnerError> {
 /// With `exec`, the terminal ends with the agent. Else a shell would take its place, and run the next message as a
 /// command, while Orca still says that the agent runs. `orca agent launch` leaves such a shell. When `exec` itself fails,
 /// the shell stays too, hence `exit`.
-fn command(start: Start<'_>) -> Result<String, RunnerError> {
+fn command(start: Start<'_>, tools: &str) -> Result<String, RunnerError> {
     let Agent {
         cli, model, effort, ..
     } = start.agent;
@@ -352,10 +401,17 @@ fn command(start: Start<'_>) -> Result<String, RunnerError> {
         Some(system) => format!(" --append-system-prompt-file {}", quote(system)?),
         None => String::new(),
     };
+    // Alone: the other servers of the maintainer may hold the tools that answer an agent.
+    let tools = json!({"mcpServers": {"flow": {
+        "type": "http",
+        "url": tools,
+        "headers": {"Authorization": format!("Bearer {}", start.run)},
+    }}});
+    let tools = quote(tools.to_string())?;
     let (model, prompt) = (quote(model)?, quote(start.prompt)?);
 
     Ok(format!(
-        "exec {program} --model {model} --effort {effort}{system} \
+        "exec {program} --model {model} --effort {effort}{system} --strict-mcp-config --mcp-config {tools} \
          -- \"$(cat {prompt})\" || exit 127"
     ))
 }

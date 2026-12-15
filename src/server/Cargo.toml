@@ -5,15 +5,37 @@ version.workspace = true
 edition.workspace = true
 publish.workspace = true
 
+[lib]
+name = "flow_server"
+
 [[bin]]
 name = "flow"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false }
 flow-api = { path = "../api", features = ["server"] }
 flow-core = { path = "../core" }
+# The status of an error.
+http = "1"
 # `mcp` serves the routes of the contract as tools.
 quoll = { workspace = true, features = ["mcp"] }
+# The form of the settings.
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread"] }
+# The settings.
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# The log, on the standard error.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
+
+[dev-dependencies]
+# The calls of the tools, as an MCP client makes them.
+reqwest = { version = "0.13", default-features = false }
+serde_json = { version = "1", default-features = false, features = ["std"] }
+tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["io-util", "process"] }
 
 [lints]
 workspace = true
