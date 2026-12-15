@@ -8,10 +8,18 @@ publish.workspace = true
 [dependencies]
 # The guards of a workflow, and its `let`.
 cel = { version = "0.16.1", default-features = false }
-# The form of a workflow file.
+# The report of an agent.
+flow-api = { path = "../api" }
+# The form of a workflow file, and of the journal.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
+# The lines of the journal.
+serde_json = { version = "1", default-features = false, features = ["std"] }
 # A workflow file, with the place of each value.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+
+[dev-dependencies]
+# The folder of a journal.
+tempfile = "3"
 
 [lints]
 workspace = true

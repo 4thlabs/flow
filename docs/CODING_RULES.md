@@ -15,7 +15,8 @@ flow is a program in Rust, edition 2024, built with the latest stable Rust. The 
 ## Crates, modules and dependencies
 
 - A crate is in `src/<name>/` and is called `flow-<name>`: a crate called `core` would hide Rust's own.
-- `flow-server` depends on the others, and none depends on it.
+- `flow-server` depends on the others, and none depends on it. `flow-core` takes the types of the contract from
+  `flow-api`, which knows nothing of the engine.
 - A handler of `flow-server` calls the engine and gives its answer: what flow decides is in `flow-core`.
 - One subject per module, in `name.rs`, with its submodules in `name/`. There is no `mod.rs`.
 - `lib.rs` holds the crate's docs, its modules and what it re-exports; the code lives in the modules. `main.rs`, in

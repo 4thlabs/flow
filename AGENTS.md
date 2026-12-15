@@ -4,8 +4,8 @@ Guidance for AI coding agents working in this repository.
 
 flow orchestrates a team of coding agents, from workflows written as data: TOML files, whose guards are CEL expressions.
 It will be a server in Rust, that Claude Code sessions reach by MCP. It will start the agents, take their reports,
-decide the next step, and pass their questions to the maintainer. Today it reads a workflow and checks it, and runs
-none yet.
+decide the next step, and pass their questions to the maintainer. Today it reads a workflow, checks a report and
+keeps the journal, and runs no workflow yet.
 
 The maintainer writes in French: answer in French. Code, comments, docs and commit messages are in English.
 

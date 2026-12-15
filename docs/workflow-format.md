@@ -1,7 +1,7 @@
 # flow: workflows as data, with no Rust to write
 
 The base of flow, a server in Rust started from zero in a new repository. A design note of 2026-12-15. Built so far:
-step 1 of "The order of the work".
+steps 1 and 2 of "The order of the work".
 
 - **The loop** is the one of the plugin `flow` 0.3.1 (`plugins/flow` of the repository `skills`), where a Sonnet session
   applies it by hand, from a table in prose.
@@ -24,8 +24,8 @@ state, task or guard.
    "The journal".
 4. **`[let]` names an expression**, to use it again. It is flow's, not CEL's: see "The let expressions".
 5. **`again` replaces the family of a finding**: see "A bug that comes back".
-6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with every problem,
-   and the agent mends it. Beyond its form, it checks what only flow knows: `again` names a finding of an earlier review,
+6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
+   and the agent mends it. Beyond its form, it checks what only flow knows: `again` names a finding of an earlier report,
    `head` is the worktree's `HEAD`, and each finding sent has its `fixed` or `departure` point.
 7. **The forge is an agent's, a Sonnet of its own**, until flow has tools for it: it pushes, opens the pull request, waits
    for the CI, and merges. The developer never merges its own code. A command can take
@@ -209,11 +209,15 @@ A point has `kind` and `text`, and only those of the other keys that its kind na
 
 What flow refuses, beyond a wrong form:
 
-- an unknown key, a `null` other than `head`, and a key that the point's kind does not have;
+- an unknown key, and a key that the point's kind does not have;
+- a `task` that is not the one sent;
 - a `question` in a report that is not `needs_decision`, and a `needs_decision` with no `question`;
-- two findings with one `id`, and an `again` that names no `high` finding of an earlier review;
-- a `head` that is not the worktree's `HEAD`;
-- a finding that the task was sent, with no `fixed` or `departure` point.
+- two findings with one `id`, and an `again` that names no `high` finding of an earlier report,
+  or is on a `low`;
+- a `head` that is neither `null` nor the worktree's `HEAD`;
+- a finding that the task was sent, with no `fixed` or `departure` point, once the task is over.
+
+A wrong form gives its first problem only, as serde does. The rest is given all at once.
 
 ### The findings of a pull request
 
@@ -267,8 +271,9 @@ evaluates it.
 
 **A key left out must not become `null`**: `has(p.again)` is true for a `null`. A struct whose `again` is an
 `Option<String>` gives one, unless the field has `#[serde(skip_serializing_if = "Option::is_none")]`. The raw JSON has the
-same trap when an agent writes `"again": null`. So the validation refuses a `null` where the key must be left out; `head`
-is the one key where `null` means something.
+same trap when an agent writes `"again": null`. So flow reads the report into its type, where such a `null` is a key
+left out, and writes that type to the journal, never the agent's JSON. `head` is the one key where `null` means
+something.
 
 ## A bug that comes back
 
