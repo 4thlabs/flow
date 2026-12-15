@@ -1,7 +1,7 @@
 # flow: workflows as data, with no Rust to write
 
 The base of flow, a server in Rust started from zero in a new repository. A design note of 2026-12-15. Built so far:
-steps 1 to 3 of "The order of the work".
+steps 1 to 4 of "The order of the work".
 
 - **The loop** is the one of the plugin `flow` 0.3.1 (`plugins/flow` of the repository `skills`), where a Sonnet session
   applies it by hand, from a table in prose.
@@ -54,6 +54,23 @@ between two `ask`.
 ```toml
 # From an issue of a project to its merge.
 first = "Dev"
+
+# `keep`: one conversation for all the tasks of the run. Else each task has a new one.
+[agents]
+dev       = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = true, system = ["rules.md"] }
+reviewer  = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = false, system = ["rules.md"] }
+architect = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = false, system = ["rules.md"] }
+forge     = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", keep = false, system = ["rules.md"] }
+
+[tasks]
+code             = { prompt = "prompts/code.md", agent = "dev" }
+fix              = { prompt = "prompts/fix.md", agent = "dev" }
+review           = { prompt = "prompts/review.md", agent = "reviewer" }
+study            = { prompt = "prompts/study.md", agent = "architect" }
+ask              = { prompt = "prompts/ask.md", agent = "architect" }
+follow_up_issues = { prompt = "prompts/follow_up_issues.md", agent = "forge" }
+pr               = { prompt = "prompts/pr.md", agent = "forge" }
+merge            = { prompt = "prompts/merge.md", agent = "forge" }
 
 [let]
 findings   = "report.points.filter(p, p.kind == 'finding')"
@@ -131,8 +148,7 @@ next = [
 [state.End]
 ```
 
-The agents and the tasks are left out here. The first server has a form for them that fits: `[agents.<name>]`, with `cli`, `model`,
-`effort`, `keep` and `system`, and `[tasks]`, with the prompt and the agent of each.
+The files of `prompt` and `system` are in the folder of the workflow. They are not written yet.
 
 ## The journal
 
@@ -261,6 +277,21 @@ What the maintainer said: {{said}}
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
 - `report` is not there before the first report, such as in the prompt of `code`.
+
+## The agents
+
+Each agent runs in a terminal of Orca, in the worktree of its run. flow calls the program `orca terminal` for it, and
+nothing else of Orca. Each choice here was tried in Orca 1.4.310:
+
+- **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
+  but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
+- **An agent that crashed may leave a tab with a shell.** It is another terminal for Orca: flow sees that its own has
+  ended, and cannot type there.
+- **The first prompt is a file**, given to the agent as it starts: no wait for it to be ready, and no shell changes the
+  text. It has 120 KiB at most.
+- **A message is typed** with `orca terminal send`. An agent at work reads it without stopping. The mail of Orca needs a
+  terminal that sends it, and flow has none.
+- **The permissions are those of the maintainer's own settings** of Claude Code: flow sets no mode.
 
 ## The let expressions
 

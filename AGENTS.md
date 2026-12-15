@@ -5,7 +5,8 @@ Guidance for AI coding agents working in this repository.
 flow orchestrates a team of coding agents, from workflows written as data: TOML files, whose guards are CEL expressions.
 It will be a server in Rust, that Claude Code sessions reach by MCP. It will start the agents, take their reports,
 decide the next step, and pass their questions to the maintainer. Today it has the engine: it reads a workflow,
-checks a report, keeps the journal, takes the next transition and fills a prompt. It starts no agent yet.
+checks a report, keeps the journal, takes the next transition, fills a prompt, and starts an agent in Orca. Nothing puts
+these together yet.
 
 The maintainer writes in French: answer in French. Code, comments, docs and commit messages are in English.
 
@@ -26,7 +27,7 @@ The first server, `4thlabs/flow-test` (archived), is a stock of code to take fro
 
 ```
 src/api/      flow-api: the contract, declared with quoll: the routes and their types, with no logic
-src/core/     flow-core: the engine, with the workflows, their guards and the journal
+src/core/     flow-core: the engine, with the workflows, their guards and the journal, and the agents in Orca
 src/server/   flow-server: the program `flow`, which implements the contract on the engine
 docs/         the design and the coding rules
 ```
@@ -43,6 +44,12 @@ cargo test --workspace --all-features --locked
 ```
 
 All three pass before a commit, and the CI runs the same. The version is in the root `Cargo.toml` only.
+
+After a change of `src/core/src/orca.rs`, run its test in the real Orca too: it starts a Claude, for some seconds.
+
+```bash
+cargo test -p flow-core --test orca -- --ignored
+```
 
 ## Repository
 

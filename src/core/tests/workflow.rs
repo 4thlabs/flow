@@ -24,6 +24,8 @@ fn the_example_of_the_note_is_right() {
     let transitions = workflow.states.values().flat_map(|state| &state.next);
 
     assert_eq!(workflow.first, "Dev");
+    assert_eq!(workflow.agents.len(), 4);
+    assert_eq!(workflow.tasks.len(), 8);
     assert_eq!(workflow.lets.len(), 10);
     assert_eq!(workflow.states.len(), 9);
     assert_eq!(transitions.count(), 20);
@@ -48,7 +50,7 @@ fn a_wrong_form_is_refused() {
         (
             "first",
             "frist",
-            "2: unknown field `frist`, expected one of `first`, `let`, `state`",
+            "2: unknown field `frist`, expected one of `first`, `agents`, `tasks`, `let`, `state`",
         ),
         (
             "\"Draft\"",
@@ -65,6 +67,16 @@ fn a_wrong_form_is_refused() {
             "[state.Draft]",
             "[state.Draft",
             "7: unclosed table, expected `]`",
+        ),
+        (
+            "\"claude\"",
+            "\"vim\"",
+            "21: unknown variant `vim`, expected `claude`",
+        ),
+        (
+            "\"high\"",
+            "\"hihg\"",
+            "23: unknown variant `hihg`, expected one of `low`, `medium`, `high`, `xhigh`, `max`",
         ),
     ] {
         assert_eq!(problems_with(from, to), expected, "{from} -> {to}");
@@ -99,6 +111,24 @@ fn a_wrong_transition_is_refused() {
             "\"T3\", to",
             "\"T3\", if = \"true\", to",
             "15: the last line of `next` must have no `if`",
+        ),
+    ] {
+        assert_eq!(problems_with(from, to), expected, "{from} -> {to}");
+    }
+}
+
+#[test]
+fn a_wrong_name_of_a_task_or_an_agent_is_refused() {
+    for (from, to, expected) in [
+        (
+            "do = \"translate\"",
+            "do = \"translat\"",
+            "8: the task \"translat\" does not exist",
+        ),
+        (
+            "[agents.writer]",
+            "[agents.writter]",
+            "27: the agent \"writer\" does not exist\n28: the agent \"writer\" does not exist",
         ),
     ] {
         assert_eq!(problems_with(from, to), expected, "{from} -> {to}");

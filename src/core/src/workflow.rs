@@ -1,5 +1,6 @@
 //! A workflow: its states, what each one sends, and the guards that choose the next.
 
+mod agent;
 mod expression;
 mod prompt;
 mod values;
@@ -14,6 +15,7 @@ use crate::problems::{Finder, Problems};
 use expression::{Checker, Lets};
 use values::Values;
 
+pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
 pub use prompt::{Prompt, Run};
 pub use values::EvalError;
@@ -23,6 +25,10 @@ pub use values::EvalError;
 pub struct Workflow {
     /// The state where a run starts.
     pub first: String,
+    /// The agents, by name.
+    pub agents: BTreeMap<String, Agent>,
+    /// The tasks that the states send, by name.
+    pub tasks: BTreeMap<String, Task>,
     /// The expressions that the guards and the prompts use by their name.
     pub lets: BTreeMap<String, Expression>,
     /// The states, by name.
@@ -32,7 +38,7 @@ pub struct Workflow {
 /// A state of a workflow.
 #[derive(Debug)]
 pub struct State {
-    /// The task sent when a run enters the state, or `None` for a state that ends the run.
+    /// The name of the task sent when a run enters the state, or `None` for a state that ends the run.
     pub task: Option<String>,
     /// The transitions, in the order they are tried. Only the last one has no guard, so one is always taken. There is
     /// none in a state that ends the run.
@@ -55,6 +61,8 @@ pub struct Transition {
 #[serde(deny_unknown_fields)]
 struct WorkflowFile {
     first: Spanned<String>,
+    agents: BTreeMap<String, Agent>,
+    tasks: BTreeMap<String, TaskFile>,
     #[serde(default, rename = "let")]
     lets: BTreeMap<String, Spanned<String>>,
     #[serde(rename = "state")]
@@ -63,9 +71,16 @@ struct WorkflowFile {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TaskFile {
+    prompt: String,
+    agent: Spanned<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct StateFile {
     #[serde(rename = "do")]
-    task: Option<String>,
+    task: Option<Spanned<String>>,
     #[serde(default)]
     next: Vec<Spanned<TransitionFile>>,
 }
@@ -114,8 +129,10 @@ impl Workflow {
 
         checker.check_lets(finder);
 
+        let tasks = tasks(file.tasks, &file.agents, finder);
         let mut states = States {
             names: file.states.keys().cloned().collect(),
+            tasks: &tasks,
             ids: BTreeSet::new(),
             checker,
         };
@@ -139,10 +156,12 @@ impl Workflow {
 
         Self {
             first: file.first.into_inner(),
+            agents: file.agents,
             lets: lets
                 .filter_map(|(name, (_, expression))| Some((name, expression?)))
                 .collect(),
             states,
+            tasks,
         }
     }
 
@@ -177,6 +196,7 @@ impl Workflow {
 /// What the check of a state needs to know of the others.
 struct States<'a> {
     names: BTreeSet<String>,
+    tasks: &'a BTreeMap<String, Task>,
     /// The ids of the transitions checked so far.
     ids: BTreeSet<String>,
     checker: Checker<'a>,
@@ -193,13 +213,24 @@ impl States<'_> {
             finder.add(at, format!("the state {name:?} {problem}"));
         }
 
+        if let Some(task) = &task
+            && !self.tasks.contains_key(task.get_ref())
+        {
+            let problem = format!("the task {:?} does not exist", task.get_ref());
+
+            finder.add(task.span().start, problem);
+        }
+
         let count = next.len();
         let next = next.into_iter().enumerate();
         let next = next
             .map(|(i, line)| self.transition(line, i + 1 == count, finder))
             .collect();
 
-        State { task, next }
+        State {
+            task: task.map(Spanned::into_inner),
+            next,
+        }
     }
 
     fn transition(
@@ -248,6 +279,28 @@ impl States<'_> {
             finder.add(at, format!("the state {state:?} does not exist"));
         }
     }
+}
+
+/// The tasks of `files`, each done by one of `agents`.
+fn tasks(
+    files: BTreeMap<String, TaskFile>,
+    agents: &BTreeMap<String, Agent>,
+    finder: &mut Finder<'_>,
+) -> BTreeMap<String, Task> {
+    let mut tasks = BTreeMap::new();
+
+    for (name, TaskFile { prompt, agent }) in files {
+        let at = agent.span().start;
+        let agent = agent.into_inner();
+
+        if !agents.contains_key(&agent) {
+            finder.add(at, format!("the agent {agent:?} does not exist"));
+        }
+
+        tasks.insert(name, Task { prompt, agent });
+    }
+
+    tasks
 }
 
 /// The expressions of `[let]`, each with its place in the file. One that does not compile is there without its
