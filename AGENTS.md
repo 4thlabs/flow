@@ -18,8 +18,9 @@ order of the work. Read it before any change. When a decision changes, change th
 - **The engine names no workflow, state, task or guard.** What is particular to a loop goes in its TOML file or its
   prompts, never in Rust.
 - **A guard reads the journal, and nothing else**, and no model evaluates it.
-- **After a change of the loop, test it again** before saying that it works. The tests read `workflows/ultra/`:
-  `FLOW_RUNS=8000 cargo test --release -p flow-core --test engine` goes through it at random.
+- **After a change of a workflow, test it again** before saying that it works.
+  `FLOW_RUNS=8000 cargo test --release -p flow-core --test simulation` goes through each one at random, with made-up
+  reports, and `FLOW_WORKFLOW=ultra` takes one only.
 
 The first server, `4thlabs/flow-test` (archived), is a stock of code to take from, not the base. Read its `origin/main`.
 
