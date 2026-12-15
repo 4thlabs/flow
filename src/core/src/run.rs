@@ -7,6 +7,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::SystemTime;
 
 pub use flow_api::Status;
 use flow_api::{Outcome, Report};
@@ -93,6 +94,8 @@ struct Kept<S> {
     /// The `n` of the last report that the run acted on.
     seen: i64,
     status: Status,
+    /// When it was put in the queue.
+    queued: SystemTime,
     /// Whether the agent of the task has got it.
     given: bool,
     /// The agent at work, and those that keep their conversation, by name.
@@ -108,13 +111,13 @@ struct Talk<S> {
 }
 
 impl<R: Runner> Run<R> {
-    /// Starts a run in `folder`, which is created, with one of the workflows of the folder `workflows`, up to the start of its first agent. When that one does
-    /// not start, the run is there, and is paused.
+    /// Makes a run in `folder`, which is created, with one of the workflows of the folder `workflows`. It is in the queue
+    /// until [`Run::launch`].
     ///
     /// # Errors
     ///
     /// When the workflow is wrong, `folder` has a run already, the worktree has no branch, or a file cannot be written.
-    pub async fn start(
+    pub async fn create(
         runner: R,
         workflows: &Path,
         folder: PathBuf,
@@ -148,11 +151,12 @@ impl<R: Runner> Run<R> {
             opening,
             state: loaded.workflow.first.clone(),
             seen: 0,
-            status: Status::Working,
+            status: Status::Queued,
+            queued: SystemTime::now(),
             given: false,
             sessions: BTreeMap::new(),
         };
-        let mut run = Self {
+        let run = Self {
             runner,
             loaded,
             journal,
@@ -163,14 +167,20 @@ impl<R: Runner> Run<R> {
             turns: Turns::default(),
         };
 
-        if let Err(error) = run.enter().await {
-            // Nobody has the run, so nobody could stop its agent.
-            run.dismiss(run.agents()).await?;
-
-            return Err(error);
-        }
-
+        run.save().await?;
         Ok(run)
+    }
+
+    /// Takes the run out of the queue, up to the start of its first agent. When that one does not start, the run is paused.
+    ///
+    /// # Errors
+    ///
+    /// When it is not in the queue, or a file of the run cannot be written.
+    pub async fn launch(&mut self) -> Result<(), RunError> {
+        match self.kept.status {
+            Status::Queued => self.enter().await,
+            _ => Err(self.not_now("only a run of the queue is launched")),
+        }
     }
 
     /// Opens the run kept in `folder`, after flow stopped. [`Run::advance`] then acts on a report that flow had no time
@@ -241,6 +251,11 @@ impl<R: Runner> Run<R> {
         &self.kept.status
     }
 
+    /// When it was put in the queue.
+    pub(crate) fn queued(&self) -> SystemTime {
+        self.kept.queued
+    }
+
     /// The name of its state.
     pub fn state(&self) -> &str {
         &self.kept.state
@@ -286,7 +301,10 @@ impl<R: Runner> Run<R> {
 
     /// What the maintainer must know of it, under the name `name`, or `None` while there is nothing.
     pub(crate) fn news(&self, name: &str) -> Option<News> {
-        if matches!(self.kept.status, Status::Working | Status::Stopped) {
+        if matches!(
+            self.kept.status,
+            Status::Queued | Status::Working | Status::Stopped
+        ) {
             return None;
         }
 
@@ -812,23 +830,13 @@ impl<R: Runner> Run<R> {
         self.kept.sessions.keys().cloned().collect()
     }
 
-    /// Writes what is kept, whole or not at all, even when the machine stops.
+    /// Writes what is kept.
     async fn save(&self) -> Result<(), RunError> {
         let file = self.folder.join(KEPT);
         let text =
             serde_json::to_vec_pretty(&self.kept).map_err(|error| in_file(&file)(error.into()))?;
-        let folder = self.folder.clone();
-        let saved = blocking(move || {
-            let new = folder.join("run.json.new");
-            let mut written = File::create(&new)?;
 
-            written.write_all(&text)?;
-            written.sync_all()?;
-            fs::rename(&new, folder.join(KEPT))?;
-            File::open(&folder)?.sync_all()
-        });
-
-        saved.await.map_err(in_file(&file))
+        replace(&file, text).await.map_err(in_file(&file))
     }
 
     async fn push(&self, from: String, what: What) -> Result<(), RunError> {
@@ -925,6 +933,21 @@ async fn write(file: &Path, text: &str) -> Result<(), RunError> {
     }
 
     tokio::fs::write(file, text).await.map_err(in_file(file))
+}
+
+/// Writes `text` in `file`, whole or not at all, even when the machine stops.
+pub(crate) async fn replace(file: &Path, text: Vec<u8>) -> io::Result<()> {
+    let (file, new) = (file.to_owned(), file.with_added_extension("new"));
+
+    blocking(move || {
+        let mut written = File::create(&new)?;
+
+        written.write_all(&text)?;
+        written.sync_all()?;
+        fs::rename(&new, &file)?;
+        File::open(file.parent().unwrap_or(Path::new(".")))?.sync_all()
+    })
+    .await
 }
 
 /// The result of `work`, which blocks on the disk.

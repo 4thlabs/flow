@@ -251,7 +251,11 @@ impl Place {
     async fn start(&self, stage: &Stage) -> Result<Run<Stage>, RunError> {
         let opening = self.opening();
 
-        Run::start(stage.clone(), self.0.path(), self.path("run"), opening).await
+        let run = Run::create(stage.clone(), self.0.path(), self.path("run"), opening).await;
+        let mut run = run?;
+
+        run.launch().await?;
+        Ok(run)
     }
 
     async fn reopen(&self, stage: &Stage) -> Run<Stage> {
@@ -716,10 +720,13 @@ async fn a_relative_folder_is_made_absolute() {
         worktree: Some(relative("worktree")),
         language: "French".to_owned(),
     };
-    let run = Run::start(stage.clone(), place.0.path(), relative("run"), opening).await;
+    let run = Run::create(stage.clone(), place.0.path(), relative("run"), opening).await;
+
+    let mut run = run.expect("it is made");
 
     // The runner checks the paths that it gets.
-    assert_eq!(run.expect("it starts").status(), &Status::Working);
+    run.launch().await.expect("it starts");
+    assert_eq!(run.status(), &Status::Working);
 }
 
 #[tokio::test]
@@ -731,18 +738,18 @@ async fn runs_are_named_found_again_and_watched() {
         ..place.opening()
     };
     let open = async || {
-        let opened = Runs::open(stage.clone(), workflows, &folder, nobody()).await;
+        let opened = Runs::open(stage.clone(), workflows, &folder, nobody(), 9).await;
 
         opened.expect("the folder")
     };
     let (runs, _) = open().await;
 
     assert_eq!(
-        runs.start(opening("12")).await.expect("it starts"),
+        start(&runs, opening("12")).await.expect("it starts"),
         "flow-12"
     );
 
-    let error = runs.start(opening("13")).await.expect_err("one worktree");
+    let error = start(&runs, opening("13")).await.expect_err("one worktree");
 
     assert_eq!(
         error.to_string(),
@@ -758,7 +765,7 @@ async fn runs_are_named_found_again_and_watched() {
         ..opening("13")
     };
 
-    runs.start(linked).await.expect_err("the same by a link");
+    start(&runs, linked).await.expect_err("the same by a link");
 
     // The same subject again, once the first run is over.
     runs.run("flow-12")
@@ -768,7 +775,7 @@ async fn runs_are_named_found_again_and_watched() {
         .await
         .expect("it stops");
     assert_eq!(
-        runs.start(opening("12")).await.expect("it starts"),
+        start(&runs, opening("12")).await.expect("it starts"),
         "flow-12-2"
     );
 
@@ -784,14 +791,14 @@ async fn runs_are_named_found_again_and_watched() {
         workflow: "../workflow".to_owned(),
         ..opening("14")
     };
-    let error = runs.start(wrong).await.expect_err("a path");
+    let error = start(&runs, wrong).await.expect_err("a path");
 
     assert_eq!(error.to_string(), "\"../workflow\" names no workflow");
     assert!(!folder.join("flow-14").exists());
 
     // flow stops, and an agent ends meanwhile. What is no run is not looked at, and a run that is over may be broken.
     assert_eq!(
-        runs.start(opening("15")).await.expect("it starts"),
+        start(&runs, opening("15")).await.expect("it starts"),
         "flow-15"
     );
     drop(runs);
@@ -814,7 +821,7 @@ async fn runs_are_named_found_again_and_watched() {
     fs::remove_dir_all(folder.join("flow-12")).expect("it is there");
     fs::write(place.path("workflow").join("workflow.toml"), "").expect("it writes");
 
-    let error = Runs::open(stage.clone(), workflows, &folder, nobody()).await;
+    let error = Runs::open(stage.clone(), workflows, &folder, nobody(), 9).await;
     let error = error.expect_err("a run that is paused").to_string();
 
     assert!(
@@ -826,6 +833,15 @@ async fn runs_are_named_found_again_and_watched() {
 /// Takes the news, which no one reads.
 fn nobody() -> UnboundedSender<News> {
     unbounded_channel().0
+}
+
+/// Puts a run in the queue, and starts it. Gives its name.
+async fn start(runs: &Runs<Stage>, opening: Opening) -> Result<String, RunError> {
+    let (name, held) = runs.queue(opening).await?;
+
+    drop(held);
+    runs.launch().await;
+    Ok(name)
 }
 
 /// Waits until the run `name` has no agent at work, and checks that it tells why.
@@ -845,9 +861,16 @@ async fn is_paused(runs: &Runs<Stage>, name: &str) {
 #[tokio::test]
 async fn a_run_sees_its_agent_end() {
     let (place, stage) = (Place::new(), Stage::default());
-    let runs = Runs::open(stage.clone(), place.0.path(), &place.path("runs"), nobody()).await;
+    let runs = Runs::open(
+        stage.clone(),
+        place.0.path(),
+        &place.path("runs"),
+        nobody(),
+        9,
+    )
+    .await;
     let (runs, _) = runs.expect("the folder");
-    let name = runs.start(place.opening()).await.expect("it starts");
+    let name = start(&runs, place.opening()).await.expect("it starts");
 
     stage.crash(1);
     is_paused(&runs, &name).await;
@@ -1073,6 +1096,200 @@ async fn an_agent_with_nothing_to_report_stops_in_peace() {
 }
 
 #[tokio::test]
+async fn the_queue_goes_on_when_there_is_a_place() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let folder = place.path("runs");
+    let open = async |parallel| {
+        let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), parallel);
+
+        opened.await.expect("the folder").0
+    };
+    let runs = open(2).await;
+    let states = async |runs: &Runs<Stage>| {
+        let mut states = Vec::new();
+
+        for name in ["flow-9", "flow-8", "flow-7", "flow-6"] {
+            let run = runs.run(name).await.expect("it is there");
+
+            states.push(run.status().to_string());
+        }
+
+        states.join(", ")
+    };
+    let act = async |runs: &Runs<Stage>, name: &str, outcome, points| {
+        let mut run = runs.run(name).await.expect("it is there");
+
+        give(&mut run, &place, "write", outcome, points).await;
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    // In the order of their start, not of their names.
+    for subject in ["9", "8", "7", "6"] {
+        let opening = Opening {
+            subject: subject.to_owned(),
+            worktree: None,
+            ..place.opening()
+        };
+        let (name, run) = runs.queue(opening).await.expect("it is in the queue");
+
+        assert_eq!(
+            (name, run.status()),
+            (format!("flow-{subject}"), &Status::Queued)
+        );
+        assert_eq!(run.worktree(), None);
+    }
+
+    runs.launch().await;
+    assert_eq!(
+        states(&runs).await,
+        "at work, at work, in the queue, in the queue"
+    );
+
+    // Nobody is there to read a word.
+    let mut queued = runs.run("flow-7").await.expect("it is there");
+
+    queued.say("x").await.expect_err("it has no agent");
+    queued.restart().await.expect_err("it is not paused");
+    drop(queued);
+
+    // One that goes on to its next task keeps its place, and one that asks leaves it.
+    act(&runs, "flow-9", Outcome::Done, vec![]).await;
+    runs.launch().await;
+    assert_eq!(
+        states(&runs).await,
+        "at work, at work, in the queue, in the queue"
+    );
+    act(&runs, "flow-8", Outcome::NeedsDecision, vec![question()]).await;
+    runs.launch().await;
+    assert_eq!(
+        states(&runs).await,
+        "at work, waiting for an answer, at work, in the queue"
+    );
+
+    // With its answer it goes on at once, over the number.
+    let mut asks = runs.run("flow-8").await.expect("it is there");
+
+    asks.say("a").await.expect("it is sent");
+    asks.stop().await.expect("it stops");
+    drop(asks);
+    runs.launch().await;
+    assert_eq!(
+        states(&runs).await,
+        "at work, stopped, at work, in the queue"
+    );
+
+    // The maintainer wants more, also after flow stopped.
+    let parallel = runs.set_parallel(Some(3)).await.expect("it is kept");
+
+    assert_eq!((parallel.count, parallel.default), (3, 2));
+    drop(runs);
+
+    let runs = open(1).await;
+
+    assert_eq!(
+        (runs.parallel().await.count, runs.parallel().await.default),
+        (3, 1)
+    );
+    runs.launch().await;
+    assert_eq!(states(&runs).await, "at work, stopped, at work, at work");
+
+    // Back to the settings: no run is stopped.
+    assert_eq!(runs.set_parallel(None).await.expect("it is kept").count, 1);
+    assert_eq!(runs.set_parallel(None).await.expect("as before").count, 1);
+    runs.launch().await;
+    assert_eq!(states(&runs).await, "at work, stopped, at work, at work");
+    drop(runs);
+    assert_eq!(open(1).await.parallel().await.count, 1);
+}
+
+#[tokio::test]
+async fn the_queue_goes_on_alone() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let folder = place.path("runs");
+    let (tell, mut news) = unbounded_channel();
+    let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell, 0).await;
+    let runs = Arc::new(runs.expect("the folder").0);
+    let queue = Arc::clone(&runs);
+    let serves = tokio::spawn(async move { queue.serve().await });
+
+    for subject in ["1", "2", "3"] {
+        let opening = Opening {
+            subject: subject.to_owned(),
+            worktree: None,
+            ..place.opening()
+        };
+
+        runs.queue(opening).await.expect("it is in the queue");
+    }
+
+    // What keeps the first one from its start would keep the others too: it has its place until the maintainer stops it.
+    runs.set_parallel(Some(1)).await.expect("it is kept");
+
+    for name in ["flow-1", "flow-2"] {
+        let last = news.recv().await.expect("a pause");
+
+        assert_eq!(
+            (last.run.as_str(), last.status),
+            (name, paused("no such repository"))
+        );
+        runs.launch().await;
+
+        let next = runs.run("flow-3").await.expect("it is there");
+
+        assert_eq!(*next.status(), Status::Queued);
+        drop(next);
+
+        let mut run = runs.run(name).await.expect("it is there");
+
+        if name == "flow-1" {
+            run.stop().await.expect("it stops");
+        }
+    }
+
+    // flow stops: no other run starts.
+    runs.close().await;
+    serves.abort();
+}
+
+#[tokio::test]
+async fn no_run_leaves_the_queue_once_flow_stops() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let folder = place.path("runs");
+    let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 2).await;
+    let (runs, _) = runs.expect("the folder");
+
+    {
+        let mut scene = stage.scene.lock().expect("the scene");
+
+        (scene.worktree, scene.is_slow) = (Some(place.path("worktree")), true);
+    }
+
+    for subject in ["1", "2"] {
+        let opening = Opening {
+            subject: subject.to_owned(),
+            worktree: None,
+            ..place.opening()
+        };
+
+        runs.queue(opening).await.expect("it is in the queue");
+    }
+
+    // flow stops while the first one starts.
+    let stops = async {
+        stage.begins.notified().await;
+
+        tokio::join!(biased; runs.close(), async {
+            stage.scene.lock().expect("the scene").is_slow = false;
+            stage.goes_on.notify_one();
+        });
+    };
+
+    tokio::join!(runs.launch(), stops);
+    assert_eq!(stage.scene.lock().expect("the scene").started, 1);
+}
+
+#[tokio::test]
 async fn flow_makes_the_worktree_and_removes_it() {
     for is_dirty in [false, true] {
         let (place, stage) = (Place::new(), Stage::default());
@@ -1082,11 +1299,11 @@ async fn flow_makes_the_worktree_and_removes_it() {
         };
         let (tell, mut news) = unbounded_channel();
         let folder = place.path("runs");
-        let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell).await;
+        let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell, 9).await;
         let (runs, _) = runs.expect("the folder");
 
         // It is not made: the run is there, and tries again.
-        let name = runs.start(opening).await.expect("it is there");
+        let name = start(&runs, opening).await.expect("it is there");
         let mut run = runs.run(&name).await.expect("it is there");
 
         assert_eq!(*run.status(), paused("no such repository"));
@@ -1111,7 +1328,9 @@ async fn flow_makes_the_worktree_and_removes_it() {
         drop(run);
 
         // Another run is refused in it.
-        let error = runs.start(place.opening()).await.expect_err("it is taken");
+        let error = start(&runs, place.opening())
+            .await
+            .expect_err("it is taken");
 
         assert!(
             error.to_string().contains("in this worktree already"),
@@ -1140,7 +1359,7 @@ async fn flow_makes_the_worktree_and_removes_it() {
             ..place.opening()
         };
 
-        assert_eq!(runs.start(other).await.is_err(), is_dirty);
+        assert_eq!(start(&runs, other).await.is_err(), is_dirty);
 
         // At its next start, flow tries again.
         stage.scene.lock().expect("the scene").is_dirty = false;
@@ -1157,10 +1376,10 @@ async fn the_news_of_a_run_are_told_once() {
     let (place, stage) = (Place::new(), Stage::default());
     let (tell, mut news) = unbounded_channel();
     let folder = place.path("runs");
-    let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell).await;
+    let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell, 9).await;
     let (runs, _) = runs.expect("the folder");
 
-    runs.start(place.opening()).await.expect("it starts");
+    start(&runs, place.opening()).await.expect("it starts");
     assert!(runs.waiting().await.is_empty());
 
     let asks = async || {
@@ -1237,7 +1456,14 @@ async fn the_news_of_a_run_are_told_once() {
 #[tokio::test]
 async fn a_report_waits_for_the_start_of_its_run() {
     let (place, stage) = (Place::new(), Stage::default());
-    let runs = Runs::open(stage.clone(), place.0.path(), &place.path("runs"), nobody()).await;
+    let runs = Runs::open(
+        stage.clone(),
+        place.0.path(),
+        &place.path("runs"),
+        nobody(),
+        9,
+    )
+    .await;
     let (runs, _) = runs.expect("the folder");
     let report = async {
         stage.begins.notified().await;
@@ -1252,7 +1478,7 @@ async fn a_report_waits_for_the_start_of_its_run() {
 
     stage.scene.lock().expect("the scene").is_slow = true;
 
-    let (started, reported) = tokio::join!(runs.start(place.opening()), report);
+    let (started, reported) = tokio::join!(start(&runs, place.opening()), report);
 
     assert_eq!(started.expect("it starts"), "flow-12");
     reported.expect("it is right");

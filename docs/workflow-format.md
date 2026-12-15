@@ -251,6 +251,7 @@ A run takes one subject through a workflow, in a worktree for it alone. It has a
 listen    = "127.0.0.1:4170"
 workflows = "workflows"  # a relative path starts from the folder of this file
 runs      = "runs"
+parallel  = 2            # how many runs work at once
 language  = "French"
 orca      = "orca"       # the program of Orca
 ```
@@ -260,7 +261,7 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 | Address | For | Tools |
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report` |
-| `/mcp` | the maintainer | `runs_join`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
+| `/mcp` | the maintainer | `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
 
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
 are no tools: the agent does not see them.
@@ -268,6 +269,14 @@ are no tools: the agent does not see them.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
 - **An agent gets its address as it starts**, with the name of its run as its token. So a report never says its run.
+- **`runs_start` puts a run in the queue**, so the maintainer can give many issues at once. The oldest one starts as soon
+  as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
+- **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
+  even over the number: the maintainer does not wait.
+- **A run that is paused keeps its place.** What paused it, such as a limit of the API, may pause each one: the rest of the
+  queue then waits, in place of starting and failing in turn. A restart or a stop of the run has the queue go on.
+- **`runs_set_parallel` changes the number while flow runs.** It is kept in `parallel`, in the folder of the runs, until
+  the maintainer wants the one of the settings again. A smaller one stops no run, and 0 keeps the queue from going on.
 - **flow makes the worktree of a run**, through Orca, on a branch with the name of the run, such as `flow-12`. The
   maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.

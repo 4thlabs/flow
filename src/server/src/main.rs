@@ -45,7 +45,14 @@ async fn serve(file: &Path) -> anyhow::Result<()> {
         format!("{url}{}", flow_server::TURNS),
     );
     let (tell, news) = mpsc::unbounded_channel();
-    let (runs, failures) = Runs::open(orca, &settings.workflows, &settings.runs, tell).await?;
+    let (runs, failures) = Runs::open(
+        orca,
+        &settings.workflows,
+        &settings.runs,
+        tell,
+        settings.parallel,
+    )
+    .await?;
     let runs = Arc::new(runs);
     let router = flow_server::router(App {
         runs: Arc::clone(&runs),
@@ -58,6 +65,10 @@ async fn serve(file: &Path) -> anyhow::Result<()> {
     }
 
     tokio::spawn(flow_server::forward(news, mail));
+
+    let queue = Arc::clone(&runs);
+
+    tokio::spawn(async move { queue.serve().await });
     tracing::info!("the tools of flow are at {url}{}", flow_server::MAINTAINER);
     flow_server::server().serve_on(listener, router).await?;
     runs.close().await;
