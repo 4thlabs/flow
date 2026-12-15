@@ -6,6 +6,7 @@ use std::path::Path;
 use flow_core::channel::OrcaMail;
 use flow_core::run::Status;
 use flow_core::{Channel, News};
+use tokio::task::JoinSet;
 
 fn ended() -> News {
     News {
@@ -14,6 +15,27 @@ fn ended() -> News {
         status: Status::Ended,
         last_report: None,
     }
+}
+
+#[tokio::test]
+async fn sessions_join_at_the_same_time() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let orca = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orca.sh");
+    let mail = OrcaMail::new(orca, folder.path().join("maintainer"));
+    let mut joins = JoinSet::new();
+
+    for n in 0..30 {
+        let (mail, terminal) = (mail.clone(), folder.path().join(n.to_string()));
+
+        fs::create_dir(&terminal).expect("a folder");
+        joins.spawn(async move { mail.join(&terminal.display().to_string()).await });
+    }
+
+    for joined in joins.join_all().await {
+        joined.expect("it joins");
+    }
+
+    mail.tell(&ended()).await.expect("one of them is told");
 }
 
 #[tokio::test]

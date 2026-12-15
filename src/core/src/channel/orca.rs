@@ -2,6 +2,9 @@
 
 use std::io;
 use std::path::PathBuf;
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
 
 use super::{Channel, ChannelError};
 use crate::news::News;
@@ -15,6 +18,8 @@ use crate::orca::{Program, flag, yes};
 pub struct OrcaMail {
     program: Program,
     file: PathBuf,
+    /// One session is kept at a time, as they share the file that is written first.
+    keeping: Arc<Mutex<()>>,
 }
 
 impl OrcaMail {
@@ -23,6 +28,7 @@ impl OrcaMail {
         Self {
             program: Program(program.into()),
             file: file.into(),
+            keeping: Arc::default(),
         }
     }
 
@@ -33,6 +39,8 @@ impl OrcaMail {
     /// When Orca has no such terminal, or it cannot be kept.
     pub async fn join(&self, terminal: &str) -> Result<(), ChannelError> {
         self.check(terminal).await?;
+
+        let _keeping = self.keeping.lock().await;
 
         // In one step, as the file may be read at the same time.
         let new = self.file.with_extension("new");
