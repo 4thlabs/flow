@@ -358,8 +358,11 @@ fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerE
         cli, model, effort, ..
     } = start.agent;
     let program = match cli {
-        // Nobody is at its terminal to allow a command.
-        Cli::Claude => "claude --permission-mode bypassPermissions",
+        // Nobody is at its terminal, to allow a command or to answer a dialog: without these tools, it asks by its report.
+        // A rule in its prompt is not enough: the first real run opened a dialog, and flow took it for an agent at work.
+        Cli::Claude => {
+            "claude --permission-mode bypassPermissions --disallowedTools=AskUserQuestion,EnterPlanMode"
+        }
     };
     let system = match start.system {
         Some(system) => format!(" --append-system-prompt-file {}", quote(system)?),
