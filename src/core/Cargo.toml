@@ -8,8 +8,10 @@ publish.workspace = true
 [dependencies]
 # The guards of a workflow, and its `let`.
 cel = { version = "0.16.1", default-features = false }
-# A workflow file, with the place of each key and value.
-toml = { version = "1", default-features = false, features = ["parse", "std"] }
+# The form of a workflow file.
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+# A workflow file, with the place of each value.
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [lints]
 workspace = true

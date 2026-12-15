@@ -1,15 +1,14 @@
 //! A workflow: its states, what each one sends, and the guards that choose the next.
 
 mod expression;
-mod table;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use toml::de::DeTable;
+use serde::Deserialize;
+use toml::Spanned;
 
 use crate::problems::{Finder, Problems};
-use expression::Checker;
-use table::{Entry, Table};
+use expression::{Checker, Lets};
 
 pub use expression::Expression;
 
@@ -25,7 +24,7 @@ pub struct Workflow {
 }
 
 /// A state of a workflow.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct State {
     /// The task sent when a run enters the state, or `None` for a state that ends the run.
     pub task: Option<String>,
@@ -45,211 +44,191 @@ pub struct Transition {
     pub to: String,
 }
 
-/// A name that must be a state, and its place in the file.
-type Target = (usize, String);
+/// A workflow as its file writes it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WorkflowFile {
+    first: Spanned<String>,
+    #[serde(default, rename = "let")]
+    lets: BTreeMap<String, Spanned<String>>,
+    #[serde(rename = "state")]
+    states: BTreeMap<String, Spanned<StateFile>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StateFile {
+    #[serde(rename = "do")]
+    task: Option<String>,
+    #[serde(default)]
+    next: Vec<Spanned<TransitionFile>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TransitionFile {
+    id: String,
+    #[serde(rename = "if")]
+    guard: Option<Spanned<String>>,
+    to: Spanned<String>,
+}
 
 impl Workflow {
     /// Reads a workflow from `text`, the content of its TOML file.
     ///
     /// # Errors
     ///
-    /// Every problem of the file. When it is not TOML, only what makes it so.
+    /// Every wrong name and expression of the file. When its form is wrong, only the first problem of it: serde stops
+    /// there.
     pub fn parse(text: &str) -> Result<Self, Problems> {
         let mut finder = Finder::new(text);
-        let (root, errors) = DeTable::parse_recoverable(text);
 
-        for error in &errors {
-            let at = error.span().map_or(0, |span| span.start);
+        match toml::from_str(text) {
+            Ok(file) => {
+                let workflow = Self::check(file, &mut finder);
 
-            finder.add(at, error.message().replace('\n', " "));
+                finder.finish(workflow)
+            }
+            Err(error) => {
+                let at = error.span().map_or(0, |span| span.start);
+
+                Err(finder.only(at, error.message()))
+            }
         }
-
-        let root = Table::root(root.into_inner());
-        let empty = Self {
-            first: String::new(),
-            lets: BTreeMap::new(),
-            states: BTreeMap::new(),
-        };
-
-        if !errors.is_empty() {
-            return finder.finish(empty);
-        }
-
-        let workflow = Self::read(root, &mut finder);
-
-        finder.finish(workflow.unwrap_or(empty))
     }
 
-    /// What `root` holds, or `None` when a key that the rest needs is wrong.
-    fn read(mut root: Table<'_>, finder: &mut Finder<'_>) -> Option<Self> {
-        let first = root.required("first", finder);
-        let first = first.and_then(|entry| Some((entry.at, entry.string(finder)?)));
-
-        let lets = root.take("let").and_then(|entry| entry.table(finder));
-        let lets = lets.map(|table| read_lets(table, finder));
-        let mut checker = Checker::new(lets.unwrap_or_default());
+    /// The workflow of `file`, whose problems go to `finder`.
+    fn check(file: WorkflowFile, finder: &mut Finder<'_>) -> Self {
+        let mut checker = Checker::new(compile_lets(file.lets, finder));
 
         checker.check_lets(finder);
 
-        let states = root.required("state", finder);
-        let states = states.and_then(|entry| entry.table(finder));
-
-        root.refuse_rest(finder);
-
-        let mut reader = StateReader {
-            checker: &mut checker,
+        let mut states = States {
+            names: file.states.keys().cloned().collect(),
             ids: BTreeSet::new(),
-            targets: Vec::new(),
+            checker,
         };
-        let states: BTreeMap<String, State> = states?
-            .into_entries()
-            .map(|entry| (entry.name.clone(), reader.state(entry, finder)))
-            .collect();
 
-        for (at, state) in reader.targets.iter().chain(&first) {
-            if !states.contains_key(state) {
-                finder.add(*at, format!("the state {state:?} does not exist"));
-            }
+        states.check_target(&file.first, finder);
+
+        let read = file.states.into_iter().map(|(name, state)| {
+            let state = states.state(&name, state, finder);
+
+            (name, state)
+        });
+
+        Self {
+            first: file.first.into_inner(),
+            states: read.collect(),
+            lets: states.checker.into_lets(),
         }
-
-        Some(Self {
-            first: first?.1,
-            lets: checker.into_lets(),
-            states,
-        })
     }
 }
 
-/// The expressions of `[let]`, each with its place in the file. One that does not compile is there without its
-/// expression: its name exists.
-fn read_lets(table: Table<'_>, finder: &mut Finder<'_>) -> expression::Lets {
-    let mut lets = BTreeMap::new();
-
-    for entry in table.into_entries() {
-        let (name, at) = (entry.name.clone(), entry.at);
-
-        if let Some(problem) = expression::refused_name(&name) {
-            finder.add(at, format!("the let {name:?} {problem}"));
-        }
-
-        lets.insert(name, (at, read_expression(entry, finder)));
-    }
-
-    lets
-}
-
-fn read_expression(entry: Entry<'_>, finder: &mut Finder<'_>) -> Option<Expression> {
-    let at = entry.at;
-    let source = entry.string(finder)?;
-
-    Expression::compile(source)
-        .map_err(|problems| {
-            for problem in problems {
-                finder.add(at, format!("not a CEL expression: {problem}"));
-            }
-        })
-        .ok()
-}
-
-/// Reads the states, and keeps what is checked across them.
-struct StateReader<'a> {
-    checker: &'a mut Checker,
-    /// The ids of the transitions read so far.
+/// What the check of a state needs to know of the others.
+struct States {
+    names: BTreeSet<String>,
+    /// The ids of the transitions checked so far.
     ids: BTreeSet<String>,
-    /// The states that the transitions go to.
-    targets: Vec<Target>,
+    checker: Checker,
 }
 
-impl StateReader<'_> {
-    fn state(&mut self, entry: Entry<'_>, finder: &mut Finder<'_>) -> State {
-        let (at, path) = (entry.at, entry.path.clone());
-        let Some(mut table) = entry.table(finder) else {
-            return State::default();
-        };
+impl States {
+    fn state(&mut self, name: &str, file: Spanned<StateFile>, finder: &mut Finder<'_>) -> State {
+        let at = file.span().start;
+        let StateFile { task, next } = file.into_inner();
 
-        let task = table.take("do");
-        let next = table.take("next");
-
-        table.refuse_rest(finder);
-
-        if task.is_some() != next.is_some() {
+        if task.is_some() == next.is_empty() {
             let problem = "must have both `do` and `next`, or none of them to end the run";
 
-            finder.add(at, format!("{path} {problem}"));
+            finder.add(at, format!("the state {name:?} {problem}"));
         }
 
-        State {
-            task: task.and_then(|entry| entry.string(finder)),
-            next: next.map_or_else(Vec::new, |entry| self.transitions(entry, finder)),
-        }
-    }
+        let count = next.len();
+        let next = next.into_iter().enumerate();
+        let next = next
+            .map(|(i, line)| self.transition(line, i + 1 == count, finder))
+            .collect();
 
-    fn transitions(&mut self, entry: Entry<'_>, finder: &mut Finder<'_>) -> Vec<Transition> {
-        let (at, path) = (entry.at, entry.path.clone());
-        let Some(lines) = entry.list(finder) else {
-            return Vec::new();
-        };
-        let count = lines.len();
-
-        if count == 0 {
-            finder.add(at, format!("{path} must not be empty"));
-        }
-
-        lines
-            .into_iter()
-            .enumerate()
-            .filter_map(|(i, line)| self.transition(line, i + 1 == count, finder))
-            .collect()
+        State { task, next }
     }
 
     fn transition(
         &mut self,
-        entry: Entry<'_>,
+        file: Spanned<TransitionFile>,
         is_last: bool,
         finder: &mut Finder<'_>,
-    ) -> Option<Transition> {
-        let at = entry.at;
-        let mut table = entry.table(finder)?;
-        let id = table.required("id", finder);
-        let guard = table.take("if");
-        let to = table.required("to", finder);
-
-        table.refuse_rest(finder);
+    ) -> Transition {
+        let at = file.span().start;
+        let TransitionFile { id, guard, to } = file.into_inner();
 
         match (&guard, is_last) {
-            (Some(guard), true) => {
-                finder.add(guard.at, "the last line of `next` must have no `if`");
-            }
+            (Some(_), true) => finder.add(at, "the last line of `next` must have no `if`"),
             (None, false) => {
                 finder.add(at, "a line with no `if` must be the last one of `next`");
             }
             _ => {}
         }
 
-        let id = id.and_then(|entry| entry.string(finder));
-        let guard = guard.and_then(|entry| self.guard(entry, finder));
-        let to = to.and_then(|entry| Some((entry.at, entry.string(finder)?)));
-
-        if let Some(id) = &id
-            && !self.ids.insert(id.clone())
-        {
+        if !self.ids.insert(id.clone()) {
             finder.add(at, format!("the id {id:?} is already taken"));
         }
 
-        self.targets.extend(to.clone());
+        self.check_target(&to, finder);
 
-        Some(Transition {
-            id: id?,
-            guard,
-            to: to?.1,
-        })
+        Transition {
+            id,
+            guard: guard.and_then(|source| self.guard(source, finder)),
+            to: to.into_inner(),
+        }
     }
 
-    fn guard(&mut self, entry: Entry<'_>, finder: &mut Finder<'_>) -> Option<Expression> {
-        let at = entry.at;
-        let guard = read_expression(entry, finder)?;
+    fn guard(&mut self, source: Spanned<String>, finder: &mut Finder<'_>) -> Option<Expression> {
+        let at = source.span().start;
+        let guard = compile(source, finder)?;
 
         self.checker.check_guard(at, &guard, finder);
         Some(guard)
     }
+
+    /// Refuses `target` when it is not a state.
+    fn check_target(&self, target: &Spanned<String>, finder: &mut Finder<'_>) {
+        let (at, state) = (target.span().start, target.get_ref());
+
+        if !self.names.contains(state) {
+            finder.add(at, format!("the state {state:?} does not exist"));
+        }
+    }
+}
+
+/// The expressions of `[let]`, each with its place in the file. One that does not compile is there without its
+/// expression: its name exists.
+fn compile_lets(lets: BTreeMap<String, Spanned<String>>, finder: &mut Finder<'_>) -> Lets {
+    let mut compiled = BTreeMap::new();
+
+    for (name, source) in lets {
+        let at = source.span().start;
+
+        if let Some(problem) = expression::refused_name(&name) {
+            finder.add(at, format!("the let {name:?} {problem}"));
+        }
+
+        compiled.insert(name, (at, compile(source, finder)));
+    }
+
+    compiled
+}
+
+/// The expression `source`, or `None` when it does not compile.
+fn compile(source: Spanned<String>, finder: &mut Finder<'_>) -> Option<Expression> {
+    let at = source.span().start;
+    let compiled = Expression::compile(source.into_inner());
+
+    compiled
+        .map_err(|problems| {
+            for problem in problems {
+                finder.add(at, format!("not a CEL expression: {problem}"));
+            }
+        })
+        .ok()
 }

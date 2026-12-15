@@ -67,6 +67,13 @@ impl<'a> Finder<'a> {
         self.found.push(Problem { line, text });
     }
 
+    /// The only problem of a file, at its byte `at`: what keeps the rest from being read.
+    pub(crate) fn only(mut self, at: usize, problem: &str) -> Problems {
+        self.add(at, problem.replace('\n', " "));
+
+        Problems(self.found)
+    }
+
     /// `read`, what the file holds, or the problems when there is one.
     pub(crate) fn finish<T>(mut self, read: T) -> Result<T, Problems> {
         if self.found.is_empty() {

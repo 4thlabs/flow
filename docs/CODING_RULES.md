@@ -41,7 +41,8 @@ flow is a program in Rust, edition 2024, built with the latest stable Rust. The 
 - Errors implement `std::error::Error` and `Display`. Their message is lowercase, with no final period, and keeps its
   `source()`.
 - `?` carries an error up. `map_err` adds what the caller needs to know, and an error is never silently dropped.
-- What checks a file or a report gives every problem, each with its place, not only the first.
+- What checks a file or a report gives every problem, each with its place, not only the first. The form of a file is
+  serde's, which stops at the first.
 
 ## Readability
 

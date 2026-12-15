@@ -366,8 +366,8 @@ limits the number of reviews.
 Five steps, each useful alone. The issues come later.
 
 1. **The reading of a workflow**: compile its expressions, and refuse what is wrong: an unknown state, name or key, a
-   `let` that uses itself, a last line with a guard. Each problem is given, with its line. A wrong workflow does not keep
-   the others from running. A command `flow check` can call it later, if it is useful.
+   `let` that uses itself, a last line with a guard. Every wrong name is given, each with its line; a wrong form gives only its
+   first problem, as serde does. A wrong workflow does not keep the others from running. A command `flow check` can call it later, if it is useful.
 2. **The report and the journal**: validate a report, write the journal, read it again. From `report.rs` and `journal.rs`.
 3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
    reports, as the throwaway interpreter did: each run must end, or come to the task `ask`.

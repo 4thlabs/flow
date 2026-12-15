@@ -477,6 +477,7 @@ name = "flow-core"
 version = "0.1.0"
 dependencies = [
  "cel",
+ "serde",
  "toml",
 ]
 

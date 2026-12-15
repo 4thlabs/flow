@@ -75,53 +75,29 @@ fn another_workflow_is_right() {
 }
 
 #[test]
-fn a_wrong_key_or_value_is_refused() {
+fn a_wrong_form_is_refused() {
     for (from, to, expected) in [
-        ("first = \"Draft\"", "", "1: first is missing"),
+        ("first = \"Draft\"", "", "1: missing field `first`"),
         (
             "first",
             "frist",
-            "1: first is missing\n2: frist is not a key of flow",
+            "2: unknown field `frist`, expected one of `first`, `let`, `state`",
         ),
         (
             "\"Draft\"",
             "1",
-            "2: first must be a string that is not blank",
+            "2: invalid type: integer `1`, expected a string",
         ),
-        (
-            "\"translate\"",
-            "\" \"",
-            "8: state.Draft.do must be a string that is not blank",
-        ),
-        (
-            "to = \"Proofread\"",
-            "",
-            "9: state.Draft.next[0].to is missing",
-        ),
-        (
-            "id = \"T3\",",
-            "",
-            "15: state.Proofread.next[1].id is missing",
-        ),
+        ("to = \"Proofread\"", "", "9: missing field `to`"),
         (
             "if =",
             "fi =",
-            "14: a line with no `if` must be the last one of `next`\n14: state.Proofread.next[0].fi is not a key of flow",
+            "14: unknown field `fi`, expected one of `id`, `if`, `to`",
         ),
         (
-            "[{ id = \"T1\", to = \"Proofread\" }]",
-            "[]",
-            "9: state.Draft.next must not be empty",
-        ),
-        (
-            "[{ id = \"T1\", to = \"Proofread\" }]",
-            "\"Proofread\"",
-            "9: state.Draft.next must be a list",
-        ),
-        (
-            "do = \"translate\"",
-            "",
-            "7: state.Draft must have both `do` and `next`, or none of them to end the run",
+            "[state.Draft]",
+            "[state.Draft",
+            "7: unclosed table, expected `]`",
         ),
     ] {
         assert_eq!(problems_with(from, to), expected, "{from} -> {to}");
@@ -140,6 +116,16 @@ fn a_wrong_transition_is_refused() {
             "to = \"Proofread\"",
             "to = \"Proof\"",
             "9: the state \"Proof\" does not exist",
+        ),
+        (
+            "do = \"translate\"",
+            "",
+            "7: the state \"Draft\" must have both `do` and `next`, or none of them to end the run",
+        ),
+        (
+            "[{ id = \"T1\", to = \"Proofread\" }]",
+            "[]",
+            "7: the state \"Draft\" must have both `do` and `next`, or none of them to end the run",
         ),
         ("\"T3\"", "\"T1\"", "15: the id \"T1\" is already taken"),
         (
@@ -269,12 +255,4 @@ fn every_problem_is_given_in_the_order_of_the_lines() {
          9: the state \"Proof\" does not exist\n\
          14: \"siz\" is not a function of CEL"
     );
-}
-
-#[test]
-fn a_file_that_is_not_toml_gives_only_that() {
-    let problems = problems_with("[state.Draft]", "[state.Draft");
-
-    assert!(problems.starts_with("7: "), "{problems}");
-    assert!(!problems.contains("is missing"), "{problems}");
 }
