@@ -44,10 +44,10 @@ state, task or guard.
 
 ## The example
 
-`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The tests of `flow-core`
-take the right one in 25 chosen cases, then go through random runs with made-up reports, and fill each prompt on the
-way: each run ends, or comes to the task `stuck` more than 5 times. It held over 16,000 of them. In the 8,000 where every
-look found something to fix, at most 25 tasks went by between two `stuck`.
+`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The tests of `flow-core` take
+the right one in 25 chosen cases, then simulate random runs of each workflow, with made-up reports: each prompt is filled,
+and each run ends, or comes to the task `stuck` more than 5 times. When every look finds something to fix, `ultra` does
+27 tasks at most before it tells the maintainer: that is its longest way, worked out from its guards.
 
 `do` is the task sent when the issue enters the state. Each workflow has its folder, where the paths of `prompt` and
 `system` start, next to `shared/`, which has what several of them use:

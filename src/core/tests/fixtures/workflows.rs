@@ -2,9 +2,6 @@
 
 use flow_core::Workflow;
 
-/// The folder of the workflow `ultra`.
-pub const ULTRA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../workflows/ultra");
-
 /// A workflow that shares no name with `ultra`.
 pub const TRANSLATION: &str = r#"
 first = "Draft"

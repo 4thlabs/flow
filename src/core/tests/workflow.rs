@@ -1,9 +1,7 @@
 //! Reads workflows, right and wrong.
 
-use std::path::Path;
-
 use flow_core::Workflow;
-use workflows::{TRANSLATION, ULTRA, parse, ultra};
+use workflows::{TRANSLATION, parse, ultra};
 
 #[path = "fixtures/workflows.rs"]
 mod workflows;
@@ -32,10 +30,6 @@ fn ultra_is_right() {
     assert_eq!(workflow.lets.len(), 11);
     assert_eq!(workflow.states.len(), 9);
     assert_eq!(transitions.count(), 20);
-
-    for file in workflow.agents.values().flat_map(|agent| &agent.system) {
-        assert!(Path::new(ULTRA).join(file).is_file(), "{file}");
-    }
 }
 
 #[test]
