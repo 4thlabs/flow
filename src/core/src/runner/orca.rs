@@ -18,6 +18,10 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The longest that an agent takes to begin its first prompt.
 const START: Duration = Duration::from_secs(60);
 
+/// The longest that an agent waits for flow at the end of its turn. flow may be busy with the run, for some calls of Orca,
+/// and an answer that comes too late is lost.
+const HOOK: Duration = Duration::from_secs(600);
+
 /// The time between two looks at an agent that starts.
 const LOOK: Duration = Duration::from_millis(250);
 
@@ -29,6 +33,7 @@ const LONGEST_PROMPT: usize = 120 * 1024;
 pub struct Orca {
     program: Program,
     tools: String,
+    turns: String,
 }
 
 /// The terminal of an agent. It ends with the agent.
@@ -46,10 +51,16 @@ pub struct Terminal {
 
 impl Orca {
     /// Calls `program`: `orca`, or its path. The agents get their tools of flow at the URL `tools`, by MCP.
-    pub fn new(program: impl Into<PathBuf>, tools: impl Into<String>) -> Self {
+    /// Their program tells the end of their turns at the URL `turns`, followed by `/` and the name of the conversation.
+    pub fn new(
+        program: impl Into<PathBuf>,
+        tools: impl Into<String>,
+        turns: impl Into<String>,
+    ) -> Self {
         Self {
             program: Program(program.into()),
             tools: tools.into(),
+            turns: turns.into(),
         }
     }
 
@@ -148,7 +159,7 @@ impl Runner for Orca {
         let args = [
             in_worktree(start.worktree),
             flag("--title=", start.title),
-            flag("--command=", command(start, &self.tools)?),
+            flag("--command=", command(start, &self.tools, &self.turns)?),
         ];
         let result = self.program.call(["terminal", "create"], &args).await?;
         let read = |key: &str| text(&result, &format!("/terminal/{key}"));
@@ -270,7 +281,7 @@ async fn check_files(start: Start<'_>) -> Result<(), RunnerError> {
 /// With `exec`, the terminal ends with the agent. Else a shell would take its place, and run the next message as a
 /// command, while Orca still says that the agent runs. `orca agent launch` leaves such a shell. When `exec` itself fails,
 /// the shell stays too, hence `exit`.
-fn command(start: Start<'_>, tools: &str) -> Result<String, RunnerError> {
+fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerError> {
     let Agent {
         cli, model, effort, ..
     } = start.agent;
@@ -283,18 +294,33 @@ fn command(start: Start<'_>, tools: &str) -> Result<String, RunnerError> {
         None => String::new(),
     };
     // Alone: the other servers of the maintainer may hold the tools that answer an agent.
-    let tools = json!({"mcpServers": {"flow": {
+    let headers = json!({"Authorization": format!("Bearer {}", start.run)});
+    let tools = json!({"mcpServers": {"flow": {"type": "http", "url": tools, "headers": headers}}});
+    let hook = json!([{"hooks": [{
         "type": "http",
-        "url": tools,
-        "headers": {"Authorization": format!("Bearer {}", start.run)},
-    }}});
+        "url": format!("{turns}/{}", in_url(start.conversation)),
+        "headers": headers,
+        "timeout": HOOK.as_secs(),
+    }]}]);
+    let settings = json!({"hooks": {"Stop": hook, "StopFailure": hook}});
+    let settings = quote(settings.to_string())?;
     let tools = quote(tools.to_string())?;
     let (model, prompt) = (quote(model)?, quote(start.prompt)?);
 
     Ok(format!(
-        "exec {program} --model {model} --effort {effort}{system} --strict-mcp-config --mcp-config {tools} \
-         -- \"$(cat {prompt})\" || exit 127"
+        "exec {program} --model {model} --effort {effort}{system} --settings {settings} --strict-mcp-config \
+         --mcp-config {tools} -- \"$(cat {prompt})\" || exit 127"
     ))
+}
+
+/// `text` as one part of the path of a URL.
+fn in_url(text: &str) -> String {
+    let encoded = text.bytes().map(|byte| match byte {
+        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => char::from(byte).to_string(),
+        _ => format!("%{byte:02X}"),
+    });
+
+    encoded.collect()
 }
 
 /// `text` as one word of a shell.

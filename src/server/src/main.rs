@@ -39,7 +39,11 @@ async fn serve(file: &Path) -> anyhow::Result<()> {
     let listener = TcpListener::bind(settings.listen).await?;
     let url = format!("http://{}", listener.local_addr()?);
     let mail = OrcaMail::new(&settings.orca, settings.runs.join("maintainer"));
-    let orca = Orca::new(settings.orca, format!("{url}{}", flow_server::AGENTS));
+    let orca = Orca::new(
+        settings.orca,
+        format!("{url}{}", flow_server::AGENTS),
+        format!("{url}{}", flow_server::TURNS),
+    );
     let (tell, news) = mpsc::unbounded_channel();
     let (runs, failures) = Runs::open(orca, &settings.workflows, &settings.runs, tell).await?;
     let runs = Arc::new(runs);

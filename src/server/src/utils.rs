@@ -21,3 +21,7 @@ pub(crate) fn refused(error: RunError) -> Error {
 
     Error::new(status, error.to_string())
 }
+
+pub(crate) fn no_run(name: &str) -> Error {
+    Error::not_found(format!("flow has no run {name:?}"))
+}

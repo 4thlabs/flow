@@ -19,6 +19,7 @@ use crate::check::{Refused, check};
 use crate::journal::{Entry, Journal, What};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
+use crate::turns::{Turn, Turns};
 use crate::workflow::{EvalError, Facts, LoadError, Loaded, State};
 
 /// The file of what flow needs to go on after it stopped. No guard sees it.
@@ -35,6 +36,9 @@ pub struct Run<R: Runner> {
     journal: Arc<Mutex<Journal>>,
     kept: Kept<R::Session>,
     at_work: watch::Sender<Option<R::Session>>,
+    /// How many times the agent at work was asked for its report.
+    reminders: u32,
+    turns: Turns,
 }
 
 /// What a run works on.
@@ -75,6 +79,10 @@ pub enum RunError {
     File(PathBuf, io::Error),
 }
 
+/// How many times flow asks an agent for the report of one task. More than once, as a message may reach it just after it
+/// ended its turn.
+const REMINDERS: u32 = 2;
+
 /// What flow needs to go on after it stopped.
 #[derive(Debug, Serialize, Deserialize)]
 struct Kept<S> {
@@ -83,8 +91,18 @@ struct Kept<S> {
     /// The `n` of the last report that the run acted on.
     seen: i64,
     status: Status,
+    /// Whether the agent of the task has got it.
+    given: bool,
     /// The agent at work, and those that keep their conversation, by name.
-    sessions: BTreeMap<String, S>,
+    sessions: BTreeMap<String, Talk<S>>,
+}
+
+/// A conversation with an agent.
+#[derive(Debug, Serialize, Deserialize)]
+struct Talk<S> {
+    /// Its name, which no other one of the run has.
+    name: String,
+    session: S,
 }
 
 impl<R: Runner> Run<R> {
@@ -125,6 +143,7 @@ impl<R: Runner> Run<R> {
             state: loaded.workflow.first.clone(),
             seen: 0,
             status: Status::Working,
+            given: false,
             sessions: BTreeMap::new(),
         };
         let mut run = Self {
@@ -134,6 +153,8 @@ impl<R: Runner> Run<R> {
             folder,
             kept,
             at_work: watch::Sender::default(),
+            reminders: 0,
+            turns: Turns::default(),
         };
 
         if let Err(error) = run.enter().await {
@@ -179,14 +200,31 @@ impl<R: Runner> Run<R> {
             kept.status = Status::Working;
         }
 
-        let run = Self {
+        let mut run = Self {
             runner,
             loaded,
             journal,
             folder,
             kept,
             at_work: watch::Sender::default(),
+            reminders: 0,
+            turns: Turns::default(),
         };
+
+        // The report of an agent of a paused run starts it again, and flow stopped before it kept that.
+        if matches!(run.kept.status, Status::Paused { .. })
+            && run.conversation().is_some()
+            && run.unseen().is_some()
+        {
+            run.kept.status = Status::Working;
+        }
+
+        // The turn of a report that flow had no time to act on, or of a question, may still be under way.
+        if (run.unseen().is_some() || run.kept.status == Status::Asking)
+            && let Some(conversation) = run.conversation()
+        {
+            run.turns.reported(conversation);
+        }
 
         run.tell();
         Ok(run)
@@ -215,6 +253,19 @@ impl<R: Runner> Run<R> {
     /// The agent on the task of the state, while it works or waits for an answer. It tells each change.
     pub fn at_work(&self) -> watch::Receiver<Option<R::Session>> {
         self.at_work.subscribe()
+    }
+
+    /// The turns of its agents.
+    pub fn turns(&self) -> Turns {
+        self.turns.clone()
+    }
+
+    /// The name of the conversation that has the task of the state, when it is there.
+    pub fn conversation(&self) -> Option<&str> {
+        let (_, agent) = self.task().ok()?;
+        let talk = self.kept.sessions.get(&agent)?;
+
+        self.kept.given.then_some(talk.name.as_str())
     }
 
     /// What it works on.
@@ -255,7 +306,8 @@ impl<R: Runner> Run<R> {
     /// Takes the report of the agent at work. The run does not act on it yet: [`Run::advance`] does, which may take
     /// a while, and the agent need not wait for it.
     ///
-    /// An agent that asked may report too: flow may have stopped after it sent the answer, and before it kept it.
+    /// An agent that asked may report too: flow may have stopped after it sent the answer, and before it kept it. So may
+    /// one that is still there in a paused run, such as after the end of a command that it had started.
     ///
     /// # Errors
     ///
@@ -267,7 +319,19 @@ impl<R: Runner> Run<R> {
         let head = git::head(&self.kept.opening.worktree).await?;
 
         check(&report, &task, &head, self.journal().entries()).map_err(RunError::Report)?;
-        self.push(agent, What::Report { report }).await
+        self.push(agent, What::Report { report }).await?;
+
+        if let Some(conversation) = self.conversation() {
+            self.turns.reported(conversation);
+        }
+
+        // Not saved here: the report is kept, so it must not be refused any more. `advance` saves what comes of it.
+        if matches!(self.kept.status, Status::Paused { .. }) {
+            self.kept.status = Status::Working;
+            self.tell();
+        }
+
+        Ok(())
     }
 
     /// Acts on the last report, when it was not done yet: goes to the next state and starts its task, or waits for the
@@ -298,7 +362,8 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Gives the words of the maintainer to the agent: the answer to its question, or a message while it works.
+    /// Gives the words of the maintainer to the agent: the answer to its question, or a message while it works. A paused run
+    /// whose agent is still there goes on with it.
     ///
     /// # Errors
     ///
@@ -309,14 +374,18 @@ impl<R: Runner> Run<R> {
         let (_, agent) = self.task()?;
         let is_answer = self.kept.status == Status::Asking;
 
-        let Some(session) = self.kept.sessions.get(&agent) else {
+        // Nobody watches the agent of a paused run.
+        if matches!(self.kept.status, Status::Paused { .. }) && !self.is_there(&agent).await? {
+            return Err(self.not_now("its agent has ended, restart its task or stop the run"));
+        }
+
+        let Some(talk) = self.kept.sessions.get(&agent) else {
             return Err(RunError::NotNow("its agent is not there".to_owned()));
         };
 
-        self.runner
-            .send(session, words)
-            .await
-            .map_err(RunError::Runner)?;
+        self.send(talk, words).await?;
+
+        self.reminders = 0;
 
         let words = words.to_owned();
         let what = match is_answer {
@@ -353,6 +422,48 @@ impl<R: Runner> Run<R> {
             .await
     }
 
+    /// Takes the end of a turn of `conversation`, which had given no report: see [`Turns::end`]. When its task has no report and nothing wakes it, gives what to tell it, or
+    /// pauses the run when it was told already.
+    ///
+    /// # Errors
+    ///
+    /// When a file of the run cannot be written.
+    pub async fn turn_ended(
+        &mut self,
+        conversation: &str,
+        turn: Turn,
+    ) -> Result<Option<String>, RunError> {
+        // One that asked waits for the answer. One that was stopped, or that keeps its conversation while another works, has
+        // no task.
+        if self.kept.status != Status::Working
+            || !self.is_waiting()
+            || self.conversation() != Some(conversation)
+        {
+            return Ok(None);
+        }
+
+        let (task, _) = self.task()?;
+        let why = match turn {
+            Turn::Waits => return Ok(None),
+            Turn::Over { .. } if self.reminders < REMINDERS => {
+                self.reminders += 1;
+
+                return Ok(Some(format!(
+                    "You stopped, and flow has no report of what its last message asked you. If it is done, report it \
+                     now with `task_report`, with {task:?} as its `task`. Else go on, or report `needs_decision` to ask \
+                     the maintainer."
+                )));
+            }
+            Turn::Over { words } => {
+                format!("the agent of {task} stopped with no report. Its last words: {words}")
+            }
+            Turn::Cut { why } => format!("the agent of {task} was cut: {why}"),
+        };
+
+        self.pause(why).await?;
+        Ok(None)
+    }
+
     /// Starts the task of a paused run again, with a new conversation of its agent. When the task was done, and the run
     /// could not leave its state, goes on from its report instead.
     ///
@@ -387,6 +498,8 @@ impl<R: Runner> Run<R> {
         }
 
         if let Err(error) = self.dismiss(self.agents()).await {
+            // The report of one that is still there must not start the run again.
+            self.kept.given = false;
             self.pause(error.to_string()).await?;
 
             return Err(error);
@@ -398,6 +511,9 @@ impl<R: Runner> Run<R> {
     /// Goes from the state whose task is over, with the report `n`, to the next one. The agents that are not kept are
     /// stopped first. While one is not, or a guard has no value, the run stays in its state, with its report to act on.
     async fn leave(&mut self, n: i64) -> Result<(), RunError> {
+        // Its task is done, even when the run cannot leave the state yet.
+        self.kept.given = false;
+
         let next = {
             let workflow = &self.loaded.workflow;
             let next = workflow.next(self.current(), self.journal().entries());
@@ -435,16 +551,22 @@ impl<R: Runner> Run<R> {
         // What the run is when flow stops before the end of the start.
         let why = "flow stopped while the task started: its agent may be there, unknown to flow";
 
+        self.kept.given = false;
         self.pause(why.to_owned()).await?;
 
         match self.begin().await {
-            Ok(()) => self.set(Status::Working).await,
+            Ok(()) => {
+                self.kept.given = true;
+                self.set(Status::Working).await
+            }
             Err(error) => self.pause(error.to_string()).await,
         }
     }
 
     /// Gives the task of the state to its agent: to the one that kept its conversation, or to a new one.
     async fn begin(&mut self) -> Result<(), RunError> {
+        self.reminders = 0;
+
         let (task, agent) = self.task()?;
         let name = format!("{}-{task}", self.journal().entries().len() + 1);
         let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
@@ -454,9 +576,7 @@ impl<R: Runner> Run<R> {
         write(&prompt, &text).await?;
 
         if self.is_there(&agent).await? {
-            let sent = self.runner.send(&self.kept.sessions[&agent], &text).await;
-
-            return sent.map_err(RunError::Runner);
+            return self.send(&self.kept.sessions[&agent], &text).await;
         }
 
         let system = &self.loaded.systems[&agent];
@@ -474,14 +594,24 @@ impl<R: Runner> Run<R> {
                 .to_string_lossy(),
             title: &format!("{} #{} {task}", opening.repo, opening.subject),
             worktree: &opening.worktree,
+            conversation: &name,
             agent: &self.loaded.workflow.agents[&agent],
             system: (!system.is_empty()).then_some(file.as_path()),
             prompt: &prompt,
         };
         let session = self.runner.start(start).await.map_err(RunError::Runner)?;
 
-        self.kept.sessions.insert(agent, session);
+        self.kept.sessions.insert(agent, Talk { name, session });
         Ok(())
+    }
+
+    /// Sends `text` to an agent, in a turn of its own after a report.
+    async fn send(&self, talk: &Talk<R::Session>, text: &str) -> Result<(), RunError> {
+        self.turns.ended(&talk.name).await;
+
+        let sent = self.runner.send(&talk.session, text).await;
+
+        sent.map_err(RunError::Runner)
     }
 
     /// The prompt of `task`, filled.
@@ -506,9 +636,9 @@ impl<R: Runner> Run<R> {
     /// Whether `agent` has a conversation that still runs.
     async fn is_there(&self, agent: &str) -> Result<bool, RunError> {
         match self.kept.sessions.get(agent) {
-            Some(session) => self
+            Some(talk) => self
                 .runner
-                .is_running(session)
+                .is_running(&talk.session)
                 .await
                 .map_err(RunError::Runner),
             None => Ok(false),
@@ -520,12 +650,15 @@ impl<R: Runner> Run<R> {
         let mut left = Vec::new();
 
         for agent in agents {
-            let Some(session) = self.kept.sessions.get(&agent) else {
+            let Some(talk) = self.kept.sessions.get(&agent) else {
                 continue;
             };
 
-            match self.runner.stop(session).await {
-                Ok(()) => drop(self.kept.sessions.remove(&agent)),
+            match self.runner.stop(&talk.session).await {
+                Ok(()) => {
+                    self.turns.end(&talk.name);
+                    self.kept.sessions.remove(&agent);
+                }
                 Err(error) => left.push((agent, error)),
             }
         }
@@ -572,8 +705,12 @@ impl<R: Runner> Run<R> {
         self.has_agent() && self.unseen().is_none()
     }
 
+    /// Refuses when no agent has the task of the state, or its report is there already. The agent of a paused run may be
+    /// there.
     fn refuse_unless_waiting(&self, why: &str) -> Result<(), RunError> {
-        match self.is_waiting() {
+        let has_task = !self.is_over() && self.conversation().is_some();
+
+        match has_task && self.unseen().is_none() {
             true => Ok(()),
             false => Err(self.not_now(why)),
         }
@@ -596,7 +733,8 @@ impl<R: Runner> Run<R> {
     /// Tells who is at work.
     fn tell(&self) {
         let agent = self.task().ok().filter(|_| self.has_agent());
-        let session = agent.and_then(|(_, agent)| self.kept.sessions.get(&agent).cloned());
+        let session =
+            agent.and_then(|(_, agent)| Some(self.kept.sessions.get(&agent)?.session.clone()));
 
         self.at_work.send_replace(session);
     }

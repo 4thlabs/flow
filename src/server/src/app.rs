@@ -3,16 +3,26 @@
 use std::sync::Arc;
 
 use axum::Router;
-use flow_api::{Api, ApiServices};
+use axum::extract::Request;
+use axum::middleware::{Next, from_fn};
+use axum::response::{IntoResponse, Response};
+use flow_api::{Api, ApiServices, Hooks, HooksServices};
 use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
 use flow_core::{Channel, Held, News, Runs};
+use http::StatusCode;
+use http::header::ORIGIN;
+use quoll::server;
 use quoll::tools::Tools;
-use quoll::{Error, server};
 use tokio::sync::mpsc::UnboundedReceiver;
+
+use crate::utils::no_run;
 
 /// The path where an agent finds its tools.
 pub const AGENTS: &str = "/agent/mcp";
+
+/// The path where the program of an agent tells the end of its turns, before the name of its conversation.
+pub const TURNS: &str = "/hooks/turns";
 
 /// The path where the maintainer finds theirs.
 pub const MAINTAINER: &str = "/mcp";
@@ -33,7 +43,7 @@ impl App {
     pub(crate) async fn run(&self, name: &str) -> quoll::Result<Held<Orca>> {
         let run = self.runs.run(name).await;
 
-        run.ok_or_else(|| Error::not_found(format!("flow has no run {name:?}")))
+        run.ok_or_else(|| no_run(name))
     }
 }
 
@@ -48,7 +58,8 @@ pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
 }
 
 /// The tools, at [`AGENTS`] and [`MAINTAINER`]. An agent does not see those of the maintainer: it could answer its own
-/// question. The routes themselves are not served, nor the tools to a page of a browser, as flow asks for no password.
+/// question. Their routes are not served, nor the tools to a page of a browser, as flow asks for no password. The hooks
+/// are served at [`TURNS`], as routes only.
 ///
 /// # Errors
 ///
@@ -56,8 +67,9 @@ pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
 pub fn router(app: App) -> anyhow::Result<Router> {
     let api = Api::router(ApiServices {
         task: app.clone(),
-        runs: app,
+        runs: app.clone(),
     });
+    let hooks = Hooks::router(HooksServices { turns: app }).layer(from_fn(no_browser));
     let tools = |group| -> anyhow::Result<Tools> {
         let tools = Tools::new(Api::openapi(), api.clone()).only([group])?;
 
@@ -65,7 +77,15 @@ pub fn router(app: App) -> anyhow::Result<Router> {
     };
     let agents = tools("Task")?.mcp(AGENTS)?;
 
-    Ok(agents.merge(tools("Runs")?.mcp(MAINTAINER)?))
+    Ok(agents.merge(tools("Runs")?.mcp(MAINTAINER)?).merge(hooks))
+}
+
+/// Refuses a page of a browser, as the tools do: only a browser gives an `Origin`.
+async fn no_browser(request: Request, next: Next) -> Response {
+    match request.headers().contains_key(ORIGIN) {
+        true => StatusCode::FORBIDDEN.into_response(),
+        false => next.run(request).await,
+    }
 }
 
 /// The layers. There is no time limit: an agent takes a while to start, and the calls of Orca and of git have their own.

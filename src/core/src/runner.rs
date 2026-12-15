@@ -78,6 +78,8 @@ pub struct Start<'a> {
     pub title: &'a str,
     /// The folder it works in.
     pub worktree: &'a Path,
+    /// The name of this conversation, under which its program tells flow the end of its turns.
+    pub conversation: &'a str,
     /// The agent, from the workflow.
     pub agent: &'a Agent,
     /// The file of what is added to its system prompt, by its absolute path.
