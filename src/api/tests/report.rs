@@ -39,6 +39,7 @@ fn the_example_of_the_note_is_read() {
 fn every_kind_of_point_is_written_as_it_is_read() {
     for point in [
         r#"{"kind":"question","text":"x","options":["a","b"],"detail":"d"}"#,
+        r#"{"kind":"question","text":"x","options":[]}"#,
         r#"{"kind":"finding","text":"x","id":"F1","severity":"low","where":"a.rs:1"}"#,
         r#"{"kind":"fixed","text":"x","id":"F1"}"#,
         r#"{"kind":"departure","text":"x"}"#,

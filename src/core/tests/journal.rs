@@ -143,3 +143,54 @@ fn a_wrong_line_is_refused_with_its_place() {
         assert!(error.contains(expected), "{line}: {error}");
     }
 }
+
+/// Whether a guard sees an `again` in the first point of `report`.
+fn has_again(report: &impl serde::Serialize) -> bool {
+    let guard = cel::Program::compile("report.points.exists(p, has(p.again))").expect("CEL");
+    let mut context = cel::Context::default();
+
+    context.add_variable("report", report).expect("a value");
+
+    guard.execute(&context).expect("true or false") == cel::Value::Bool(true)
+}
+
+/// In CEL, `has(p.again)` is true for a `null`. An agent may write one for a finding that is not of an earlier type.
+#[test]
+fn a_null_of_an_agent_is_not_there_for_a_guard() {
+    let with = |again: &str| {
+        format!(
+            r#"{{"task": "review", "outcome": "done", "head": null, "summary": "x", "points": [
+                {{"kind": "finding", "text": "x", "id": "F2", "severity": "high", "where": "a.rs:1"{again}}}
+            ]}}"#
+        )
+    };
+
+    let raw: serde_json::Value = serde_json::from_str(&with(r#", "again": null"#)).expect("JSON");
+
+    assert!(
+        has_again(&raw),
+        "the trap: as the agent wrote it, the key is there"
+    );
+
+    for (again, expected) in [
+        ("", false),
+        (r#", "again": null"#, false),
+        (r#", "again": "F1""#, true),
+    ] {
+        let (_folder, path) = folder();
+        let mut journal = Journal::open(&path).expect("a new journal");
+        let report = serde_json::from_str(&with(again)).expect("a report");
+
+        journal
+            .push("reviewer", What::Report { report })
+            .expect("it is written");
+
+        let read = Journal::open(&path).expect("the same journal");
+
+        for journal in [&journal, &read] {
+            let (_, report) = journal.reports().next().expect("the report");
+
+            assert_eq!(has_again(report), expected, "{again}");
+        }
+    }
+}
