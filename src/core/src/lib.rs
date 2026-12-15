@@ -1,15 +1,20 @@
 //! The engine of flow: the workflows, their guards and the journal, what runs the agents, and the runs.
 
+pub mod channel;
 mod check;
 pub mod journal;
+mod news;
+mod orca;
 mod problems;
 pub mod run;
 pub mod runner;
 mod runs;
 pub mod workflow;
 
+pub use channel::Channel;
 pub use check::{Refused, check};
 pub use journal::Journal;
+pub use news::News;
 pub use problems::{Problem, Problems};
 pub use run::Run;
 pub use runner::Runner;

@@ -251,13 +251,18 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 | Address | For | Tools |
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report` |
-| `/mcp` | the maintainer | `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
+| `/mcp` | the maintainer | `runs_join`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
 
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
 - **An agent gets its address as it starts**, with the name of its run as its token. So a report never says its run.
 - **The maintainer makes the worktree**, and gives its path to `runs_start`. Two runs never work in one worktree.
-- **flow tells the maintainer nothing on its own**: `runs_show` gives the question that waits.
+- **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
+  waits already is told as it joins. With no session, flow goes on and nobody is told, until one joins.
+- **It is the mail of Orca, sent by the session to itself**, as a mail needs a terminal that sends it. It waits while the
+  maintainer types. A text typed in their terminal would be sent with what they have begun to write: tried in Orca
+  1.4.310.
+- **The news go through the trait `Channel`**, and `OrcaMail` is the one channel today. Slack or Teams can be another.
 - **flow does not start when a run that is not over cannot be opened**, such as after a mistake in its workflow: its agent
   may still be at work, and nobody could stop it.
 

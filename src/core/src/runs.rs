@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, OwnedMappedMutexGuard, OwnedMutexGuard, watch};
 
-use crate::run::{Opening, Run, RunError, absolute, in_file, new_folder, was_over};
+use crate::news::News;
+use crate::run::{Opening, Run, RunError, Status, absolute, in_file, new_folder, was_over};
 use crate::runner::Runner;
 
 /// The runs of a folder, by name. A run is named after its folder.
@@ -20,6 +22,7 @@ pub struct Runs<R: Runner> {
     runs: Mutex<BTreeMap<String, Shared<R>>>,
     /// One run starts at a time, so that two never start in one worktree.
     starting: AsyncMutex<()>,
+    news: UnboundedSender<News>,
 }
 
 /// A run, or `None` while it is not there yet, or when it could not start.
@@ -36,7 +39,7 @@ const AGAIN: Duration = Duration::from_secs(60);
 
 impl<R: Runner> Runs<R> {
     /// Opens each run of `folder`, which is created when it is not there, with the workflows of the folder `workflows`.
-    /// Each one then goes on alone. One that is over and cannot be opened is left out, and given with the reason.
+    /// Each one then goes on alone, and tells its news to `news`. One that is over and cannot be opened is left out, and given with the reason.
     ///
     /// # Errors
     ///
@@ -46,6 +49,7 @@ impl<R: Runner> Runs<R> {
         runner: R,
         workflows: &Path,
         folder: &Path,
+        news: UnboundedSender<News>,
     ) -> Result<(Self, Vec<Failure>), RunError> {
         let (workflows, folder) = (absolute(workflows)?, absolute(folder)?);
         let mut opened = Vec::new();
@@ -72,13 +76,14 @@ impl<R: Runner> Runs<R> {
             folder,
             runs: Mutex::default(),
             starting: AsyncMutex::default(),
+            news,
         };
 
         for (name, run) in opened {
-            let at_work = run.at_work();
+            let (at_work, told) = (run.at_work(), mark(&run));
             let run = Arc::new(AsyncMutex::new(Some(run)));
 
-            runs.watch(&name, &run, at_work);
+            runs.watch(&name, &run, at_work, told);
             runs.map().insert(name, run);
         }
 
@@ -132,10 +137,10 @@ impl<R: Runner> Runs<R> {
         .await
         {
             Ok(run) => {
-                let at_work = run.at_work();
+                let (at_work, told) = (run.at_work(), mark(&run));
 
                 *place = Some(run);
-                self.watch(&name, &shared, at_work);
+                self.watch(&name, &shared, at_work, told);
                 Ok(name)
             }
             Err(error) => {
@@ -161,16 +166,40 @@ impl<R: Runner> Runs<R> {
         OwnedMutexGuard::try_map(run.lock_owned().await, Option::as_mut).ok()
     }
 
-    /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, and sees
-    /// each agent that ends.
-    fn watch(&self, name: &str, run: &Shared<R>, mut at_work: watch::Receiver<Option<R::Session>>) {
+    /// The news of each run that waits for the maintainer.
+    pub async fn waiting(&self) -> Vec<News> {
+        let mut waiting = Vec::new();
+
+        for (name, run) in self.all() {
+            let run = run.lock().await;
+            let run = run.as_ref().filter(|run| !run.is_over());
+
+            waiting.extend(run.and_then(|run| run.news(&name)));
+        }
+
+        waiting
+    }
+
+    /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, sees each
+    /// agent that ends, and tells its news, after what the maintainer knows from `told`.
+    fn watch(
+        &self,
+        name: &str,
+        run: &Shared<R>,
+        mut at_work: watch::Receiver<Option<R::Session>>,
+        mut told: Mark,
+    ) {
         let (name, runner, run) = (name.to_owned(), self.runner.clone(), Arc::downgrade(run));
+        let news = self.news.clone();
 
         tokio::spawn(async move {
             act(&name, &run, true).await;
 
             loop {
                 let session = at_work.borrow_and_update().clone();
+
+                tell(&name, &run, &mut told, &news).await;
+
                 let ended = async {
                     let Some(session) = session else {
                         return std::future::pending().await;
@@ -238,6 +267,37 @@ async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Option<Run<R>>>>, is_r
 
     if let Err(error) = done {
         tracing::error!("{name}: {error}");
+    }
+}
+
+/// Where a run is: its status, and the length of its journal, as it may ask twice.
+type Mark = (Status, usize);
+
+fn mark<R: Runner>(run: &Run<R>) -> Mark {
+    (run.status().clone(), run.entries().len())
+}
+
+/// Tells the news of the run `name` when it went on since `told`.
+async fn tell<R: Runner>(
+    name: &str,
+    run: &Weak<AsyncMutex<Option<Run<R>>>>,
+    told: &mut Mark,
+    news: &UnboundedSender<News>,
+) {
+    let Some(run) = run.upgrade() else {
+        return;
+    };
+    // Free only between two steps of the run: it is not seen halfway.
+    let run = run.lock().await;
+    let Some(run) = run.as_ref().filter(|run| mark(run) != *told) else {
+        return;
+    };
+
+    *told = mark(run);
+
+    if let Some(last) = run.news(name) {
+        // With nobody to read it, flow stops.
+        let _ = news.send(last);
     }
 }
 

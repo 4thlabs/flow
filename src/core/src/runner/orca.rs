@@ -2,19 +2,15 @@
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tokio::process::Command;
 use tokio::time::timeout;
 
 use super::{Runner, RunnerError, Start};
+use crate::orca::{Program, TIMEOUT, find, flag, is_gone, text, yes};
 use crate::workflow::{Agent, Cli};
-
-/// The longest that a call of `orca` runs.
-const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The time that one wait for the end of an agent lasts, before the next one.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -25,22 +21,13 @@ const START: Duration = Duration::from_secs(60);
 /// The time between two looks at an agent that starts.
 const LOOK: Duration = Duration::from_millis(250);
 
-/// What ties `orca` to the terminal that it is called from.
-const CALLER: [&str; 5] = [
-    "ORCA_TERMINAL_HANDLE",
-    "ORCA_PANE_KEY",
-    "ORCA_TAB_ID",
-    "ORCA_WORKTREE_ID",
-    "ORCA_WORKSPACE_ID",
-];
-
 /// The longest prompt, in bytes. The agent gets it in one argument, and Linux takes none over 128 KiB.
 const LONGEST_PROMPT: usize = 120 * 1024;
 
 /// The runner that starts each agent in a terminal of Orca. Each worktree must be one that Orca knows.
 #[derive(Debug, Clone)]
 pub struct Orca {
-    program: PathBuf,
+    program: Program,
     tools: String,
 }
 
@@ -57,26 +44,11 @@ pub struct Terminal {
     worktree: PathBuf,
 }
 
-/// What `orca` prints.
-#[derive(Debug, Deserialize)]
-struct Answer {
-    #[serde(default)]
-    result: Value,
-    error: Option<Refusal>,
-}
-
-#[derive(Debug, Deserialize)]
-struct Refusal {
-    code: String,
-    #[serde(default)]
-    message: String,
-}
-
 impl Orca {
     /// Calls `program`: `orca`, or its path. The agents get their tools of flow at the URL `tools`, by MCP.
     pub fn new(program: impl Into<PathBuf>, tools: impl Into<String>) -> Self {
         Self {
-            program: program.into(),
+            program: Program(program.into()),
             tools: tools.into(),
         }
     }
@@ -117,7 +89,7 @@ impl Orca {
     /// The state of the agent of `terminal`, or `None` before it has told Orca any.
     async fn state(&self, terminal: &Terminal) -> Result<Option<String>, RunnerError> {
         let worktree = [in_worktree(&terminal.worktree)];
-        let result = self.call(["agent", "list"], &worktree).await?;
+        let result = self.program.call(["agent", "list"], &worktree).await?;
         let agent = find(&result, "/agents", "paneKey", &terminal.pane)?;
 
         agent.map(|agent| text(agent, "/state")).transpose()
@@ -145,7 +117,9 @@ impl Orca {
             let mut args = vec![flag("--terminal=", handle)];
 
             args.extend_from_slice(options);
-            self.call_for(limit, ["terminal", command], &args).await
+            self.program
+                .call_for(limit, ["terminal", command], &args)
+                .await
         };
         let error = match call(&terminal.handle).await {
             Err(error) if is_gone(&error) => error,
@@ -155,54 +129,12 @@ impl Orca {
         // The handle may be old, and the agent still there. Only its process tells: when it ends with an error, Orca may
         // open a shell at its place, which must never get a message.
         let worktree = [in_worktree(&terminal.worktree)];
-        let listed = self.call(["terminal", "list"], &worktree).await?;
+        let listed = self.program.call(["terminal", "list"], &worktree).await?;
         let incarnation = &terminal.incarnation;
 
         match find(&listed, "/terminals", "incarnationId", incarnation)? {
             Some(found) => call(&text(found, "/handle")?).await,
             None => Err(error),
-        }
-    }
-
-    /// The result of `orca <command> <args>`.
-    async fn call(&self, command: [&str; 2], args: &[OsString]) -> Result<Value, RunnerError> {
-        self.call_for(TIMEOUT, command, args).await
-    }
-
-    /// As [`Self::call`], for a call that runs `limit` at most.
-    async fn call_for(
-        &self,
-        limit: Duration,
-        command: [&str; 2],
-        args: &[OsString],
-    ) -> Result<Value, RunnerError> {
-        let mut orca = Command::new(&self.program);
-
-        orca.args(command)
-            .args(args)
-            .arg("--json")
-            .stdin(Stdio::null())
-            .kill_on_drop(true);
-
-        for name in CALLER {
-            orca.env_remove(name);
-        }
-
-        let no_answer =
-            |why: String| RunnerError::NoAnswer(format!("orca {} {why}", command.join(" ")));
-        let output = timeout(limit, orca.output())
-            .await
-            .map_err(|_| no_answer(format!("did not end in {limit:?}")))?
-            .map_err(|error| no_answer(format!("did not run: {error}")))?;
-        let answer: Answer = serde_json::from_slice(&output.stdout).map_err(|error| {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-
-            no_answer(format!("{}, {error}: {}", output.status, stderr.trim()))
-        })?;
-
-        match answer.error {
-            Some(Refusal { code, message }) => Err(RunnerError::Refused { code, message }),
-            None => Ok(answer.result),
         }
     }
 }
@@ -218,7 +150,7 @@ impl Runner for Orca {
             flag("--title=", start.title),
             flag("--command=", command(start, &self.tools)?),
         ];
-        let result = self.call(["terminal", "create"], &args).await?;
+        let result = self.program.call(["terminal", "create"], &args).await?;
         let read = |key: &str| text(&result, &format!("/terminal/{key}"));
         let terminal = Terminal {
             handle: read("handle")?,
@@ -292,57 +224,6 @@ impl Runner for Orca {
                 .ok_or_else(|| RunnerError::NoAnswer("the agent has not ended".to_owned())),
         }
     }
-}
-
-/// Whether `error` says that the terminal is no longer there.
-fn is_gone(error: &RunnerError) -> bool {
-    let gone = [
-        "terminal_handle_stale",
-        "terminal_gone",
-        "terminal_exited",
-        "terminal_not_found",
-    ];
-
-    matches!(error, RunnerError::Refused { code, .. } if gone.contains(&code.as_str()))
-}
-
-/// The value at `place` in `result`, as `read` takes it.
-fn value<'a, T>(
-    result: &'a Value,
-    place: &str,
-    read: impl FnOnce(&'a Value) -> Option<T>,
-) -> Result<T, RunnerError> {
-    let value = result.pointer(place).and_then(read);
-
-    value.ok_or_else(|| RunnerError::NoAnswer(format!("orca gave no {place}: {result}")))
-}
-
-fn text(result: &Value, place: &str) -> Result<String, RunnerError> {
-    value(result, place, Value::as_str).map(str::to_owned)
-}
-
-fn yes(result: &Value, place: &str) -> Result<bool, RunnerError> {
-    value(result, place, Value::as_bool)
-}
-
-/// The item of the list at `place` whose `key` is `wanted`.
-fn find<'a>(
-    result: &'a Value,
-    place: &str,
-    key: &str,
-    wanted: &str,
-) -> Result<Option<&'a Value>, RunnerError> {
-    let mut items = value(result, place, Value::as_array)?.iter();
-
-    Ok(items.find(|item| item.get(key).and_then(Value::as_str) == Some(wanted)))
-}
-
-/// An option with its value in one argument, so that a value that starts with `-` is not another option.
-fn flag(name: &str, value: impl AsRef<OsStr>) -> OsString {
-    let mut flag = OsString::from(name);
-
-    flag.push(value);
-    flag
 }
 
 /// The option that names `worktree`.

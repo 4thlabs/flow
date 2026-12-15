@@ -5,9 +5,11 @@ use std::sync::Arc;
 
 use anyhow::bail;
 use flow_core::Runs;
+use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
 use flow_server::{App, Settings};
 use tokio::net::TcpListener;
+use tokio::sync::mpsc;
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt;
 use tracing_subscriber::layer::SubscriberExt;
@@ -36,11 +38,14 @@ async fn serve(file: &Path) -> anyhow::Result<()> {
     let settings = Settings::read(file)?;
     let listener = TcpListener::bind(settings.listen).await?;
     let url = format!("http://{}", listener.local_addr()?);
+    let mail = OrcaMail::new(&settings.orca, settings.runs.join("maintainer"));
     let orca = Orca::new(settings.orca, format!("{url}{}", flow_server::AGENTS));
-    let (runs, failures) = Runs::open(orca, &settings.workflows, &settings.runs).await?;
+    let (tell, news) = mpsc::unbounded_channel();
+    let (runs, failures) = Runs::open(orca, &settings.workflows, &settings.runs, tell).await?;
     let runs = Arc::new(runs);
     let router = flow_server::router(App {
         runs: Arc::clone(&runs),
+        mail: mail.clone(),
         language: settings.language,
     })?;
 
@@ -48,6 +53,7 @@ async fn serve(file: &Path) -> anyhow::Result<()> {
         tracing::error!("{name} is left out: {error}");
     }
 
+    tokio::spawn(flow_server::forward(news, mail));
     tracing::info!("the tools of flow are at {url}{}", flow_server::MAINTAINER);
     flow_server::server().serve_on(listener, router).await?;
     runs.close().await;

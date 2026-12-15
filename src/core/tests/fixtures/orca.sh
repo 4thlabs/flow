@@ -6,6 +6,7 @@ for arg in "$@"; do
   case $arg in
     --worktree=path:*) folder=${arg#--worktree=path:} ;;
     --terminal=*) folder=${arg#--terminal=} ;;
+    --to=*) folder=${arg#--to=} ;;
   esac
 done
 
@@ -24,6 +25,7 @@ case "$1 $2" in
   "terminal send") result='{"send": {"accepted": true}}' ;;
   "terminal close") result='{"close": {}}' ;;
   "terminal wait") result='{"wait": {"satisfied": true}}' ;;
+  "orchestration send") result='{"message": {}}' ;;
   "agent list") result='{"agents": [{"paneKey": "pane", "state": "working"}]}' ;;
 esac
 

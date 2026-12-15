@@ -11,9 +11,10 @@ use flow_core::journal::What;
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
 use flow_core::workflow::Loaded;
-use flow_core::{Run, Runner, Runs};
+use flow_core::{News, Run, Runner, Runs};
 use tempfile::TempDir;
 use tokio::sync::Notify;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 
 /// A workflow where `writer` keeps its conversation, and `reader` does not.
 const WORKFLOW: &str = r#"
@@ -697,7 +698,7 @@ async fn runs_are_named_found_again_and_watched() {
         ..place.opening()
     };
     let open = async || {
-        let opened = Runs::open(stage.clone(), workflows, &folder).await;
+        let opened = Runs::open(stage.clone(), workflows, &folder, nobody()).await;
 
         opened.expect("the folder")
     };
@@ -780,13 +781,18 @@ async fn runs_are_named_found_again_and_watched() {
     fs::remove_dir_all(folder.join("flow-12")).expect("it is there");
     fs::write(place.path("workflow").join("workflow.toml"), "").expect("it writes");
 
-    let error = Runs::open(stage.clone(), workflows, &folder).await;
+    let error = Runs::open(stage.clone(), workflows, &folder, nobody()).await;
     let error = error.expect_err("a run that is paused").to_string();
 
     assert!(
         error.contains("the run flow-15 cannot be opened"),
         "{error}"
     );
+}
+
+/// Takes the news, which no one reads.
+fn nobody() -> UnboundedSender<News> {
+    unbounded_channel().0
 }
 
 /// Waits until the run `name` has no agent at work, and checks that it tells why.
@@ -806,7 +812,7 @@ async fn is_paused(runs: &Runs<Stage>, name: &str) {
 #[tokio::test]
 async fn a_run_sees_its_agent_end() {
     let (place, stage) = (Place::new(), Stage::default());
-    let runs = Runs::open(stage.clone(), place.0.path(), &place.path("runs")).await;
+    let runs = Runs::open(stage.clone(), place.0.path(), &place.path("runs"), nobody()).await;
     let (runs, _) = runs.expect("the folder");
     let name = runs.start(place.opening()).await.expect("it starts");
 
@@ -825,9 +831,91 @@ async fn a_run_sees_its_agent_end() {
 }
 
 #[tokio::test]
+async fn the_news_of_a_run_are_told_once() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let (tell, mut news) = unbounded_channel();
+    let folder = place.path("runs");
+    let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell).await;
+    let (runs, _) = runs.expect("the folder");
+
+    runs.start(place.opening()).await.expect("it starts");
+    assert!(runs.waiting().await.is_empty());
+
+    let asks = async || {
+        let mut run = runs.run("flow-12").await.expect("it is there");
+
+        give(
+            &mut run,
+            &place,
+            "write",
+            Outcome::NeedsDecision,
+            vec![question()],
+        )
+        .await;
+    };
+
+    asks().await;
+
+    let first = news.recv().await.expect("a question");
+
+    assert_eq!(first.status, Status::Asking);
+    assert_eq!(runs.waiting().await, std::slice::from_ref(&first));
+
+    let text = first.to_string();
+
+    assert!(
+        text.starts_with("flow-12 (4thlabs/flow #12) asks:\n\nWhich one?\n- a\n- b\n"),
+        "{text}"
+    );
+    assert!(text.contains("`runs_say`"), "{text}");
+
+    // A second question is told too, though the run asks as before.
+    runs.run("flow-12")
+        .await
+        .expect("it is there")
+        .say("a")
+        .await
+        .expect("it is sent");
+    asks().await;
+    assert_eq!(
+        news.recv().await.expect("a question").status,
+        Status::Asking
+    );
+
+    // So is an agent that ends. What the maintainer does is not told.
+    stage.crash(1);
+
+    let paused = news.recv().await.expect("a pause").to_string();
+
+    assert!(
+        paused.starts_with(
+            "flow-12 (4thlabs/flow #12) is paused (the agent of write ended with no report)."
+        ),
+        "{paused}"
+    );
+
+    runs.run("flow-12")
+        .await
+        .expect("it is there")
+        .restart()
+        .await
+        .expect("it restarts");
+
+    for (task, points) in [("write", vec![]), ("read", vec![])] {
+        let mut run = runs.run("flow-12").await.expect("it is there");
+
+        give(&mut run, &place, task, Outcome::Done, points).await;
+    }
+
+    assert_eq!(news.recv().await.expect("the end").status, Status::Ended);
+    assert!(runs.waiting().await.is_empty());
+    news.try_recv().expect_err("nothing more");
+}
+
+#[tokio::test]
 async fn a_report_waits_for_the_start_of_its_run() {
     let (place, stage) = (Place::new(), Stage::default());
-    let runs = Runs::open(stage.clone(), place.0.path(), &place.path("runs")).await;
+    let runs = Runs::open(stage.clone(), place.0.path(), &place.path("runs"), nobody()).await;
     let (runs, _) = runs.expect("the folder");
     let report = async {
         stage.begins.notified().await;

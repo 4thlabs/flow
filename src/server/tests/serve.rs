@@ -216,6 +216,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     assert_eq!(
         flow.tools(None).await,
         [
+            "runs_join",
             "runs_list",
             "runs_start",
             "runs_show",
@@ -275,6 +276,17 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     assert_eq!(shown["run"]["status"], "asking");
     assert_eq!(shown["last_report"]["points"][0]["text"], "Which one?");
+
+    // A session that joins gets the question that waits.
+    let session = json!({"body": place.path("session")});
+
+    fs::create_dir(place.path("session")).expect("a folder");
+
+    let waiting = flow.call(None, "runs_join", session).await;
+    let mail = fs::read_to_string(place.path("session/calls")).expect("the calls of orca");
+
+    assert_eq!(waiting.expect("it joins"), json!(["flow-12"]));
+    assert!(mail.contains("asks:\n\nWhich one?\n- a\n- b\n"), "{mail}");
 
     let answer = json!({"run": "flow-12", "body": "a"});
     let said = flow
