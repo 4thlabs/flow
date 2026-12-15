@@ -652,6 +652,15 @@ impl<R: Runner> Run<R> {
         self.save().await
     }
 
+    /// The worktree that no other run can have: until the end of the run, and then while flow is to remove it.
+    pub(crate) fn taken(&self) -> Option<&Path> {
+        match self.kept.status {
+            Status::Stopped => None,
+            Status::Ended => self.left(),
+            _ => self.worktree(),
+        }
+    }
+
     /// The worktree that flow made, while it is there.
     fn left(&self) -> Option<&Path> {
         match self.kept.opening.worktree {

@@ -1134,6 +1134,14 @@ async fn flow_makes_the_worktree_and_removes_it() {
             }
         }
 
+        // It is still to be removed: no other run can have it.
+        let other = Opening {
+            subject: "13".to_owned(),
+            ..place.opening()
+        };
+
+        assert_eq!(runs.start(other).await.is_err(), is_dirty);
+
         // At its next start, flow tries again.
         stage.scene.lock().expect("the scene").is_dirty = false;
 

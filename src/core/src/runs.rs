@@ -143,7 +143,7 @@ impl<R: Runner> Runs<R> {
         }
     }
 
-    /// Refuses `worktree` when a run that is not over works in it.
+    /// Refuses `worktree` when another run has it.
     async fn refuse_taken(&self, worktree: &Path) -> Result<(), RunError> {
         // A link may give one worktree two paths.
         let real = tokio::fs::canonicalize(worktree)
@@ -152,14 +152,10 @@ impl<R: Runner> Runs<R> {
 
         for (name, run) in self.all() {
             let run = run.lock().await;
-            let Some(run) = run.as_ref().filter(|run| !run.is_over()) else {
+            let Some(other) = run.as_ref().and_then(Run::taken) else {
                 continue;
             };
-
             // A worktree that is gone is not this one.
-            let Some(other) = run.worktree() else {
-                continue;
-            };
             let other = tokio::fs::canonicalize(other).await;
 
             if other.is_ok_and(|other| other == real) {
