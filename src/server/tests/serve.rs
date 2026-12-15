@@ -167,6 +167,22 @@ impl Flow {
         found.unwrap_or_else(|| panic!("{method}: {answer}"))["result"].take()
     }
 
+    /// What the program of the conversation `name` is told when it ends a turn, as the hook of Claude Code gives it.
+    async fn turn(&self, token: &str, name: &str, turn: Value) -> (u16, Value) {
+        let answer = reqwest::Client::new()
+            .post(format!("{}/hooks/turns/{name}", self.url))
+            .header("content-type", "application/json")
+            .bearer_auth(token)
+            .body(turn.to_string())
+            .send()
+            .await
+            .expect("it answers");
+        let status = answer.status().as_u16();
+        let text = answer.text().await.expect("it ends");
+
+        (status, serde_json::from_str(&text).unwrap_or_default())
+    }
+
     /// The names of the tools.
     async fn tools(&self, token: Option<&str>) -> Vec<String> {
         let list = self.ask(token, "tools/list", json!({})).await;
@@ -288,6 +304,17 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     assert_eq!(waiting.expect("it joins"), json!(["flow-12"]));
     assert!(mail.contains("asks:\n\nWhich one?\n- a\n- b\n"), "{mail}");
 
+    // It ends its turn to wait for the answer: nothing to tell it.
+    let over = json!({
+        "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "I asked.",
+        "background_tasks": [], "session_crons": [],
+    });
+
+    assert_eq!(
+        flow.turn("flow-12", "1-write", over.clone()).await,
+        (200, json!({}))
+    );
+
     let answer = json!({"run": "flow-12", "body": "a"});
     let said = flow
         .call(None, "runs_say", answer)
@@ -295,6 +322,26 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         .expect("it is sent");
 
     assert_eq!(said["status"], "working");
+
+    // It ends its turn while a command of it runs, then for good with no report.
+    let mut waits = over.clone();
+
+    waits["background_tasks"] = json!([{"id": "b1", "type": "shell", "status": "running"}]);
+    assert_eq!(
+        flow.turn("flow-12", "1-write", waits).await,
+        (200, json!({}))
+    );
+    assert_eq!(flow.turn("flow-13", "1-write", over.clone()).await.0, 401);
+
+    let (_, told) = flow.turn("flow-12", "1-write", over).await;
+
+    assert_eq!(told["decision"], "block");
+    assert!(
+        told["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.contains("`task_report`")),
+        "{told}"
+    );
 
     let done = place.report("write", "done", json!([]));
 
@@ -314,6 +361,16 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     assert_eq!(listed[0]["name"], "flow-12");
     assert_eq!(listed[0]["state"], "Read");
+
+    let cut = json!({
+        "hook_event_name": "StopFailure", "error": "rate_limit", "error_details": "429 Too Many Requests",
+    });
+
+    assert_eq!(flow.turn("flow-12", "4-read", cut).await, (200, json!({})));
+    assert_eq!(
+        flow.show().await["run"]["status"]["paused"]["why"],
+        "the agent of read was cut: rate_limit: 429 Too Many Requests"
+    );
 
     let stopped = flow
         .call(None, "runs_stop", run.clone())
@@ -342,6 +399,12 @@ async fn a_page_of_a_browser_is_refused() {
     let answer = request.send().await.expect("it answers");
 
     assert_eq!(answer.status(), 403);
+
+    let hook = reqwest::Client::new()
+        .post(format!("{}/hooks/turns/1-write", flow.url))
+        .header("origin", "https://example.com");
+
+    assert_eq!(hook.send().await.expect("it answers").status(), 403);
 
     let route = reqwest::get(format!("{}/api/runs", flow.url)).await;
 

@@ -214,6 +214,8 @@ the program `orca`. Each choice here was tried in Orca 1.4.310:
   terminal that sends it, and flow has none.
 - **Orca tells when an agent ends**, with `orca terminal wait --for exit`, a crash too: flow does not ask again and again.
   Only at the start of an agent does it look, 4 times a second, until it works: Orca has nothing sure that tells it.
+- **Claude tells when an agent ends a turn**, with its hooks `Stop` and `StopFailure`, which flow adds with `--settings`
+  to those of the maintainer. When flow is not there, the agent goes on as if nothing were, and that end of turn is lost.
 - **An agent has no other MCP server than flow**, with `--strict-mcp-config`: one that the maintainer added could hold the
   tools that answer an agent.
 - **An agent asks for no permission**: flow starts it with `--permission-mode bypassPermissions`, as nobody is at its
@@ -259,6 +261,9 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report` |
 | `/mcp` | the maintainer | `runs_join`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
+
+The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
+are no tools: the agent does not see them.
 
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
@@ -318,7 +323,8 @@ Not measured: whether a reviewer gives `again` better than it gave a family.
 | --- | --- |
 | has an agent at work | goes to that agent at once |
 | waits on an agent's question | is the answer, and goes to that agent |
-| is paused, as its agent stopped | is refused: restart the task or stop the run |
+| is paused, and the agent of its task is still there | goes to that agent, and the run goes on |
+| is paused, and that agent has ended or never got its task | is refused: restart the task or stop the run |
 | has ended | is refused, and flow says so |
 
 The maintainer can also stop a run at any time.
@@ -356,12 +362,28 @@ So an agent stays open until its task is finished, even one that is new for each
 
 ### An agent that stops
 
-An agent can end with no report that a guard reads: it crashed, its terminal was closed, or its report is `failed`. flow
-then pauses the run and tells the maintainer, with the task and the `summary` when there is one. It is a fact, not a
+An agent can end with no report that a guard reads: it crashed, its terminal was closed, the API cut it, such as at a
+limit, or its report is `failed`. flow then pauses the run and tells the maintainer, with the task and the `summary` when
+there is one. It is a fact, not a
 question: flow proposes nothing, and starts nothing on its own. The maintainer either:
 
+- **speaks to the agent**, when it is still there;
 - **restarts the task**: the same prompt, filled again, to a new conversation of the agent. The run is still in its state;
 - **stops the run**: its branch, its worktree and its pull request stay as they are.
+
+An agent can also forget its report: it ends its turn, and its terminal stays open. flow asks it for the report, twice for
+one task, then pauses the run with its last words. It asks for nothing:
+
+- while a command or a subagent of the agent still runs, such as a wait for the CI, as its end wakes the agent. One that
+  never ends, such as a server, hides an agent that forgot;
+- at the end of the turn where the agent gave a report.
+
+**flow writes to an agent that gave a report once that turn is over**, the next task as well as an answer, and waits 20 s
+for it at most. Claude reads a message in the turn under way or in the next one, and no hook tells which: tried, with
+`UserPromptSubmit` too. Asked for the report of a task that it had not read yet, a real Claude knew of no such task.
+
+The agent of a paused run may still be there: after a limit of the API, `runs_say` goes on with it, in the same
+conversation. When a command that it had started wakes it, its report is taken as if the run were not paused.
 
 The journal keeps a `failed` report, but `reports` does not have it: a task that failed counts for nothing in a guard.
 

@@ -15,8 +15,7 @@ quoll.workspace = true
 # The JSON Schema of the contract's types, which an agent reads to call a tool.
 schemars = "1"
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
-
-[dev-dependencies]
+# What a hook gives and flow does not read.
 serde_json = { version = "1", default-features = false, features = ["std"] }
 
 [lints]

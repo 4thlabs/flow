@@ -12,6 +12,7 @@ use tokio::sync::{Mutex as AsyncMutex, OwnedMappedMutexGuard, OwnedMutexGuard, w
 use crate::news::News;
 use crate::run::{Opening, Run, RunError, Status, absolute, in_file, new_folder, was_over};
 use crate::runner::Runner;
+use crate::turns::{Turn, Turns};
 
 /// The runs of a folder, by name. A run is named after its folder.
 #[derive(Debug)]
@@ -23,6 +24,7 @@ pub struct Runs<R: Runner> {
     /// One run starts at a time, so that two never start in one worktree.
     starting: AsyncMutex<()>,
     news: UnboundedSender<News>,
+    turns: Mutex<BTreeMap<String, Turns>>,
 }
 
 /// A run, or `None` while it is not there yet, or when it could not start.
@@ -77,10 +79,14 @@ impl<R: Runner> Runs<R> {
             runs: Mutex::default(),
             starting: AsyncMutex::default(),
             news,
+            turns: Mutex::default(),
         };
 
         for (name, run) in opened {
             let (at_work, told) = (run.at_work(), mark(&run));
+
+            runs.map_turns().insert(name.clone(), run.turns());
+
             let run = Arc::new(AsyncMutex::new(Some(run)));
 
             runs.watch(&name, &run, at_work, told);
@@ -139,6 +145,7 @@ impl<R: Runner> Runs<R> {
             Ok(run) => {
                 let (at_work, told) = (run.at_work(), mark(&run));
 
+                self.map_turns().insert(name.clone(), run.turns());
                 *place = Some(run);
                 self.watch(&name, &shared, at_work, told);
                 Ok(name)
@@ -164,6 +171,24 @@ impl<R: Runner> Runs<R> {
         let run = Arc::clone(self.map().get(name)?);
 
         OwnedMutexGuard::try_map(run.lock_owned().await, Option::as_mut).ok()
+    }
+
+    /// Takes the end of a turn of `conversation` in the run `name`, and gives what to tell its agent, if anything. `None`
+    /// when there is no such run.
+    pub async fn turn_ended(
+        &self,
+        name: &str,
+        conversation: &str,
+        turn: Turn,
+    ) -> Option<Result<Option<String>, RunError>> {
+        // Before the run, which may be waiting for it to write to the agent.
+        let turns = self.map_turns().get(name).cloned();
+
+        if turns.is_some_and(|turns| turns.end(conversation)) {
+            return Some(Ok(None));
+        }
+
+        Some(self.run(name).await?.turn_ended(conversation, turn).await)
     }
 
     /// The news of each run that waits for the maintainer.
@@ -242,6 +267,10 @@ impl<R: Runner> Runs<R> {
         runs.iter()
             .map(|(name, run)| (name.clone(), Arc::clone(run)))
             .collect()
+    }
+
+    fn map_turns(&self) -> MutexGuard<'_, BTreeMap<String, Turns>> {
+        self.turns.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn map(&self) -> MutexGuard<'_, BTreeMap<String, Shared<R>>> {

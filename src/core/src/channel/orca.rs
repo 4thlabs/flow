@@ -10,6 +10,12 @@ use super::{Channel, ChannelError};
 use crate::news::News;
 use crate::orca::{Program, flag, yes};
 
+/// The longest mail, in bytes. It goes in one argument, and Linux takes none over 128 KiB.
+const LONGEST: usize = 100 * 1024;
+
+/// What is left of the end of a longer one.
+const END: usize = 1024;
+
 /// Writes to the last session that joined.
 ///
 /// The mail of Orca waits while the maintainer types: a text typed in their terminal would be sent with what they have
@@ -90,11 +96,27 @@ impl Channel for OrcaMail {
             flag("--to=", &terminal),
             "--type=question".into(),
             flag("--subject=", &news.run),
-            flag("--body=", news.to_string()),
+            flag("--body=", fitting(news.to_string())),
         ];
         let sent = self.program.call(["orchestration", "send"], &mail).await;
 
         sent.map(drop)
             .map_err(|error| ChannelError(error.to_string()))
     }
+}
+
+/// `text`, with its middle cut when it is too long. Its end says what to do with it.
+fn fitting(text: String) -> String {
+    if text.len() <= LONGEST {
+        return text;
+    }
+
+    let start = text.floor_char_boundary(LONGEST - END);
+    let end = text.ceil_char_boundary(text.len() - END);
+
+    format!(
+        "{}\n[cut here: `runs_show` gives it whole]\n{}",
+        &text[..start],
+        &text[end..]
+    )
 }

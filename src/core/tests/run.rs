@@ -10,6 +10,7 @@ use flow_api::{Outcome, Point, Report, Severity};
 use flow_core::journal::What;
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
+use flow_core::turns::Turn;
 use flow_core::workflow::Loaded;
 use flow_core::{News, Run, Runner, Runs};
 use tempfile::TempDir;
@@ -300,12 +301,20 @@ async fn give(
 ) {
     let report = place.report(task, outcome, points);
 
+    let name = conversation(run);
+
     run.report(report)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
+    assert!(run.turns().end(&name), "{name} has reported");
     sendable(run.advance())
         .await
         .unwrap_or_else(|error| panic!("{error}"));
+}
+
+/// The conversation that has the task.
+fn conversation(run: &Run<Stage>) -> String {
+    run.conversation().expect("an agent").to_owned()
 }
 
 /// A run goes on in a task of tokio, which takes only a future that is `Send`.
@@ -828,6 +837,201 @@ async fn a_run_sees_its_agent_end() {
         .expect("it restarts");
     stage.crash(2);
     is_paused(&runs, &name).await;
+}
+
+/// The end of a turn that nothing follows.
+fn over() -> Turn {
+    Turn::Over {
+        words: "All done!".to_owned(),
+    }
+}
+
+/// What the agent of `run` is told when it ends a turn for good.
+async fn stops(run: &mut Run<Stage>) -> Option<String> {
+    let name = conversation(run);
+
+    run.turn_ended(&name, over()).await.expect("it is taken")
+}
+
+#[tokio::test]
+async fn an_agent_that_stops_with_no_report_is_asked_for_it() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let first = conversation(&run);
+
+    for _ in 0..5 {
+        let told = run.turn_ended(&first, Turn::Waits).await;
+
+        assert_eq!(told.expect("it is taken"), None);
+    }
+
+    for _ in 0..2 {
+        let told = stops(&mut run).await.expect("a reminder");
+
+        assert!(told.contains("with \"write\" as its `task`"), "{told}");
+    }
+
+    // The maintainer speaks: the agent has something new to do.
+    run.say("Go on.").await.expect("it is sent");
+    assert!(stops(&mut run).await.is_some());
+    assert!(stops(&mut run).await.is_some());
+    assert_eq!(stops(&mut run).await, None);
+    assert_eq!(
+        *run.status(),
+        paused("the agent of write stopped with no report. Its last words: All done!")
+    );
+
+    // It starts again from zero, and the conversation before it counts no more.
+    run.restart().await.expect("it restarts");
+    assert_ne!(conversation(&run), first);
+
+    for turn in [
+        over(),
+        Turn::Cut {
+            why: "x".to_owned(),
+        },
+    ] {
+        let told = run.turn_ended(&first, turn).await;
+
+        assert_eq!(told.expect("it is taken"), None);
+        assert_eq!(*run.status(), Status::Working);
+    }
+
+    assert!(stops(&mut run).await.is_some());
+    assert!(stops(&mut run).await.is_some());
+}
+
+#[tokio::test]
+async fn a_paused_run_goes_on_with_its_agent() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let cut = || Turn::Cut {
+        why: "rate_limit".to_owned(),
+    };
+    let name = conversation(&run);
+
+    // The maintainer wakes it.
+    run.turn_ended(&name, cut()).await.expect("it is taken");
+    assert_eq!(
+        *run.status(),
+        paused("the agent of write was cut: rate_limit")
+    );
+    stage.calls();
+    run.say("Go on.").await.expect("it is sent");
+    assert_eq!(*run.status(), Status::Working);
+    assert_eq!(stage.calls(), ["send 1 Go on."]);
+
+    // Or a command that it had started does, and it gives its report.
+    run.turn_ended(&name, cut()).await.expect("it is taken");
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
+
+    // The next one does not start: nobody has the task, though the writer is there.
+    stage.fail_next("no");
+    give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
+    give(&mut run, &place, "mend", Outcome::Done, vec![]).await;
+    assert!(matches!(run.status(), Status::Paused { .. }));
+    assert_eq!(run.conversation(), None);
+    run.say("Go on.").await.expect_err("nobody has the task");
+
+    // One that cannot be stopped does not start the run again.
+    run.restart().await.expect("it restarts");
+    stage.hold(&[3]);
+    run.stop().await.expect_err("it holds on");
+    run.report(place.report("read", Outcome::Done, vec![]))
+        .await
+        .expect_err("the maintainer stopped the run");
+    stage.hold(&[]);
+    run.restart().await.expect("it restarts");
+
+    // One that has ended since the pause cannot be spoken to.
+    let name = conversation(&run);
+
+    run.turn_ended(&name, cut()).await.expect("it is taken");
+    stage.crash(4);
+
+    let error = run.say("Go on.").await.expect_err("it has ended");
+
+    assert!(error.to_string().contains("its agent has ended"), "{error}");
+}
+
+#[tokio::test]
+async fn flow_writes_to_an_agent_once_the_turn_of_its_report_is_over() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let (name, turns) = (conversation(&run), run.turns());
+    let asks = place.report("write", Outcome::NeedsDecision, vec![question()]);
+
+    run.report(asks)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    run.advance().await.expect("it asks");
+    stage.calls();
+
+    // The second one is looked at once the first one has gone as far as it can.
+    let (said, ()) = tokio::join!(biased; run.say("a"), async {
+        assert!(stage.calls().is_empty());
+        assert!(turns.end(&name));
+    });
+
+    said.expect("it is sent");
+    assert_eq!(stage.calls(), ["send 1 a"]);
+
+    // The next turn is one of work.
+    assert!(!turns.end(&name));
+    assert!(stops(&mut run).await.is_some());
+
+    // After flow stopped, the turn of the last report may still be under way.
+    let report = place.report("write", Outcome::Done, vec![]);
+
+    run.report(report)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    drop(run);
+
+    let run = place.reopen(&stage).await;
+
+    assert!(run.turns().end(&name));
+}
+
+#[tokio::test]
+async fn an_agent_with_nothing_to_report_stops_in_peace() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let writer = conversation(&run);
+
+    // It asked.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    assert_eq!(stops(&mut run).await, None);
+    assert_eq!(*run.status(), Status::Asking);
+    run.say("a").await.expect("it is sent");
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!(run.state(), "Read");
+
+    // Another agent works now.
+    for _ in 0..5 {
+        let told = run.turn_ended(&writer, over()).await;
+
+        assert_eq!(told.expect("it is taken"), None);
+    }
+
+    assert!(stops(&mut run).await.is_some());
+
+    let reader = conversation(&run);
+
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!(
+        run.turn_ended(&reader, over()).await.expect("it is taken"),
+        None
+    );
+    assert_eq!(*run.status(), Status::Ended);
 }
 
 #[tokio::test]
