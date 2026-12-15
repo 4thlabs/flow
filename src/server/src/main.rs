@@ -2,21 +2,16 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
 
 use anyhow::bail;
 use flow_core::Runs;
 use flow_core::runner::Orca;
 use flow_server::{App, Settings};
 use tokio::net::TcpListener;
-use tokio::time::{MissedTickBehavior, interval};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
-
-/// The time between two looks at the agents.
-const WATCH: Duration = Duration::from_secs(15);
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -53,24 +48,8 @@ async fn serve(file: &Path) -> anyhow::Result<()> {
         tracing::error!("{name} is left out: {error}");
     }
 
-    tokio::spawn(watch(Arc::clone(&runs)));
     tracing::info!("the tools of flow are at {url}{}", flow_server::MAINTAINER);
     flow_server::server().serve_on(listener, router).await?;
     runs.close().await;
     Ok(())
-}
-
-/// Looks at the agents for ever.
-async fn watch(runs: Arc<Runs<Orca>>) {
-    let mut time = interval(WATCH);
-
-    time.set_missed_tick_behavior(MissedTickBehavior::Delay);
-
-    loop {
-        time.tick().await;
-
-        for (name, error) in runs.watch().await {
-            tracing::error!("{name}: {error}");
-        }
-    }
 }

@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub use flow_api::Status;
 use flow_api::{Outcome, Report};
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use crate::check::{Refused, check};
 use crate::journal::{Entry, Journal, What};
@@ -32,6 +33,7 @@ pub struct Run<R: Runner> {
     folder: PathBuf,
     journal: Arc<Mutex<Journal>>,
     kept: Kept<R::Session>,
+    at_work: watch::Sender<Option<R::Session>>,
 }
 
 /// What a run works on.
@@ -58,6 +60,8 @@ pub enum RunError {
     Report(Refused),
     /// The files of the workflow are wrong.
     Workflow(LoadError),
+    /// Runs that are not over cannot be opened.
+    Broken(Vec<(String, RunError)>),
     /// The runner failed.
     Runner(RunnerError),
     /// These agents cannot be stopped, and may still run.
@@ -128,9 +132,16 @@ impl<R: Runner> Run<R> {
             journal,
             folder,
             kept,
+            at_work: watch::Sender::default(),
         };
 
-        run.enter().await?;
+        if let Err(error) = run.enter().await {
+            // Nobody has the run, so nobody could stop its agent.
+            run.dismiss(run.agents()).await?;
+
+            return Err(error);
+        }
+
         Ok(run)
     }
 
@@ -167,13 +178,17 @@ impl<R: Runner> Run<R> {
             kept.status = Status::Working;
         }
 
-        Ok(Self {
+        let run = Self {
             runner,
             loaded,
             journal,
             folder,
             kept,
-        })
+            at_work: watch::Sender::default(),
+        };
+
+        run.tell();
+        Ok(run)
     }
 
     /// Where the run is.
@@ -194,6 +209,11 @@ impl<R: Runner> Run<R> {
     /// The folder where it is kept.
     pub fn folder(&self) -> &Path {
         &self.folder
+    }
+
+    /// The agent on the task of the state, while it works or waits for an answer. It tells each change.
+    pub fn at_work(&self) -> watch::Receiver<Option<R::Session>> {
+        self.at_work.subscribe()
     }
 
     /// What it works on.
@@ -340,9 +360,7 @@ impl<R: Runner> Run<R> {
             return Err(self.not_now("it is over"));
         }
 
-        let agents = self.kept.sessions.keys().cloned().collect();
-
-        if let Err(error) = self.dismiss(agents).await {
+        if let Err(error) = self.dismiss(self.agents()).await {
             self.pause(error.to_string()).await?;
 
             return Err(error);
@@ -545,7 +563,21 @@ impl<R: Runner> Run<R> {
 
     async fn set(&mut self, status: Status) -> Result<(), RunError> {
         self.kept.status = status;
+        self.tell();
         self.save().await
+    }
+
+    /// Tells who is at work.
+    fn tell(&self) {
+        let agent = self.task().ok().filter(|_| self.has_agent());
+        let session = agent.and_then(|(_, agent)| self.kept.sessions.get(&agent).cloned());
+
+        self.at_work.send_replace(session);
+    }
+
+    /// The agents that have a conversation.
+    fn agents(&self) -> Vec<String> {
+        self.kept.sessions.keys().cloned().collect()
     }
 
     /// Writes what is kept, whole or not at all, even when the machine stops.
@@ -577,6 +609,21 @@ impl<R: Runner> Run<R> {
     fn journal(&self) -> MutexGuard<'_, Journal> {
         lock(&self.journal)
     }
+}
+
+/// Whether the run kept in `folder` was over, when its file still tells it.
+pub(crate) async fn was_over(folder: &Path) -> bool {
+    #[derive(Deserialize)]
+    struct Last {
+        status: Status,
+    }
+
+    let text = tokio::fs::read(folder.join(KEPT)).await;
+    let last = text
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok());
+
+    last.is_some_and(|Last { status }| matches!(status, Status::Ended | Status::Stopped))
 }
 
 /// The workflow `name`, from the folder `workflows`.
@@ -672,6 +719,13 @@ impl fmt::Display for RunError {
             Self::NotNow(why) | Self::Git(why) => f.write_str(why),
             Self::Report(refused) => refused.fmt(f),
             Self::Workflow(error) => error.fmt(f),
+            Self::Broken(runs) => {
+                for (name, error) in runs {
+                    writeln!(f, "the run {name} cannot be opened: {error}")?;
+                }
+
+                f.write_str("mend each one, or move its folder away")
+            }
             Self::Runner(error) => error.fmt(f),
             Self::Stop(left) => {
                 let left = left.iter();
@@ -693,6 +747,7 @@ impl Error for RunError {
             Self::NotNow(_) | Self::Git(_) => None,
             Self::Report(refused) => Some(refused),
             Self::Workflow(error) => Some(error),
+            Self::Broken(runs) => runs.first().map(|(_, error)| error as _),
             Self::Runner(error) => Some(error),
             Self::Stop(left) => left.first().map(|(_, error)| error as _),
             Self::Value(error) => Some(error),

@@ -23,7 +23,7 @@ http = "1"
 quoll = { workspace = true, features = ["mcp"] }
 # The form of the settings.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
-tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread"] }
 # The settings.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 # The log, on the standard error.

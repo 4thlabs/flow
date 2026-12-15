@@ -13,5 +13,5 @@ pub use journal::Journal;
 pub use problems::{Problem, Problems};
 pub use run::Run;
 pub use runner::Runner;
-pub use runs::{Failure, Runs};
+pub use runs::{Failure, Held, Runs};
 pub use workflow::{Prompt, Workflow};

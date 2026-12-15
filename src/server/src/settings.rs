@@ -20,7 +20,7 @@ pub struct Settings {
     /// The language of the maintainer.
     pub language: String,
     /// The program of Orca: its path, or its name in the `PATH`.
-    pub orca: String,
+    pub orca: PathBuf,
 }
 
 /// Why the settings cannot be used, with their file.
@@ -48,6 +48,12 @@ impl Settings {
 
         settings.workflows = folder.join(settings.workflows);
         settings.runs = folder.join(settings.runs);
+
+        // A name alone is looked for in the `PATH`.
+        if settings.orca.components().count() > 1 {
+            settings.orca = folder.join(settings.orca);
+        }
+
         Ok(settings)
     }
 }

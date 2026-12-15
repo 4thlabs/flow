@@ -5,10 +5,9 @@ use std::sync::Arc;
 use axum::Router;
 use flow_api::{Api, ApiServices};
 use flow_core::runner::Orca;
-use flow_core::{Run, Runs};
+use flow_core::{Held, Runs};
 use quoll::tools::Tools;
 use quoll::{Error, server};
-use tokio::sync::OwnedMutexGuard;
 
 /// The path where an agent finds its tools.
 pub const AGENTS: &str = "/agent/mcp";
@@ -27,7 +26,7 @@ pub struct App {
 
 impl App {
     /// The run `name`, for the caller alone until it drops it.
-    pub(crate) async fn run(&self, name: &str) -> quoll::Result<OwnedMutexGuard<Run<Orca>>> {
+    pub(crate) async fn run(&self, name: &str) -> quoll::Result<Held<Orca>> {
         let run = self.runs.run(name).await;
 
         run.ok_or_else(|| Error::not_found(format!("flow has no run {name:?}")))

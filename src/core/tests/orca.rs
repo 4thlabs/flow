@@ -110,7 +110,7 @@ async fn an_agent_starts_with_its_prompt_as_it_is() {
     assert_eq!(
         printed,
         format!(
-            "claude\n--permission-mode\nbypassPermissions\n--model\nclaude-haiku-5-5\n--effort\nlow\n--append-system-prompt-file\n{folder}/system.md\n--mcp-config\n{tools}\n--\n\
+            "claude\n--permission-mode\nbypassPermissions\n--model\nclaude-haiku-5-5\n--effort\nlow\n--append-system-prompt-file\n{folder}/system.md\n--strict-mcp-config\n--mcp-config\n{tools}\n--\n\
              {PROMPT}\n"
         )
     );
@@ -342,6 +342,26 @@ async fn called(listener: &TcpListener) -> String {
 }
 
 #[tokio::test]
+async fn the_end_of_an_agent_is_told() {
+    let desk = Desk::new();
+    let terminal = desk.start("it's.md").await.expect("it starts");
+
+    desk.calls();
+    assert_eq!(orca().ended(&terminal).await, Ok(()));
+    assert_eq!(desk.calls()[..2], ["terminal", "wait"]);
+
+    // It had ended before.
+    desk.answers("terminal-wait", GONE);
+    assert_eq!(orca().ended(&terminal).await, Ok(()));
+
+    desk.answers(
+        "terminal-wait",
+        r#"{"error": {"code": "x", "message": "x"}}"#,
+    );
+    orca().ended(&terminal).await.expect_err("orca cannot tell");
+}
+
+#[tokio::test]
 #[ignore = "it starts a Claude in the real Orca, from a worktree that Orca knows"]
 async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let program = std::env::var("ORCA_CLI_COMMAND").unwrap_or_else(|_| "orca".to_owned());
@@ -371,7 +391,10 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let running = orca.is_running(&terminal).await;
 
     // Before the checks, so that none of them leaves the agent there.
-    orca.stop(&terminal).await.expect("it stops");
+    let (stopped, ended) = tokio::join!(orca.stop(&terminal), orca.ended(&terminal));
+
+    stopped.expect("it stops");
+    ended.expect("it tells");
 
     assert_eq!((first.as_str(), second.as_str()), ("/first", "/second"));
     assert_eq!((sent, running), (Ok(()), Ok(true)));

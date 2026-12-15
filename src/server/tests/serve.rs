@@ -30,6 +30,15 @@ next = [{ id = "R", to = "End" }]
 [state.End]
 "#;
 
+/// Its paths start from its folder, not from the one of the tests.
+const SETTINGS: &str = "
+listen    = '127.0.0.1:0'
+workflows = 'workflows'
+runs      = 'runs'
+language  = 'French'
+orca      = './orca'
+";
+
 /// The folders of a test: the settings, a workflow and a worktree.
 struct Place(TempDir);
 
@@ -43,16 +52,12 @@ impl Place {
     fn new() -> Self {
         let place = Self(tempfile::tempdir().expect("a folder"));
         let orca = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/orca.sh");
-        let settings = format!(
-            "listen = '127.0.0.1:0'\nworkflows = 'workflows'\nruns = 'runs'\nlanguage = 'French'\norca = '{}'\n",
-            orca.display()
-        );
-
         fs::create_dir_all(place.path("workflows/small")).expect("a folder");
         fs::create_dir(place.path("worktree")).expect("a folder");
+        std::os::unix::fs::symlink(orca, place.path("orca")).expect("a link");
 
         for (file, text) in [
-            ("flow.toml", settings.as_str()),
+            ("flow.toml", SETTINGS),
             ("workflows/small/workflow.toml", WORKFLOW),
             (
                 "workflows/small/write.md",
