@@ -1,7 +1,5 @@
 //! A run: a workflow that goes from its first state to its end, on one subject, with its agents.
 
-mod git;
-
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -16,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::check::{Refused, check};
+use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
@@ -50,8 +49,9 @@ pub struct Opening {
     pub repo: String,
     /// What the run works on, such as the number of an issue.
     pub subject: String,
-    /// The folder where the agents work: a worktree made for the run, on its branch.
-    pub worktree: PathBuf,
+    /// The folder where the agents work: a worktree for this run, on its branch. Else flow makes one, and removes it at
+    /// the end.
+    pub worktree: Option<PathBuf>,
     /// The language of the maintainer.
     pub language: String,
 }
@@ -87,6 +87,8 @@ const REMINDERS: u32 = 2;
 #[derive(Debug, Serialize, Deserialize)]
 struct Kept<S> {
     opening: Opening,
+    /// The folder where the agents work, once it is there.
+    worktree: Option<PathBuf>,
     state: String,
     /// The `n` of the last report that the run acted on.
     seen: i64,
@@ -121,8 +123,11 @@ impl<R: Runner> Run<R> {
         let folder = absolute(&folder)?;
         let loaded = load(workflows, &opening.workflow).await?;
 
-        opening.worktree = absolute(&opening.worktree)?;
-        git::branch(&opening.worktree).await?;
+        if let Some(worktree) = &mut opening.worktree {
+            *worktree = absolute(worktree)?;
+            git::branch(worktree).await?;
+        }
+
         tokio::fs::create_dir_all(&folder)
             .await
             .map_err(in_file(&folder))?;
@@ -139,6 +144,7 @@ impl<R: Runner> Run<R> {
         }
 
         let kept = Kept {
+            worktree: opening.worktree.clone(),
             opening,
             state: loaded.workflow.first.clone(),
             seen: 0,
@@ -245,6 +251,11 @@ impl<R: Runner> Run<R> {
         matches!(self.kept.status, Status::Ended | Status::Stopped)
     }
 
+    /// The folder where its agents work. It is not there before flow has made it, nor after flow removed it.
+    pub fn worktree(&self) -> Option<&Path> {
+        self.kept.worktree.as_deref()
+    }
+
     /// The folder where it is kept.
     pub fn folder(&self) -> &Path {
         &self.folder
@@ -284,6 +295,7 @@ impl<R: Runner> Run<R> {
             subject: format!("{} #{}", self.kept.opening.repo, self.kept.opening.subject),
             status: self.kept.status.clone(),
             last_report: self.last_report(),
+            worktree: self.left().map(Path::to_owned),
         })
     }
 
@@ -316,7 +328,7 @@ impl<R: Runner> Run<R> {
         self.refuse_unless_waiting("no task waits for a report")?;
 
         let (task, agent) = self.task()?;
-        let head = git::head(&self.kept.opening.worktree).await?;
+        let head = git::head(self.desk()?).await?;
 
         check(&report, &task, &head, self.journal().entries()).map_err(RunError::Report)?;
         self.push(agent, What::Report { report }).await?;
@@ -341,6 +353,11 @@ impl<R: Runner> Run<R> {
     ///
     /// When a file of the run cannot be written.
     pub async fn advance(&mut self) -> Result<(), RunError> {
+        // flow may have stopped before it removed the worktree, or the changes there are in a commit now.
+        if self.kept.status == Status::Ended {
+            return self.clean().await;
+        }
+
         let Some((n, outcome, summary)) = self.unseen() else {
             return Ok(());
         };
@@ -545,7 +562,9 @@ impl<R: Runner> Run<R> {
     /// Starts the task of the state, or ends the run when the state has none.
     async fn enter(&mut self) -> Result<(), RunError> {
         if self.current().task.is_none() {
-            return self.set(Status::Ended).await;
+            self.set(Status::Ended).await?;
+
+            return self.clean().await;
         }
 
         // What the run is when flow stops before the end of the start.
@@ -567,6 +586,14 @@ impl<R: Runner> Run<R> {
     async fn begin(&mut self) -> Result<(), RunError> {
         self.reminders = 0;
 
+        if self.kept.worktree.is_none() {
+            let (repo, name) = (&self.kept.opening.repo, self.name());
+            let made = self.runner.make_worktree(repo, &name).await;
+
+            self.kept.worktree = Some(made.map_err(RunError::Runner)?);
+            self.save().await?;
+        }
+
         let (task, agent) = self.task()?;
         let name = format!("{}-{task}", self.journal().entries().len() + 1);
         let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
@@ -586,14 +613,9 @@ impl<R: Runner> Run<R> {
 
         let opening = &self.kept.opening;
         let start = Start {
-            // Its name, which is the one of its folder.
-            run: &self
-                .folder
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy(),
+            run: &self.name(),
             title: &format!("{} #{} {task}", opening.repo, opening.subject),
-            worktree: &opening.worktree,
+            worktree: self.desk()?,
             conversation: &name,
             agent: &self.loaded.workflow.agents[&agent],
             system: (!system.is_empty()).then_some(file.as_path()),
@@ -614,15 +636,52 @@ impl<R: Runner> Run<R> {
         sent.map_err(RunError::Runner)
     }
 
+    /// Removes the worktree, when flow made it. One that holds changes stays, and the news of the run say so.
+    async fn clean(&mut self) -> Result<(), RunError> {
+        let Some(worktree) = self.left() else {
+            return Ok(());
+        };
+
+        if let Err(error) = self.runner.remove_worktree(worktree).await {
+            tracing::warn!("{}: its worktree stays: {error}", self.name());
+
+            return Ok(());
+        }
+
+        self.kept.worktree = None;
+        self.save().await
+    }
+
+    /// The worktree that flow made, while it is there.
+    fn left(&self) -> Option<&Path> {
+        match self.kept.opening.worktree {
+            Some(_) => None,
+            None => self.worktree(),
+        }
+    }
+
+    /// The worktree of a task.
+    fn desk(&self) -> Result<&Path, RunError> {
+        self.worktree()
+            .ok_or_else(|| self.not_now("it has no worktree"))
+    }
+
+    /// Its name, which is the one of its folder.
+    fn name(&self) -> String {
+        let name = self.folder.file_name().unwrap_or_default();
+
+        name.to_string_lossy().into_owned()
+    }
+
     /// The prompt of `task`, filled.
     async fn fill(&self, task: &str, scratch: &Path) -> Result<String, RunError> {
-        let opening = &self.kept.opening;
+        let (opening, worktree) = (&self.kept.opening, self.desk()?);
         let facts = Facts {
             repo: opening.repo.clone(),
             subject: opening.subject.clone(),
-            worktree: opening.worktree.display().to_string(),
-            branch: git::branch(&opening.worktree).await?,
-            head: git::head(&opening.worktree).await?,
+            worktree: worktree.display().to_string(),
+            branch: git::branch(worktree).await?,
+            head: git::head(worktree).await?,
             scratch: scratch.display().to_string(),
             language: opening.language.clone(),
         };
@@ -902,6 +961,12 @@ impl fmt::Display for RunError {
             Self::Value(error) => error.fmt(f),
             Self::File(file, error) => write!(f, "{}: {error}", file.display()),
         }
+    }
+}
+
+impl From<GitError> for RunError {
+    fn from(GitError(why): GitError) -> Self {
+        Self::Git(why)
     }
 }
 

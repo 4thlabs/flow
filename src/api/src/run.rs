@@ -17,8 +17,9 @@ pub struct NewRun {
     pub repo: String,
     /// What the run works on: the number of an issue.
     pub subject: String,
-    /// The absolute path of a worktree that Orca knows, made for this run, on its own branch.
-    pub worktree: String,
+    /// Left out: flow makes a worktree on a new branch, from the last state of main, and removes it at the end. Else the
+    /// absolute path of one that Orca knows, for this run only, on its own branch.
+    pub worktree: Option<String>,
 }
 
 /// A run.
@@ -45,8 +46,8 @@ pub struct RunDetail {
     pub run: Run,
     /// The last report of an agent. When the run asks, it holds the questions.
     pub last_report: Option<Report>,
-    /// The folder where its agents work.
-    pub worktree: String,
+    /// The folder where its agents work, while it is there.
+    pub worktree: Option<String>,
     /// The folder of its journal, `journal.jsonl`, and of the prompts that its agents got.
     pub folder: String,
 }

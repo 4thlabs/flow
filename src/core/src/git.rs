@@ -1,4 +1,4 @@
-//! What git says of a worktree.
+//! What flow asks git.
 
 use std::path::Path;
 use std::time::Duration;
@@ -6,37 +6,41 @@ use std::time::Duration;
 use tokio::process::Command;
 use tokio::time::timeout;
 
-use super::RunError;
+/// The longest that a call of git runs. One that fetches may be long.
+const TIMEOUT: Duration = Duration::from_secs(120);
 
-/// The longest that a call of git runs.
-const TIMEOUT: Duration = Duration::from_secs(30);
+/// Why git did not do what it was asked, or does not tell the state of a worktree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct GitError(pub(crate) String);
 
 /// What makes git answer for another repository than the one of the folder, as in a hook.
 const CALLER: [&str; 3] = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
 
 /// The full hash of the `HEAD` of `worktree`.
-pub(super) async fn head(worktree: &Path) -> Result<String, RunError> {
+pub(crate) async fn head(worktree: &Path) -> Result<String, GitError> {
     git(worktree, &["rev-parse", "HEAD"]).await
 }
 
+/// Gets the last state of the branches of `origin` in the repository at `path`.
+pub(crate) async fn fetch(path: &Path) -> Result<(), GitError> {
+    git(path, &["fetch", "--quiet", "origin"]).await.map(drop)
+}
+
 /// The branch of `worktree`.
-pub(super) async fn branch(worktree: &Path) -> Result<String, RunError> {
+pub(crate) async fn branch(worktree: &Path) -> Result<String, GitError> {
     let branch = git(worktree, &["branch", "--show-current"]).await?;
 
     match branch.is_empty() {
-        true => Err(RunError::Git(format!(
-            "{} is on no branch",
-            worktree.display()
-        ))),
+        true => Err(GitError(format!("{} is on no branch", worktree.display()))),
         false => Ok(branch),
     }
 }
 
-async fn git(worktree: &Path, args: &[&str]) -> Result<String, RunError> {
+async fn git(worktree: &Path, args: &[&str]) -> Result<String, GitError> {
     let failed = |why: &str| {
         let args = args.join(" ");
 
-        RunError::Git(format!("git {args} in {}: {why}", worktree.display()))
+        GitError(format!("git {args} in {}: {why}", worktree.display()))
     };
     let mut git = Command::new("git");
 

@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
 
@@ -75,6 +75,10 @@ struct Scene {
     is_slow: bool,
     /// Why the next start fails.
     fails: Option<String>,
+    /// The worktree that it makes, when it can.
+    worktree: Option<PathBuf>,
+    /// Whether the worktree holds changes.
+    is_dirty: bool,
 }
 
 impl Stage {
@@ -101,6 +105,26 @@ impl Stage {
 
 impl Runner for Stage {
     type Session = u32;
+
+    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, RunnerError> {
+        let mut scene = self.scene.lock().expect("the scene");
+        let made = scene.worktree.clone();
+
+        scene.calls.push(format!("make {repo} {name}"));
+        made.ok_or_else(|| RunnerError::NoAnswer("no such repository".to_owned()))
+    }
+
+    async fn remove_worktree(&self, worktree: &Path) -> Result<(), RunnerError> {
+        let mut scene = self.scene.lock().expect("the scene");
+
+        assert_eq!(Some(worktree), scene.worktree.as_deref());
+        scene.calls.push("remove".to_owned());
+
+        match scene.is_dirty {
+            true => Err(RunnerError::NoAnswer("?? x".to_owned())),
+            false => Ok(()),
+        }
+    }
 
     async fn start(&self, start: Start<'_>) -> Result<u32, RunnerError> {
         for path in [start.worktree, start.prompt] {
@@ -210,7 +234,7 @@ impl Place {
         place
     }
 
-    fn path(&self, name: &str) -> std::path::PathBuf {
+    fn path(&self, name: &str) -> PathBuf {
         self.0.path().join(name)
     }
 
@@ -219,7 +243,7 @@ impl Place {
             workflow: "workflow".to_owned(),
             repo: "4thlabs/flow".to_owned(),
             subject: "12".to_owned(),
-            worktree: self.path("worktree"),
+            worktree: Some(self.path("worktree")),
             language: "French".to_owned(),
         }
     }
@@ -689,7 +713,7 @@ async fn a_relative_folder_is_made_absolute() {
         workflow: "workflow".to_owned(),
         repo: "4thlabs/flow".to_owned(),
         subject: "12".to_owned(),
-        worktree: relative("worktree"),
+        worktree: Some(relative("worktree")),
         language: "French".to_owned(),
     };
     let run = Run::start(stage.clone(), place.0.path(), relative("run"), opening).await;
@@ -730,7 +754,7 @@ async fn runs_are_named_found_again_and_watched() {
     std::os::unix::fs::symlink(place.path("worktree"), &link).expect("a link");
 
     let linked = Opening {
-        worktree: link,
+        worktree: Some(link),
         ..opening("13")
     };
 
@@ -1046,6 +1070,78 @@ async fn an_agent_with_nothing_to_report_stops_in_peace() {
         None
     );
     assert_eq!(*run.status(), Status::Ended);
+}
+
+#[tokio::test]
+async fn flow_makes_the_worktree_and_removes_it() {
+    for is_dirty in [false, true] {
+        let (place, stage) = (Place::new(), Stage::default());
+        let opening = Opening {
+            worktree: None,
+            ..place.opening()
+        };
+        let (tell, mut news) = unbounded_channel();
+        let folder = place.path("runs");
+        let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell).await;
+        let (runs, _) = runs.expect("the folder");
+
+        // It is not made: the run is there, and tries again.
+        let name = runs.start(opening).await.expect("it is there");
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        assert_eq!(*run.status(), paused("no such repository"));
+        assert_eq!(run.worktree(), None);
+
+        {
+            let mut scene = stage.scene.lock().expect("the scene");
+
+            (scene.worktree, scene.is_dirty) = (Some(place.path("worktree")), is_dirty);
+        }
+
+        run.restart().await.expect("it restarts");
+        assert_eq!(run.worktree(), Some(place.path("worktree").as_path()));
+        assert_eq!(
+            stage.calls(),
+            [
+                "make 4thlabs/flow flow-12",
+                "make 4thlabs/flow flow-12",
+                "start 1 [4thlabs/flow #12 write] (Be brief.) Write 12 on issue-12.",
+            ]
+        );
+        drop(run);
+
+        // Another run is refused in it.
+        let error = runs.start(place.opening()).await.expect_err("it is taken");
+
+        assert!(
+            error.to_string().contains("in this worktree already"),
+            "{error}"
+        );
+
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+        give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+        assert_eq!(stage.calls().last().expect("a call"), "remove");
+        assert_eq!(*run.status(), Status::Ended);
+        assert_eq!(run.worktree().is_some(), is_dirty);
+        drop(run);
+
+        while let Some(last) = news.recv().await {
+            if last.status == Status::Ended {
+                assert_eq!(last.to_string().contains("Its worktree stays"), is_dirty);
+                break;
+            }
+        }
+
+        // At its next start, flow tries again.
+        stage.scene.lock().expect("the scene").is_dirty = false;
+
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        run.advance().await.expect("it has ended");
+        assert_eq!(run.worktree(), None);
+    }
 }
 
 #[tokio::test]

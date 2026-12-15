@@ -1,6 +1,7 @@
 //! What the maintainer must know of a run.
 
 use std::fmt;
+use std::path::PathBuf;
 
 use flow_api::{Point, Report, Status};
 
@@ -15,6 +16,8 @@ pub struct News {
     pub status: Status,
     /// The last report of its agents.
     pub last_report: Option<Report>,
+    /// The worktree that flow made for it, when it is still there.
+    pub worktree: Option<PathBuf>,
 }
 
 impl News {
@@ -68,6 +71,14 @@ impl fmt::Display for News {
 
                 if let Some(report) = report {
                     writeln!(f, "Its last report: {}\n", report.summary)?;
+                }
+
+                if let (Status::Ended, Some(worktree)) = (status, &self.worktree) {
+                    writeln!(
+                        f,
+                        "Its worktree stays, as flow could not remove it: look for changes that are in no commit, in {}\n",
+                        worktree.display()
+                    )?;
                 }
             }
         }

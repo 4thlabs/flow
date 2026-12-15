@@ -1,6 +1,8 @@
 #!/bin/sh
 # An `orca` for the tests. A terminal is the folder of its worktree: each call adds its arguments to `calls` there, and
-# prints the file `<command>.json` of that folder, if there is one.
+# prints the file `<command>.json` of that folder, if there is one. With no terminal, the folder is the one of the program.
+
+folder=$(dirname "$0")
 
 for arg in "$@"; do
   case $arg in

@@ -14,6 +14,7 @@ fn ended() -> News {
         subject: "4thlabs/flow #12".to_owned(),
         status: Status::Ended,
         last_report: None,
+        worktree: None,
     }
 }
 
