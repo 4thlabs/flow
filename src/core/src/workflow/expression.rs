@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use cel::common::ast::{ComprehensionExpr, EntryExpr, Expr, operators};
+use cel::common::ast::{CallExpr, ComprehensionExpr, EntryExpr, Expr, LiteralValue, operators};
 use cel::{Env, IdedExpr, Program};
 
 use crate::problems::Finder;
@@ -58,6 +58,8 @@ enum Shape {
     Any,
     /// The element of an empty list: there is none.
     Nothing,
+    /// A text or a number, never true or false.
+    Value,
     List(Box<Shape>),
     /// An object of the journal.
     Object(Object),
@@ -81,16 +83,16 @@ impl Object {
     fn key(self, key: &str) -> Option<Shape> {
         match (self, key) {
             (Self::Entry, "report") => Some(Shape::Object(Self::Given)),
-            (Self::Entry, "n" | "from" | "to" | "answers" | "words") => Some(Shape::Any),
-            (Self::Report, "n") => Some(Shape::Any),
+            (Self::Entry, "n" | "from" | "to" | "answers" | "words") => Some(Shape::Value),
+            (Self::Report, "n") => Some(Shape::Value),
             (Self::Given | Self::Report, "points") => Some(Shape::list(Self::Point)),
             (Self::Given | Self::Report, "task" | "outcome" | "head" | "summary") => {
-                Some(Shape::Any)
+                Some(Shape::Value)
             }
-            (
-                Self::Point,
-                "kind" | "text" | "id" | "severity" | "where" | "detail" | "again" | "options",
-            ) => Some(Shape::Any),
+            (Self::Point, "options") => Some(Shape::List(Box::new(Shape::Value))),
+            (Self::Point, "kind" | "text" | "id" | "severity" | "where" | "detail" | "again") => {
+                Some(Shape::Value)
+            }
             _ => None,
         }
     }
@@ -133,8 +135,8 @@ pub(super) type Lets = BTreeMap<String, (usize, Option<Expression>)>;
 
 /// Checks the names and the keys that the expressions of a workflow read.
 pub(super) struct Checker {
-    /// The functions of CEL.
-    functions: Env,
+    /// The functions and the types of CEL.
+    cel: Env,
     lets: Lets,
     /// What each `let` gives, once it is checked, or `None` while it is.
     shapes: BTreeMap<String, Option<Shape>>,
@@ -143,7 +145,7 @@ pub(super) struct Checker {
 impl Checker {
     pub(super) fn new(lets: Lets) -> Self {
         Self {
-            functions: Env::stdlib(),
+            cel: Env::stdlib(),
             lets,
             shapes: BTreeMap::new(),
         }
@@ -162,7 +164,7 @@ impl Checker {
     pub(super) fn check_guard(&mut self, at: usize, guard: &Expression, finder: &mut Finder<'_>) {
         let shape = Walk::new(self, at, finder).shape_of(guard.program.expression());
 
-        if matches!(shape, Shape::List(_) | Shape::Object(_)) {
+        if matches!(shape, Shape::List(_) | Shape::Object(_) | Shape::Value) {
             finder.add(at, "a guard must give true or false");
         }
     }
@@ -226,7 +228,8 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// What `expression` gives. Each part of it is walked once, so that each problem is found.
     fn shape_of(&mut self, expression: &IdedExpr) -> Shape {
         match &expression.expr {
-            Expr::Unspecified | Expr::Literal(_) => Shape::Any,
+            Expr::Unspecified | Expr::Literal(LiteralValue::Boolean(_)) => Shape::Any,
+            Expr::Literal(_) => Shape::Value,
             Expr::Ident(name) => self.name(name),
             Expr::Select(select) => {
                 let shape = self.shape_of(&select.operand);
@@ -235,13 +238,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 // `has(report.head)` gives true or false, not the value.
                 if select.test { Shape::Any } else { value }
             }
-            Expr::Call(call) => {
-                let target = call.target.as_deref();
-                let values = target.into_iter().chain(&call.args);
-                let shapes = values.map(|value| self.shape_of(value)).collect();
-
-                self.call(&call.func_name, shapes)
-            }
+            Expr::Call(call) => self.call(call),
             Expr::List(list) => {
                 let elements = list.elements.iter();
                 let element = elements.fold(Shape::Nothing, |shape, element| {
@@ -251,7 +248,13 @@ impl<'a, 'f> Walk<'a, 'f> {
                 Shape::List(Box::new(element))
             }
             Expr::Map(map) => self.entries(map.entries.iter().map(|entry| &entry.expr)),
-            Expr::Struct(object) => self.entries(object.entries.iter().map(|entry| &entry.expr)),
+            Expr::Struct(object) => {
+                self.add(format!(
+                    "{:?} is not a type that flow gives",
+                    object.type_name
+                ));
+                self.entries(object.entries.iter().map(|entry| &entry.expr))
+            }
             Expr::Comprehension(comprehension) => self.comprehension(comprehension),
         }
     }
@@ -270,6 +273,8 @@ impl<'a, 'f> Walk<'a, 'f> {
             JOURNAL => return Shape::list(Object::Entry),
             REPORTS => return Shape::list(Object::Report),
             REPORT => return Shape::Object(Object::Report),
+            // A type, as in `type(report.head) == null_type`.
+            _ if self.checker.cel.types().find_type(name).is_some() => return Shape::Any,
             _ => {}
         }
 
@@ -292,35 +297,72 @@ impl<'a, 'f> Walk<'a, 'f> {
                 self.add(format!("a list has no key {key:?}"));
                 Shape::Any
             }
+            Shape::Value => {
+                self.add(format!("a text or a number has no key {key:?}"));
+                Shape::Any
+            }
             Shape::Any | Shape::Nothing => Shape::Any,
         }
     }
 
-    /// What the function or the operator `name` gives for `values`, its target first when it has one.
-    fn call(&mut self, name: &str, values: Vec<Shape>) -> Shape {
-        // An operator, such as `_+_`, is not written as a name.
-        let is_name = name
-            .trim_start_matches('.')
-            .chars()
-            .all(|c| c.is_alphanumeric() || c == '_');
-        let is_known = || {
-            let name = name.trim_start_matches('.');
+    /// What a function or an operator gives.
+    fn call(&mut self, call: &CallExpr) -> Shape {
+        let target = call.target.as_deref();
+        let values: Vec<Shape> = target
+            .into_iter()
+            .chain(&call.args)
+            .map(|value| self.shape_of(value))
+            .collect();
 
-            self.checker.functions.function(name).is_some()
-        };
+        self.check_function(call);
 
-        if is_name && !is_known() {
-            self.add(format!("{name:?} is not a function of CEL"));
-        }
-
-        let mut values = values.into_iter();
-
-        match (name, values.next(), values.next(), values.next()) {
-            (operators::CONDITIONAL, _, Some(yes), Some(no)) => yes.or(no),
-            (operators::ADD, Some(left), Some(right), _) => left.or(right),
-            (operators::INDEX, Some(list), ..) => list.element(),
+        match (call.func_name.as_str(), values.as_slice()) {
+            (operators::CONDITIONAL, [_, yes, no]) => yes.clone().or(no.clone()),
+            (operators::ADD, [left, right]) => left.clone().or(right.clone()),
+            (operators::INDEX, [of, _]) => match call.args.last().map(|index| &index.expr) {
+                // `report["head"]` is `report.head`.
+                Some(Expr::Literal(LiteralValue::String(key))) => self.key(of.clone(), key.inner()),
+                _ => of.clone().element(),
+            },
+            (
+                "size"
+                | operators::SUBSTRACT
+                | operators::MULTIPLY
+                | operators::DIVIDE
+                | operators::MODULO
+                | operators::NEGATE,
+                _,
+            ) => Shape::Value,
             _ => Shape::Any,
         }
+    }
+
+    /// Refuses a function that CEL does not have, or not with these arguments.
+    fn check_function(&mut self, call: &CallExpr) {
+        let name = call.func_name.trim_start_matches('.');
+
+        // An operator, such as `_+_`, is not written as a name.
+        if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return;
+        }
+
+        let is_method = call.target.is_some();
+        let count = call.args.len() + usize::from(is_method);
+
+        let problem = match self.checker.cel.function(name) {
+            None => "is not a function of CEL",
+            Some(function)
+                if !function.overloads().any(|overload| {
+                    overload.is_member_function() == is_method
+                        && overload.arg_types().len() == count
+                }) =>
+            {
+                "does not take these arguments"
+            }
+            Some(_) => return,
+        };
+
+        self.add(format!("{name:?} {problem}"));
     }
 
     fn entries<'e>(&mut self, entries: impl Iterator<Item = &'e EntryExpr>) -> Shape {

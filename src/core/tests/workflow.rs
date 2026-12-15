@@ -186,6 +186,32 @@ fn a_wrong_name_in_an_expression_is_refused() {
             "a list has no key \"kind\"",
         ),
         ("wrong", "a guard must give true or false"),
+        (
+            "report['outcom'] == 'done'",
+            "a report has no key \"outcom\"",
+        ),
+        (
+            "report.points['kind'] == 'finding'",
+            "a list has no key \"kind\"",
+        ),
+        (
+            "report.outcome.x == 'done'",
+            "a text or a number has no key \"x\"",
+        ),
+        ("Foo{a: 1} == 1", "\"Foo\" is not a type that flow gives"),
+        ("size() == 1", "\"size\" does not take these arguments"),
+        (
+            "contains('x')",
+            "\"contains\" does not take these arguments",
+        ),
+        (
+            "wrong.size(1, 2) == 1",
+            "\"size\" does not take these arguments",
+        ),
+        ("size(wrong)", "a guard must give true or false"),
+        ("size(wrong) - 1", "a guard must give true or false"),
+        ("'yes'", "a guard must give true or false"),
+        ("report.outcome", "a guard must give true or false"),
     ] {
         assert_eq!(
             problems_with(guard, expression),
@@ -255,4 +281,19 @@ fn every_problem_is_given_in_the_order_of_the_lines() {
          9: the state \"Proof\" does not exist\n\
          14: \"siz\" is not a function of CEL"
     );
+}
+
+#[test]
+fn an_expression_can_use_all_of_cel() {
+    for guard in [
+        "true",
+        "type(report.head) == null_type",
+        "report['outcome'] == 'done'",
+        "report.summary.contains('x') && report.task in ['a', 'b']",
+        "wrong.map(p, p.id).exists_one(id, id == 'F1')",
+        "size(wrong) > 1 ? true : false",
+        "wrong.all(p, !has(p.again) || p.again.startsWith('F'))",
+    ] {
+        parse(&TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard));
+    }
 }
