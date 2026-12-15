@@ -8,4 +8,4 @@ pub mod workflow;
 pub use assignment::{Assignment, Refused};
 pub use journal::Journal;
 pub use problems::{Problem, Problems};
-pub use workflow::Workflow;
+pub use workflow::{Prompt, Workflow};

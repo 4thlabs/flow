@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use flow_api::{Outcome, Report};
 use flow_core::Journal;
-use flow_core::journal::{MAINTAINER, What};
+use flow_core::journal::{MAINTAINER, What, reports};
 use tempfile::TempDir;
 
 /// A new folder, removed at the end of the test, and the path of a journal in it.
@@ -93,8 +93,7 @@ fn a_guard_sees_only_the_tasks_that_are_over() {
         journal.push(from, what).expect("it is written");
     }
 
-    let seen: Vec<(i64, &str)> = journal
-        .reports()
+    let seen: Vec<(i64, &str)> = reports(journal.entries())
         .map(|(n, report)| (n, report.task.as_str()))
         .collect();
 
@@ -195,7 +194,7 @@ fn a_null_of_an_agent_is_not_there_for_a_guard() {
             .expect("it is written");
 
         for _ in 0..2 {
-            let (_, report) = journal.reports().next().expect("the report");
+            let (_, report) = reports(journal.entries()).next().expect("the report");
 
             assert_eq!(has_again(report), expected, "{again}");
 

@@ -1,43 +1,10 @@
 //! Reads workflows, right and wrong.
 
 use flow_core::Workflow;
+use workflows::{TRANSLATION, example, parse};
 
-const NOTE: &str = include_str!("../../../docs/workflow-format.md");
-
-/// A workflow that shares no name with the one of the note.
-const TRANSLATION: &str = r#"
-first = "Draft"
-
-[let]
-wrong = "report.points.filter(p, p.kind == 'finding')"
-
-[state.Draft]
-do = "translate"
-next = [{ id = "T1", to = "Proofread" }]
-
-[state.Proofread]
-do = "proofread"
-next = [
-  { id = "T2", if = "size(wrong) > 0 && size(reports) < 10", to = "Draft" },
-  { id = "T3", to = "Published" },
-]
-
-[state.Published]
-"#;
-
-/// The example of the note: the first block of TOML in it.
-fn example() -> &'static str {
-    let (_, rest) = NOTE
-        .split_once("```toml\n")
-        .expect("the note has an example");
-    let (example, _) = rest.split_once("```").expect("the example ends");
-
-    example
-}
-
-fn parse(text: &str) -> Workflow {
-    Workflow::parse(text).unwrap_or_else(|problems| panic!("{problems}"))
-}
+#[path = "fixtures/workflows.rs"]
+mod workflows;
 
 /// The problems of `text`, one on each line.
 fn problems(text: &str) -> String {

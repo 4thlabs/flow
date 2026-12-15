@@ -6,7 +6,7 @@ use std::fmt;
 
 use flow_api::{Outcome, Point, Report, Severity};
 
-use crate::journal::{Journal, is_finished};
+use crate::journal::{Entry, is_finished, reports};
 
 /// A task sent to an agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +28,7 @@ impl Assignment {
     /// # Errors
     ///
     /// Every problem of the report.
-    pub fn check(&self, report: &Report, head: &str, journal: &Journal) -> Result<(), Refused> {
+    pub fn check(&self, report: &Report, head: &str, journal: &[Entry]) -> Result<(), Refused> {
         let mut problems = Vec::new();
 
         if report.task != self.task {
@@ -98,7 +98,7 @@ fn check_questions(report: &Report, problems: &mut Vec<String>) {
     }
 }
 
-fn check_findings(report: &Report, journal: &Journal, problems: &mut Vec<String>) {
+fn check_findings(report: &Report, journal: &[Entry], problems: &mut Vec<String>) {
     let mut ids = BTreeSet::new();
 
     for point in &report.points {
@@ -139,8 +139,8 @@ fn check_findings(report: &Report, journal: &Journal, problems: &mut Vec<String>
 }
 
 /// Whether `name` is the `id` of a `high` finding that a guard sees.
-fn was_high(name: &str, journal: &Journal) -> bool {
-    let mut points = journal.reports().flat_map(|(_, report)| &report.points);
+fn was_high(name: &str, journal: &[Entry]) -> bool {
+    let mut points = reports(journal).flat_map(|(_, report)| &report.points);
 
     points.any(
         |point| matches!(point, Point::Finding { id, severity: Severity::High, .. } if id == name),

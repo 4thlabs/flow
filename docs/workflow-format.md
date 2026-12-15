@@ -1,7 +1,7 @@
 # flow: workflows as data, with no Rust to write
 
 The base of flow, a server in Rust started from zero in a new repository. A design note of 2026-12-15. Built so far:
-steps 1 and 2 of "The order of the work".
+steps 1 to 3 of "The order of the work".
 
 - **The loop** is the one of the plugin `flow` 0.3.1 (`plugins/flow` of the repository `skills`), where a Sonnet session
   applies it by hand, from a table in prose.
@@ -44,9 +44,10 @@ state, task or guard.
 
 ## The example
 
-The loop of an issue, with its 20 transitions. A throwaway interpreter, on the crate `cel` 0.16.1, took the right one in
-25 chosen cases, then went through 8,000 random runs: each ended, or came to the task `ask` more than 5 times. In 800
-more, where every look found something to fix, at most 25 tasks went by between two `ask`.
+The loop of an issue, with its 20 transitions. The tests of `flow-core` read it from here, take the right transition in
+25 chosen cases, then go through random runs with made-up reports: each ends, or comes to the task `ask` more than 5
+times. It held over 16,000 of them. In the 8,000 where every look found something to fix, at most 25 tasks went by
+between two `ask`.
 
 `do` is the task sent when the issue enters the state.
 
@@ -256,6 +257,8 @@ What the maintainer said: {{said}}
   and `language` (the maintainer's). Guards do not read it.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
+- An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
+- `report` is not there before the first report, such as in the prompt of `code`.
 
 ## The let expressions
 
@@ -268,6 +271,9 @@ flow evaluates those that are a `let` first, then adds them to the context. So:
   does not protect it. So `looks[size(looks) - 1]` is not a `let`;
 - flow refuses, when it reads a workflow, a `let` that uses itself, and a name that is neither a `let` nor one flow
   gives.
+
+When an expression has no value all the same, such as `p.again` read with no `has`, flow takes no transition, and says
+which expression and why.
 
 It also compares the keys that an expression reads with the form of a report. CEL finds `report.outcom` only when it
 evaluates it.
@@ -378,7 +384,7 @@ Five steps, each useful alone. The issues come later.
    can call it later, if it is useful.
 2. **The report and the journal**: validate a report, write the journal, read it again. From `report.rs` and `journal.rs`.
 3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
-   reports, as the throwaway interpreter did: each run must end, or come to the task `ask`.
+   reports: each run must end, or come to the task `ask`.
 4. **The agents in Orca**: start one, send it a message, stop it. From `runner.rs` and `runner/orca.rs`.
 5. **The MCP tools**, each a route of the contract: give a report, answer a question, send a message, restart a task,
    stop a run.

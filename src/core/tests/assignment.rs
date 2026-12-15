@@ -1,8 +1,8 @@
 //! Checks the reports that end a task.
 
 use flow_api::{Outcome, Point, Report, Severity};
-use flow_core::journal::What;
-use flow_core::{Assignment, Journal};
+use flow_core::Assignment;
+use flow_core::journal::{Entry, What};
 
 const HEAD: &str = "3e03c9e42718473aa607252aab95aa4533f4c428";
 
@@ -54,8 +54,7 @@ fn question() -> Point {
 /// The problems of `report`, for a task sent the findings `sent`. The journal holds the high `H1` and the low `L1`,
 /// then the high `H2` in a report that failed.
 fn problems(report: &Report, sent: &[&str]) -> String {
-    let folder = tempfile::tempdir().expect("a folder");
-    let mut journal = Journal::open(&folder.path().join("journal.jsonl")).expect("a journal");
+    let mut journal = Vec::new();
 
     for (outcome, points) in [
         (
@@ -69,9 +68,11 @@ fn problems(report: &Report, sent: &[&str]) -> String {
     ] {
         let report = self::report(outcome, points);
 
-        journal
-            .push("reviewer", What::Report { report })
-            .expect("it is written");
+        journal.push(Entry {
+            n: journal.len() as i64 + 1,
+            from: "reviewer".to_owned(),
+            what: What::Report { report },
+        });
     }
 
     let assignment = Assignment {
