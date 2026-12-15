@@ -1,0 +1,322 @@
+//! Reads workflows, right and wrong.
+
+use flow_core::Workflow;
+
+const NOTE: &str = include_str!("../../../docs/workflow-format.md");
+
+/// A workflow that shares no name with the one of the note.
+const TRANSLATION: &str = r#"
+first = "Draft"
+
+[let]
+wrong = "report.points.filter(p, p.kind == 'finding')"
+
+[state.Draft]
+do = "translate"
+next = [{ id = "T1", to = "Proofread" }]
+
+[state.Proofread]
+do = "proofread"
+next = [
+  { id = "T2", if = "size(wrong) > 0 && size(reports) < 10", to = "Draft" },
+  { id = "T3", to = "Published" },
+]
+
+[state.Published]
+"#;
+
+/// The example of the note: the first block of TOML in it.
+fn example() -> &'static str {
+    let (_, rest) = NOTE
+        .split_once("```toml\n")
+        .expect("the note has an example");
+    let (example, _) = rest.split_once("```").expect("the example ends");
+
+    example
+}
+
+fn parse(text: &str) -> Workflow {
+    Workflow::parse(text).unwrap_or_else(|problems| panic!("{problems}"))
+}
+
+/// The problems of `text`, one on each line.
+fn problems(text: &str) -> String {
+    Workflow::parse(text).expect_err(text).to_string()
+}
+
+/// The problems of `TRANSLATION` once `from` is `to`.
+fn problems_with(from: &str, to: &str) -> String {
+    assert!(TRANSLATION.contains(from), "{from}");
+
+    problems(&TRANSLATION.replacen(from, to, 1))
+}
+
+#[test]
+fn the_example_of_the_note_is_right() {
+    let workflow = parse(example());
+    let transitions = workflow.states.values().flat_map(|state| &state.next);
+
+    assert_eq!(workflow.first, "Dev");
+    assert_eq!(workflow.lets.len(), 10);
+    assert_eq!(workflow.states.len(), 9);
+    assert_eq!(transitions.count(), 20);
+}
+
+#[test]
+fn another_workflow_is_right() {
+    let workflow = parse(TRANSLATION);
+    let proofread = &workflow.states["Proofread"];
+    let guard = proofread.next[0].guard.as_ref().map(|guard| guard.source());
+
+    assert_eq!(proofread.task.as_deref(), Some("proofread"));
+    assert_eq!(guard, Some("size(wrong) > 0 && size(reports) < 10"));
+    assert_eq!(proofread.next[1].to, "Published");
+    assert!(workflow.states["Published"].task.is_none());
+}
+
+#[test]
+fn a_wrong_form_is_refused() {
+    for (from, to, expected) in [
+        ("first = \"Draft\"", "", "1: missing field `first`"),
+        (
+            "first",
+            "frist",
+            "2: unknown field `frist`, expected one of `first`, `let`, `state`",
+        ),
+        (
+            "\"Draft\"",
+            "1",
+            "2: invalid type: integer `1`, expected a string",
+        ),
+        ("to = \"Proofread\"", "", "9: missing field `to`"),
+        (
+            "if =",
+            "fi =",
+            "14: unknown field `fi`, expected one of `id`, `if`, `to`",
+        ),
+        (
+            "[state.Draft]",
+            "[state.Draft",
+            "7: unclosed table, expected `]`",
+        ),
+    ] {
+        assert_eq!(problems_with(from, to), expected, "{from} -> {to}");
+    }
+}
+
+#[test]
+fn a_wrong_transition_is_refused() {
+    for (from, to, expected) in [
+        (
+            "first = \"Draft\"",
+            "first = \"Dratf\"",
+            "2: the state \"Dratf\" does not exist",
+        ),
+        (
+            "to = \"Proofread\"",
+            "to = \"Proof\"",
+            "9: the state \"Proof\" does not exist",
+        ),
+        (
+            "do = \"translate\"",
+            "",
+            "7: the state \"Draft\" must have both `do` and `next`, or none of them to end the run",
+        ),
+        (
+            "[{ id = \"T1\", to = \"Proofread\" }]",
+            "[]",
+            "7: the state \"Draft\" must have both `do` and `next`, or none of them to end the run",
+        ),
+        ("\"T3\"", "\"T1\"", "15: the id \"T1\" is already taken"),
+        (
+            "\"T3\", to",
+            "\"T3\", if = \"true\", to",
+            "15: the last line of `next` must have no `if`",
+        ),
+    ] {
+        assert_eq!(problems_with(from, to), expected, "{from} -> {to}");
+    }
+}
+
+#[test]
+fn a_wrong_name_in_an_expression_is_refused() {
+    let guard = "size(wrong) > 0 && size(reports) < 10";
+
+    for (expression, expected) in [
+        (
+            "size(wrogn) > 0",
+            "\"wrogn\" is not a let, nor a name that flow gives",
+        ),
+        ("run.head == report.head", "\"run\" is for the prompts only"),
+        (
+            "siz(wrong) > 0",
+            "\"siz\" is not a function that flow gives",
+        ),
+        (
+            "reports.any(r, true)",
+            "\"any\" is not a function that flow gives\n14: \"r\" is not a let, nor a name that flow gives",
+        ),
+        ("report.outcom == 'done'", "a report has no key \"outcom\""),
+        (
+            "wrong.exists(p, has(p.agian))",
+            "a point has no key \"agian\"",
+        ),
+        (
+            "reports[0].points[0].knid == ''",
+            "a point has no key \"knid\"",
+        ),
+        (
+            "(size(wrong) == 0 ? [] : wrong).exists(p, p.sev == 'high')",
+            "a point has no key \"sev\"",
+        ),
+        (
+            "reports.map(r, r.points).exists(ps, ps.exists(p, p.idd == ''))",
+            "a point has no key \"idd\"",
+        ),
+        (
+            "journal.exists(e, e.form == 'maintainer')",
+            "an entry of the journal has no key \"form\"",
+        ),
+        (
+            "journal.exists(e, has(e.report) && e.report.n > 1)",
+            "a report has no key \"n\"",
+        ),
+        (
+            "report.points.kind == 'finding'",
+            "a list has no key \"kind\"",
+        ),
+        ("wrong", "a guard must give true or false"),
+        (
+            "report['outcom'] == 'done'",
+            "a report has no key \"outcom\"",
+        ),
+        (
+            "report.points['kind'] == 'finding'",
+            "a list has no key \"kind\"",
+        ),
+        (
+            "report.outcome.x == 'done'",
+            "a text or a number has no key \"x\"",
+        ),
+        ("Foo{a: 1} == 1", "\"Foo\" is not a type that flow gives"),
+        ("size() == 1", "\"size\" does not take these arguments"),
+        (
+            "contains('x')",
+            "\"contains\" does not take these arguments",
+        ),
+        (
+            "wrong.size(1, 2) == 1",
+            "\"size\" does not take these arguments",
+        ),
+        ("size(wrong)", "a guard must give true or false"),
+        ("size(wrong) - 1", "a guard must give true or false"),
+        ("'yes'", "a guard must give true or false"),
+        ("{'ok': true}", "a guard must give true or false"),
+        (
+            "report['points'].exists(p, p.knid == 'finding')",
+            "a point has no key \"knid\"",
+        ),
+        ("report.outcome", "a guard must give true or false"),
+    ] {
+        assert_eq!(
+            problems_with(guard, expression),
+            format!("14: {expected}"),
+            "{expression}"
+        );
+    }
+}
+
+#[test]
+fn an_expression_that_does_not_compile_is_refused() {
+    let problems = problems_with("size(wrong) > 0 &&", "size(wrong > 0 &&");
+
+    assert!(
+        problems.starts_with("14: not a CEL expression: "),
+        "{problems}"
+    );
+}
+
+#[test]
+fn a_wrong_let_is_refused() {
+    for (to, expected) in [
+        ("wrong = \"wrong\"", "5: the let \"wrong\" uses itself"),
+        (
+            "a = \"wrong\"\nwrong = \"[1].filter(x, size(a) == x)\"",
+            "5: the let \"a\" uses itself",
+        ),
+        (
+            "report = \"1\"\nwrong = \"[1]\"",
+            "5: the let \"report\" has a name that flow gives",
+        ),
+        (
+            "to-fix = \"1\"\nwrong = \"[1]\"",
+            "5: the let \"to-fix\" is not a name in CEL",
+        ),
+        (
+            "unused = \"report.hed\"\nwrong = \"[1]\"",
+            "5: a report has no key \"hed\"",
+        ),
+        (
+            "\".x\" = \"1\"\nwrong = \"[1]\"",
+            "5: the let \".x\" is not a name in CEL",
+        ),
+        (
+            "string = \"string\"\nwrong = \"[1]\"",
+            "5: the let \"string\" has the name of a type of CEL",
+        ),
+    ] {
+        let from = "wrong = \"report.points.filter(p, p.kind == 'finding')\"";
+
+        assert_eq!(problems_with(from, to), expected, "{to}");
+    }
+}
+
+#[test]
+fn the_variable_of_a_loop_hides_a_let() {
+    let text = TRANSLATION.replace(
+        "size(wrong) > 0",
+        "reports.exists(wrong, wrong.task == 'x')",
+    );
+
+    parse(&text);
+}
+
+#[test]
+fn every_problem_is_given_in_the_order_of_the_lines() {
+    let text = TRANSLATION
+        .replace("p.kind", "p.knid")
+        .replace("to = \"Proofread\"", "to = \"Proof\"")
+        .replace("size(reports)", "size(report.head) + siz(1)");
+
+    assert_eq!(
+        problems(&text),
+        "5: a point has no key \"knid\"\n\
+         9: the state \"Proof\" does not exist\n\
+         14: \"siz\" is not a function that flow gives"
+    );
+}
+
+#[test]
+fn an_expression_can_use_all_of_cel() {
+    for guard in [
+        "true",
+        "type(report.head) == null_type",
+        "report['outcome'] == 'done'",
+        "report.summary.contains('x') && report.task in ['a', 'b']",
+        "wrong.map(p, p.id).exists_one(id, id == 'F1')",
+        "size(wrong) > 1 ? true : false",
+        "wrong.all(p, !has(p.again) || p.again.startsWith('F'))",
+        "{'a': true}['a'] && {'a': true}.a",
+    ] {
+        parse(&TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard));
+    }
+}
+
+#[test]
+fn an_id_taken_twice_is_told_at_its_second_place() {
+    let text = TRANSLATION
+        .replace("Draft", "Zebra")
+        .replace("\"T2\"", "\"T1\"");
+
+    assert_eq!(problems(&text), "14: the id \"T1\" is already taken");
+}

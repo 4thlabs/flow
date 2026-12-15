@@ -1,7 +1,7 @@
 # flow: workflows as data, with no Rust to write
 
-The base of flow, a server in Rust started from zero in a new repository. A design note of 2026-12-15: nothing of it is
-built.
+The base of flow, a server in Rust started from zero in a new repository. A design note of 2026-12-15. Built so far:
+step 1 of "The order of the work".
 
 - **The loop** is the one of the plugin `flow` 0.3.1 (`plugins/flow` of the repository `skills`), where a Sonnet session
   applies it by hand, from a table in prose.
@@ -259,10 +259,11 @@ flow evaluates those that are a `let` first, then adds them to the context. So:
 - it has no parameter: it is a value, not a function;
 - it must never fail, as it is evaluated before the expression that uses it: a test there, such as `size(looks) > 0 &&`,
   does not protect it. So `looks[size(looks) - 1]` is not a `let`;
-- `flow check` must refuse a `let` that uses itself, and a name that is neither a `let` nor one flow gives.
+- flow refuses, when it reads a workflow, a `let` that uses itself, and a name that is neither a `let` nor one flow
+  gives.
 
-`flow check` must also compare the keys that an expression reads with the form of a report. CEL finds `report.outcom`
-only when it evaluates it.
+It also compares the keys that an expression reads with the form of a report. CEL finds `report.outcom` only when it
+evaluates it.
 
 **A key left out must not become `null`**: `has(p.again)` is true for a `null`. A struct whose `again` is an
 `Option<String>` gives one, unless the field has `#[serde(skip_serializing_if = "Option::is_none")]`. The raw JSON has the
@@ -364,8 +365,10 @@ limits the number of reviews.
 
 Five steps, each useful alone. The issues come later.
 
-1. **`flow check`**: read a workflow, compile its expressions, and refuse what is wrong: an unknown state, name or key, a
-   `let` that uses itself, a last line with a guard. It starts no agent.
+1. **The reading of a workflow**: compile its expressions, and refuse what is wrong: an unknown state, name or key, a
+   `let` that uses itself, a last line with a guard. Every wrong name is given, each with its line; a wrong form gives
+   only its first problem, as serde does. A wrong workflow does not keep the others from running. A command `flow check`
+   can call it later, if it is useful.
 2. **The report and the journal**: validate a report, write the journal, read it again. From `report.rs` and `journal.rs`.
 3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
    reports, as the throwaway interpreter did: each run must end, or come to the task `ask`.

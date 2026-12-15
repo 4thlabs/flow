@@ -4,7 +4,8 @@ Guidance for AI coding agents working in this repository.
 
 flow orchestrates a team of coding agents, from workflows written as data: TOML files, whose guards are CEL expressions.
 It will be a server in Rust, that Claude Code sessions reach by MCP. It will start the agents, take their reports,
-decide the next step, and pass their questions to the maintainer. Today it does nothing yet.
+decide the next step, and pass their questions to the maintainer. Today it reads a workflow and checks it, and runs
+none yet.
 
 The maintainer writes in French: answer in French. Code, comments, docs and commit messages are in English.
 
@@ -36,11 +37,11 @@ tools: a new tool is a new route, with no MCP code. Its guides are in its `docs/
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
 ```
 
-All three pass before a commit. The version is in the root `Cargo.toml` only.
+All three pass before a commit, and the CI runs the same. The version is in the root `Cargo.toml` only.
 
 ## Repository
 

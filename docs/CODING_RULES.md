@@ -7,8 +7,8 @@ flow is a program in Rust, edition 2024, built with the latest stable Rust. The 
 ## Tooling
 
 - `cargo fmt` with the default configuration. There is no `rustfmt.toml`.
-- `cargo clippy --workspace --all-targets -- -D warnings` passes. A lint is allowed only on the item that needs it, with
-  `#[expect(clippy::..., reason = "...")]`, never for the whole crate.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes. A lint is allowed only on the item that
+  needs it, with `#[expect(clippy::..., reason = "...")]`, never for the whole crate.
 - The lints are in the root `Cargo.toml`, and each crate inherits them with `[lints] workspace = true`. They forbid
   `unsafe`: a need for it goes to the maintainer first.
 
@@ -41,7 +41,8 @@ flow is a program in Rust, edition 2024, built with the latest stable Rust. The 
 - Errors implement `std::error::Error` and `Display`. Their message is lowercase, with no final period, and keeps its
   `source()`.
 - `?` carries an error up. `map_err` adds what the caller needs to know, and an error is never silently dropped.
-- What checks a file or a report gives every problem, each with its place, not only the first.
+- What checks a file or a report gives every problem, each with its place, not only the first. The form of a file is
+  serde's, which stops at the first.
 
 ## Readability
 
