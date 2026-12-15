@@ -142,6 +142,75 @@ fn each_case_takes_its_transition() {
 }
 
 #[test]
+fn fast_reviews_once_then_looks_at_the_pull_request() {
+    let high = || vec![finding("F1", High, None)];
+    let low = || vec![finding("F9", Low, None)];
+    let review = |points| report("review", Done, 1, points);
+    let pr = |points| report("pr", Done, 1, points);
+    let merge = |outcome, points| report("merge", outcome, 1, points);
+    let fix = || report("fix", Done, 2, vec![]);
+    let stuck = || report("stuck", Done, 2, vec![]);
+    let four = || vec![pr(high()), pr(low()), pr(high()), pr(low())];
+    let workflow = parse(include_str!("../../../workflows/fast/workflow.toml"));
+
+    for (state, what, expected) in [
+        ("Dev", vec![report("code", Done, 1, vec![])], "D1"),
+        ("Dev", vec![report("code", NothingToDo, 1, vec![])], "D2"),
+        ("Review", vec![review(low())], "R1"),
+        ("Review", vec![review([low(), high()].concat())], "R2"),
+        ("Fix", vec![review(high()), fix()], "F1"),
+        ("PR", vec![pr(vec![])], "P2"),
+        ("PR", vec![pr(low())], "P1"),
+        ("PR", four(), "P3"),
+        // Those with no finding do not count, nor those before the maintainer was told.
+        (
+            "PR",
+            vec![pr(vec![]), pr(vec![]), pr(vec![]), pr(high())],
+            "P1",
+        ),
+        (
+            "PR",
+            [four(), vec![stuck(), fix(), pr(high())]].concat(),
+            "P1",
+        ),
+        ("PR", [four(), vec![stuck()], four()].concat(), "P3"),
+        ("Merge", vec![merge(Done, vec![])], "M1"),
+        ("Merge", vec![merge(NothingToDo, vec![])], "M2"),
+        ("Merge", vec![merge(Done, high())], "M3"),
+    ] {
+        let mut journal = Vec::new();
+
+        for what in what {
+            push(&mut journal, what);
+        }
+
+        assert_eq!(
+            step(&workflow, state, &journal).0,
+            expected,
+            "{state}: {journal:#?}"
+        );
+    }
+
+    // A high that the only review found, and that nobody fixed, is in the pull request.
+    let mut journal = Vec::new();
+    let fixed = Point::Fixed {
+        text: "x".to_owned(),
+        id: "F1".to_owned(),
+        detail: None,
+    };
+
+    push(
+        &mut journal,
+        review([high(), vec![finding("F2", High, None)]].concat()),
+    );
+    push(&mut journal, report("fix", Done, 2, vec![fixed]));
+
+    let left = fill(&workflow, "{{left}}", &journal);
+
+    assert!(left.contains("F2") && !left.contains("F1"), "{left}");
+}
+
+#[test]
 fn another_workflow_takes_its_own_transitions() {
     let workflow = parse(TRANSLATION);
     let mut journal = Vec::new();

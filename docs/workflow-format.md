@@ -42,12 +42,17 @@ state, task or guard.
 13. **An MCP tool is a route of the contract**, declared with [quoll](https://github.com/4thlabs/quoll) in `flow-api`,
     which serves it as a tool. flow has no MCP code of its own.
 
-## The example
+## The examples
 
 `ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The tests of `flow-core` take
 the right one in 25 chosen cases, then simulate random runs of each workflow, with made-up reports: each prompt is filled,
 and each run ends, or comes to the task `stuck` more than 5 times. When every look finds something to fix, `ultra` does
 27 tasks at most before it tells the maintainer: that is its longest way, worked out from its guards.
+
+`fast`, in `workflows/fast/workflow.toml`, is the same loop for a small change, with one review: no second one reads the
+fix, and nothing is studied. The CI, the threads of the pull request and the maintainer, who is asked before the merge,
+still hold it. What the review found and nobody fixed is listed in the pull request, `high` too. It does 10 tasks at most
+before it tells the maintainer.
 
 `do` is the task sent when the issue enters the state. Each workflow has its folder, where the paths of `prompt` and
 `system` start, next to `shared/`, which has what several of them use:
@@ -55,8 +60,10 @@ and each run ends, or comes to the task `stuck` more than 5 times. When every lo
 ```text
 workflows/
   shared/rules.md       the rules of every agent
+  shared/prompts/       the prompts that several workflows use
   ultra/workflow.toml   the full loop of an issue
-  ultra/prompts/        its prompts, one for each task
+  ultra/prompts/        its own prompts
+  fast/                 the loop of a small change
 ```
 
 **Three agents are enough.** `dev` keeps its conversation from `code` to each `fix`. `general`, the same without
@@ -161,7 +168,7 @@ A wrong form gives its first problem only, as serde does. The rest is given all 
 ### The findings of a pull request
 
 In the state `PR`, `findings` is what the agent of the forge reports: all that keeps the pull request from its merge, once
-the CI has ended. P1 sends it whole to the developer, in one `fix`. The prompt of `pr` says the form of each: a conflict,
+the CI has ended, and the review of a bot when the repository has one. P1 sends it whole to the developer, in one `fix`. The prompt of `pr` says the form of each: a conflict,
 a red job, an open review thread.
 
 The severity decides what follows the fix: after a fix of `low` findings alone, no review reads the code again (F1). A
