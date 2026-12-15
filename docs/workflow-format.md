@@ -59,7 +59,7 @@ workflows/
   ultra/prompts/        its prompts, one for each task
 ```
 
-**Three agents are enough.** `dev` keeps its conversation from `code` to each `fix`. `general-purpose`, the same without
+**Three agents are enough.** `dev` keeps its conversation from `code` to each `fix`. `general`, the same without
 `keep`, has a new one for each task: a review never comes from the one who wrote the code. `forge` is a Sonnet. What
 differs between the tasks is in their prompts, so an agent is added only when its model, its system prompt or its `keep`
 must differ.
@@ -72,9 +72,9 @@ agent reads, nor the form of a report, which the tool that takes it gives.
 One entry per report of an agent and per message of the maintainer, numbered by `n`. An agent never writes it: flow does.
 
 ```json
-{"n": 2, "from": "general-purpose", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
+{"n": 2, "from": "general", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
 {"n": 3, "from": "maintainer", "to": "dev", "words": "Drop this test."}
-{"n": 4, "from": "maintainer", "answers": "general-purpose", "words": "Keep the old name."}
+{"n": 4, "from": "maintainer", "answers": "general", "words": "Keep the old name."}
 ```
 
 A message has `to` when the maintainer speaks first, or `answers` when it answers the question of an agent.

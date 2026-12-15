@@ -419,7 +419,7 @@ fn walk(workflow: &Workflow, prompts: &BTreeMap<&str, Prompt>, seed: u64, is_har
             push(
                 &mut journal,
                 What::Answer {
-                    answers: "general-purpose".to_owned(),
+                    answers: "general".to_owned(),
                     words: "x".to_owned(),
                 },
             );
