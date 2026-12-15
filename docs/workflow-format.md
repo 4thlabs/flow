@@ -270,6 +270,7 @@ conflict and a red job are `high`, as their fix changes the code.
   of the forge posts it and closes the thread.
 - The `low` findings that the review left are not findings here: the agent only lists them in the description of the pull
   request, from `{{left}}`. As findings, they would go back to the developer.
+- The agent of the forge writes a bare `@name` only to notify that person.
 
 ## The prompts
 

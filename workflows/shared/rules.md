@@ -41,8 +41,4 @@ You run with every permission, and nobody checks a command before it runs.
   gives and costs. Never open a dialog: nobody answers it.
 - **When the network, the forge or the build container fails**, try again. After the third time, ask.
 - **When the task cannot be done**, report `failed`, and say why in `summary`.
-
-## What you write
-
-- Short plain sentences, in English unless your task names another language.
-- A bare `@name` only to notify that person.
+- Write it in short plain sentences, in English unless your task names another language.
