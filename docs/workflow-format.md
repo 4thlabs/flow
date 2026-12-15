@@ -44,131 +44,37 @@ state, task or guard.
 
 ## The example
 
-The loop of an issue, with its 20 transitions. The tests of `flow-core` read it from here, take the right transition in
-25 chosen cases, then go through random runs with made-up reports: each ends, or comes to the task `ask` more than 5
-times. It held over 16,000 of them. In the 8,000 where every look found something to fix, at most 25 tasks went by
-between two `ask`.
+`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The tests of `flow-core`
+take the right one in 25 chosen cases, then go through random runs with made-up reports, and fill each prompt on the
+way: each run ends, or comes to the task `stuck` more than 5 times. It held over 16,000 of them. In the 8,000 where every
+look found something to fix, at most 25 tasks went by between two `stuck`.
 
-`do` is the task sent when the issue enters the state.
-
-```toml
-# From an issue of a project to its merge.
-first = "Dev"
-
-# `keep`: one conversation for all the tasks of the run. Else each task has a new one.
-[agents]
-dev       = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = true, system = ["../shared/rules.md"] }
-reviewer  = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = false, system = ["../shared/rules.md"] }
-architect = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = false, system = ["../shared/rules.md"] }
-forge     = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", keep = false, system = ["../shared/rules.md"] }
-
-[tasks]
-code             = { prompt = "prompts/code.md", agent = "dev" }
-fix              = { prompt = "prompts/fix.md", agent = "dev" }
-review           = { prompt = "prompts/review.md", agent = "reviewer" }
-study            = { prompt = "prompts/study.md", agent = "architect" }
-ask              = { prompt = "prompts/ask.md", agent = "architect" }
-follow_up_issues = { prompt = "prompts/follow_up_issues.md", agent = "forge" }
-pr               = { prompt = "prompts/pr.md", agent = "forge" }
-merge            = { prompt = "prompts/merge.md", agent = "forge" }
-
-[let]
-findings   = "report.points.filter(p, p.kind == 'finding')"
-highs      = "findings.filter(p, p.severity == 'high')"
-back       = "highs.filter(p, has(p.again))"  # the same type of bug came back
-reviews    = "reports.filter(r, r.task == 'review')"
-# The looks at the code. A fix works on the findings of the last one, from its head.
-looks      = "reports.filter(r, r.task in ['review', 'pr', 'merge'])"
-to_fix     = "size(looks) == 0 ? [] : looks[size(looks) - 1].points.filter(p, p.kind == 'finding')"
-# The lows of the last review that nobody fixed: the prompt of `pr` lists them in the pull request.
-left       = "size(reviews) == 0 ? [] : reviews[size(reviews) - 1].points.filter(p, p.kind == 'finding' && p.severity == 'low' && !reports.exists(r, r.points.exists(q, q.kind == 'fixed' && q.id == p.id)))"
-# The looks at the pull request since the last review.
-pr_looks   = "size(reports.filter(r, r.task == 'pr' && !reviews.exists(v, v.n > r.n)))"
-said       = "journal.filter(e, e.from == 'maintainer')"  # for the reviewer: what the maintainer settled
-# The maintainer spoke since the last review: no review has read what a fix makes of it.
-spoke      = "said.exists(e, reviews.all(r, r.n < e.n))"
-
-[state.Dev]
-do   = "code"
-next = [
-  { id = "D2", if = "report.outcome == 'nothing_to_do'", to = "End" },  # already done
-  { id = "D1", to = "Review" },
-]
-
-[state.Review]
-do   = "review"
-next = [
-  { id = "R1", if = "size(highs) == 0", to = "PR" },  # a review nearly always finds something: lows do not hold it
-  { id = "R4", if = "back.exists(p, reviews.exists(r, r.n < report.n && r.points.exists(q, has(q.again) && q.again == p.again)))", to = "Ask" },  # back after its study
-  { id = "R2", if = "size(reviews) >= 3", to = "FollowUp" },  # no endless loop of reviews
-  { id = "R3", if = "size(back) > 0", to = "Study" },
-  { id = "R5", to = "Fix" },
-]
-
-[state.FollowUp]
-do   = "follow_up_issues"  # an issue for each high finding still open
-next = [{ id = "U1", to = "PR" }]
-
-[state.Study]
-do   = "study"
-next = [
-  { id = "S1", to = "Fix" },  # its option, as the maintainer chose it if it asked
-]
-
-[state.Ask]
-do   = "ask"  # the architect says what does not work, and asks the maintainer
-next = [{ id = "Q1", to = "Fix" }]
-
-[state.Fix]
-do   = "fix"
-next = [
-  { id = "F0", if = "size(looks) > 0 && looks[size(looks) - 1].head == report.head", to = "PR" },  # no code changed
-  # Only lows to fix, and the maintainer said nothing since the last review.
-  { id = "F1", if = "size(to_fix) > 0 && to_fix.all(p, p.severity == 'low') && !spoke", to = "PR" },
-  { id = "F3", if = "size(reviews) >= 3", to = "PR" },
-  { id = "F2", to = "Review" },
-]
-
-[state.PR]
-do   = "pr"  # push, open or update the pull request, wait for the CI to end, report
-next = [
-  { id = "P3", if = "size(findings) > 0 && pr_looks > 3", to = "Ask" },  # three fixes were not enough
-  { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
-  { id = "P5", to = "Merge" },
-]
-
-[state.Merge]
-do   = "merge"  # merge this head; its prompt says whether to ask the maintainer first
-next = [
-  { id = "M3", if = "size(findings) > 0", to = "Fix" },  # the maintainer wants a change
-  { id = "M2", if = "report.outcome == 'nothing_to_do'", to = "PR" },  # not merged: the pull request moved
-  { id = "M1", to = "End" },
-]
-
-[state.End]
-```
-
-The paths of `prompt` and `system` start from the folder of the workflow. Each workflow has its own in `workflows/`, next
-to `shared/`, which has what several of them use:
+`do` is the task sent when the issue enters the state. Each workflow has its folder, where the paths of `prompt` and
+`system` start, next to `shared/`, which has what several of them use:
 
 ```text
 workflows/
   shared/rules.md       the rules of every agent
-  issue/workflow.toml   this example
-  issue/prompts/        its prompts
+  ultra/workflow.toml   the full loop of an issue
+  ultra/prompts/        its prompts, one for each task
 ```
 
-Only `shared/rules.md` is written yet. A text goes in the file of those who need it: every agent, one agent in all its
-tasks, or one task, in its prompt. The form of a report is in none of them: the tool that takes it gives it.
+**Three agents are enough.** `dev` keeps its conversation from `code` to each `fix`. `general`, the same without
+`keep`, has a new one for each task: a review never comes from the one who wrote the code. `forge` is a Sonnet. What
+differs between the tasks is in their prompts, so an agent is added only when its model, its system prompt or its `keep`
+must differ.
+
+**A text says only what an agent would get wrong without it.** It does not repeat the rules of the repository, which the
+agent reads, nor the form of a report, which the tool that takes it gives.
 
 ## The journal
 
 One entry per report of an agent and per message of the maintainer, numbered by `n`. An agent never writes it: flow does.
 
 ```json
-{"n": 2, "from": "reviewer", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
+{"n": 2, "from": "general", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
 {"n": 3, "from": "maintainer", "to": "dev", "words": "Drop this test."}
-{"n": 4, "from": "maintainer", "answers": "architect", "words": "Keep the old name."}
+{"n": 4, "from": "maintainer", "answers": "general", "words": "Keep the old name."}
 ```
 
 A message has `to` when the maintainer speaks first, or `answers` when it answers the question of an agent.
@@ -255,13 +161,8 @@ A wrong form gives its first problem only, as serde does. The rest is given all 
 ### The findings of a pull request
 
 In the state `PR`, `findings` is what the agent of the forge reports: all that keeps the pull request from its merge, once
-the CI has ended. P1 sends it whole to the developer, in one `fix`. For the prompt of `pr`:
-
-| What it sees | `where` | `detail` | `severity` |
-| --- | --- | --- | --- |
-| a conflict with main | `conflict` | the files | `high` |
-| a red job | `ci <job>` | its failed log | `high` |
-| an open review thread | `thread <id>` | its comments | `low` for a question or a matter of form, else `high` |
+the CI has ended. P1 sends it whole to the developer, in one `fix`. The prompt of `pr` says the form of each: a conflict,
+a red job, an open review thread.
 
 The severity decides what follows the fix: after a fix of `low` findings alone, no review reads the code again (F1). A
 conflict and a red job are `high`, as their fix changes the code.
@@ -270,7 +171,6 @@ conflict and a red job are `high`, as their fix changes the code.
   of the forge posts it and closes the thread.
 - The `low` findings that the review left are not findings here: the agent only lists them in the description of the pull
   request, from `{{left}}`. As findings, they would go back to the developer.
-- The agent of the forge writes a bare `@name` only to notify that person.
 
 ## The prompts
 
@@ -338,17 +238,8 @@ The question is whether the loop goes round on one problem. A family answered it
 letter. In the runs of coding-team, 95 high findings came after a first review: 50 had the id or the family of an earlier
 one, and 9 of the other 45 named the same decision at another place, which the comparison missed.
 
-The reviewer reads the earlier reports, so it names an earlier finding instead, in `again`. For its prompt:
-
-```markdown
-- **`again`**: a new bug can be of the same type as an earlier one. For each `high` finding, look at the `high`
-  findings of the earlier reviews:
-  - The same bug, still there: keep its `id`, and set `again` to that `id`.
-  - Another bug of the same type: give it a new `id`, and set `again` to the `id` of the first finding of that type.
-    Two bugs are of the same type when one decision is behind both, so that one fix at its root would have prevented
-    both, even in another file. A bug that the fix of an earlier one caused is of its type too.
-  - Else leave `again` out. The same file, or the same kind of defect, such as two missing tests, is not enough.
-```
+The reviewer reads the earlier reports, so it names an earlier finding instead, in `again`. The prompt of `review` says
+when two bugs are of the same type.
 
 Two examples for it, from past runs:
 
@@ -378,11 +269,11 @@ The agent that knows the case asks, when its prompt or its task needs it:
 | The case | Who asks |
 | --- | --- |
 | a task cannot go on, or the issue is already done | the agent of the task |
-| a type of bug is back after its study (R4), or three fixes of the pull request were not enough (P3) | the architect, in the task `ask`: it has the reports, says what does not work, and gives options |
+| a type of bug is back after its study (R4), or three fixes of the pull request were not enough (P3) | a new agent, in the task `stuck`: it has the reports, says what does not work, and gives options |
 | the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
 | the merge is blocked, or the pull request moved again after several tries | the agent of the forge, in its task `merge` |
 
-**The prompt of `ask` must always ask**: it is what keeps the loop from going round with nobody told. Whether `merge`
+**The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether `merge`
 asks is the choice of each workflow: no guard stands between a pull request that is ready and its merge.
 
 **The prompt of `merge` must say when to ask**: `nothing_to_do` is only for a pull request that moved, and M2 then looks
@@ -439,7 +330,7 @@ Five steps, each useful alone. The issues come later.
    can call it later, if it is useful.
 2. **The report and the journal**: validate a report, write the journal, read it again. From `report.rs` and `journal.rs`.
 3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
-   reports: each run must end, or come to the task `ask`.
+   reports: each run must end, or come to the task `stuck`.
 4. **The agents in Orca**: start one, send it a message, stop it. From `runner.rs` and `runner/orca.rs`.
 5. **The MCP tools**, each a route of the contract: give a report, answer a question, send a message, restart a task,
    stop a run.

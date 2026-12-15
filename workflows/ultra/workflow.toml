@@ -1,0 +1,96 @@
+# From an issue of a project to its merge.
+first = "Dev"
+
+# `keep`: one conversation for all its tasks of the run. Else each task has a new one, such as a review, which must not
+# read its own code.
+[agents]
+dev     = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = true, system = ["../shared/rules.md"] }
+general = { cli = "claude", model = "claude-opus-5-5", effort = "high", system = ["../shared/rules.md"] }
+forge   = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", system = ["../shared/rules.md"] }
+
+[tasks]
+code             = { prompt = "prompts/code.md", agent = "dev" }
+fix              = { prompt = "prompts/fix.md", agent = "dev" }
+review           = { prompt = "prompts/review.md", agent = "general" }
+study            = { prompt = "prompts/study.md", agent = "general" }
+stuck            = { prompt = "prompts/stuck.md", agent = "general" }
+follow_up_issues = { prompt = "prompts/follow_up_issues.md", agent = "forge" }
+pr               = { prompt = "prompts/pr.md", agent = "forge" }
+merge            = { prompt = "prompts/merge.md", agent = "forge" }
+
+[let]
+findings   = "report.points.filter(p, p.kind == 'finding')"
+highs      = "findings.filter(p, p.severity == 'high')"
+back       = "highs.filter(p, has(p.again))"  # the same type of bug came back
+reviews    = "reports.filter(r, r.task == 'review')"
+# The looks at the code. A fix works on the findings of the last one, from its head.
+looks      = "reports.filter(r, r.task in ['review', 'pr', 'merge'])"
+to_fix     = "size(looks) == 0 ? [] : looks[size(looks) - 1].points.filter(p, p.kind == 'finding')"
+# The lows of the last review that nobody fixed: the prompt of `pr` lists them in the pull request.
+left       = "size(reviews) == 0 ? [] : reviews[size(reviews) - 1].points.filter(p, p.kind == 'finding' && p.severity == 'low' && !reports.exists(r, r.points.exists(q, q.kind == 'fixed' && q.id == p.id)))"
+# The looks at the pull request since the last review.
+pr_looks   = "size(reports.filter(r, r.task == 'pr' && !reviews.exists(v, v.n > r.n)))"
+# What to do, from a study or from `stuck`, since the last look: the prompt of `fix` gives it.
+advice     = "reports.filter(r, r.task in ['study', 'stuck'] && looks.all(l, l.n < r.n))"
+said       = "journal.filter(e, e.from == 'maintainer')"  # for the review: what the maintainer settled
+# The maintainer spoke since the last review: no review has read what a fix makes of it.
+spoke      = "said.exists(e, reviews.all(r, r.n < e.n))"
+
+[state.Dev]
+do   = "code"
+next = [
+  { id = "D2", if = "report.outcome == 'nothing_to_do'", to = "End" },  # already done
+  { id = "D1", to = "Review" },
+]
+
+[state.Review]
+do   = "review"
+next = [
+  { id = "R1", if = "size(highs) == 0", to = "PR" },  # a review nearly always finds something: lows do not hold it
+  { id = "R4", if = "back.exists(p, reviews.exists(r, r.n < report.n && r.points.exists(q, has(q.again) && q.again == p.again)))", to = "Stuck" },  # back after its study
+  { id = "R2", if = "size(reviews) >= 3", to = "FollowUp" },  # no endless loop of reviews
+  { id = "R3", if = "size(back) > 0", to = "Study" },
+  { id = "R5", to = "Fix" },
+]
+
+[state.FollowUp]
+do   = "follow_up_issues"  # an issue for each high finding still open
+next = [{ id = "U1", to = "PR" }]
+
+[state.Study]
+do   = "study"
+next = [
+  { id = "S1", to = "Fix" },  # its option, as the maintainer chose it if it asked
+]
+
+[state.Stuck]
+do   = "stuck"  # says what does not work, and asks the maintainer
+next = [{ id = "Q1", to = "Fix" }]
+
+[state.Fix]
+do   = "fix"
+next = [
+  { id = "F0", if = "size(looks) > 0 && looks[size(looks) - 1].head == report.head", to = "PR" },  # no code changed
+  # Only lows to fix, and the maintainer said nothing since the last review.
+  { id = "F1", if = "size(to_fix) > 0 && to_fix.all(p, p.severity == 'low') && !spoke", to = "PR" },
+  { id = "F3", if = "size(reviews) >= 3", to = "PR" },
+  { id = "F2", to = "Review" },
+]
+
+[state.PR]
+do   = "pr"  # push, open or update the pull request, wait for the CI to end, report
+next = [
+  { id = "P3", if = "size(findings) > 0 && pr_looks > 3", to = "Stuck" },  # three fixes were not enough
+  { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
+  { id = "P5", to = "Merge" },
+]
+
+[state.Merge]
+do   = "merge"  # merge this head; its prompt says whether to ask the maintainer first
+next = [
+  { id = "M3", if = "size(findings) > 0", to = "Fix" },  # the maintainer wants a change
+  { id = "M2", if = "report.outcome == 'nothing_to_do'", to = "PR" },  # not merged: the pull request moved
+  { id = "M1", to = "End" },
+]
+
+[state.End]

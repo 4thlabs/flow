@@ -12,13 +12,13 @@ The maintainer writes in French: answer in French. Code, comments, docs and comm
 
 ## Read first
 
-`docs/workflow-format.md` is the design: the decisions, the example loop, the report, the journal, the prompts, and the
+`docs/workflow-format.md` is the design: the decisions, the loop `ultra`, the report, the journal, the prompts, and the
 order of the work. Read it before any change. When a decision changes, change the note in the same commit.
 
 - **The engine names no workflow, state, task or guard.** What is particular to a loop goes in its TOML file or its
   prompts, never in Rust.
 - **A guard reads the journal, and nothing else**, and no model evaluates it.
-- **After a change of the loop, test it again** before saying that it works. The tests read the one of the note:
+- **After a change of the loop, test it again** before saying that it works. The tests read `workflows/ultra/`:
   `FLOW_RUNS=8000 cargo test --release -p flow-core --test engine` goes through it at random.
 
 The first server, `4thlabs/flow-test` (archived), is a stock of code to take from, not the base. Read its `origin/main`.

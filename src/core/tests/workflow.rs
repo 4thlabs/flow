@@ -1,7 +1,9 @@
 //! Reads workflows, right and wrong.
 
+use std::path::Path;
+
 use flow_core::Workflow;
-use workflows::{TRANSLATION, example, parse};
+use workflows::{TRANSLATION, ULTRA, parse, ultra};
 
 #[path = "fixtures/workflows.rs"]
 mod workflows;
@@ -19,16 +21,21 @@ fn problems_with(from: &str, to: &str) -> String {
 }
 
 #[test]
-fn the_example_of_the_note_is_right() {
-    let workflow = parse(example());
+fn ultra_is_right() {
+    let workflow = parse(ultra());
     let transitions = workflow.states.values().flat_map(|state| &state.next);
 
     assert_eq!(workflow.first, "Dev");
-    assert_eq!(workflow.agents.len(), 4);
+    assert_eq!(workflow.agents.len(), 3);
+    assert!(!workflow.agents["general"].keep);
     assert_eq!(workflow.tasks.len(), 8);
-    assert_eq!(workflow.lets.len(), 10);
+    assert_eq!(workflow.lets.len(), 11);
     assert_eq!(workflow.states.len(), 9);
     assert_eq!(transitions.count(), 20);
+
+    for file in workflow.agents.values().flat_map(|agent| &agent.system) {
+        assert!(Path::new(ULTRA).join(file).is_file(), "{file}");
+    }
 }
 
 #[test]
@@ -41,6 +48,7 @@ fn another_workflow_is_right() {
     assert_eq!(guard, Some("size(wrong) > 0 && size(reports) < 10"));
     assert_eq!(proofread.next[1].to, "Published");
     assert!(workflow.states["Published"].task.is_none());
+    assert!(workflow.agents["writer"].keep);
 }
 
 #[test]

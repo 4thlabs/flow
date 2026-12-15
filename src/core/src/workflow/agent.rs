@@ -15,6 +15,7 @@ pub struct Agent {
     /// How much it thinks.
     pub effort: Effort,
     /// Whether one conversation does all its tasks of a run. Else each task has a new one.
+    #[serde(default)]
     pub keep: bool,
     /// The files added to its system prompt, in order, from the folder of the workflow.
     #[serde(default)]

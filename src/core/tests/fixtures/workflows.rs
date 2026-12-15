@@ -2,9 +2,10 @@
 
 use flow_core::Workflow;
 
-const NOTE: &str = include_str!("../../../../docs/workflow-format.md");
+/// The folder of the workflow `ultra`.
+pub const ULTRA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../workflows/ultra");
 
-/// A workflow that shares no name with the one of the note.
+/// A workflow that shares no name with `ultra`.
 pub const TRANSLATION: &str = r#"
 first = "Draft"
 
@@ -35,14 +36,9 @@ translate = { prompt = "translate.md", agent = "writer" }
 proofread = { prompt = "proofread.md", agent = "writer" }
 "#;
 
-/// The example of the note: the first block of TOML in it.
-pub fn example() -> &'static str {
-    let (_, rest) = NOTE
-        .split_once("```toml\n")
-        .expect("the note has an example");
-    let (example, _) = rest.split_once("```").expect("the example ends");
-
-    example
+/// The file of the workflow `ultra`.
+pub fn ultra() -> &'static str {
+    include_str!("../../../../workflows/ultra/workflow.toml")
 }
 
 pub fn parse(text: &str) -> Workflow {
