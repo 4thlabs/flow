@@ -26,7 +26,7 @@ impl News {
         match self.status {
             Status::Asking => "Give their answer with `runs_say`, in their own words.",
             Status::Paused { .. } => {
-                "`runs_say` gives their words to its agent, when it is still there, `runs_restart` starts its task again, and `runs_stop` stops the run."
+                "`runs_say` gives their words to its agent, when it is still there, `runs_restart` starts its task again, and `runs_stop` stops the run. It keeps its place until then, and the queue waits for it."
             }
             _ => "There is nothing to do.",
         }

@@ -35,6 +35,7 @@ const SETTINGS: &str = "
 listen    = '127.0.0.1:0'
 workflows = 'workflows'
 runs      = 'runs'
+parallel  = 1
 language  = 'French'
 orca      = './orca'
 ";
@@ -233,6 +234,8 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         flow.tools(None).await,
         [
             "runs_join",
+            "runs_parallel",
+            "runs_set_parallel",
             "runs_list",
             "runs_start",
             "runs_show",
@@ -244,7 +247,32 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     let started = flow.call(None, "runs_start", new.clone()).await;
 
-    assert_eq!(started.expect("it starts")["status"], "working");
+    assert_eq!(started.expect("it is taken")["status"], "queued");
+
+    while flow.show().await["run"]["status"] == "queued" {}
+
+    assert_eq!(flow.show().await["run"]["status"], "working");
+
+    // The number of runs at once changes with flow running.
+    for (tool, count, expected) in [
+        (
+            "runs_parallel",
+            json!({}),
+            json!({"count": 1, "default": 1}),
+        ),
+        (
+            "runs_set_parallel",
+            json!({"count": 4}),
+            json!({"count": 4, "default": 1}),
+        ),
+        (
+            "runs_set_parallel",
+            json!({}),
+            json!({"count": 1, "default": 1}),
+        ),
+    ] {
+        assert_eq!(flow.call(None, tool, count).await, Ok(expected), "{tool}");
+    }
 
     // The agent has its prompt, and where to report.
     let calls = fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");

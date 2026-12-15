@@ -17,6 +17,8 @@ pub struct Settings {
     pub workflows: PathBuf,
     /// The folder where the runs are kept.
     pub runs: PathBuf,
+    /// How many runs work at once, until the maintainer wants another number.
+    pub parallel: u32,
     /// The language of the maintainer.
     pub language: String,
     /// The program of Orca: its path, or its name in the `PATH`.

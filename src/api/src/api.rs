@@ -1,7 +1,7 @@
 //! The routes. Each one is an MCP tool, whose description is its doc: the agents get those of `Task`, and the maintainer
 //! those of `Runs`.
 
-use crate::{NewRun, Report, Run, RunDetail};
+use crate::{NewRun, Parallel, Report, Run, RunDetail};
 
 quoll::api! {
     /// flow takes issues through workflows, with a team of coding agents.
@@ -19,8 +19,13 @@ quoll::api! {
         /// Has flow write to your session from now on, when a run asks, is paused or ends. Gives the runs that wait for
         /// the maintainer, whose questions come to you. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
         POST "/join" => join(terminal: String) -> Vec<String>;
-        /// Starts a run, up to the start of its first agent.
+        /// Puts a run in the queue. It starts as soon as there is a place, so you can give many issues at once.
         POST "/runs" => start(run: NewRun) -> Run;
+        /// How many runs work at once.
+        GET "/parallel" => parallel() -> Parallel;
+        /// Changes how many runs work at once, from now on and after flow restarts. With no `count`, it is the number of
+        /// the settings again. A smaller one stops no run, and 0 only keeps the queue from going on.
+        PUT "/parallel?count={count}" => set_parallel(count: Option<u32>) -> Parallel;
         /// Every run, the ended ones too.
         GET "/runs" => list() -> Vec<Run>;
         /// A run, with the last report of its agents and the questions that wait for the maintainer.

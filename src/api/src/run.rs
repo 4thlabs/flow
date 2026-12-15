@@ -52,10 +52,22 @@ pub struct RunDetail {
     pub folder: String,
 }
 
+/// How many runs have their agent at work at once. A run that asks takes no place, and one that
+/// is paused keeps its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Parallel {
+    /// The number now.
+    pub count: u32,
+    /// The one of the settings.
+    pub default: u32,
+}
+
 /// What a run does.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
+    /// It waits for a place: flow starts the oldest one as soon as there is one.
+    Queued,
     /// An agent is at work on the task of the state.
     Working,
     /// The agent waits for the answer of the maintainer. Its questions are in the last report.
@@ -74,6 +86,7 @@ pub enum Status {
 impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Queued => f.write_str("in the queue"),
             Self::Working => f.write_str("at work"),
             Self::Asking => f.write_str("waiting for an answer"),
             Self::Paused { why } => write!(f, "paused ({why})"),

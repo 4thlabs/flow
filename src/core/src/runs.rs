@@ -3,14 +3,18 @@
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
+use flow_api::Parallel;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::{Mutex as AsyncMutex, OwnedMappedMutexGuard, OwnedMutexGuard, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
 use crate::news::News;
-use crate::run::{Opening, Run, RunError, Status, absolute, in_file, new_folder, was_over};
+use crate::run::{
+    Opening, Run, RunError, Status, absolute, in_file, new_folder, replace, was_over,
+};
 use crate::runner::Runner;
 use crate::turns::{Turn, Turns};
 
@@ -21,17 +25,43 @@ pub struct Runs<R: Runner> {
     workflows: PathBuf,
     folder: PathBuf,
     runs: Mutex<BTreeMap<String, Shared<R>>>,
-    /// One run starts at a time, so that two never start in one worktree.
-    starting: AsyncMutex<()>,
+    /// One run is put in the queue at a time, so that two never have one worktree.
+    queuing: AsyncMutex<()>,
+    /// One run leaves the queue at a time, so that two never take one place.
+    launching: AsyncMutex<()>,
+    /// Tells that a place may be free, or a run in the queue.
+    moved: Arc<Notify>,
+    places: AsyncMutex<Places>,
+    /// Whether flow stops: no run leaves the queue any more.
+    closes: AtomicBool,
     news: UnboundedSender<News>,
     turns: Mutex<BTreeMap<String, Turns>>,
 }
 
-/// A run, or `None` while it is not there yet, or when it could not start.
-type Shared<R> = Arc<AsyncMutex<Option<Run<R>>>>;
+type Shared<R> = Arc<AsyncMutex<Run<R>>>;
 
 /// A run that one caller has alone, until it drops it.
-pub type Held<R> = OwnedMappedMutexGuard<Option<Run<R>>, Run<R>>;
+pub type Held<R> = OwnedMutexGuard<Run<R>>;
+
+/// How many runs work at once.
+#[derive(Debug)]
+struct Places {
+    default: u32,
+    /// What the maintainer wants instead.
+    wanted: Option<u32>,
+}
+
+impl Places {
+    fn parallel(&self) -> Parallel {
+        Parallel {
+            count: self.wanted.unwrap_or(self.default),
+            default: self.default,
+        }
+    }
+}
+
+/// The file of [`Places::wanted`], in the folder of the runs.
+const WANTED: &str = "parallel";
 
 /// A run that went wrong, by its name, and why.
 pub type Failure = (String, RunError);
@@ -41,7 +71,8 @@ const AGAIN: Duration = Duration::from_secs(60);
 
 impl<R: Runner> Runs<R> {
     /// Opens each run of `folder`, which is created when it is not there, with the workflows of the folder `workflows`.
-    /// Each one then goes on alone, and tells its news to `news`. One that is over and cannot be opened is left out, and given with the reason.
+    /// Each one then goes on alone, and tells its news to `news`. `parallel` runs work at once, unless the maintainer wanted
+    /// another number. One that is over and cannot be opened is left out, and given with the reason.
     ///
     /// # Errors
     ///
@@ -52,6 +83,7 @@ impl<R: Runner> Runs<R> {
         workflows: &Path,
         folder: &Path,
         news: UnboundedSender<News>,
+        parallel: u32,
     ) -> Result<(Self, Vec<Failure>), RunError> {
         let (workflows, folder) = (absolute(workflows)?, absolute(folder)?);
         let mut opened = Vec::new();
@@ -72,12 +104,20 @@ impl<R: Runner> Runs<R> {
             return Err(RunError::Broken(broken));
         }
 
+        let places = Places {
+            default: parallel,
+            wanted: wanted(&folder.join(WANTED)).await?,
+        };
         let runs = Self {
             runner,
             workflows,
             folder,
             runs: Mutex::default(),
-            starting: AsyncMutex::default(),
+            queuing: AsyncMutex::default(),
+            launching: AsyncMutex::default(),
+            moved: Arc::default(),
+            places: AsyncMutex::new(places),
+            closes: AtomicBool::new(false),
             news,
             turns: Mutex::default(),
         };
@@ -87,7 +127,7 @@ impl<R: Runner> Runs<R> {
 
             runs.map_turns().insert(name.clone(), run.turns());
 
-            let run = Arc::new(AsyncMutex::new(Some(run)));
+            let run = Arc::new(AsyncMutex::new(run));
 
             runs.watch(&name, &run, at_work, told);
             runs.map().insert(name, run);
@@ -96,13 +136,13 @@ impl<R: Runner> Runs<R> {
         Ok((runs, left_out))
     }
 
-    /// Starts a run, and gives its name.
+    /// Puts a run in the queue, and gives it with its name: [`Runs::serve`] starts it, once the caller has dropped it.
     ///
     /// # Errors
     ///
-    /// When another run works in the same worktree, or the run cannot start.
-    pub async fn start(&self, mut opening: Opening) -> Result<String, RunError> {
-        let _starting = self.starting.lock().await;
+    /// When another run works in the same worktree, or the run cannot be made.
+    pub async fn queue(&self, mut opening: Opening) -> Result<(String, Held<R>), RunError> {
+        let _queuing = self.queuing.lock().await;
 
         if let Some(worktree) = &mut opening.worktree {
             *worktree = absolute(worktree)?;
@@ -110,37 +150,32 @@ impl<R: Runner> Runs<R> {
         }
 
         let (name, folder) = new_folder(&self.folder, &name_of(&opening)).await?;
-        let shared = Arc::new(AsyncMutex::new(None));
-        let mut place = shared.lock().await;
-
-        // Before its agent is there: its report may come at once, and then waits for the run.
-        self.map().insert(name.clone(), Arc::clone(&shared));
-
-        match Run::start(
+        let created = Run::create(
             self.runner.clone(),
             &self.workflows,
             folder.clone(),
             opening,
-        )
-        .await
-        {
-            Ok(run) => {
-                let (at_work, told) = (run.at_work(), mark(&run));
-
-                self.map_turns().insert(name.clone(), run.turns());
-                *place = Some(run);
-                self.watch(&name, &shared, at_work, told);
-                Ok(name)
-            }
+        );
+        let run = match created.await {
+            Ok(run) => run,
             Err(error) => {
-                self.map().remove(&name);
-
                 // It is empty when nothing of the run was written. The error to tell is the first one.
                 let _ = tokio::fs::remove_dir(&folder).await;
 
-                Err(error)
+                return Err(error);
             }
-        }
+        };
+        let (at_work, told) = (run.at_work(), mark(&run));
+
+        self.map_turns().insert(name.clone(), run.turns());
+
+        let shared = Arc::new(AsyncMutex::new(run));
+        let held = Arc::clone(&shared).lock_owned().await;
+
+        self.watch(&name, &shared, at_work, told);
+        self.map().insert(name.clone(), shared);
+        self.moved.notify_one();
+        Ok((name, held))
     }
 
     /// Refuses `worktree` when another run has it.
@@ -152,7 +187,7 @@ impl<R: Runner> Runs<R> {
 
         for (name, run) in self.all() {
             let run = run.lock().await;
-            let Some(other) = run.as_ref().and_then(Run::taken) else {
+            let Some(other) = run.taken() else {
                 continue;
             };
             // A worktree that is gone is not this one.
@@ -168,6 +203,84 @@ impl<R: Runner> Runs<R> {
         Ok(())
     }
 
+    /// Starts the runs of the queue, each one as soon as there is a place. It never returns.
+    pub async fn serve(&self) {
+        loop {
+            self.launch().await;
+            self.moved.notified().await;
+        }
+    }
+
+    /// Starts the runs of the queue that have a place, the oldest first.
+    pub async fn launch(&self) {
+        let _launching = self.launching.lock().await;
+
+        while let Some((name, run)) = self.next().await {
+            let mut run = run.lock().await;
+
+            // Last, as what comes before may wait for long.
+            if self.closes.load(Ordering::Relaxed) {
+                return;
+            }
+
+            // Else the maintainer stopped it meanwhile.
+            if *run.status() == Status::Queued
+                && let Err(error) = run.launch().await
+            {
+                tracing::error!("{name}: {error}");
+            }
+        }
+    }
+
+    /// The oldest run of the queue, when there is a place for it.
+    async fn next(&self) -> Option<(String, Shared<R>)> {
+        let mut taken = 0;
+        let mut queue = Vec::new();
+
+        for (name, shared) in self.all() {
+            // One between two tasks is waited for: it keeps its place.
+            let run = shared.lock().await;
+
+            match run.status() {
+                // What stops one, such as a limit of the API, may stop each one: the rest of the queue waits with it.
+                Status::Working | Status::Paused { .. } => taken += 1,
+                Status::Queued => queue.push((run.queued(), name, Arc::clone(&shared))),
+                _ => {}
+            }
+        }
+
+        let (_, name, run) = queue.into_iter().min_by_key(|(queued, ..)| *queued)?;
+
+        (taken < self.parallel().await.count).then_some((name, run))
+    }
+
+    /// How many runs work at once.
+    pub async fn parallel(&self) -> Parallel {
+        self.places.lock().await.parallel()
+    }
+
+    /// Has `wanted` runs work at once, or the number of the settings again. It stops none.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be kept for the next start of flow.
+    pub async fn set_parallel(&self, wanted: Option<u32>) -> Result<Parallel, RunError> {
+        let file = self.folder.join(WANTED);
+        let mut places = self.places.lock().await;
+        let kept = match wanted {
+            Some(wanted) => replace(&file, wanted.to_string().into_bytes()).await,
+            None => match tokio::fs::remove_file(&file).await {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+                _ => Ok(()),
+            },
+        };
+
+        kept.map_err(in_file(&file))?;
+        places.wanted = wanted;
+        self.moved.notify_one();
+        Ok(places.parallel())
+    }
+
     /// The name of each run, in order.
     pub fn names(&self) -> Vec<String> {
         self.map().keys().cloned().collect()
@@ -177,7 +290,7 @@ impl<R: Runner> Runs<R> {
     pub async fn run(&self, name: &str) -> Option<Held<R>> {
         let run = Arc::clone(self.map().get(name)?);
 
-        OwnedMutexGuard::try_map(run.lock_owned().await, Option::as_mut).ok()
+        Some(run.lock_owned().await)
     }
 
     /// Takes the end of a turn of `conversation` in the run `name`, and gives what to tell its agent, if anything. `None`
@@ -204,9 +317,10 @@ impl<R: Runner> Runs<R> {
 
         for (name, run) in self.all() {
             let run = run.lock().await;
-            let run = run.as_ref().filter(|run| !run.is_over());
 
-            waiting.extend(run.and_then(|run| run.news(&name)));
+            if !run.is_over() {
+                waiting.extend(run.news(&name));
+            }
         }
 
         waiting
@@ -222,7 +336,7 @@ impl<R: Runner> Runs<R> {
         mut told: Mark,
     ) {
         let (name, runner, run) = (name.to_owned(), self.runner.clone(), Arc::downgrade(run));
-        let news = self.news.clone();
+        let (news, moved) = (self.news.clone(), Arc::clone(&self.moved));
 
         tokio::spawn(async move {
             act(&name, &run, true).await;
@@ -231,6 +345,7 @@ impl<R: Runner> Runs<R> {
                 let session = at_work.borrow_and_update().clone();
 
                 tell(&name, &run, &mut told, &news).await;
+                moved.notify_one();
 
                 let ended = async {
                     let Some(session) = session else {
@@ -260,8 +375,11 @@ impl<R: Runner> Runs<R> {
 
     /// Waits until no run is busy, and keeps each one from going on: flow can then stop.
     pub async fn close(&self) {
+        self.closes.store(true, Ordering::Relaxed);
+
         // Never given back.
-        std::mem::forget(self.starting.lock().await);
+        std::mem::forget(self.queuing.lock().await);
+        std::mem::forget(self.launching.lock().await);
 
         for (_, run) in self.all() {
             std::mem::forget(run.lock_owned().await);
@@ -286,16 +404,26 @@ impl<R: Runner> Runs<R> {
     }
 }
 
+/// What the maintainer wanted before flow stopped, in `file`.
+async fn wanted(file: &Path) -> Result<Option<u32>, RunError> {
+    let text = match tokio::fs::read_to_string(file).await {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        text => text.map_err(in_file(file))?,
+    };
+    let wanted = text.trim().parse();
+
+    wanted
+        .map(Some)
+        .map_err(|error| in_file(file)(io::Error::new(io::ErrorKind::InvalidData, error)))
+}
+
 /// Has the run `name` act on its last report, or else look at its agent, when it is still there. What goes wrong is
 /// logged, as nobody asked for it.
-async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Option<Run<R>>>>, is_report: bool) {
+async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Run<R>>>, is_report: bool) {
     let Some(run) = run.upgrade() else {
         return;
     };
     let mut run = run.lock().await;
-    let Some(run) = run.as_mut() else {
-        return;
-    };
     let done = match is_report {
         true => run.advance().await,
         false => run.look().await,
@@ -316,7 +444,7 @@ fn mark<R: Runner>(run: &Run<R>) -> Mark {
 /// Tells the news of the run `name` when it went on since `told`.
 async fn tell<R: Runner>(
     name: &str,
-    run: &Weak<AsyncMutex<Option<Run<R>>>>,
+    run: &Weak<AsyncMutex<Run<R>>>,
     told: &mut Mark,
     news: &UnboundedSender<News>,
 ) {
@@ -325,11 +453,12 @@ async fn tell<R: Runner>(
     };
     // Free only between two steps of the run: it is not seen halfway.
     let run = run.lock().await;
-    let Some(run) = run.as_ref().filter(|run| mark(run) != *told) else {
-        return;
-    };
 
-    *told = mark(run);
+    if mark(&run) == *told {
+        return;
+    }
+
+    *told = mark(&run);
 
     if let Some(last) = run.news(name) {
         // With nobody to read it, flow stops.

@@ -1,6 +1,6 @@
 //! What the maintainer does.
 
-use flow_api::{NewRun, Run as RunView, RunDetail, RunsServer};
+use flow_api::{NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
 use flow_core::channel::ChannelError;
 use flow_core::run::Opening;
 use flow_core::{Channel, Run, Runner};
@@ -36,10 +36,24 @@ impl RunsServer for App {
         };
 
         to_its_end(async move {
-            let name = app.runs.start(opening).await.map_err(refused)?;
-            let run = app.run(&name).await?;
+            let (name, run) = app.runs.queue(opening).await.map_err(refused)?;
 
             Ok(Response::new(view(&name, &run)))
+        })
+        .await
+    }
+
+    async fn parallel(&self) -> Result<Response<Parallel>> {
+        Ok(Response::new(self.runs.parallel().await))
+    }
+
+    async fn set_parallel(&self, count: Option<u32>) -> Result<Response<Parallel>> {
+        let app = self.clone();
+
+        to_its_end(async move {
+            let parallel = app.runs.set_parallel(count).await.map_err(refused)?;
+
+            Ok(Response::new(parallel))
         })
         .await
     }
