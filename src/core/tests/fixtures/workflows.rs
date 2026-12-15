@@ -29,9 +29,10 @@ next = [
 cli = "claude"
 model = "opus"
 effort = "high"
+keep = true
 
 [tasks]
-translate = { prompt = "translate.md", agent = "writer", keep = true }
+translate = { prompt = "translate.md", agent = "writer" }
 proofread = { prompt = "proofread.md", agent = "writer" }
 "#;
 

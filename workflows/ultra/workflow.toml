@@ -1,15 +1,16 @@
 # From an issue of a project to its merge.
 first = "Dev"
 
+# `keep`: one conversation for all its tasks of the run. Else each task has a new one, such as a review, which must not
+# read its own code.
 [agents]
+dev             = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = true, system = ["../shared/rules.md"] }
 general-purpose = { cli = "claude", model = "claude-opus-5-5", effort = "high", system = ["../shared/rules.md"] }
 forge           = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", system = ["../shared/rules.md"] }
 
-# `keep`: the tasks of an agent that have it share one conversation. Each other task has a new one, such as a review,
-# which must not read its own code.
 [tasks]
-code             = { prompt = "prompts/code.md", agent = "general-purpose", keep = true }
-fix              = { prompt = "prompts/fix.md", agent = "general-purpose", keep = true }
+code             = { prompt = "prompts/code.md", agent = "dev" }
+fix              = { prompt = "prompts/fix.md", agent = "dev" }
 review           = { prompt = "prompts/review.md", agent = "general-purpose" }
 study            = { prompt = "prompts/study.md", agent = "general-purpose" }
 stuck            = { prompt = "prompts/stuck.md", agent = "general-purpose" }

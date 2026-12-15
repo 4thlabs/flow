@@ -59,10 +59,10 @@ workflows/
   ultra/prompts/        its prompts, one for each task
 ```
 
-**Two agents are enough**: `general-purpose`, an Opus, and `forge`, a Sonnet. What differs between the tasks is in their
-prompts. A task with `keep` goes on in the conversation of its agent, such as `fix` after `code`; another has a new one,
-so that a review never comes from the one who wrote the code. An agent is added when its model or its system prompt must
-differ.
+**Three agents are enough.** `dev` keeps its conversation from `code` to each `fix`. `general-purpose`, the same without
+`keep`, has a new one for each task: a review never comes from the one who wrote the code. `forge` is a Sonnet. What
+differs between the tasks is in their prompts, so an agent is added only when its model, its system prompt or its `keep`
+must differ.
 
 **A text says only what an agent would get wrong without it.** It does not repeat the rules of the repository, which the
 agent reads, nor the form of a report, which the tool that takes it gives.
@@ -73,7 +73,7 @@ One entry per report of an agent and per message of the maintainer, numbered by 
 
 ```json
 {"n": 2, "from": "general-purpose", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
-{"n": 3, "from": "maintainer", "to": "general-purpose", "words": "Drop this test."}
+{"n": 3, "from": "maintainer", "to": "dev", "words": "Drop this test."}
 {"n": 4, "from": "maintainer", "answers": "general-purpose", "words": "Keep the old name."}
 ```
 
