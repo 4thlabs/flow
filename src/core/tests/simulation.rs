@@ -54,6 +54,8 @@ fn limit(name: &str) -> u32 {
         // Its longest way: each of its 3 reviews, with the study of the first two, then 3 fixes of the pull request. It is
         // 27 with real agents, as `code` finds no bug for the first review to name again.
         "ultra" => 28,
+        // `code`, `review` and its fix, then 4 looks at the pull request with 3 fixes between them.
+        "fast" => 10,
         _ => 100,
     }
 }
