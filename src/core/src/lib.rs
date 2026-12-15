@@ -2,6 +2,7 @@
 
 pub mod channel;
 mod check;
+mod git;
 pub mod journal;
 mod news;
 mod orca;

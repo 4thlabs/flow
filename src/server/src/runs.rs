@@ -31,7 +31,7 @@ impl RunsServer for App {
             workflow: new.workflow,
             repo: new.repo,
             subject: new.subject,
-            worktree: new.worktree.into(),
+            worktree: new.worktree.map(Into::into),
             language: self.language.clone(),
         };
 
@@ -59,7 +59,7 @@ impl RunsServer for App {
         Ok(Response::new(RunDetail {
             run: view(&name, &run),
             last_report: run.last_report(),
-            worktree: run.opening().worktree.display().to_string(),
+            worktree: run.worktree().map(|path| path.display().to_string()),
             folder: run.folder().display().to_string(),
         }))
     }

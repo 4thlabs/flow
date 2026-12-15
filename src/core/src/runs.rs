@@ -104,27 +104,9 @@ impl<R: Runner> Runs<R> {
     pub async fn start(&self, mut opening: Opening) -> Result<String, RunError> {
         let _starting = self.starting.lock().await;
 
-        opening.worktree = absolute(&opening.worktree)?;
-
-        // A link may give one worktree two paths.
-        let real = tokio::fs::canonicalize(&opening.worktree)
-            .await
-            .map_err(in_file(&opening.worktree))?;
-
-        for (name, run) in self.all() {
-            let run = run.lock().await;
-            let Some(run) = run.as_ref().filter(|run| !run.is_over()) else {
-                continue;
-            };
-
-            // A worktree that is gone is not this one.
-            let other = tokio::fs::canonicalize(&run.opening().worktree).await;
-
-            if other.is_ok_and(|other| other == real) {
-                return Err(RunError::NotNow(format!(
-                    "the run {name} is in this worktree already"
-                )));
-            }
+        if let Some(worktree) = &mut opening.worktree {
+            *worktree = absolute(worktree)?;
+            self.refuse_taken(worktree).await?;
         }
 
         let (name, folder) = new_folder(&self.folder, &name_of(&opening)).await?;
@@ -159,6 +141,31 @@ impl<R: Runner> Runs<R> {
                 Err(error)
             }
         }
+    }
+
+    /// Refuses `worktree` when another run has it.
+    async fn refuse_taken(&self, worktree: &Path) -> Result<(), RunError> {
+        // A link may give one worktree two paths.
+        let real = tokio::fs::canonicalize(worktree)
+            .await
+            .map_err(in_file(worktree))?;
+
+        for (name, run) in self.all() {
+            let run = run.lock().await;
+            let Some(other) = run.as_ref().and_then(Run::taken) else {
+                continue;
+            };
+            // A worktree that is gone is not this one.
+            let other = tokio::fs::canonicalize(other).await;
+
+            if other.is_ok_and(|other| other == real) {
+                return Err(RunError::NotNow(format!(
+                    "the run {name} is in this worktree already"
+                )));
+            }
+        }
+
+        Ok(())
     }
 
     /// The name of each run, in order.

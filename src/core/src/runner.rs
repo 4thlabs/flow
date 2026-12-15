@@ -4,7 +4,7 @@ mod orca;
 
 use std::error::Error;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -17,6 +17,29 @@ pub use orca::{Orca, Terminal};
 pub trait Runner: Clone + Send + Sync + 'static {
     /// An agent that was started. flow keeps it on the disk, to find the agent again after a stop.
     type Session: Clone + fmt::Debug + Serialize + DeserializeOwned + Send + Sync + 'static;
+
+    /// Makes a worktree of the repository `repo`, such as `4thlabs/flow`, from the last state of its main branch. It is on a
+    /// new branch called `name`, or almost when there is one already.
+    ///
+    /// # Errors
+    ///
+    /// When the runner does not know the repository, or the worktree is not made.
+    fn make_worktree(
+        &self,
+        repo: &str,
+        name: &str,
+    ) -> impl Future<Output = Result<PathBuf, RunnerError>> + Send;
+
+    /// Removes a worktree that [`Runner::make_worktree`] made, and its branch when it is merged. No work is lost: a branch
+    /// that is not merged stays, and so does a worktree with changes that are in no commit.
+    ///
+    /// # Errors
+    ///
+    /// When the worktree stays.
+    fn remove_worktree(
+        &self,
+        worktree: &Path,
+    ) -> impl Future<Output = Result<(), RunnerError>> + Send;
 
     /// Starts an agent, and returns once it has begun its first prompt. Its files are no longer read then.
     ///

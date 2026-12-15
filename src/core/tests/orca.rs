@@ -370,6 +370,135 @@ async fn the_end_of_an_agent_is_told() {
 }
 
 #[tokio::test]
+async fn a_worktree_is_made_from_the_last_main() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let path = |name: &str| folder.path().join(name);
+    let git = |at: &str, args: &[&str]| {
+        let author = ["-c", "user.name=x", "-c", "user.email=x@example.com"];
+        let mut git = Command::new("git");
+
+        // Set in a hook, they would send the commit of the test to its repository.
+        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+            git.env_remove(name);
+        }
+
+        let output = git.arg("-C").arg(path(at)).args(author).args(args).output();
+        let output = output.expect("git runs");
+
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).expect("UTF-8")
+    };
+    let commit = || {
+        git(
+            "origin",
+            &["commit", "--quiet", "--allow-empty", "--message=x"],
+        )
+    };
+
+    fs::create_dir(path("origin")).expect("a folder");
+    git("origin", &["init", "--quiet", "--initial-branch=main"]);
+    commit();
+    git(".", &["clone", "--quiet", "origin", "repo"]);
+    commit();
+    std::os::unix::fs::symlink(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orca.sh"),
+        path("orca"),
+    )
+    .expect("a link");
+
+    let setup = |project: &str, host: &str, at: &str| {
+        format!(
+            r#"{{"projectId": "github:{project}", "hostId": "{host}", "repoId": "{at}", "path": "{}"}}"#,
+            path(at).display()
+        )
+    };
+    let setups = [
+        setup("4thlabs/other", "local", "other"),
+        setup("4thlabs/flow", "ssh:x", "far"),
+        setup("4thlabs/Flow", "local", "repo"),
+        setup("x/not4thlabs/flow", "local", "other"),
+        setup("4thlabs/twice", "local", "repo"),
+        setup("4thlabs/twice", "local", "other"),
+    ]
+    .map(|setup| setup.replace("github:x", "git:forge.example.com"));
+
+    for (file, answer) in [
+        (
+            "project-setups",
+            format!(r#"{{"result": {{"setups": [{}]}}}}"#, setups.join(",")),
+        ),
+        (
+            "worktree-create",
+            r#"{"result": {"worktree": {"path": "/w/flow-12"}}}"#.to_owned(),
+        ),
+    ] {
+        fs::write(path(&format!("{file}.json")), answer).expect("it writes");
+    }
+
+    let orca = Orca::new(path("orca"), TOOLS, TURNS);
+    let made = orca.make_worktree("4thlabs/flow", "flow-12").await;
+
+    assert_eq!(made, Ok("/w/flow-12".into()));
+    assert_eq!(
+        git("repo", &["rev-parse", "origin/main"]),
+        git("origin", &["rev-parse", "main"])
+    );
+
+    let calls = fs::read_to_string(path("calls")).expect("the calls");
+
+    assert!(
+        calls.contains(
+            "worktree\ncreate\n--repo=id:repo\n--name=flow-12\n--branch=flow-12\n--no-parent\n"
+        ),
+        "{calls}"
+    );
+
+    // On another forge than GitHub, the id has its host too.
+    git(".", &["clone", "--quiet", "origin", "other"]);
+
+    let made = orca.make_worktree("not4thlabs/flow", "x").await;
+
+    made.expect("it is made");
+
+    for (repo, count) in [("4thlabs/none", 0), ("4thlabs/twice", 2)] {
+        let error = orca.make_worktree(repo, "x").await.expect_err(repo);
+
+        assert!(
+            error
+                .to_string()
+                .contains(&format!("{count} repositories {repo}")),
+            "{error}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_worktree_with_changes_stays() {
+    let desk = Desk::new();
+    let removed = async || orca().remove_worktree(desk.folder.path()).await;
+
+    desk.answers("worktree-rm", r#"{"result": {"removed": true}}"#);
+    assert_eq!(removed().await, Ok(()));
+
+    let calls = desk.calls();
+
+    assert_eq!(calls[..2], ["worktree", "rm"]);
+    assert!(!calls.iter().any(|arg| arg == "--force"), "{calls:?}");
+
+    // Orca no longer knows it, and its folder is there.
+    desk.answers(
+        "worktree-rm",
+        r#"{"error": {"code": "selector_not_found"}}"#,
+    );
+    removed().await.expect_err("it is there");
+    desk.answers(
+        "worktree-rm",
+        r#"{"error": {"code": "runtime_error", "message": "?? x"}}"#,
+    );
+    removed().await.expect_err("it has a change");
+}
+
+#[tokio::test]
 #[ignore = "it starts a Claude in the real Orca, from a worktree that Orca knows"]
 async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let program = std::env::var("ORCA_CLI_COMMAND").unwrap_or_else(|_| "orca".to_owned());

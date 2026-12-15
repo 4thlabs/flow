@@ -200,7 +200,7 @@ What the maintainer said: {{said}}
 ## The agents
 
 flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs and when it
-ends, stop it. `Orca` is its one runner today, which runs each agent in a terminal, in the worktree of its run, through
+ends, stop it. It makes the worktrees too. `Orca` is its one runner today, which runs each agent in a terminal, in the worktree of its run, through
 the program `orca`. Each choice here was tried in Orca 1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
@@ -225,7 +225,7 @@ the program `orca`. Each choice here was tried in Orca 1.4.310:
 
 ## The run
 
-A run takes one subject through a workflow, in a worktree made for it. It has a folder of its own:
+A run takes one subject through a workflow, in a worktree for it alone. It has a folder of its own:
 
 | In the folder | What it is |
 | --- | --- |
@@ -268,7 +268,12 @@ are no tools: the agent does not see them.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
 - **An agent gets its address as it starts**, with the name of its run as its token. So a report never says its run.
-- **The maintainer makes the worktree**, and gives its path to `runs_start`. Two runs never work in one worktree.
+- **flow makes the worktree of a run**, through Orca, on a branch with the name of the run, such as `flow-12`. The
+  maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
+- **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
+- **It is removed when the run ends**, without force: one with changes in no commit stays, and the news of the end say
+  so. Its branch goes only when it is merged. After `runs_stop`, all stays.
+- **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
 - **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
   waits already is told as it joins. With no session, flow goes on and nobody is told, until one joins.
 - **It is the mail of Orca, sent by the session to itself**, as a mail needs a terminal that sends it. It waits while the
