@@ -106,7 +106,8 @@ impl Journal {
     ///
     /// # Errors
     ///
-    /// When the file cannot be written. The journal is then as before.
+    /// When the file cannot be written. The entry is then not in the journal, and is cut from the file if the disk still
+    /// allows it.
     pub fn push(&mut self, from: impl Into<String>, what: What) -> io::Result<&Entry> {
         let entry = Entry {
             n: self.entries.len() + 1,
@@ -117,14 +118,24 @@ impl Journal {
 
         line.push(b'\n');
 
-        // Cuts what an earlier write left when it failed.
-        self.file.set_len(self.len)?;
-        self.file.seek(SeekFrom::Start(self.len))?;
-        self.file.write_all(&line)?;
-        self.file.sync_data()?;
+        if let Err(error) = self.write(&line) {
+            // The line may be whole in the file, and must not be there at the next opening. A disk that refuses this too
+            // is tried again at the next write: the first error is the one to tell.
+            let _ = self.file.set_len(self.len);
+
+            return Err(error);
+        }
 
         self.len += line.len() as u64;
         Ok(self.entries.push_mut(entry))
+    }
+
+    /// Writes `line` after the last entry, in place of what a write that failed may have left.
+    fn write(&mut self, line: &[u8]) -> io::Result<()> {
+        self.file.set_len(self.len)?;
+        self.file.seek(SeekFrom::Start(self.len))?;
+        self.file.write_all(line)?;
+        self.file.sync_data()
     }
 
     /// Every entry, in order.
