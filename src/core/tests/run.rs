@@ -926,9 +926,23 @@ async fn a_paused_run_goes_on_with_its_agent() {
     give(&mut run, &place, "write", Outcome::Done, vec![]).await;
     assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
 
+    // flow stops after it took the late report, and before it acted on it.
+    let name = conversation(&run);
+
+    run.turn_ended(&name, cut()).await.expect("it is taken");
+    run.report(place.report("read", Outcome::Done, vec![finding()]))
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    assert!(run.turns().end(&name));
+    run.advance().await.expect("it goes on");
+    assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
+
     // The next one does not start: nobody has the task, though the writer is there.
     stage.fail_next("no");
-    give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
     give(&mut run, &place, "mend", Outcome::Done, vec![]).await;
     assert!(matches!(run.status(), Status::Paused { .. }));
     assert_eq!(run.conversation(), None);

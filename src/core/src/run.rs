@@ -200,7 +200,7 @@ impl<R: Runner> Run<R> {
             kept.status = Status::Working;
         }
 
-        let run = Self {
+        let mut run = Self {
             runner,
             loaded,
             journal,
@@ -210,6 +210,14 @@ impl<R: Runner> Run<R> {
             reminders: 0,
             turns: Turns::default(),
         };
+
+        // The report of an agent of a paused run starts it again, and flow stopped before it kept that.
+        if matches!(run.kept.status, Status::Paused { .. })
+            && run.conversation().is_some()
+            && run.unseen().is_some()
+        {
+            run.kept.status = Status::Working;
+        }
 
         // The turn of a report that flow had no time to act on, or of a question, may still be under way.
         if (run.unseen().is_some() || run.kept.status == Status::Asking)
@@ -503,6 +511,9 @@ impl<R: Runner> Run<R> {
     /// Goes from the state whose task is over, with the report `n`, to the next one. The agents that are not kept are
     /// stopped first. While one is not, or a guard has no value, the run stays in its state, with its report to act on.
     async fn leave(&mut self, n: i64) -> Result<(), RunError> {
+        // Its task is done, even when the run cannot leave the state yet.
+        self.kept.given = false;
+
         let next = {
             let workflow = &self.loaded.workflow;
             let next = workflow.next(self.current(), self.journal().entries());
