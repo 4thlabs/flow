@@ -5,7 +5,8 @@ mod git;
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -73,6 +74,8 @@ pub enum RunError {
     Report(Refused),
     /// The runner failed.
     Runner(RunnerError),
+    /// These agents cannot be stopped, and may still run.
+    Stop(Vec<(String, RunnerError)>),
     /// An expression of the workflow has no value.
     Value(EvalError),
     /// Git does not tell the state of the worktree.
@@ -106,6 +109,13 @@ impl<R: Runner> Run<R> {
         folder: PathBuf,
         opening: Opening,
     ) -> Result<Self, RunError> {
+        git::branch(&opening.worktree).await?;
+        tokio::fs::create_dir_all(&folder)
+            .await
+            .map_err(in_file(&folder))?;
+
+        // First, as it keeps any other flow out of the folder.
+        let journal = open_journal(&folder).await?;
         let file = folder.join(KEPT);
 
         if tokio::fs::try_exists(&file).await.map_err(in_file(&file))? {
@@ -114,11 +124,6 @@ impl<R: Runner> Run<R> {
                 folder.display()
             )));
         }
-
-        git::branch(&opening.worktree).await?;
-        tokio::fs::create_dir_all(&folder)
-            .await
-            .map_err(in_file(&folder))?;
 
         let kept = Kept {
             opening,
@@ -130,7 +135,7 @@ impl<R: Runner> Run<R> {
         let mut run = Self {
             runner,
             loaded,
-            journal: open_journal(&folder).await?,
+            journal,
             folder,
             kept,
         };
@@ -146,6 +151,8 @@ impl<R: Runner> Run<R> {
     ///
     /// When a file of the run cannot be read, or `loaded` no longer has the state of the run.
     pub async fn open(runner: R, loaded: Loaded, folder: PathBuf) -> Result<Self, RunError> {
+        // First, as another flow may still write the rest.
+        let journal = open_journal(&folder).await?;
         let file = folder.join(KEPT);
         let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
         let kept: Kept<R::Session> =
@@ -162,7 +169,7 @@ impl<R: Runner> Run<R> {
         Ok(Self {
             runner,
             loaded,
-            journal: open_journal(&folder).await?,
+            journal,
             folder,
             kept,
         })
@@ -191,11 +198,13 @@ impl<R: Runner> Run<R> {
     /// Takes the report of the agent at work. The run does not act on it yet: [`Run::advance`] does, once the agent has
     /// its answer, as it may stop that agent.
     ///
+    /// An agent that asked may report too: flow may have stopped after it sent the answer, and before it kept it.
+    ///
     /// # Errors
     ///
     /// [`RunError::Report`] when the report is wrong: the agent mends it and gives it again.
     pub async fn report(&mut self, report: Report) -> Result<(), RunError> {
-        self.refuse_unless_working("no task waits for a report")?;
+        self.refuse_unless_waiting("no task waits for a report")?;
 
         let (task, agent) = self.task()?;
         let head = git::head(&self.kept.opening.worktree).await?;
@@ -215,12 +224,20 @@ impl<R: Runner> Run<R> {
             return Ok(());
         };
 
-        self.kept.seen = n;
+        if !self.has_agent() {
+            return Ok(());
+        }
 
         match outcome {
-            Outcome::NeedsDecision => self.set(Status::Asking).await,
-            Outcome::Failed => self.pause(summary).await,
-            Outcome::Done | Outcome::NothingToDo => self.leave().await,
+            Outcome::NeedsDecision => {
+                self.kept.seen = n;
+                self.set(Status::Asking).await
+            }
+            Outcome::Failed => {
+                self.kept.seen = n;
+                self.pause(summary).await
+            }
+            Outcome::Done | Outcome::NothingToDo => self.leave(n).await,
         }
     }
 
@@ -230,12 +247,10 @@ impl<R: Runner> Run<R> {
     ///
     /// When no agent is there to read them, or they did not reach it. They are then not in the journal.
     pub async fn say(&mut self, words: &str) -> Result<(), RunError> {
+        self.refuse_unless_waiting("no agent is there to read it")?;
+
         let (_, agent) = self.task()?;
         let is_answer = self.kept.status == Status::Asking;
-
-        if !is_answer {
-            self.refuse_unless_working("no agent is there to read it")?;
-        }
 
         let Some(session) = self.kept.sessions.get(&agent) else {
             return Err(RunError::NotNow("its agent is not there".to_owned()));
@@ -266,9 +281,7 @@ impl<R: Runner> Run<R> {
     ///
     /// When the runner cannot say, or a file of the run cannot be written.
     pub async fn look(&mut self) -> Result<(), RunError> {
-        let waits = matches!(self.kept.status, Status::Working | Status::Asking);
-
-        if !waits || self.unseen().is_some() {
+        if !self.is_waiting() {
             return Ok(());
         }
 
@@ -283,7 +296,8 @@ impl<R: Runner> Run<R> {
             .await
     }
 
-    /// Starts the task of a paused run again, with a new conversation of its agent.
+    /// Starts the task of a paused run again, with a new conversation of its agent. When the task was done, and only an
+    /// agent could not be stopped, goes on from its report instead.
     ///
     /// # Errors
     ///
@@ -293,9 +307,15 @@ impl<R: Runner> Run<R> {
             return Err(self.not_now("only a paused run is restarted"));
         }
 
+        if self.unseen().is_some() {
+            self.kept.status = Status::Working;
+
+            return self.advance().await;
+        }
+
         let (_, agent) = self.task()?;
 
-        self.dismiss(&agent).await?;
+        self.dismiss(vec![agent]).await?;
         self.enter().await
     }
 
@@ -303,49 +323,62 @@ impl<R: Runner> Run<R> {
     ///
     /// # Errors
     ///
-    /// When the run is over, or an agent cannot be stopped: the run is then as it was.
+    /// When the run is over, or an agent cannot be stopped: the others are, and the run is paused.
     pub async fn stop(&mut self) -> Result<(), RunError> {
         if matches!(self.kept.status, Status::Ended | Status::Stopped) {
             return Err(self.not_now("it is over"));
         }
 
-        self.dismiss_all().await?;
+        let agents = self.kept.sessions.keys().cloned().collect();
+
+        if let Err(error) = self.dismiss(agents).await {
+            self.pause(error.to_string()).await?;
+
+            return Err(error);
+        }
+
         self.set(Status::Stopped).await
     }
 
-    /// Goes from the state whose task is over to the next one.
-    async fn leave(&mut self) -> Result<(), RunError> {
-        let (_, agent) = self.task()?;
+    /// Goes from the state whose task is over, with the report `n`, to the next one. The agents that are not kept are
+    /// stopped first: while one is not, the run stays in its state, with its report to act on.
+    async fn leave(&mut self, n: i64) -> Result<(), RunError> {
         let next = {
             let workflow = &self.loaded.workflow;
             let next = workflow.next(self.current(), self.journal().entries());
 
             next.map(|next| next.map(|transition| transition.to.clone()))
         };
+        let to = match next {
+            Ok(to) => to.unwrap_or_else(|| self.kept.state.clone()),
+            Err(error) => {
+                self.kept.seen = n;
 
-        match next {
-            Ok(Some(to)) => self.kept.state = to,
-            Ok(None) => {}
-            Err(error) => return self.pause(error.to_string()).await,
+                return self.pause(error.to_string()).await;
+            }
+        };
+        let workflow = &self.loaded.workflow;
+        let is_end = workflow.states[&to].task.is_none();
+        let is_kept = |name: &str| workflow.agents.get(name).is_some_and(|agent| agent.keep);
+        let agents = self.kept.sessions.keys();
+        let over = agents
+            .filter(|name| is_end || !is_kept(name))
+            .cloned()
+            .collect();
+
+        if let Err(error) = self.dismiss(over).await {
+            return self.pause(error.to_string()).await;
         }
 
-        if !self.loaded.workflow.agents[&agent].keep
-            && let Err(error) = self.dismiss(&agent).await
-        {
-            return self
-                .pause(format!("{agent} cannot be stopped: {error}"))
-                .await;
-        }
-
+        self.kept.seen = n;
+        self.kept.state = to;
         self.enter().await
     }
 
     /// Starts the task of the state, or ends the run when the state has none.
     async fn enter(&mut self) -> Result<(), RunError> {
         if self.current().task.is_none() {
-            self.set(Status::Ended).await?;
-
-            return self.dismiss_all().await;
+            return self.set(Status::Ended).await;
         }
 
         // What the run is when flow stops before the end of the start.
@@ -362,14 +395,10 @@ impl<R: Runner> Run<R> {
     /// Gives the task of the state to its agent: to the one that kept its conversation, or to a new one.
     async fn begin(&mut self) -> Result<(), RunError> {
         let (task, agent) = self.task()?;
-        let name = format!("{}-{task}", self.journal().entries().len() + 1);
-        let scratch = self.folder.join("scratch").join(&name);
+        let (name, scratch) = self.new_scratch(&task).await?;
         let prompt = self.folder.join("prompts").join(format!("{name}.md"));
         let text = self.fill(&task, &scratch).await?;
 
-        tokio::fs::create_dir_all(&scratch)
-            .await
-            .map_err(in_file(&scratch))?;
         write(&prompt, &text).await?;
 
         if self.is_there(&agent).await? {
@@ -395,6 +424,34 @@ impl<R: Runner> Run<R> {
 
         self.kept.sessions.insert(agent, session);
         Ok(())
+    }
+
+    /// A folder that no other try of a task had, and its name.
+    async fn new_scratch(&self, task: &str) -> Result<(String, PathBuf), RunError> {
+        let folder = self.folder.join("scratch");
+        let first = format!("{}-{task}", self.journal().entries().len() + 1);
+        let mut name = first.clone();
+        let mut tries = 1;
+
+        tokio::fs::create_dir_all(&folder)
+            .await
+            .map_err(in_file(&folder))?;
+
+        loop {
+            let scratch = folder.join(&name);
+
+            match tokio::fs::create_dir(&scratch).await {
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                    tries += 1;
+                    name = format!("{first}-{tries}");
+                }
+                created => {
+                    created.map_err(in_file(&scratch))?;
+
+                    return Ok((name, scratch));
+                }
+            }
+        }
     }
 
     /// The prompt of `task`, filled.
@@ -428,24 +485,25 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Stops `agent`, when it has a conversation.
-    async fn dismiss(&mut self, agent: &str) -> Result<(), RunError> {
-        if let Some(session) = self.kept.sessions.get(agent) {
-            self.runner.stop(session).await.map_err(RunError::Runner)?;
-            self.kept.sessions.remove(agent);
-        }
-
-        Ok(())
-    }
-
-    async fn dismiss_all(&mut self) -> Result<(), RunError> {
-        let agents: Vec<String> = self.kept.sessions.keys().cloned().collect();
+    /// Stops each of `agents` that has a conversation. One that cannot be stopped does not keep the others from it.
+    async fn dismiss(&mut self, agents: Vec<String>) -> Result<(), RunError> {
+        let mut left = Vec::new();
 
         for agent in agents {
-            self.dismiss(&agent).await?;
+            let Some(session) = self.kept.sessions.get(&agent) else {
+                continue;
+            };
+
+            match self.runner.stop(session).await {
+                Ok(()) => drop(self.kept.sessions.remove(&agent)),
+                Err(error) => left.push((agent, error)),
+            }
         }
 
-        self.save().await
+        match left.is_empty() {
+            true => Ok(()),
+            false => Err(RunError::Stop(left)),
+        }
     }
 
     /// The last report, when the run did not act on it yet: its `n`, its outcome and its summary.
@@ -474,8 +532,18 @@ impl<R: Runner> Run<R> {
         Ok((task.clone(), self.loaded.workflow.tasks[task].agent.clone()))
     }
 
-    fn refuse_unless_working(&self, why: &str) -> Result<(), RunError> {
-        match self.kept.status == Status::Working && self.unseen().is_none() {
+    /// Whether an agent is at work, or waits for an answer.
+    fn has_agent(&self) -> bool {
+        matches!(self.kept.status, Status::Working | Status::Asking)
+    }
+
+    /// Whether the run waits for a report.
+    fn is_waiting(&self) -> bool {
+        self.has_agent() && self.unseen().is_none()
+    }
+
+    fn refuse_unless_waiting(&self, why: &str) -> Result<(), RunError> {
+        match self.is_waiting() {
             true => Ok(()),
             false => Err(self.not_now(why)),
         }
@@ -494,15 +562,23 @@ impl<R: Runner> Run<R> {
         self.save().await
     }
 
-    /// Writes what is kept, whole or not at all.
+    /// Writes what is kept, whole or not at all, even when the machine stops.
     async fn save(&self) -> Result<(), RunError> {
         let file = self.folder.join(KEPT);
-        let new = self.folder.join("run.json.new");
         let text =
             serde_json::to_vec_pretty(&self.kept).map_err(|error| in_file(&file)(error.into()))?;
+        let folder = self.folder.clone();
+        let saved = blocking(move || {
+            let new = folder.join("run.json.new");
+            let mut written = File::create(&new)?;
 
-        tokio::fs::write(&new, text).await.map_err(in_file(&new))?;
-        tokio::fs::rename(&new, &file).await.map_err(in_file(&file))
+            written.write_all(&text)?;
+            written.sync_all()?;
+            fs::rename(&new, folder.join(KEPT))?;
+            File::open(&folder)?.sync_all()
+        });
+
+        saved.await.map_err(in_file(&file))
     }
 
     async fn push(&self, from: String, what: What) -> Result<(), RunError> {
@@ -572,6 +648,14 @@ impl fmt::Display for RunError {
             Self::NotNow(why) | Self::Git(why) => f.write_str(why),
             Self::Report(refused) => refused.fmt(f),
             Self::Runner(error) => error.fmt(f),
+            Self::Stop(left) => {
+                let left = left.iter();
+                let left: Vec<_> = left
+                    .map(|(agent, error)| format!("{agent} cannot be stopped: {error}"))
+                    .collect();
+
+                f.write_str(&left.join(", "))
+            }
             Self::Value(error) => error.fmt(f),
             Self::File(file, error) => write!(f, "{}: {error}", file.display()),
         }
@@ -584,6 +668,7 @@ impl Error for RunError {
             Self::NotNow(_) | Self::Git(_) => None,
             Self::Report(refused) => Some(refused),
             Self::Runner(error) => Some(error),
+            Self::Stop(left) => left.first().map(|(_, error)| error as _),
             Self::Value(error) => Some(error),
             Self::File(_, error) => Some(error),
         }

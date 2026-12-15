@@ -224,8 +224,8 @@ A run takes one subject through a workflow, in a worktree made for it. It has a 
 - **A report is taken, then acted on**, in two steps: the agent has its answer before flow stops it.
 - **An agent that does not `keep` its conversation is stopped when its task is done.** One that does gets its next task as
   a message, or a new conversation when it has ended.
-- **What fails between two tasks pauses the run**, as an agent that stops does: an agent that does not start, a guard with
-  no value.
+- **What fails between two tasks pauses the run**, as an agent that stops does: an agent that does not start, or cannot be
+  stopped, a guard with no value. When the task was done, a restart goes on from its report, and does not do it again.
 - **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the
   agent is still there. When flow stopped while it started an agent, the run is paused, as that agent may be there with
   flow not knowing it: it never starts a second one on its own.

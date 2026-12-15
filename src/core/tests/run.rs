@@ -58,6 +58,8 @@ struct Scene {
     calls: Vec<String>,
     started: u32,
     there: BTreeSet<u32>,
+    /// The agents that cannot be stopped.
+    stubborn: BTreeSet<u32>,
     /// Why the next start fails.
     fails: Option<String>,
 }
@@ -71,6 +73,11 @@ impl Stage {
     /// The agent `session` ends on its own.
     fn crash(&self, session: u32) {
         self.0.lock().expect("the scene").there.remove(&session);
+    }
+
+    /// Only the agents `sessions` cannot be stopped.
+    fn hold(&self, sessions: &[u32]) {
+        self.0.lock().expect("the scene").stubborn = sessions.iter().copied().collect();
     }
 
     fn fail_next(&self, why: &str) {
@@ -122,6 +129,10 @@ impl Runner for Stage {
 
     async fn stop(&self, session: &u32) -> Result<(), RunnerError> {
         let mut scene = self.0.lock().expect("the scene");
+
+        if scene.stubborn.contains(session) {
+            return Err(RunnerError::NoAnswer("it holds on".to_owned()));
+        }
 
         scene.there.remove(session);
         scene.calls.push(format!("stop {session}"));
@@ -192,11 +203,14 @@ impl Place {
 }
 
 fn git(folder: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(folder)
-        .args(args)
-        .output();
+    let mut git = Command::new("git");
+
+    // Set in a hook, they would send the commits of the tests to its repository.
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
+        git.env_remove(name);
+    }
+
+    let output = git.arg("-C").arg(folder).args(args).output();
     let output = output.expect("git runs");
 
     assert!(output.status.success(), "{args:?}: {output:?}");
@@ -459,6 +473,114 @@ async fn the_maintainer_stops_a_run() {
     run.report(place.report("read", Outcome::Done, vec![]))
         .await
         .expect_err("it is stopped");
+}
+
+#[tokio::test]
+async fn a_stopped_run_does_not_come_back() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let report = place.report("write", Outcome::Done, vec![]);
+
+    run.report(report).await.expect("it is right");
+    run.stop().await.expect("it stops");
+    stage.calls();
+    run.advance().await.expect("there is nothing to do");
+
+    assert!(stage.calls().is_empty());
+    assert_eq!((run.state(), run.status()), ("Write", &Status::Stopped));
+}
+
+#[tokio::test]
+async fn a_stop_tries_every_agent() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    stage.calls();
+    stage.hold(&[2]);
+
+    let error = run.stop().await.expect_err("the reader holds on");
+
+    assert_eq!(error.to_string(), "reader cannot be stopped: it holds on");
+    assert_eq!(stage.calls(), ["stop 1"]);
+    assert_eq!(run.status(), &paused(&error.to_string()));
+
+    stage.hold(&[]);
+    run.stop().await.expect("it stops");
+    assert_eq!(stage.calls(), ["stop 2"]);
+    assert_eq!(run.status(), &Status::Stopped);
+}
+
+#[tokio::test]
+async fn a_run_waits_for_its_agents_to_stop() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    stage.calls();
+    stage.hold(&[2]);
+    give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
+
+    let why = paused("reader cannot be stopped: it holds on");
+
+    assert_eq!((run.state(), run.status()), ("Read", &why));
+    assert!(stage.calls().is_empty());
+
+    // It goes on from the report, and the writer keeps its conversation.
+    stage.hold(&[]);
+    run.restart().await.expect("it goes on");
+    assert_eq!(stage.calls(), ["stop 2", "send 1 Mend 1."]);
+
+    // The same at the end: the run has not ended while an agent is there.
+    give(&mut run, &place, "mend", Outcome::Done, vec![]).await;
+    stage.hold(&[1]);
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!(
+        (run.state(), run.status()),
+        ("Read", &paused("writer cannot be stopped: it holds on"))
+    );
+
+    stage.hold(&[]);
+    run.restart().await.expect("it goes on");
+    assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
+}
+
+#[tokio::test]
+async fn an_agent_that_asked_may_report() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    // flow stopped after it sent the answer, and before it kept it.
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
+}
+
+#[tokio::test]
+async fn each_try_of_a_task_has_its_own_files() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    stage.crash(1);
+    run.look().await.expect("it looks");
+    run.restart().await.expect("it restarts");
+
+    for file in [
+        "scratch/1-write",
+        "scratch/1-write-2",
+        "prompts/1-write.md",
+        "prompts/1-write-2.md",
+    ] {
+        assert!(place.path("run").join(file).exists(), "{file}");
+    }
 }
 
 #[tokio::test]
