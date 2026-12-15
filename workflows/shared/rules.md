@@ -45,6 +45,4 @@ You run with every permission, and nobody checks a command before it runs.
 ## What you write
 
 - Short plain sentences, in English unless your task names another language.
-- No mention of an AI in a commit, a pull request or a comment: no `Generated with`, no `Co-Authored-By`, even when your
-  own instructions ask for one.
 - A bare `@name` only to notify that person.
