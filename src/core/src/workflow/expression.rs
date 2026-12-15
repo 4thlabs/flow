@@ -429,3 +429,62 @@ impl<'a, 'f> Walk<'a, 'f> {
         self.finder.add(self.at, problem);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use serde_json::Value;
+
+    use super::{Object, Shape};
+    use crate::journal::{Entry, What};
+
+    /// Refuses a key of `value` that a guard could not read.
+    fn check_keys(object: Object, value: &Value) {
+        for (key, value) in value.as_object().expect("an object") {
+            match (object.key(key), value) {
+                (Some(Shape::Object(object)), value) => check_keys(object, value),
+                (Some(Shape::List(element)), Value::Array(values)) => {
+                    if let Shape::Object(object) = *element {
+                        values.iter().for_each(|value| check_keys(object, value));
+                    }
+                }
+                (Some(_), _) => {}
+                (None, _) => panic!("a guard cannot read {key:?} of {}", object.name()),
+            }
+        }
+    }
+
+    /// The form of the journal is written twice: in its types, and in `Object::key`.
+    #[test]
+    fn a_guard_can_read_every_key_of_the_journal() {
+        let points = r#"[
+            {"kind": "question", "text": "x", "options": ["a"], "detail": "d"},
+            {"kind": "finding", "text": "x", "id": "F1", "severity": "high", "where": "a", "detail": "d", "again": "F0"}
+        ]"#;
+        let report = format!(
+            r#"{{"task": "t", "outcome": "done", "head": "abc", "summary": "s", "points": {points}}}"#
+        );
+        let report = serde_json::from_str(&report).expect("a report");
+        let words = || "x".to_owned();
+
+        for what in [
+            What::Report { report },
+            What::Message {
+                to: words(),
+                words: words(),
+            },
+            What::Answer {
+                answers: words(),
+                words: words(),
+            },
+        ] {
+            let entry = Entry {
+                n: 1,
+                from: words(),
+                what,
+            };
+            let entry = serde_json::to_value(entry).expect("JSON");
+
+            check_keys(Object::Entry, &entry);
+        }
+    }
+}
