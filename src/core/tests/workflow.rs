@@ -26,7 +26,7 @@ fn ultra_is_right() {
     let transitions = workflow.states.values().flat_map(|state| &state.next);
 
     assert_eq!(workflow.first, "Dev");
-    assert_eq!(workflow.agents.len(), 4);
+    assert_eq!(workflow.agents.len(), 2);
     assert_eq!(workflow.tasks.len(), 8);
     assert_eq!(workflow.lets.len(), 11);
     assert_eq!(workflow.states.len(), 9);
@@ -47,6 +47,8 @@ fn another_workflow_is_right() {
     assert_eq!(guard, Some("size(wrong) > 0 && size(reports) < 10"));
     assert_eq!(proofread.next[1].to, "Published");
     assert!(workflow.states["Published"].task.is_none());
+    assert!(workflow.tasks["translate"].keep);
+    assert!(!workflow.tasks["proofread"].keep);
 }
 
 #[test]
@@ -134,7 +136,7 @@ fn a_wrong_name_of_a_task_or_an_agent_is_refused() {
         (
             "[agents.writer]",
             "[agents.writter]",
-            "27: the agent \"writer\" does not exist\n28: the agent \"writer\" does not exist",
+            "26: the agent \"writer\" does not exist\n27: the agent \"writer\" does not exist",
         ),
     ] {
         assert_eq!(problems_with(from, to), expected, "{from} -> {to}");

@@ -74,6 +74,8 @@ struct WorkflowFile {
 struct TaskFile {
     prompt: String,
     agent: Spanned<String>,
+    #[serde(default)]
+    keep: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -289,7 +291,12 @@ fn tasks(
 ) -> BTreeMap<String, Task> {
     let mut tasks = BTreeMap::new();
 
-    for (name, TaskFile { prompt, agent }) in files {
+    for (name, file) in files {
+        let TaskFile {
+            prompt,
+            agent,
+            keep,
+        } = file;
         let at = agent.span().start;
         let agent = agent.into_inner();
 
@@ -297,7 +304,14 @@ fn tasks(
             finder.add(at, format!("the agent {agent:?} does not exist"));
         }
 
-        tasks.insert(name, Task { prompt, agent });
+        tasks.insert(
+            name,
+            Task {
+                prompt,
+                agent,
+                keep,
+            },
+        );
     }
 
     tasks

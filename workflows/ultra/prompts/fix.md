@@ -2,7 +2,7 @@ Fix these findings on the branch {{run.branch}} of {{run.repo}}, in {{run.worktr
 
 {{to_fix}}
 
-What the study or the architect says to do, if any: {{advice}}
+What to do about them, from a study or from the maintainer, if any: {{advice}}
 
 What the maintainer said: {{said}}
 

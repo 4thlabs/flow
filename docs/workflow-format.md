@@ -46,8 +46,8 @@ state, task or guard.
 
 `ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The tests of `flow-core`
 take the right one in 25 chosen cases, then go through random runs with made-up reports, and fill each prompt on the
-way: each run ends, or comes to the task `ask` more than 5 times. It held over 16,000 of them. In the 8,000 where every
-look found something to fix, at most 25 tasks went by between two `ask`.
+way: each run ends, or comes to the task `stuck` more than 5 times. It held over 16,000 of them. In the 8,000 where every
+look found something to fix, at most 25 tasks went by between two `stuck`.
 
 `do` is the task sent when the issue enters the state. Each workflow has its folder, where the paths of `prompt` and
 `system` start, next to `shared/`, which has what several of them use:
@@ -59,6 +59,11 @@ workflows/
   ultra/prompts/        its prompts, one for each task
 ```
 
+**Two agents are enough**: `general-purpose`, an Opus, and `forge`, a Sonnet. What differs between the tasks is in their
+prompts. A task with `keep` goes on in the conversation of its agent, such as `fix` after `code`; another has a new one,
+so that a review never comes from the one who wrote the code. An agent is added when its model or its system prompt must
+differ.
+
 **A text says only what an agent would get wrong without it.** It does not repeat the rules of the repository, which the
 agent reads, nor the form of a report, which the tool that takes it gives.
 
@@ -67,9 +72,9 @@ agent reads, nor the form of a report, which the tool that takes it gives.
 One entry per report of an agent and per message of the maintainer, numbered by `n`. An agent never writes it: flow does.
 
 ```json
-{"n": 2, "from": "reviewer", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
-{"n": 3, "from": "maintainer", "to": "dev", "words": "Drop this test."}
-{"n": 4, "from": "maintainer", "answers": "architect", "words": "Keep the old name."}
+{"n": 2, "from": "general-purpose", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
+{"n": 3, "from": "maintainer", "to": "general-purpose", "words": "Drop this test."}
+{"n": 4, "from": "maintainer", "answers": "general-purpose", "words": "Keep the old name."}
 ```
 
 A message has `to` when the maintainer speaks first, or `answers` when it answers the question of an agent.
@@ -264,11 +269,11 @@ The agent that knows the case asks, when its prompt or its task needs it:
 | The case | Who asks |
 | --- | --- |
 | a task cannot go on, or the issue is already done | the agent of the task |
-| a type of bug is back after its study (R4), or three fixes of the pull request were not enough (P3) | the architect, in the task `ask`: it has the reports, says what does not work, and gives options |
+| a type of bug is back after its study (R4), or three fixes of the pull request were not enough (P3) | a new agent, in the task `stuck`: it has the reports, says what does not work, and gives options |
 | the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
 | the merge is blocked, or the pull request moved again after several tries | the agent of the forge, in its task `merge` |
 
-**The prompt of `ask` must always ask**: it is what keeps the loop from going round with nobody told. Whether `merge`
+**The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether `merge`
 asks is the choice of each workflow: no guard stands between a pull request that is ready and its merge.
 
 **The prompt of `merge` must say when to ask**: `nothing_to_do` is only for a pull request that moved, and M2 then looks
@@ -325,7 +330,7 @@ Five steps, each useful alone. The issues come later.
    can call it later, if it is useful.
 2. **The report and the journal**: validate a report, write the journal, read it again. From `report.rs` and `journal.rs`.
 3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
-   reports: each run must end, or come to the task `ask`.
+   reports: each run must end, or come to the task `stuck`.
 4. **The agents in Orca**: start one, send it a message, stop it. From `runner.rs` and `runner/orca.rs`.
 5. **The MCP tools**, each a route of the contract: give a report, answer a question, send a message, restart a task,
    stop a run.

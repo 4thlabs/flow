@@ -14,8 +14,6 @@ pub struct Agent {
     pub model: String,
     /// How much it thinks.
     pub effort: Effort,
-    /// Whether one conversation does all its tasks of a run. Else each task has a new one.
-    pub keep: bool,
     /// The files added to its system prompt, in order, from the folder of the workflow.
     #[serde(default)]
     pub system: Vec<String>,
@@ -48,6 +46,8 @@ pub struct Task {
     pub prompt: String,
     /// The name of the agent that does it.
     pub agent: String,
+    /// Whether it goes on in one conversation, with the other tasks of this agent that have it. Else it has a new one.
+    pub keep: bool,
 }
 
 impl fmt::Display for Effort {

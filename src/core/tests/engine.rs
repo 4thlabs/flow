@@ -376,14 +376,14 @@ impl Draw {
     }
 }
 
-/// How many times a run comes to the task `ask` before the maintainer stops it.
-const ASKS: u32 = 5;
+/// How many times a run comes to the task `stuck` before the maintainer stops it.
+const STUCK: u32 = 5;
 
 /// What a random run went through.
 #[derive(Default)]
 struct Walk {
     taken: BTreeSet<String>,
-    /// The most tasks between two `ask`.
+    /// The most tasks between two `stuck`.
     quiet: u32,
 }
 
@@ -394,32 +394,32 @@ fn walk(workflow: &Workflow, prompts: &BTreeMap<&str, Prompt>, seed: u64, is_har
     let mut journal = Vec::new();
     let mut walk = Walk::default();
     let (mut state, mut head, mut ids) = (workflow.first.clone(), 0, 0);
-    let (mut asks, mut quiet) = (0, 0);
+    let (mut stuck, mut quiet) = (0, 0);
 
     while let Some(task) = &workflow.states[&state].task {
         prompts[task.as_str()]
             .fill(workflow, &journal, &run())
             .unwrap_or_else(|error| panic!("seed {seed}: the prompt of {task}: {error}"));
 
-        // An `ask` tells the maintainer: only the other tasks are counted.
-        quiet += u32::from(task != "ask");
+        // `stuck` tells the maintainer: only the other tasks are counted.
+        quiet += u32::from(task != "stuck");
         walk.quiet = walk.quiet.max(quiet);
         assert!(
             quiet < 100,
             "seed {seed}: the run goes round, with nobody told"
         );
 
-        if task == "ask" {
-            (asks, quiet) = (asks + 1, 0);
+        if task == "stuck" {
+            (stuck, quiet) = (stuck + 1, 0);
 
-            if asks > ASKS {
+            if stuck > STUCK {
                 break;
             }
 
             push(
                 &mut journal,
                 What::Answer {
-                    answers: "architect".to_owned(),
+                    answers: "general-purpose".to_owned(),
                     words: "x".to_owned(),
                 },
             );
@@ -524,7 +524,7 @@ fn number(name: &str) -> Option<u64> {
 /// `FLOW_RUNS=8000` goes through more runs, best with `--release`, and `FLOW_SEED=<seed>` only through the one of a
 /// failure.
 #[test]
-fn every_random_run_ends_or_asks() {
+fn every_random_run_ends_or_is_stuck() {
     let workflow = parse(ultra());
     let prompts = prompts(&workflow);
     let seed = number("FLOW_SEED");
@@ -541,7 +541,7 @@ fn every_random_run_ends_or_asks() {
 
         assert!(
             hard.quiet <= 25,
-            "seed {seed}: {} tasks between two asks",
+            "seed {seed}: {} tasks between two `stuck`",
             hard.quiet
         );
         taken.extend(hard.taken);
