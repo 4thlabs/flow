@@ -7,5 +7,5 @@ mod settings;
 mod task;
 mod utils;
 
-pub use app::{AGENTS, App, MAINTAINER, router, server};
+pub use app::{AGENTS, App, MAINTAINER, forward, router, server};
 pub use settings::{Settings, SettingsError};

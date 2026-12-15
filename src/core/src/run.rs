@@ -17,6 +17,7 @@ use tokio::sync::watch;
 
 use crate::check::{Refused, check};
 use crate::journal::{Entry, Journal, What};
+use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
 use crate::workflow::{EvalError, Facts, LoadError, Loaded, State};
 
@@ -219,6 +220,31 @@ impl<R: Runner> Run<R> {
     /// What it works on.
     pub fn opening(&self) -> &Opening {
         &self.kept.opening
+    }
+
+    /// What the maintainer must know of it, under the name `name`, or `None` while there is nothing.
+    pub(crate) fn news(&self, name: &str) -> Option<News> {
+        if matches!(self.kept.status, Status::Working | Status::Stopped) {
+            return None;
+        }
+
+        Some(News {
+            run: name.to_owned(),
+            subject: format!("{} #{}", self.kept.opening.repo, self.kept.opening.subject),
+            status: self.kept.status.clone(),
+            last_report: self.last_report(),
+        })
+    }
+
+    /// The last report of its agents.
+    pub fn last_report(&self) -> Option<Report> {
+        let journal = self.journal();
+        let mut last = journal.entries().iter().rev();
+
+        last.find_map(|entry| match &entry.what {
+            What::Report { report } => Some(report.clone()),
+            _ => None,
+        })
     }
 
     /// Every entry of its journal, in order.

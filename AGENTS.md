@@ -59,7 +59,7 @@ cargo run -p flow-server -- serve flow.toml
 claude mcp add --transport http flow http://127.0.0.1:4170/mcp
 ```
 
-The settings, `flow.toml`, are in "The tools" of the note.
+The settings, `flow.toml`, are in "The tools" of the note. Then ask a session in Orca to join flow: it gets the questions.
 
 ## Repository
 

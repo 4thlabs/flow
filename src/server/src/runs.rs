@@ -1,15 +1,30 @@
 //! What the maintainer does.
 
 use flow_api::{NewRun, Run as RunView, RunDetail, RunsServer};
-use flow_core::journal::What;
+use flow_core::channel::ChannelError;
 use flow_core::run::Opening;
-use flow_core::{Run, Runner};
-use quoll::{Response, Result};
+use flow_core::{Channel, Run, Runner};
+use http::StatusCode;
+use quoll::{Error, Response, Result};
 
 use crate::App;
 use crate::utils::{refused, to_its_end};
 
 impl RunsServer for App {
+    async fn join(&self, terminal: String) -> Result<Response<Vec<String>>> {
+        let failed = |error: ChannelError| Error::new(StatusCode::CONFLICT, error.to_string());
+        let mut names = Vec::new();
+
+        self.mail.join(terminal.trim()).await.map_err(failed)?;
+
+        for news in self.runs.waiting().await {
+            self.mail.tell(&news).await.map_err(failed)?;
+            names.push(news.run);
+        }
+
+        Ok(Response::new(names))
+    }
+
     async fn start(&self, new: NewRun) -> Result<Response<RunView>> {
         let app = self.clone();
         let opening = Opening {
@@ -41,18 +56,9 @@ impl RunsServer for App {
 
     async fn show(&self, name: String) -> Result<Response<RunDetail>> {
         let run = self.run(&name).await?;
-        let last_report = run
-            .entries()
-            .into_iter()
-            .rev()
-            .find_map(|entry| match entry.what {
-                What::Report { report } => Some(report),
-                _ => None,
-            });
-
         Ok(Response::new(RunDetail {
             run: view(&name, &run),
-            last_report,
+            last_report: run.last_report(),
             worktree: run.opening().worktree.display().to_string(),
             folder: run.folder().display().to_string(),
         }))

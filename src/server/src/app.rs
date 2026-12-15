@@ -4,10 +4,12 @@ use std::sync::Arc;
 
 use axum::Router;
 use flow_api::{Api, ApiServices};
+use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
-use flow_core::{Held, Runs};
+use flow_core::{Channel, Held, News, Runs};
 use quoll::tools::Tools;
 use quoll::{Error, server};
+use tokio::sync::mpsc::UnboundedReceiver;
 
 /// The path where an agent finds its tools.
 pub const AGENTS: &str = "/agent/mcp";
@@ -20,6 +22,8 @@ pub const MAINTAINER: &str = "/mcp";
 pub struct App {
     /// The runs, whose agents are in Orca.
     pub runs: Arc<Runs<Orca>>,
+    /// The session of the maintainer.
+    pub mail: OrcaMail,
     /// The language of the maintainer.
     pub language: String,
 }
@@ -30,6 +34,16 @@ impl App {
         let run = self.runs.run(name).await;
 
         run.ok_or_else(|| Error::not_found(format!("flow has no run {name:?}")))
+    }
+}
+
+/// Brings each of `news` to the maintainer by `channel`, until flow stops. What does not reach them is told again when
+/// they join, if it still waits.
+pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
+    while let Some(last) = news.recv().await {
+        if let Err(error) = channel.tell(&last).await {
+            tracing::warn!("{} is {}, untold: {error}", last.run, last.status);
+        }
     }
 }
 

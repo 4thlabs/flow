@@ -16,6 +16,9 @@ quoll::api! {
 
     /// What the maintainer does.
     pub group Runs {
+        /// Has flow write to your session from now on, when a run asks, is paused or ends. Gives the runs that wait for
+        /// the maintainer, whose questions come to you. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
+        POST "/join" => join(terminal: String) -> Vec<String>;
         /// Starts a run, up to the start of its first agent.
         POST "/runs" => start(run: NewRun) -> Run;
         /// Every run, the ended ones too.
