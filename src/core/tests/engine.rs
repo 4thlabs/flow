@@ -1,7 +1,8 @@
-//! Takes the transitions of a workflow: those of chosen cases, then those of whole random runs of the note's loop.
+//! Takes the transitions of a workflow: those of chosen cases, then those of whole random runs of `ultra`.
 
-use std::collections::BTreeSet;
-use std::env;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::{env, fs};
 
 use Outcome::{Done, NothingToDo};
 use Severity::{High, Low};
@@ -9,7 +10,7 @@ use flow_api::{Outcome, Point, Report, Severity};
 use flow_core::journal::{Entry, MAINTAINER, What, reports};
 use flow_core::workflow::Run;
 use flow_core::{Prompt, Workflow, check};
-use workflows::{TRANSLATION, example, parse};
+use workflows::{TRANSLATION, ULTRA, parse, ultra};
 
 #[path = "fixtures/workflows.rs"]
 mod workflows;
@@ -87,6 +88,24 @@ fn run() -> Run {
     }
 }
 
+/// The prompt of each task of `workflow`, which is `ultra`.
+fn prompts(workflow: &Workflow) -> BTreeMap<&str, Prompt> {
+    let tasks = workflow.tasks.iter();
+
+    tasks
+        .map(|(name, task)| {
+            let file = Path::new(ULTRA).join(&task.prompt);
+            let text = fs::read_to_string(&file).unwrap_or_else(|error| panic!("{name}: {error}"));
+            let prompt = Prompt::parse(&text, workflow);
+
+            (
+                name.as_str(),
+                prompt.unwrap_or_else(|problems| panic!("{name}: {problems}")),
+            )
+        })
+        .collect()
+}
+
 /// `text` filled as a prompt.
 fn fill(workflow: &Workflow, text: &str, journal: &[Entry]) -> String {
     let prompt = Prompt::parse(text, workflow).unwrap_or_else(|problems| panic!("{problems}"));
@@ -107,7 +126,7 @@ fn each_case_takes_its_transition() {
     let merge = |points| report("merge", Done, 1, points);
     let fix = |head| report("fix", Done, head, vec![]);
     let study = || report("study", Done, 2, vec![]);
-    let workflow = parse(example());
+    let workflow = parse(ultra());
 
     for (state, what, expected) in [
         ("Dev", vec![code(Done)], "D1"),
@@ -273,7 +292,7 @@ fn a_guard_with_no_value_is_told() {
 
 #[test]
 fn a_prompt_is_filled() {
-    let workflow = parse(example());
+    let workflow = parse(ultra());
     let mut journal = Vec::new();
     let trap = Point::FollowUp {
         text: "a {{run.branch}} trap".to_owned(),
@@ -307,7 +326,7 @@ fn a_prompt_is_filled() {
 
 #[test]
 fn a_wrong_prompt_is_refused() {
-    let workflow = parse(example());
+    let workflow = parse(ultra());
 
     for (prompt, expected) in [
         (
@@ -331,7 +350,7 @@ fn a_wrong_prompt_is_refused() {
 /// A prompt can be sent before the first report: it must not read the last one.
 #[test]
 fn a_prompt_with_no_report_yet_is_told() {
-    let workflow = parse(example());
+    let workflow = parse(ultra());
 
     assert_eq!(fill(&workflow, "{{to_fix}} {{said}}", &[]), "[] []");
 
@@ -368,9 +387,9 @@ struct Walk {
     quiet: u32,
 }
 
-/// Goes through a run of the note's loop, with the reports of made-up agents, each one checked as a real one is. When
+/// Goes through a run of `ultra`, with the reports of made-up agents, each one checked as a real one is. When
 /// `is_hard`, every look at the code finds something to fix.
-fn walk(workflow: &Workflow, seed: u64, is_hard: bool) -> Walk {
+fn walk(workflow: &Workflow, prompts: &BTreeMap<&str, Prompt>, seed: u64, is_hard: bool) -> Walk {
     let mut draw = Draw(seed);
     let mut journal = Vec::new();
     let mut walk = Walk::default();
@@ -378,6 +397,10 @@ fn walk(workflow: &Workflow, seed: u64, is_hard: bool) -> Walk {
     let (mut asks, mut quiet) = (0, 0);
 
     while let Some(task) = &workflow.states[&state].task {
+        prompts[task.as_str()]
+            .fill(workflow, &journal, &run())
+            .unwrap_or_else(|error| panic!("seed {seed}: the prompt of {task}: {error}"));
+
         // An `ask` tells the maintainer: only the other tasks are counted.
         quiet += u32::from(task != "ask");
         walk.quiet = walk.quiet.max(quiet);
@@ -502,7 +525,8 @@ fn number(name: &str) -> Option<u64> {
 /// failure.
 #[test]
 fn every_random_run_ends_or_asks() {
-    let workflow = parse(example());
+    let workflow = parse(ultra());
+    let prompts = prompts(&workflow);
     let seed = number("FLOW_SEED");
     let seeds = match seed {
         Some(seed) => seed..=seed,
@@ -511,9 +535,9 @@ fn every_random_run_ends_or_asks() {
     let mut taken = BTreeSet::new();
 
     for seed in seeds {
-        taken.extend(walk(&workflow, seed, false).taken);
+        taken.extend(walk(&workflow, &prompts, seed, false).taken);
 
-        let hard = walk(&workflow, seed, true);
+        let hard = walk(&workflow, &prompts, seed, true);
 
         assert!(
             hard.quiet <= 25,
