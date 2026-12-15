@@ -14,8 +14,9 @@ use std::path::{Path, PathBuf};
 use std::{env, fs};
 
 use flow_api::{Outcome, Point, Severity};
+use flow_core::check;
 use flow_core::journal::{Entry, What, reports};
-use flow_core::{Prompt, Workflow, check};
+use flow_core::workflow::Loaded;
 use made_up::{finding, push, report, run, step, words};
 
 #[path = "fixtures/reports.rs"]
@@ -26,46 +27,6 @@ const STUCK: &str = "stuck";
 
 /// How many times a run comes to `stuck` before the maintainer stops it.
 const PATIENCE: u32 = 5;
-
-/// A workflow with its prompts, by task.
-struct Loaded {
-    name: String,
-    workflow: Workflow,
-    prompts: BTreeMap<String, Prompt>,
-}
-
-/// Reads the workflow of `folder`, with all its files.
-fn load(name: String, folder: &Path) -> Loaded {
-    let read = |file: &str| {
-        let file = folder.join(file);
-
-        fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()))
-    };
-    let workflow = Workflow::parse(&read("workflow.toml"));
-    let workflow = workflow.unwrap_or_else(|problems| panic!("{}: {problems}", folder.display()));
-
-    for file in workflow.agents.values().flat_map(|agent| &agent.system) {
-        read(file);
-    }
-
-    let tasks = workflow.tasks.iter();
-    let prompts = tasks
-        .map(|(name, task)| {
-            let prompt = Prompt::parse(&read(&task.prompt), &workflow);
-
-            (
-                name.clone(),
-                prompt.unwrap_or_else(|problems| panic!("{}: {problems}", task.prompt)),
-            )
-        })
-        .collect();
-
-    Loaded {
-        name,
-        workflow,
-        prompts,
-    }
-}
 
 /// The folder of each workflow, or of the one in `FLOW_WORKFLOW`, by name.
 fn folders() -> BTreeMap<String, PathBuf> {
@@ -180,11 +141,9 @@ struct Walk {
 }
 
 /// Goes through a run, each report checked as a real one is.
-fn walk(loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
+fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
     let Loaded {
-        name,
-        workflow,
-        prompts,
+        workflow, prompts, ..
     } = loaded;
     let mut draw = Draw(seed);
     let mut journal = Vec::new();
@@ -260,18 +219,20 @@ fn every_run_ends_or_is_stuck() {
     };
 
     for (name, folder) in folders() {
-        let loaded = load(name, &folder);
-        let name = &loaded.name;
+        let loaded = Loaded::open(&folder).unwrap_or_else(|error| panic!("{error}"));
         let mut taken = BTreeSet::new();
         let (mut quiet, mut hard_quiet) = (0, 0);
 
         for seed in seeds.clone() {
-            let (usual, hard) = (walk(&loaded, seed, false), walk(&loaded, seed, true));
+            let (usual, hard) = (
+                walk(&name, &loaded, seed, false),
+                walk(&name, &loaded, seed, true),
+            );
 
             quiet = quiet.max(usual.quiet);
             hard_quiet = hard_quiet.max(hard.quiet);
             assert!(
-                hard.quiet <= limit(name),
+                hard.quiet <= limit(&name),
                 "{name}, seed {seed}: {} tasks with the maintainer told nothing",
                 hard.quiet
             );
