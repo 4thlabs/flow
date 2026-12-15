@@ -331,9 +331,15 @@ The agent that knows the case asks, when its prompt or its task needs it:
 | a task cannot go on, or the issue is already done | the agent of the task |
 | a type of bug is back after its study (R4), or three fixes of the pull request were not enough (P3) | the architect, in the task `ask`: it has the reports, says what does not work, and gives options |
 | the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
+| the merge is blocked, or the pull request moved again after several tries | the agent of the forge, in its task `merge` |
 
 **The prompt of `ask` must always ask**: it is what keeps the loop from going round with nobody told. Whether `merge`
 asks is the choice of each workflow: no guard stands between a pull request that is ready and its merge.
+
+**The prompt of `merge` must say when to ask**: `nothing_to_do` is only for a pull request that moved, and M2 then looks
+at it again. No guard counts these turns, so a merge blocked by anything else, such as a protection of the branch, would
+go round with nobody told. The prompt gives the agent the earlier reports of `merge`, for it to see that it is not the
+first try.
 
 A question ends the agent's turn, not its task:
 
