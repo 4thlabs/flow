@@ -147,14 +147,14 @@ fn a_wrong_name_in_an_expression_is_refused() {
             "size(wrogn) > 0",
             "\"wrogn\" is not a let, nor a name that flow gives",
         ),
+        ("run.head == report.head", "\"run\" is for the prompts only"),
         (
-            "run.head == report.head",
-            "\"run\" is not a let, nor a name that flow gives",
+            "siz(wrong) > 0",
+            "\"siz\" is not a function that flow gives",
         ),
-        ("siz(wrong) > 0", "\"siz\" is not a function of CEL"),
         (
             "reports.any(r, true)",
-            "\"any\" is not a function of CEL\n14: \"r\" is not a let, nor a name that flow gives",
+            "\"any\" is not a function that flow gives\n14: \"r\" is not a let, nor a name that flow gives",
         ),
         ("report.outcom == 'done'", "a report has no key \"outcom\""),
         (
@@ -251,6 +251,10 @@ fn a_wrong_let_is_refused() {
             "unused = \"report.hed\"\nwrong = \"[1]\"",
             "5: a report has no key \"hed\"",
         ),
+        (
+            "\".x\" = \"1\"\nwrong = \"[1]\"",
+            "5: the let \".x\" is not a name in CEL",
+        ),
     ] {
         let from = "wrong = \"report.points.filter(p, p.kind == 'finding')\"";
 
@@ -279,7 +283,7 @@ fn every_problem_is_given_in_the_order_of_the_lines() {
         problems(&text),
         "5: a point has no key \"knid\"\n\
          9: the state \"Proof\" does not exist\n\
-         14: \"siz\" is not a function of CEL"
+         14: \"siz\" is not a function that flow gives"
     );
 }
 
@@ -296,4 +300,13 @@ fn an_expression_can_use_all_of_cel() {
     ] {
         parse(&TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard));
     }
+}
+
+#[test]
+fn an_id_taken_twice_is_told_at_its_second_place() {
+    let text = TRANSLATION
+        .replace("Draft", "Zebra")
+        .replace("\"T2\"", "\"T1\"");
+
+    assert_eq!(problems(&text), "14: the id \"T1\" is already taken");
 }

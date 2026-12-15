@@ -45,7 +45,7 @@ pub struct Transition {
 }
 
 /// A workflow as its file writes it.
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkflowFile {
     first: Spanned<String>,
@@ -55,7 +55,7 @@ struct WorkflowFile {
     states: BTreeMap<String, Spanned<StateFile>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StateFile {
     #[serde(rename = "do")]
@@ -64,7 +64,7 @@ struct StateFile {
     next: Vec<Spanned<TransitionFile>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TransitionFile {
     id: String,
@@ -111,7 +111,12 @@ impl Workflow {
 
         states.check_target(&file.first, finder);
 
-        let read = file.states.into_iter().map(|(name, state)| {
+        // In the order of the file, so that an id taken twice is told at its second place.
+        let mut files: Vec<_> = file.states.into_iter().collect();
+
+        files.sort_by_key(|(_, state)| state.span().start);
+
+        let read = files.into_iter().map(|(name, state)| {
             let state = states.state(&name, state, finder);
 
             (name, state)

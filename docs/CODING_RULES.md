@@ -7,8 +7,8 @@ flow is a program in Rust, edition 2024, built with the latest stable Rust. The 
 ## Tooling
 
 - `cargo fmt` with the default configuration. There is no `rustfmt.toml`.
-- `cargo clippy --workspace --all-targets -- -D warnings` passes. A lint is allowed only on the item that needs it, with
-  `#[expect(clippy::..., reason = "...")]`, never for the whole crate.
+- `cargo clippy --workspace --all-targets --all-features -- -D warnings` passes. A lint is allowed only on the item that
+  needs it, with `#[expect(clippy::..., reason = "...")]`, never for the whole crate.
 - The lints are in the root `Cargo.toml`, and each crate inherits them with `[lints] workspace = true`. They forbid
   `unsafe`: a need for it goes to the maintainer first.
 

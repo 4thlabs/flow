@@ -37,8 +37,8 @@ tools: a new tool is a new route, with no MCP code. Its guides are in its `docs/
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
+cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+cargo test --workspace --all-features --locked
 ```
 
 All three pass before a commit, and the CI runs the same. The version is in the root `Cargo.toml` only.

@@ -46,7 +46,13 @@ pub(super) fn refused_name(name: &str) -> Option<&'static str> {
     }
 
     match Program::compile(name) {
-        Ok(program) if program.expression().expr == Expr::Ident(name.to_owned()) => None,
+        // `.x` is the name `x`, written another way.
+        Ok(program)
+            if !name.starts_with('.')
+                && program.expression().expr == Expr::Ident(name.to_owned()) =>
+        {
+            None
+        }
         _ => Some("is not a name in CEL"),
     }
 }
@@ -273,6 +279,10 @@ impl<'a, 'f> Walk<'a, 'f> {
             JOURNAL => return Shape::list(Object::Entry),
             REPORTS => return Shape::list(Object::Report),
             REPORT => return Shape::Object(Object::Report),
+            RUN => {
+                self.add(format!("{RUN:?} is for the prompts only"));
+                return Shape::Any;
+            }
             // A type, as in `type(report.head) == null_type`.
             _ if self.checker.cel.types().find_type(name).is_some() => return Shape::Any,
             _ => {}
@@ -350,7 +360,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         let count = call.args.len() + usize::from(is_method);
 
         let problem = match self.checker.cel.function(name) {
-            None => "is not a function of CEL",
+            None => "is not a function that flow gives",
             Some(function)
                 if !function.overloads().any(|overload| {
                     overload.is_member_function() == is_method
