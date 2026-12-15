@@ -1,11 +1,11 @@
 //! [`Orca`], the runner of the agents in Orca: each one runs in a terminal of its own, through the program `orca`.
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::process::Command;
 use tokio::time::timeout;
@@ -41,7 +41,7 @@ pub struct Orca {
 }
 
 /// The terminal of an agent. It ends with the agent.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Terminal {
     /// Its name in Orca, which a restart of Orca changes.
     handle: String,
@@ -49,8 +49,8 @@ pub struct Terminal {
     pane: String,
     /// The process that runs in it, the agent.
     incarnation: String,
-    /// The worktree, as `orca` takes it.
-    worktree: OsString,
+    /// The worktree.
+    worktree: PathBuf,
 }
 
 /// What `orca` prints.
@@ -111,8 +111,8 @@ impl Orca {
 
     /// The state of the agent of `terminal`, or `None` before it has told Orca any.
     async fn state(&self, terminal: &Terminal) -> Result<Option<String>, RunnerError> {
-        let worktree = std::slice::from_ref(&terminal.worktree);
-        let result = self.call(["agent", "list"], worktree).await?;
+        let worktree = [in_worktree(&terminal.worktree)];
+        let result = self.call(["agent", "list"], &worktree).await?;
         let agent = find(&result, "/agents", "paneKey", &terminal.pane)?;
 
         agent.map(|agent| text(agent, "/state")).transpose()
@@ -138,8 +138,8 @@ impl Orca {
 
         // The handle may be old, and the agent still there. Only its process tells: when it ends with an error, Orca may
         // open a shell at its place, which must never get a message.
-        let worktree = std::slice::from_ref(&terminal.worktree);
-        let listed = self.call(["terminal", "list"], worktree).await?;
+        let worktree = [in_worktree(&terminal.worktree)];
+        let listed = self.call(["terminal", "list"], &worktree).await?;
         let incarnation = &terminal.incarnation;
 
         match find(&listed, "/terminals", "incarnationId", incarnation)? {
@@ -187,9 +187,8 @@ impl Runner for Orca {
     async fn start(&self, start: Start<'_>) -> Result<Terminal, RunnerError> {
         check_files(start).await?;
 
-        let worktree = flag("--worktree=path:", start.worktree);
         let args = [
-            worktree.clone(),
+            in_worktree(start.worktree),
             flag("--title=", start.title),
             flag("--command=", command(start)?),
         ];
@@ -199,7 +198,7 @@ impl Runner for Orca {
             handle: read("handle")?,
             pane: read("paneKey")?,
             incarnation: read("incarnationId")?,
-            worktree,
+            worktree: start.worktree.to_owned(),
         };
 
         let Err(why) = self.begun(&terminal).await else {
@@ -295,6 +294,11 @@ fn flag(name: &str, value: impl AsRef<OsStr>) -> OsString {
 
     flag.push(value);
     flag
+}
+
+/// The option that names `worktree`.
+fn in_worktree(worktree: &Path) -> OsString {
+    flag("--worktree=path:", worktree)
 }
 
 /// Checks what the shell of the terminal would not tell: without its prompt, an agent starts and waits for ever.

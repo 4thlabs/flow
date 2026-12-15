@@ -6,14 +6,17 @@ use std::error::Error;
 use std::fmt;
 use std::path::Path;
 
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
 use crate::workflow::Agent;
 
 pub use orca::{Orca, Terminal};
 
 /// Starts agents, talks to them and stops them. The rest of flow knows no other way to reach one.
 pub trait Runner: Send + Sync {
-    /// An agent that was started.
-    type Session: Clone + fmt::Debug + Send + Sync;
+    /// An agent that was started. flow keeps it on the disk, to find the agent again after a stop.
+    type Session: Clone + fmt::Debug + Serialize + DeserializeOwned + Send + Sync;
 
     /// Starts an agent, and returns once it has begun its first prompt. Its files are no longer read then.
     ///

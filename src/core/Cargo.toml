@@ -14,8 +14,8 @@ flow-api = { path = "../api" }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 # The lines of the journal.
 serde_json = { version = "1", default-features = false, features = ["std"] }
-# The calls of `orca`, with their time limit.
-tokio = { version = "1", default-features = false, features = ["fs", "process", "time"] }
+# The calls of `orca` and of git, with their time limit, and the files of a run.
+tokio = { version = "1", default-features = false, features = ["fs", "process", "rt", "time"] }
 # A workflow file, with the place of each value.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 

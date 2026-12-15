@@ -9,7 +9,7 @@ use flow_api::Report;
 use serde::Serialize;
 
 use super::expression::{Expression, JOURNAL, REPORT, REPORTS, RUN};
-use super::prompt::Run;
+use super::prompt::Facts;
 use crate::journal::{Entry, reports};
 
 /// Why an expression has no value. The workflow is wrong in a way that its reading does not see, such as a key that is
@@ -53,7 +53,7 @@ impl<'a> Values<'a> {
     }
 
     /// Adds `run`, for a prompt.
-    pub(super) fn with_run(mut self, run: &Run) -> Self {
+    pub(super) fn with_run(mut self, run: &Facts) -> Self {
         self.known.insert(RUN, value_of(run));
         self
     }

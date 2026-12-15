@@ -210,6 +210,26 @@ flow reaches an agent only through the trait `Runner`: start it, send it a messa
 - **The maintainer opens each repository once in Claude Code**, to trust it: its worktrees are then trusted too. Else the
   agent does not start, and flow says what its terminal asks.
 
+## The run
+
+A run takes one subject through a workflow, in a worktree made for it. It has a folder of its own:
+
+| In the folder | What it is |
+| --- | --- |
+| `journal.jsonl` | the journal |
+| `run.json` | what flow needs to go on after a stop: the state, its agents, and the last report that it acted on |
+| `prompts/`, `systems/` | what each agent was given |
+| `scratch/` | a folder for each task, for what its agent writes out of the worktree |
+
+- **A report is taken, then acted on**, in two steps: the agent has its answer before flow stops it.
+- **An agent that does not `keep` its conversation is stopped when its task is done.** One that does gets its next task as
+  a message, or a new conversation when it has ended.
+- **What fails between two tasks pauses the run**, as an agent that stops does: an agent that does not start, or cannot be
+  stopped, a guard with no value. When the task was done, a restart goes on from its report, and does not do it again.
+- **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the
+  agent is still there. When flow stopped while it started an agent, the run is paused, as that agent may be there with
+  flow not knowing it: it never starts a second one on its own.
+
 ## The let expressions
 
 To CEL, `findings` is a variable like another. `Program::references().variables()` lists the variables of an expression:
@@ -323,7 +343,7 @@ limits the number of reviews.
 
 ## The order of the work
 
-Five steps, each useful alone. The issues come later.
+Six steps, each useful alone. The issues come later.
 
 1. **The reading of a workflow**: compile its expressions, and refuse what is wrong: an unknown state, name or key, a
    `let` that uses itself, a last line with a guard. Every wrong name is given, each with its line; a wrong form gives
@@ -333,7 +353,8 @@ Five steps, each useful alone. The issues come later.
 3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
    reports: each run must end, or come to the task `stuck`.
 4. **The agents in Orca**: start one, send it a message, stop it. From `runner.rs` and `runner/orca.rs`.
-5. **The MCP tools**, each a route of the contract: give a report, answer a question, send a message, restart a task,
+5. **The run**: start a task, take its report, go to the next one, and go on after a stop.
+6. **The MCP tools**, each a route of the contract: give a report, answer a question, send a message, restart a task,
    stop a run.
 
 To watch at the first real run: whether the reviewer gives `again` as it should. The study and R4 depend on it.

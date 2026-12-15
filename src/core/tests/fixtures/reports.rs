@@ -3,7 +3,7 @@
 use flow_api::{Outcome, Point, Report, Severity};
 use flow_core::Workflow;
 use flow_core::journal::{Entry, MAINTAINER, What};
-use flow_core::workflow::Run;
+use flow_core::workflow::Facts;
 
 pub fn finding(id: &str, severity: Severity, again: Option<&str>) -> Point {
     Point::Finding {
@@ -58,8 +58,8 @@ pub fn step(workflow: &Workflow, state: &str, journal: &[Entry]) -> (String, Str
     (taken.id.clone(), taken.to.clone())
 }
 
-pub fn run() -> Run {
-    Run {
+pub fn run() -> Facts {
+    Facts {
         repo: "4thlabs/flow".to_owned(),
         subject: "12".to_owned(),
         worktree: "/w/issue-12".to_owned(),

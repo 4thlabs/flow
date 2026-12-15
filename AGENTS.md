@@ -4,9 +4,9 @@ Guidance for AI coding agents working in this repository.
 
 flow orchestrates a team of coding agents, from workflows written as data: TOML files, whose guards are CEL expressions.
 It will be a server in Rust, that Claude Code sessions reach by MCP. It will start the agents, take their reports,
-decide the next step, and pass their questions to the maintainer. Today it has the engine: it reads a workflow,
-checks a report, keeps the journal, takes the next transition, fills a prompt, and starts an agent in Orca. Nothing puts
-these together yet.
+decide the next step, and pass their questions to the maintainer. Today it has the engine: it takes a run
+through its workflow, from the reports of its agents, which it starts in Orca. No program starts a run yet, and no agent
+can give its report.
 
 The maintainer writes in French: answer in French. Code, comments, docs and commit messages are in English.
 

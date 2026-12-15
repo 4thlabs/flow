@@ -2,6 +2,7 @@
 
 mod agent;
 mod expression;
+mod loaded;
 mod prompt;
 mod values;
 
@@ -17,7 +18,8 @@ use values::Values;
 
 pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
-pub use prompt::{Prompt, Run};
+pub use loaded::{LoadError, Loaded};
+pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
 
 /// A workflow, read from its file and checked: each name in it exists, and each expression compiles.

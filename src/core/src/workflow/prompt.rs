@@ -13,7 +13,7 @@ const CLOSE: &str = "}}";
 
 /// What only flow knows of a run. The prompts read it, and the guards do not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Run {
+pub struct Facts {
     /// The repository, as the forge names it, such as `4thlabs/flow`.
     pub repo: String,
     /// What the run works on, such as the number of an issue.
@@ -86,9 +86,9 @@ impl Prompt {
         &self,
         workflow: &Workflow,
         journal: &[Entry],
-        run: &Run,
+        facts: &Facts,
     ) -> Result<String, EvalError> {
-        let mut values = Values::new(&workflow.lets, journal).with_run(run);
+        let mut values = Values::new(&workflow.lets, journal).with_run(facts);
         let mut filled = String::new();
 
         for piece in &self.pieces {
