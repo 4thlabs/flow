@@ -1,0 +1,103 @@
+//! What runs the agents: the trait [`Runner`], and [`Orca`], which runs them in its terminals.
+
+mod orca;
+
+use std::error::Error;
+use std::fmt;
+use std::path::Path;
+
+use crate::workflow::Agent;
+
+pub use orca::{Orca, Terminal};
+
+/// Starts agents, talks to them and stops them. The rest of flow knows no other way to reach one.
+pub trait Runner: Send + Sync {
+    /// An agent that was started.
+    type Session: Clone + fmt::Debug + Send + Sync;
+
+    /// Starts an agent, and returns once it has begun its first prompt. Its files are no longer read then.
+    ///
+    /// # Errors
+    ///
+    /// When one of its files is wrong, or the agent does not begin: it is then stopped. After a
+    /// [`RunnerError::NoAnswer`], it may have started all the same.
+    fn start(
+        &self,
+        start: Start<'_>,
+    ) -> impl Future<Output = Result<Self::Session, RunnerError>> + Send;
+
+    /// Sends `text` to an agent. One that works reads it without stopping.
+    ///
+    /// # Errors
+    ///
+    /// When the agent has ended, or the text did not reach it.
+    fn send(
+        &self,
+        session: &Self::Session,
+        text: &str,
+    ) -> impl Future<Output = Result<(), RunnerError>> + Send;
+
+    /// Whether an agent still runs, at work or not.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot say.
+    fn is_running(
+        &self,
+        session: &Self::Session,
+    ) -> impl Future<Output = Result<bool, RunnerError>> + Send;
+
+    /// Stops an agent, at work or not, and returns once it has ended. One that has ended already is stopped.
+    ///
+    /// # Errors
+    ///
+    /// When the agent may still run.
+    fn stop(&self, session: &Self::Session)
+    -> impl Future<Output = Result<(), RunnerError>> + Send;
+}
+
+/// An agent to start.
+#[derive(Debug, Clone, Copy)]
+pub struct Start<'a> {
+    /// Its title, for the maintainer.
+    pub title: &'a str,
+    /// The folder it works in.
+    pub worktree: &'a Path,
+    /// The agent, from the workflow.
+    pub agent: &'a Agent,
+    /// The file of what is added to its system prompt, by its absolute path.
+    pub system: Option<&'a Path>,
+    /// The file of its first prompt, by its absolute path.
+    pub prompt: &'a Path,
+}
+
+/// Why a runner did not do what it was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RunnerError {
+    /// It said no.
+    Refused {
+        /// Its name for the refusal, such as `terminal_handle_stale`.
+        code: String,
+        /// What it says of it.
+        message: String,
+    },
+    /// It gave no answer that flow can read: what was asked may be done or not.
+    NoAnswer(String),
+    /// The agent did not start.
+    Start(String),
+}
+
+impl fmt::Display for RunnerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Refused { code, message } if code == message => {
+                write!(f, "the runner refused: {code}")
+            }
+            Self::Refused { code, message } => write!(f, "the runner refused: {code}: {message}"),
+            Self::NoAnswer(why) => f.write_str(why),
+            Self::Start(why) => write!(f, "the agent did not start: {why}"),
+        }
+    }
+}
+
+impl Error for RunnerError {}

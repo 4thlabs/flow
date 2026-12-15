@@ -1,6 +1,6 @@
 [package]
 name = "flow-core"
-description = "The engine of flow: the workflows, their guards and the journal, and the agents in Orca."
+description = "The engine of flow: the workflows, their guards and the journal, and what runs the agents."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
