@@ -181,7 +181,7 @@ The envelope, where every key is required:
 | --- | --- |
 | `task` | the name of the task |
 | `outcome` | how it ended, below |
-| `head` | the full hash of the worktree's `HEAD` when the report is written, or `null` for a task that reads no branch |
+| `head` | the full hash of the worktree's `HEAD` when the report is written |
 | `summary` | what was done or found, in plain sentences |
 | `points` | the list of points, `[]` when there is none |
 
@@ -214,8 +214,11 @@ What flow refuses, beyond a wrong form:
 - a `question` in a report that is not `needs_decision`, and a `needs_decision` with no `question`;
 - two findings with one `id`, and an `again` that names no `high` finding of an earlier report,
   or is on a `low`;
-- a `head` that is neither `null` nor the worktree's `HEAD`;
-- a finding that the task was sent, with no `fixed` or `departure` point, once the task is over.
+- a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and F0 would see no
+  change of the code;
+- a `high` with the `id` of an earlier `high`, and no `again`;
+- a finding that the task was sent, with no `fixed` or `departure` point, once the task is over, and such a point for a
+  finding that it was not sent.
 
 A wrong form gives its first problem only, as serde does. The rest is given all at once.
 
@@ -272,8 +275,7 @@ evaluates it.
 **A key left out must not become `null`**: `has(p.again)` is true for a `null`. A struct whose `again` is an
 `Option<String>` gives one, unless the field has `#[serde(skip_serializing_if = "Option::is_none")]`. The raw JSON has the
 same trap when an agent writes `"again": null`. So flow reads the report into its type, where such a `null` is a key
-left out, and writes that type to the journal, never the agent's JSON. `head` is the one key where `null` means
-something.
+left out, and writes that type to the journal, never the agent's JSON.
 
 ## A bug that comes back
 

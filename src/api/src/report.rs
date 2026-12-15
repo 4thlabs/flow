@@ -11,11 +11,8 @@ pub struct Report {
     pub task: String,
     /// How the task ended.
     pub outcome: Outcome,
-    /// The full hash of the worktree's `HEAD` when the report is written, or `null` for a task that reads no branch.
-    // Required, and `null` is a value of it: serde and schemars both take an `Option` for a key that can be left out.
-    #[serde(deserialize_with = "Option::deserialize")]
-    #[schemars(required, extend("type" = ["string", "null"]))]
-    pub head: Option<String>,
+    /// The full hash of the worktree's `HEAD` when the report is written.
+    pub head: String,
     /// What was done or found, in plain sentences.
     pub summary: String,
     /// What the report tells, point by point: `[]` when there is none.

@@ -23,8 +23,8 @@ pub struct Journal {
 /// An entry of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    /// Its place in the journal, from 1.
-    pub n: usize,
+    /// Its place in the journal, from 1. Signed, as CEL takes no number away from an unsigned one.
+    pub n: i64,
     /// The agent it is from, or [`MAINTAINER`].
     pub from: String,
     /// What it holds.
@@ -64,7 +64,8 @@ impl Journal {
     ///
     /// # Errors
     ///
-    /// When the file cannot be read or written, or a line of it is not the next entry.
+    /// When the file cannot be read or written, when it is open already, as two journals would write over each other,
+    /// or when a line of it is not the next entry.
     pub fn open(path: &Path) -> io::Result<Self> {
         let mut file = OpenOptions::new()
             .read(true)
@@ -72,6 +73,16 @@ impl Journal {
             .create(true)
             .truncate(false)
             .open(path)?;
+
+        file.try_lock().map_err(|error| {
+            let error = io::Error::from(error);
+
+            io::Error::new(
+                error.kind(),
+                format!("{} is open already: {error}", path.display()),
+            )
+        })?;
+
         let mut bytes = Vec::new();
 
         file.read_to_end(&mut bytes)?;
@@ -81,7 +92,7 @@ impl Journal {
         let mut entries = Vec::new();
 
         for line in kept.split_inclusive(|&byte| byte == b'\n') {
-            let n = entries.len() + 1;
+            let n = entries.len() as i64 + 1;
             let refused = |why: String| {
                 let why = format!("{}:{n}: {why}", path.display());
 
@@ -106,11 +117,11 @@ impl Journal {
     ///
     /// # Errors
     ///
-    /// When the file cannot be written. The entry is then not in the journal, and is cut from the file if the disk still
-    /// allows it.
+    /// When the file cannot be written. The entry is then not in the journal, and is cut from the file if the disk
+    /// still allows it.
     pub fn push(&mut self, from: impl Into<String>, what: What) -> io::Result<&Entry> {
         let entry = Entry {
-            n: self.entries.len() + 1,
+            n: self.entries.len() as i64 + 1,
             from: from.into(),
             what,
         };
@@ -145,7 +156,7 @@ impl Journal {
 
     /// The reports that a guard sees, in order, each with the `n` of its entry: those of a task that is done, or had
     /// nothing to do.
-    pub fn reports(&self) -> impl Iterator<Item = (usize, &Report)> {
+    pub fn reports(&self) -> impl Iterator<Item = (i64, &Report)> {
         self.entries.iter().filter_map(|entry| match &entry.what {
             What::Report { report } if is_finished(report.outcome) => Some((entry.n, report)),
             _ => None,

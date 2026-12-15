@@ -18,7 +18,7 @@ fn example() -> &'static str {
 /// A report with one point.
 fn with(point: &str) -> serde_json::Result<Report> {
     serde_json::from_str(&format!(
-        r#"{{"task": "t", "outcome": "done", "head": null, "summary": "s", "points": [{point}]}}"#
+        r#"{{"task": "t", "outcome": "done", "head": "abc", "summary": "s", "points": [{point}]}}"#
     ))
 }
 
@@ -63,7 +63,6 @@ fn a_null_is_written_as_a_key_left_out() {
     let written = serde_json::to_string(&report).expect("it is written");
 
     assert!(!written.contains("again"), "{written}");
-    assert!(written.contains(r#""head":null"#), "{written}");
 }
 
 #[test]
@@ -105,6 +104,18 @@ fn every_key_of_the_envelope_is_required() {
 
         assert_eq!(error.to_string(), format!("missing field `{key}`"));
     }
+}
+
+/// Two reports with no head would be at the same one, and a guard would see no change of the code.
+#[test]
+fn a_null_head_is_refused() {
+    let report = example().replace("\"3e03c9e42718473aa607252aab95aa4533f4c428\"", "null");
+    let error = serde_json::from_str::<Report>(&report).expect_err("no head");
+
+    assert!(
+        error.to_string().starts_with("invalid type: null"),
+        "{error}"
+    );
 }
 
 #[test]

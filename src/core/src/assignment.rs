@@ -35,15 +35,13 @@ impl Assignment {
             problems.push(format!("task is {:?}, not {:?}", report.task, self.task));
         }
 
-        if let Some(given) = &report.head
-            && given != head
-        {
-            problems.push(format!("head is {given:?}, but HEAD is {head:?}"));
+        if report.head != head {
+            problems.push(format!("head is {:?}, but HEAD is {head:?}", report.head));
         }
 
         check_questions(report, &mut problems);
         check_findings(report, journal, &mut problems);
-        self.check_sent(report, &mut problems);
+        self.check_told(report, &mut problems);
 
         match problems.is_empty() {
             true => Ok(()),
@@ -51,20 +49,30 @@ impl Assignment {
         }
     }
 
-    /// Refuses a task that is over and says nothing of a finding it was sent.
-    fn check_sent(&self, report: &Report, problems: &mut Vec<String>) {
+    /// Compares the findings that the task was sent with those that the report tells the end of.
+    fn check_told(&self, report: &Report, problems: &mut Vec<String>) {
+        let told: BTreeSet<&String> = report
+            .points
+            .iter()
+            .filter_map(|point| match point {
+                Point::Fixed { id, .. } => Some(id),
+                Point::Departure { id, .. } => id.as_ref(),
+                _ => None,
+            })
+            .collect();
+
+        for id in &told {
+            if !self.findings.contains(id) {
+                problems.push(format!("the task was sent no finding {id:?}"));
+            }
+        }
+
         if !is_finished(report.outcome) {
             return;
         }
 
         for sent in &self.findings {
-            let is_told = report.points.iter().any(|point| match point {
-                Point::Fixed { id, .. } => id == sent,
-                Point::Departure { id, .. } => id.as_ref() == Some(sent),
-                _ => false,
-            });
-
-            if !is_told {
+            if !told.contains(sent) {
                 problems.push(format!(
                     "the finding {sent:?} has no `fixed` or `departure` point"
                 ));
@@ -109,6 +117,12 @@ fn check_findings(report: &Report, journal: &Journal, problems: &mut Vec<String>
         }
 
         let Some(again) = again else {
+            if *severity == Severity::High && was_high(id, journal) {
+                problems.push(format!(
+                    "{id:?} is an earlier `high` finding: for the same bug, set `again` to it, else give a new id"
+                ));
+            }
+
             continue;
         };
 

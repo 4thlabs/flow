@@ -10,7 +10,7 @@ fn report(outcome: Outcome, points: Vec<Point>) -> Report {
     Report {
         task: "fix".to_owned(),
         outcome,
-        head: Some(HEAD.to_owned()),
+        head: HEAD.to_owned(),
         summary: "x".to_owned(),
         points,
     }
@@ -85,13 +85,6 @@ fn problems(report: &Report, sent: &[&str]) -> String {
 
 #[test]
 fn a_right_report_is_taken() {
-    let no_head = Report {
-        head: None,
-        ..report(Outcome::Done, Vec::new())
-    };
-
-    assert_eq!(problems(&no_head, &[]), "");
-
     for (outcome, points, sent) in [
         (
             Outcome::Done,
@@ -175,10 +168,32 @@ fn a_wrong_report_is_refused() {
 }
 
 #[test]
+fn an_id_of_an_earlier_finding_is_explained() {
+    let kept = report(Outcome::Done, vec![finding("H1", Severity::High, None)]);
+
+    assert_eq!(
+        problems(&kept, &[]),
+        "\"H1\" is an earlier `high` finding: for the same bug, set `again` to it, else give a new id"
+    );
+}
+
+#[test]
+fn the_end_of_a_finding_that_was_not_sent_is_refused() {
+    for point in [fixed("L1"), departure(Some("L1"))] {
+        let report = report(Outcome::Done, vec![fixed("H1"), point]);
+
+        assert_eq!(
+            problems(&report, &["H1"]),
+            "the task was sent no finding \"L1\""
+        );
+    }
+}
+
+#[test]
 fn every_problem_is_given() {
     let wrong = Report {
         task: "review".to_owned(),
-        head: Some("abc".to_owned()),
+        head: "abc".to_owned(),
         ..report(Outcome::NothingToDo, vec![departure(None), fixed("L1")])
     };
 

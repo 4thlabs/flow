@@ -461,7 +461,7 @@ mod tests {
             {"kind": "finding", "text": "x", "id": "F1", "severity": "high", "where": "a", "detail": "d", "again": "F0"}
         ]"#;
         let report = format!(
-            r#"{{"task": "t", "outcome": "done", "head": null, "summary": "s", "points": {points}}}"#
+            r#"{{"task": "t", "outcome": "done", "head": "abc", "summary": "s", "points": {points}}}"#
         );
         let report = serde_json::from_str(&report).expect("a report");
         let words = || "x".to_owned();

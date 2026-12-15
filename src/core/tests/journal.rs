@@ -21,7 +21,7 @@ fn report(task: &str, outcome: Outcome) -> What {
         report: Report {
             task: task.to_owned(),
             outcome,
-            head: None,
+            head: "abc".to_owned(),
             summary: "x".to_owned(),
             points: Vec::new(),
         },
@@ -53,9 +53,13 @@ fn a_journal_is_read_as_it_was_written() {
         journal.push(from, what).expect("it is written");
     }
 
+    let written = journal.entries().to_vec();
+
+    drop(journal);
+
     let read = Journal::open(&path).expect("the same journal");
 
-    assert_eq!(read.entries(), journal.entries());
+    assert_eq!(read.entries(), written);
     assert_eq!(read.entries()[3].n, 4);
 }
 
@@ -89,7 +93,7 @@ fn a_guard_sees_only_the_tasks_that_are_over() {
         journal.push(from, what).expect("it is written");
     }
 
-    let seen: Vec<(usize, &str)> = journal
+    let seen: Vec<(i64, &str)> = journal
         .reports()
         .map(|(n, report)| (n, report.task.as_str()))
         .collect();
@@ -103,6 +107,7 @@ fn an_entry_cut_by_a_stop_is_dropped() {
     let mut journal = Journal::open(&path).expect("a new journal");
 
     journal.push(MAINTAINER, message("one")).expect("written");
+    drop(journal);
 
     let whole = fs::read_to_string(&path).expect("the file");
 
@@ -119,9 +124,13 @@ fn an_entry_cut_by_a_stop_is_dropped() {
 
     journal.push(MAINTAINER, message("two")).expect("written");
 
+    let written = journal.entries().to_vec();
+
+    drop(journal);
+
     let read = Journal::open(&path).expect("a whole journal");
 
-    assert_eq!(read.entries(), journal.entries());
+    assert_eq!(read.entries(), written);
     assert_eq!(read.entries().len(), 2);
 }
 
@@ -159,7 +168,7 @@ fn has_again(report: &impl serde::Serialize) -> bool {
 fn a_null_of_an_agent_is_not_there_for_a_guard() {
     let with = |again: &str| {
         format!(
-            r#"{{"task": "review", "outcome": "done", "head": null, "summary": "x", "points": [
+            r#"{{"task": "review", "outcome": "done", "head": "abc", "summary": "x", "points": [
                 {{"kind": "finding", "text": "x", "id": "F2", "severity": "high", "where": "a.rs:1"{again}}}
             ]}}"#
         )
@@ -185,12 +194,43 @@ fn a_null_of_an_agent_is_not_there_for_a_guard() {
             .push("reviewer", What::Report { report })
             .expect("it is written");
 
-        let read = Journal::open(&path).expect("the same journal");
-
-        for journal in [&journal, &read] {
+        for _ in 0..2 {
             let (_, report) = journal.reports().next().expect("the report");
 
             assert_eq!(has_again(report), expected, "{again}");
+
+            drop(journal);
+            journal = Journal::open(&path).expect("the same journal");
         }
     }
+}
+
+#[test]
+fn a_journal_is_opened_once_at_a_time() {
+    let (_folder, path) = folder();
+    let journal = Journal::open(&path).expect("a new journal");
+
+    let error = Journal::open(&path).expect_err("it is open").to_string();
+
+    assert!(error.contains("journal.jsonl is open already"), "{error}");
+
+    drop(journal);
+    Journal::open(&path).expect("it is free");
+}
+
+#[test]
+fn a_guard_can_count_with_the_number_of_an_entry() {
+    let (_folder, path) = folder();
+    let mut journal = Journal::open(&path).expect("a new journal");
+
+    journal.push(MAINTAINER, message("x")).expect("written");
+
+    let guard = cel::Program::compile("size(journal) - journal[0].n == 0").expect("CEL");
+    let mut context = cel::Context::default();
+
+    context
+        .add_variable("journal", journal.entries())
+        .expect("a value");
+
+    assert_eq!(guard.execute(&context), Ok(cel::Value::Bool(true)));
 }
