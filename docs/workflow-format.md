@@ -57,10 +57,10 @@ first = "Dev"
 
 # `keep`: one conversation for all the tasks of the run. Else each task has a new one.
 [agents]
-dev       = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = true, system = ["rules.md"] }
-reviewer  = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = false, system = ["rules.md"] }
-architect = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = false, system = ["rules.md"] }
-forge     = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", keep = false, system = ["rules.md"] }
+dev       = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = true, system = ["../shared/rules.md"] }
+reviewer  = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = false, system = ["../shared/rules.md"] }
+architect = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = false, system = ["../shared/rules.md"] }
+forge     = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", keep = false, system = ["../shared/rules.md"] }
 
 [tasks]
 code             = { prompt = "prompts/code.md", agent = "dev" }
@@ -148,7 +148,18 @@ next = [
 [state.End]
 ```
 
-The files of `prompt` and `system` are in the folder of the workflow. They are not written yet.
+The paths of `prompt` and `system` start from the folder of the workflow. Each workflow has its own in `workflows/`, next
+to `shared/`, which has what several of them use:
+
+```text
+workflows/
+  shared/rules.md       the rules of every agent
+  issue/workflow.toml   this example
+  issue/prompts/        its prompts
+```
+
+Only `shared/rules.md` is written yet. A text goes in the file of those who need it: every agent, one agent in all its
+tasks, or one task, in its prompt. The form of a report is in none of them: the tool that takes it gives it.
 
 ## The journal
 

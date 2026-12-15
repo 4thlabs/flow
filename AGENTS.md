@@ -29,6 +29,7 @@ The first server, `4thlabs/flow-test` (archived), is a stock of code to take fro
 src/api/      flow-api: the contract, declared with quoll: the routes and their types, with no logic
 src/core/     flow-core: the engine, with the workflows, their guards and the journal, and the agents in Orca
 src/server/   flow-server: the program `flow`, which implements the contract on the engine
+workflows/    the workflows, each in its folder, and what they share: the texts of the agents
 docs/         the design and the coding rules
 ```
 
