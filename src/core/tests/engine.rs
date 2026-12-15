@@ -190,8 +190,11 @@ fn fast_reviews_once_then_looks_at_the_pull_request() {
             "{state}: {journal:#?}"
         );
     }
+}
 
-    // A high that the only review found, and that nobody fixed, is in the pull request.
+/// The pull request and the question of the merge tell the maintainer of it.
+#[test]
+fn a_high_that_nobody_fixed_is_left() {
     let mut journal = Vec::new();
     let fixed = Point::Fixed {
         text: "x".to_owned(),
@@ -199,15 +202,19 @@ fn fast_reviews_once_then_looks_at_the_pull_request() {
         detail: None,
     };
 
-    push(
-        &mut journal,
-        review([high(), vec![finding("F2", High, None)]].concat()),
-    );
+    let highs = vec![finding("F1", High, None), finding("F2", High, None)];
+
+    push(&mut journal, report("review", Done, 1, highs));
     push(&mut journal, report("fix", Done, 2, vec![fixed]));
 
-    let left = fill(&workflow, "{{left}}", &journal);
+    for workflow in [
+        parse(ultra()),
+        parse(include_str!("../../../workflows/fast/workflow.toml")),
+    ] {
+        let left = fill(&workflow, "{{left}}", &journal);
 
-    assert!(left.contains("F2") && !left.contains("F1"), "{left}");
+        assert!(left.contains("F2") && !left.contains("F1"), "{left}");
+    }
 }
 
 #[test]

@@ -176,7 +176,7 @@ conflict and a red job are `high`, as their fix changes the code.
 
 - The developer fixes what a thread asks, or says why not, and gives an `answer` point. At the next `pr` task, the agent
   of the forge posts it and closes the thread.
-- The `low` findings that the review left are not findings here: the agent only lists them in the description of the pull
+- The findings that the review left are not findings here: the agent only lists them in the description of the pull
   request, from `{{left}}`. As findings, they would go back to the developer.
 
 ## The prompts
@@ -364,6 +364,10 @@ asks is the choice of each workflow: no guard stands between a pull request that
 at it again. No guard counts these turns, so a merge blocked by anything else, such as a protection of the branch, would
 go round with nobody told. The prompt gives the agent the earlier reports of `merge`, for it to see that it is not the
 first try.
+
+**The question of the merge holds a short report**: what changes, what the reviews found, what was fixed, and what is left
+open. The maintainer decides on it alone, so the prompt gives the agent the reports of the code, the reviews and the
+fixes. Those of the pull request stay out: the log of a red job may make the prompt too long.
 
 A question ends the agent's turn, not its task:
 

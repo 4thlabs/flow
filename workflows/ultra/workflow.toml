@@ -26,8 +26,9 @@ reviews    = "reports.filter(r, r.task == 'review')"
 # The looks at the code. A fix works on the findings of the last one, from its head.
 looks      = "reports.filter(r, r.task in ['review', 'pr', 'merge'])"
 to_fix     = "size(looks) == 0 ? [] : looks[size(looks) - 1].points.filter(p, p.kind == 'finding')"
-# The lows of the last review that nobody fixed: the prompt of `pr` lists them in the pull request.
-left       = "size(reviews) == 0 ? [] : reviews[size(reviews) - 1].points.filter(p, p.kind == 'finding' && p.severity == 'low' && !reports.exists(r, r.points.exists(q, q.kind == 'fixed' && q.id == p.id)))"
+# The findings of the last review that nobody fixed, for the pull request and the question of the merge. Its highs have
+# their issues too, after three reviews.
+left       = "size(reviews) == 0 ? [] : reviews[size(reviews) - 1].points.filter(p, p.kind == 'finding' && !reports.exists(r, r.points.exists(q, q.kind == 'fixed' && q.id == p.id)))"
 # The looks at the pull request since the last review.
 pr_looks   = "size(reports.filter(r, r.task == 'pr' && !reviews.exists(v, v.n > r.n)))"
 # What to do, from a study or from `stuck`, since the last look: the prompt of `fix` gives it.
