@@ -45,6 +45,10 @@ pub(super) fn refused_name(name: &str) -> Option<&'static str> {
         return Some("has a name that flow gives");
     }
 
+    if Env::stdlib().types().find_type(name).is_some() {
+        return Some("has the name of a type of CEL");
+    }
+
     match Program::compile(name) {
         // `.x` is the name `x`, written another way.
         Ok(program)
@@ -67,6 +71,8 @@ enum Shape {
     /// A text or a number, never true or false.
     Value,
     List(Box<Shape>),
+    /// A map that the expression builds, whose keys are not checked.
+    Map,
     /// An object of the journal.
     Object(Object),
 }
@@ -170,7 +176,7 @@ impl Checker {
     pub(super) fn check_guard(&mut self, at: usize, guard: &Expression, finder: &mut Finder<'_>) {
         let shape = Walk::new(self, at, finder).shape_of(guard.program.expression());
 
-        if matches!(shape, Shape::List(_) | Shape::Object(_) | Shape::Value) {
+        if !matches!(shape, Shape::Any | Shape::Nothing) {
             finder.add(at, "a guard must give true or false");
         }
     }
@@ -311,7 +317,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                 self.add(format!("a text or a number has no key {key:?}"));
                 Shape::Any
             }
-            Shape::Any | Shape::Nothing => Shape::Any,
+            Shape::Any | Shape::Nothing | Shape::Map => Shape::Any,
         }
     }
 
@@ -388,7 +394,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             }
         }
 
-        Shape::Any
+        Shape::Map
     }
 
     /// What a loop gives: `filter`, `map`, `exists` and the others are all written as one, which adds each element to

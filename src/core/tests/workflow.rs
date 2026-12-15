@@ -211,6 +211,11 @@ fn a_wrong_name_in_an_expression_is_refused() {
         ("size(wrong)", "a guard must give true or false"),
         ("size(wrong) - 1", "a guard must give true or false"),
         ("'yes'", "a guard must give true or false"),
+        ("{'ok': true}", "a guard must give true or false"),
+        (
+            "report['points'].exists(p, p.knid == 'finding')",
+            "a point has no key \"knid\"",
+        ),
         ("report.outcome", "a guard must give true or false"),
     ] {
         assert_eq!(
@@ -255,6 +260,10 @@ fn a_wrong_let_is_refused() {
             "\".x\" = \"1\"\nwrong = \"[1]\"",
             "5: the let \".x\" is not a name in CEL",
         ),
+        (
+            "string = \"string\"\nwrong = \"[1]\"",
+            "5: the let \"string\" has the name of a type of CEL",
+        ),
     ] {
         let from = "wrong = \"report.points.filter(p, p.kind == 'finding')\"";
 
@@ -297,6 +306,7 @@ fn an_expression_can_use_all_of_cel() {
         "wrong.map(p, p.id).exists_one(id, id == 'F1')",
         "size(wrong) > 1 ? true : false",
         "wrong.all(p, !has(p.again) || p.again.startsWith('F'))",
+        "{'a': true}['a'] && {'a': true}.a",
     ] {
         parse(&TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard));
     }
