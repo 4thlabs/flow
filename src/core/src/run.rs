@@ -107,8 +107,11 @@ impl<R: Runner> Run<R> {
         runner: R,
         loaded: Loaded,
         folder: PathBuf,
-        opening: Opening,
+        mut opening: Opening,
     ) -> Result<Self, RunError> {
+        let folder = absolute(&folder)?;
+
+        opening.worktree = absolute(&opening.worktree)?;
         git::branch(&opening.worktree).await?;
         tokio::fs::create_dir_all(&folder)
             .await
@@ -151,11 +154,12 @@ impl<R: Runner> Run<R> {
     ///
     /// When a file of the run cannot be read, or `loaded` no longer has the state of the run.
     pub async fn open(runner: R, loaded: Loaded, folder: PathBuf) -> Result<Self, RunError> {
+        let folder = absolute(&folder)?;
         // First, as another flow may still write the rest.
         let journal = open_journal(&folder).await?;
         let file = folder.join(KEPT);
         let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
-        let kept: Kept<R::Session> =
+        let mut kept: Kept<R::Session> =
             serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
 
         if !loaded.workflow.states.contains_key(&kept.state) {
@@ -164,6 +168,15 @@ impl<R: Runner> Run<R> {
             return Err(RunError::NotNow(format!(
                 "the workflow no longer has the state {state:?}, where the run is"
             )));
+        }
+
+        // flow stopped after it kept the answer, and before it kept that the agent is at work again.
+        let last = lock(&journal).entries().last().cloned();
+
+        if kept.status == Status::Asking
+            && last.is_some_and(|entry| matches!(entry.what, What::Answer { .. }))
+        {
+            kept.status = Status::Working;
         }
 
         Ok(Self {
@@ -296,8 +309,8 @@ impl<R: Runner> Run<R> {
             .await
     }
 
-    /// Starts the task of a paused run again, with a new conversation of its agent. When the task was done, and only an
-    /// agent could not be stopped, goes on from its report instead.
+    /// Starts the task of a paused run again, with a new conversation of its agent. When the task was done, and the run
+    /// could not leave its state, goes on from its report instead.
     ///
     /// # Errors
     ///
@@ -341,7 +354,7 @@ impl<R: Runner> Run<R> {
     }
 
     /// Goes from the state whose task is over, with the report `n`, to the next one. The agents that are not kept are
-    /// stopped first: while one is not, the run stays in its state, with its report to act on.
+    /// stopped first. While one is not, or a guard has no value, the run stays in its state, with its report to act on.
     async fn leave(&mut self, n: i64) -> Result<(), RunError> {
         let next = {
             let workflow = &self.loaded.workflow;
@@ -351,11 +364,7 @@ impl<R: Runner> Run<R> {
         };
         let to = match next {
             Ok(to) => to.unwrap_or_else(|| self.kept.state.clone()),
-            Err(error) => {
-                self.kept.seen = n;
-
-                return self.pause(error.to_string()).await;
-            }
+            Err(error) => return self.pause(error.to_string()).await,
         };
         let workflow = &self.loaded.workflow;
         let is_end = workflow.states[&to].task.is_none();
@@ -599,6 +608,11 @@ async fn open_journal(folder: &Path) -> Result<Arc<Mutex<Journal>>, RunError> {
     let journal = blocking(move || Journal::open(&path)).await;
 
     Ok(Arc::new(Mutex::new(journal.map_err(in_file(&file))?)))
+}
+
+/// The path of `file` from the root: an agent works in another folder than flow.
+fn absolute(file: &Path) -> Result<PathBuf, RunError> {
+    std::path::absolute(file).map_err(in_file(file))
 }
 
 /// Writes `text` in `file`, with its folder.

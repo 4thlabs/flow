@@ -89,6 +89,10 @@ impl Runner for Stage {
     type Session = u32;
 
     async fn start(&self, start: Start<'_>) -> Result<u32, RunnerError> {
+        for path in [start.worktree, start.prompt] {
+            assert!(path.is_absolute(), "{}", path.display());
+        }
+
         let prompt = fs::read_to_string(start.prompt).expect("the prompt");
         let system = start
             .system
@@ -562,6 +566,86 @@ async fn an_agent_that_asked_may_report() {
     give(&mut run, &place, "write", Outcome::Done, vec![]).await;
 
     assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
+}
+
+#[tokio::test]
+async fn an_answer_that_was_kept_is_not_asked_again() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let file = place.path("run").join("run.json");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+
+    let asking = fs::read(&file).expect("it is there");
+
+    run.say("a").await.expect("it is an answer");
+    drop(run);
+    // As when flow stops after the journal has the answer.
+    fs::write(&file, asking).expect("it writes");
+
+    let run = place.reopen(&stage).await;
+
+    assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
+}
+
+#[tokio::test]
+async fn a_guard_with_no_value_is_tried_again_on_the_same_report() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let file = place.path("workflow").join("workflow.toml");
+    let next = r#"next = [{ id = "W", to = "Read" }]"#;
+    let wrong = r#"next = [{ id = "V", if = "report.points[0].kind == 'x'", to = "End" }, { id = "W", to = "Read" }]"#;
+
+    assert!(WORKFLOW.contains(next));
+    fs::write(&file, WORKFLOW.replace(next, wrong)).expect("it writes");
+
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert!(
+        matches!(run.status(), Status::Paused { .. }),
+        "{:?}",
+        run.status()
+    );
+    assert_eq!(run.state(), "Write");
+    drop(run);
+    stage.calls();
+
+    // The maintainer mends the workflow.
+    fs::write(&file, WORKFLOW).expect("it writes");
+
+    let mut run = place.reopen(&stage).await;
+
+    run.restart().await.expect("it goes on");
+    assert_eq!(stage.calls(), ["start 2 [4thlabs/flow #12 read] Read."]);
+}
+
+#[tokio::test]
+async fn a_relative_folder_is_made_absolute() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let here = std::env::current_dir().expect("the folder of the tests");
+    let up: std::path::PathBuf = here.components().skip(1).map(|_| "..").collect();
+    let relative = |name: &str| {
+        let path = place.path(name);
+
+        up.join(path.strip_prefix("/").expect("it is absolute"))
+    };
+    let opening = Opening {
+        repo: "4thlabs/flow".to_owned(),
+        subject: "12".to_owned(),
+        worktree: relative("worktree"),
+        language: "French".to_owned(),
+    };
+    let run = Run::start(stage.clone(), place.loaded(), relative("run"), opening).await;
+
+    // The runner checks the paths that it gets.
+    assert_eq!(run.expect("it starts").status(), &Status::Working);
 }
 
 #[tokio::test]
