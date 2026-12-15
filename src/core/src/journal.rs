@@ -155,6 +155,15 @@ impl Journal {
     }
 }
 
+impl Drop for Journal {
+    /// Gives the lock back at once. Closing the file is not enough: a program that flow starts at this moment has the
+    /// file too, until it runs.
+    fn drop(&mut self) {
+        // The system gives it back anyway, once that program runs.
+        let _ = self.file.unlock();
+    }
+}
+
 /// The reports of `entries` that a guard sees, in order, each with the `n` of its entry: those of a task that is done,
 /// or had nothing to do.
 pub fn reports(entries: &[Entry]) -> impl DoubleEndedIterator<Item = (i64, &Report)> {
@@ -167,4 +176,21 @@ pub fn reports(entries: &[Entry]) -> impl DoubleEndedIterator<Item = (i64, &Repo
 /// Whether a task that ended so is over, and a guard sees its report. The other outcomes are flow's to handle.
 pub(crate) fn is_finished(outcome: Outcome) -> bool {
     matches!(outcome, Outcome::Done | Outcome::NothingToDo)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Journal;
+
+    /// A program that flow starts has the file for an instant, as a copy of it does here.
+    #[test]
+    fn a_closed_journal_opens_again_at_once() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let path = folder.path().join("journal.jsonl");
+        let journal = Journal::open(&path).expect("it opens");
+        let _copy = journal.file.try_clone().expect("a copy");
+
+        drop(journal);
+        Journal::open(&path).expect("it opens again");
+    }
 }
