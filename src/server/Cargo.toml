@@ -1,0 +1,19 @@
+[package]
+name = "flow-server"
+description = "The program flow: it implements the contract of flow-api, on the engine of flow-core."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "flow"
+path = "src/main.rs"
+
+[dependencies]
+flow-api = { path = "../api", features = ["server"] }
+flow-core = { path = "../core" }
+# `mcp` serves the routes of the contract as tools.
+quoll = { workspace = true, features = ["mcp"] }
+
+[lints]
+workspace = true

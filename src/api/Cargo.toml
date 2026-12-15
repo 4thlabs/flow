@@ -1,0 +1,17 @@
+[package]
+name = "flow-api"
+description = "The contract of flow, declared with quoll: its routes and their types."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# Each side of the contract: a client never links the server, nor the server the client.
+server = ["quoll/server"]
+client = ["quoll/client"]
+
+[dependencies]
+quoll.workspace = true
+
+[lints]
+workspace = true

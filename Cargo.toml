@@ -1,0 +1,16 @@
+[workspace]
+members = ["src/api", "src/core", "src/server"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.dependencies]
+# The contract: its routes, the server's traits, and the client.
+quoll = { git = "https://github.com/4thlabs/quoll", tag = "v0.17.0" }
