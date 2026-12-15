@@ -18,7 +18,7 @@ use crate::workflow::{Agent, Cli};
 const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The longest prompt, in bytes. The agent gets it in one argument, and Linux takes none over 128 KiB.
-const LONGEST_PROMPT: u64 = 120 * 1024;
+const LONGEST_PROMPT: usize = 120 * 1024;
 
 /// The program `orca`.
 #[derive(Debug, Clone)]
@@ -238,17 +238,24 @@ fn flag(name: &str, value: impl AsRef<OsStr>) -> OsString {
 /// Checks what the shell of the terminal would not tell: without its prompt, an agent starts and waits for ever.
 async fn check_files(start: Start<'_>) -> Result<(), OrcaError> {
     for file in start.system.into_iter().chain([start.prompt]) {
-        let read = tokio::fs::metadata(file).await;
-        let size = read
-            .map_err(|error| OrcaError::Start(format!("{}: {error}", file.display())))?
-            .len();
+        let refused = |why: String| OrcaError::Start(format!("{}: {why}", file.display()));
+        let text = tokio::fs::read_to_string(file)
+            .await
+            .map_err(|error| refused(error.to_string()))?;
 
-        if file == start.prompt && !(1..=LONGEST_PROMPT).contains(&size) {
-            let limits = format!("a prompt has 1 to {LONGEST_PROMPT}");
+        if file != start.prompt {
+            continue;
+        }
 
-            return Err(OrcaError::Start(format!(
-                "{} has {size} bytes, and {limits}",
-                file.display()
+        if text.trim().is_empty() {
+            return Err(refused("the prompt has no text".to_owned()));
+        }
+
+        if text.len() > LONGEST_PROMPT {
+            let size = text.len();
+
+            return Err(refused(format!(
+                "the prompt has {size} bytes, over {LONGEST_PROMPT}"
             )));
         }
     }

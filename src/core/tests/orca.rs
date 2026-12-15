@@ -111,12 +111,14 @@ async fn an_agent_starts_with_its_prompt_as_it_is() {
 async fn an_agent_that_cannot_start_is_refused_before_orca() {
     let mut desk = Desk::new();
 
-    fs::write(desk.path("empty.md"), "").expect("it writes");
+    fs::write(desk.path("empty.md"), "\n").expect("it writes");
+    fs::create_dir(desk.path("folder.md")).expect("it is made");
     fs::write(desk.path("long.md"), "x".repeat(130 * 1024)).expect("it writes");
 
     for (prompt, expected) in [
         ("none.md", "No such file"),
-        ("empty.md", "has 0 bytes"),
+        ("folder.md", "Is a directory"),
+        ("empty.md", "the prompt has no text"),
         ("long.md", "has 133120 bytes"),
     ] {
         let error = desk.start(prompt).await.expect_err(prompt).to_string();
