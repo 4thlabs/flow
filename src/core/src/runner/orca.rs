@@ -6,7 +6,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -38,6 +38,7 @@ const LONGEST_PROMPT: usize = 120 * 1024;
 #[derive(Debug, Clone)]
 pub struct Orca {
     program: PathBuf,
+    tools: String,
 }
 
 /// The terminal of an agent. It ends with the agent.
@@ -69,11 +70,12 @@ struct Refusal {
 }
 
 impl Orca {
-    /// Calls `program`: `orca`, or its path.
-    pub fn new(program: impl Into<PathBuf>) -> Self {
-        let program = program.into();
-
-        Self { program }
+    /// Calls `program`: `orca`, or its path. The agents get their tools of flow at the URL `tools`, by MCP.
+    pub fn new(program: impl Into<PathBuf>, tools: impl Into<String>) -> Self {
+        Self {
+            program: program.into(),
+            tools: tools.into(),
+        }
     }
 
     /// Waits until the agent of `terminal` has begun its first prompt: before, a message to it would be lost. Else says
@@ -190,7 +192,7 @@ impl Runner for Orca {
         let args = [
             in_worktree(start.worktree),
             flag("--title=", start.title),
-            flag("--command=", command(start)?),
+            flag("--command=", command(start, &self.tools)?),
         ];
         let result = self.call(["terminal", "create"], &args).await?;
         let read = |key: &str| text(&result, &format!("/terminal/{key}"));
@@ -340,7 +342,7 @@ async fn check_files(start: Start<'_>) -> Result<(), RunnerError> {
 /// With `exec`, the terminal ends with the agent. Else a shell would take its place, and run the next message as a
 /// command, while Orca still says that the agent runs. `orca agent launch` leaves such a shell. When `exec` itself fails,
 /// the shell stays too, hence `exit`.
-fn command(start: Start<'_>) -> Result<String, RunnerError> {
+fn command(start: Start<'_>, tools: &str) -> Result<String, RunnerError> {
     let Agent {
         cli, model, effort, ..
     } = start.agent;
@@ -352,10 +354,16 @@ fn command(start: Start<'_>) -> Result<String, RunnerError> {
         Some(system) => format!(" --append-system-prompt-file {}", quote(system)?),
         None => String::new(),
     };
+    let tools = json!({"mcpServers": {"flow": {
+        "type": "http",
+        "url": tools,
+        "headers": {"Authorization": format!("Bearer {}", start.run)},
+    }}});
+    let tools = quote(tools.to_string())?;
     let (model, prompt) = (quote(model)?, quote(start.prompt)?);
 
     Ok(format!(
-        "exec {program} --model {model} --effort {effort}{system} \
+        "exec {program} --model {model} --effort {effort}{system} --mcp-config {tools} \
          -- \"$(cat {prompt})\" || exit 127"
     ))
 }

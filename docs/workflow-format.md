@@ -230,6 +230,32 @@ A run takes one subject through a workflow, in a worktree made for it. It has a 
   agent is still there. When flow stopped while it started an agent, the run is paused, as that agent may be there with
   flow not knowing it: it never starts a second one on its own.
 
+## The tools
+
+`flow serve flow.toml` serves the runs, on this machine only:
+
+```toml
+listen    = "127.0.0.1:4170"
+workflows = "workflows"  # a relative path starts from the folder of this file
+runs      = "runs"
+language  = "French"
+orca      = "orca"       # the program of Orca
+```
+
+Each tool is a route of the contract, in `src/api/src/api.rs`. There are two addresses:
+
+| Address | For | Tools |
+| --- | --- | --- |
+| `/agent/mcp` | the agents | `task_report` |
+| `/mcp` | the maintainer | `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
+
+- **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
+  maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
+- **An agent gets its address as it starts**, with the name of its run as its token. So a report never says its run.
+- **The maintainer makes the worktree**, and gives its path to `runs_start`. Two runs never work in one worktree.
+- **flow tells the maintainer nothing on its own**: `runs_show` gives the question that waits.
+- **Every 15 seconds, flow looks whether each agent is still there.**
+
 ## The let expressions
 
 To CEL, `findings` is a variable like another. `Program::references().variables()` lists the variables of an expression:

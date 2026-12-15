@@ -11,7 +11,7 @@ use flow_core::journal::What;
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
 use flow_core::workflow::Loaded;
-use flow_core::{Run, Runner};
+use flow_core::{Run, Runner, Runs};
 use tempfile::TempDir;
 
 /// A workflow where `writer` keeps its conversation, and `reader` does not.
@@ -174,23 +174,20 @@ impl Place {
         self.0.path().join(name)
     }
 
-    fn loaded(&self) -> Loaded {
-        Loaded::open(&self.path("workflow")).unwrap_or_else(|error| panic!("{error}"))
-    }
-
     async fn start(&self, stage: &Stage) -> Result<Run<Stage>, RunError> {
         let opening = Opening {
+            workflow: "workflow".to_owned(),
             repo: "4thlabs/flow".to_owned(),
             subject: "12".to_owned(),
             worktree: self.path("worktree"),
             language: "French".to_owned(),
         };
 
-        Run::start(stage.clone(), self.loaded(), self.path("run"), opening).await
+        Run::start(stage.clone(), self.0.path(), self.path("run"), opening).await
     }
 
     async fn reopen(&self, stage: &Stage) -> Run<Stage> {
-        let run = Run::open(stage.clone(), self.loaded(), self.path("run")).await;
+        let run = Run::open(stage.clone(), self.0.path(), self.path("run")).await;
 
         run.unwrap_or_else(|error| panic!("{error}"))
     }
@@ -637,15 +634,95 @@ async fn a_relative_folder_is_made_absolute() {
         up.join(path.strip_prefix("/").expect("it is absolute"))
     };
     let opening = Opening {
+        workflow: "workflow".to_owned(),
         repo: "4thlabs/flow".to_owned(),
         subject: "12".to_owned(),
         worktree: relative("worktree"),
         language: "French".to_owned(),
     };
-    let run = Run::start(stage.clone(), place.loaded(), relative("run"), opening).await;
+    let run = Run::start(stage.clone(), place.0.path(), relative("run"), opening).await;
 
     // The runner checks the paths that it gets.
     assert_eq!(run.expect("it starts").status(), &Status::Working);
+}
+
+#[tokio::test]
+async fn runs_are_named_found_again_and_watched() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let (workflows, folder) = (place.0.path(), place.path("runs"));
+    let opening = |subject: &str| Opening {
+        workflow: "workflow".to_owned(),
+        repo: "4thlabs/flow".to_owned(),
+        subject: subject.to_owned(),
+        worktree: place.path("worktree"),
+        language: "French".to_owned(),
+    };
+    let open = async || {
+        let opened = Runs::open(stage.clone(), workflows, &folder).await;
+
+        opened.expect("the folder")
+    };
+    let (runs, _) = open().await;
+
+    assert_eq!(
+        runs.start(opening("12")).await.expect("it starts"),
+        "flow-12"
+    );
+
+    let error = runs.start(opening("13")).await.expect_err("one worktree");
+
+    assert_eq!(
+        error.to_string(),
+        "the run flow-12 is in this worktree already"
+    );
+
+    // The same subject again, once the first run is over.
+    runs.run("flow-12")
+        .await
+        .expect("it is there")
+        .stop()
+        .await
+        .expect("it stops");
+    assert_eq!(
+        runs.start(opening("12")).await.expect("it starts"),
+        "flow-12-2"
+    );
+
+    // Nothing is left of a run that cannot start.
+    runs.run("flow-12-2")
+        .await
+        .expect("it is there")
+        .stop()
+        .await
+        .expect("it stops");
+
+    let wrong = Opening {
+        workflow: "../workflow".to_owned(),
+        ..opening("14")
+    };
+    let error = runs.start(wrong).await.expect_err("a path");
+
+    assert_eq!(error.to_string(), "\"../workflow\" names no workflow");
+    assert!(!folder.join("flow-14").exists());
+
+    // flow stops, and sees that an agent ended meanwhile. A run that is broken does not keep the others from it.
+    assert_eq!(
+        runs.start(opening("15")).await.expect("it starts"),
+        "flow-15"
+    );
+    drop(runs);
+    fs::write(folder.join("flow-12/run.json"), "{").expect("it writes");
+    stage.crash(3);
+
+    let (runs, failures) = open().await;
+
+    assert_eq!(runs.names(), ["flow-12-2", "flow-15"]);
+    assert_eq!(failures[0].0, "flow-12");
+    assert!(runs.watch().await.is_empty());
+    assert_eq!(
+        runs.run("flow-15").await.expect("it is there").status(),
+        &paused("the agent of write ended with no report")
+    );
 }
 
 #[tokio::test]

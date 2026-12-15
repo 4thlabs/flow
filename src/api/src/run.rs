@@ -1,0 +1,83 @@
+//! What the maintainer starts and sees of a run.
+
+use std::fmt;
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::Report;
+
+/// A run to start.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewRun {
+    /// The name of the workflow, such as `ultra`.
+    pub workflow: String,
+    /// The repository, as the forge names it, such as `4thlabs/flow`.
+    pub repo: String,
+    /// What the run works on: the number of an issue.
+    pub subject: String,
+    /// The absolute path of a worktree that Orca knows, made for this run, on its own branch.
+    pub worktree: String,
+}
+
+/// A run.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Run {
+    /// Its name, which the other tools take.
+    pub name: String,
+    /// The name of its workflow.
+    pub workflow: String,
+    /// The repository.
+    pub repo: String,
+    /// What it works on.
+    pub subject: String,
+    /// The state of the workflow where it is.
+    pub state: String,
+    /// What it does there.
+    pub status: Status,
+}
+
+/// A run, with what its agents said last.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RunDetail {
+    /// The run.
+    pub run: Run,
+    /// The last report of an agent. When the run asks, it holds the questions.
+    pub last_report: Option<Report>,
+    /// The folder where its agents work.
+    pub worktree: String,
+    /// The folder of its journal, `journal.jsonl`, and of the prompts that its agents got.
+    pub folder: String,
+}
+
+/// What a run does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// An agent is at work on the task of the state.
+    Working,
+    /// The agent waits for the answer of the maintainer. Its questions are in the last report.
+    Asking,
+    /// Nothing goes on until the maintainer restarts the task, or stops the run.
+    Paused {
+        /// What happened.
+        why: String,
+    },
+    /// The run came to the end of its workflow.
+    Ended,
+    /// The maintainer stopped the run.
+    Stopped,
+}
+
+impl fmt::Display for Status {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Working => f.write_str("at work"),
+            Self::Asking => f.write_str("waiting for an answer"),
+            Self::Paused { why } => write!(f, "paused ({why})"),
+            Self::Ended => f.write_str("ended"),
+            Self::Stopped => f.write_str("stopped"),
+        }
+    }
+}

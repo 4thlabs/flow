@@ -62,6 +62,8 @@ pub trait Runner: Send + Sync {
 /// An agent to start.
 #[derive(Debug, Clone, Copy)]
 pub struct Start<'a> {
+    /// The name of its run, which the agent gives to flow with its report.
+    pub run: &'a str,
     /// Its title, for the maintainer.
     pub title: &'a str,
     /// The folder it works in.

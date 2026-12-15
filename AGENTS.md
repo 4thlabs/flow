@@ -3,10 +3,9 @@
 Guidance for AI coding agents working in this repository.
 
 flow orchestrates a team of coding agents, from workflows written as data: TOML files, whose guards are CEL expressions.
-It will be a server in Rust, that Claude Code sessions reach by MCP. It will start the agents, take their reports,
-decide the next step, and pass their questions to the maintainer. Today it has the engine: it takes a run
-through its workflow, from the reports of its agents, which it starts in Orca. No program starts a run yet, and no agent
-can give its report.
+It is a server in Rust, that Claude Code sessions reach by MCP. It starts the agents, takes their reports, decides the
+next step, and passes their questions to the maintainer. It takes a run through its workflow, from the reports of its
+agents, which it starts in Orca. No real issue has gone through it yet.
 
 The maintainer writes in French: answer in French. Code, comments, docs and commit messages are in English.
 
@@ -52,6 +51,15 @@ After a change of `src/core/src/runner/orca.rs`, run its test in the real Orca t
 ```bash
 cargo test -p flow-core --test orca -- --ignored
 ```
+
+## Run it
+
+```bash
+cargo run -p flow-server -- serve flow.toml
+claude mcp add --transport http flow http://127.0.0.1:4170/mcp
+```
+
+The settings, `flow.toml`, are in "The tools" of the note.
 
 ## Repository
 

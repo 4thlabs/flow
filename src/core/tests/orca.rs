@@ -18,6 +18,9 @@ use tokio::net::TcpListener;
 
 const GONE: &str = r#"{"ok": false, "error": {"code": "terminal_handle_stale", "message": "terminal_handle_stale"}}"#;
 
+/// Where an agent would find the tools of flow.
+const TOOLS: &str = "http://127.0.0.1:9/mcp";
+
 /// A prompt that a shell would change if it read it.
 const PROMPT: &str = "- it's $HOME `id` \"{{x}}\" \\ é\n\n  the end";
 
@@ -56,6 +59,7 @@ impl Desk {
     /// Starts the agent, whose prompt is in `prompt`.
     async fn start(&self, prompt: &str) -> Result<Terminal, RunnerError> {
         let start = Start {
+            run: "flow-12",
             title: "-flow 12",
             worktree: self.folder.path(),
             agent: &self.agent,
@@ -76,7 +80,10 @@ impl Desk {
 }
 
 fn orca() -> Orca {
-    Orca::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orca.sh"))
+    Orca::new(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orca.sh"),
+        TOOLS,
+    )
 }
 
 #[tokio::test]
@@ -98,10 +105,12 @@ async fn an_agent_starts_with_its_prompt_as_it_is() {
     let printed = Command::new("sh").args(["-c", &words]).output();
     let printed = String::from_utf8(printed.expect("sh runs").stdout).expect("UTF-8");
 
+    let tools = r#"{"mcpServers":{"flow":{"headers":{"Authorization":"Bearer flow-12"},"type":"http","url":"http://127.0.0.1:9/mcp"}}}"#;
+
     assert_eq!(
         printed,
         format!(
-            "claude\n--permission-mode\nbypassPermissions\n--model\nclaude-haiku-5-5\n--effort\nlow\n--append-system-prompt-file\n{folder}/system.md\n--\n\
+            "claude\n--permission-mode\nbypassPermissions\n--model\nclaude-haiku-5-5\n--effort\nlow\n--append-system-prompt-file\n{folder}/system.md\n--mcp-config\n{tools}\n--\n\
              {PROMPT}\n"
         )
     );
@@ -127,6 +136,7 @@ async fn an_agent_that_cannot_start_is_refused_before_orca() {
     }
 
     let start = Start {
+        run: "flow-12",
         title: "flow",
         worktree: desk.folder.path(),
         agent: &desk.agent,
@@ -304,7 +314,9 @@ async fn an_orca_that_does_not_answer_is_told() {
     assert!(matches!(error, RunnerError::NoAnswer(_)), "{error}");
 
     let terminal = Desk::new().start("it's.md").await.expect("it starts");
-    let error = Orca::new("/nowhere/orca").is_running(&terminal).await;
+    let error = Orca::new("/nowhere/orca", TOOLS)
+        .is_running(&terminal)
+        .await;
 
     assert!(matches!(error, Err(RunnerError::NoAnswer(_))), "{error:?}");
 }
@@ -333,7 +345,7 @@ async fn called(listener: &TcpListener) -> String {
 #[ignore = "it starts a Claude in the real Orca, from a worktree that Orca knows"]
 async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let program = std::env::var("ORCA_CLI_COMMAND").unwrap_or_else(|_| "orca".to_owned());
-    let orca = Orca::new(program);
+    let orca = Orca::new(program, TOOLS);
     let desk = Desk::new();
     let worktree = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
@@ -343,6 +355,7 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     fs::write(desk.path("prompt.md"), prompt).expect("it writes");
 
     let start = Start {
+        run: "flow-12",
         title: "flow test",
         worktree: worktree.expect("the worktree"),
         agent: &desk.agent,
