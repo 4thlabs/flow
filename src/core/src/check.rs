@@ -1,4 +1,4 @@
-//! A task sent to an agent, and the check of the report that ends it.
+//! The check of the report that ends a task.
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -6,78 +6,35 @@ use std::fmt;
 
 use flow_api::{Outcome, Point, Report, Severity};
 
-use crate::journal::{Entry, is_finished, reports};
-
-/// A task sent to an agent.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Assignment {
-    /// The name of the task.
-    pub task: String,
-    /// The `id` of each finding that the task was sent.
-    pub findings: Vec<String>,
-}
+use crate::journal::{Entry, reports};
 
 /// Why a report is refused: every problem, one or more, for the agent to mend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(Vec<String>);
 
-impl Assignment {
-    /// Checks what the form of `report` does not say, where `head` is the `HEAD` of the worktree now, and `journal`
-    /// the entries before the report.
-    ///
-    /// # Errors
-    ///
-    /// Every problem of the report.
-    pub fn check(&self, report: &Report, head: &str, journal: &[Entry]) -> Result<(), Refused> {
-        let mut problems = Vec::new();
+/// Checks what the form of `report` does not say. It ends the task `task`, `head` is the `HEAD` of the worktree now, and
+/// `journal` has the entries before it.
+///
+/// # Errors
+///
+/// Every problem of the report.
+pub fn check(report: &Report, task: &str, head: &str, journal: &[Entry]) -> Result<(), Refused> {
+    let mut problems = Vec::new();
 
-        if report.task != self.task {
-            problems.push(format!("task is {:?}, not {:?}", report.task, self.task));
-        }
-
-        if report.head != head {
-            problems.push(format!("head is {:?}, but HEAD is {head:?}", report.head));
-        }
-
-        check_questions(report, &mut problems);
-        check_findings(report, journal, &mut problems);
-        self.check_told(report, &mut problems);
-
-        match problems.is_empty() {
-            true => Ok(()),
-            false => Err(Refused(problems)),
-        }
+    if report.task != task {
+        problems.push(format!("task is {:?}, not {task:?}", report.task));
     }
 
-    /// Compares the findings that the task was sent with those that the report tells the end of.
-    fn check_told(&self, report: &Report, problems: &mut Vec<String>) {
-        let told: BTreeSet<&String> = report
-            .points
-            .iter()
-            .filter_map(|point| match point {
-                Point::Fixed { id, .. } => Some(id),
-                Point::Departure { id, .. } => id.as_ref(),
-                _ => None,
-            })
-            .collect();
+    if report.head != head {
+        problems.push(format!("head is {:?}, but HEAD is {head:?}", report.head));
+    }
 
-        for id in &told {
-            if !self.findings.contains(id) {
-                problems.push(format!("the task was sent no finding {id:?}"));
-            }
-        }
+    check_questions(report, &mut problems);
+    check_findings(report, journal, &mut problems);
 
-        if !is_finished(report.outcome) {
-            return;
-        }
-
-        for sent in &self.findings {
-            if !told.contains(sent) {
-                problems.push(format!(
-                    "the finding {sent:?} has no `fixed` or `departure` point"
-                ));
-            }
-        }
+    match problems.is_empty() {
+        true => Ok(()),
+        false => Err(Refused(problems)),
     }
 }
 

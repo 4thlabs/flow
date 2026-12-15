@@ -26,7 +26,7 @@ state, task or guard.
 5. **`again` replaces the family of a finding**: see "A bug that comes back".
 6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
    and the agent mends it. Beyond its form, it checks what only flow knows: `again` names a finding of an earlier report,
-   `head` is the worktree's `HEAD`, and each finding sent has its `fixed` or `departure` point.
+   and `head` is the worktree's `HEAD`.
 7. **The forge is an agent's, a Sonnet of its own**, until flow has tools for it: it pushes, opens the pull request, waits
    for the CI, and merges. The developer never merges its own code. A command can take
    its place later, with the same report, and no guard changes.
@@ -217,9 +217,11 @@ What flow refuses, beyond a wrong form:
   or is on a `low`;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and F0 would see no
   change of the code;
-- a `high` with the `id` of an earlier `high`, and no `again`;
-- a finding that the task was sent, with no `fixed` or `departure` point, once the task is over, and such a point for a
-  finding that it was not sent.
+- a `high` with the `id` of an earlier `high`, and no `again`.
+
+It does not check that a `fix` answers each finding: a `high` left out is found again by the next review, and a `low`
+stays in `{{left}}`. One case is not seen: a `fix` that changes no code and says nothing of a `high`, as no review
+follows it (F0).
 
 A wrong form gives its first problem only, as serde does. The rest is given all at once.
 

@@ -8,7 +8,7 @@ use Severity::{High, Low};
 use flow_api::{Outcome, Point, Report, Severity};
 use flow_core::journal::{Entry, MAINTAINER, What, reports};
 use flow_core::workflow::Run;
-use flow_core::{Assignment, Prompt, Workflow};
+use flow_core::{Prompt, Workflow, check};
 use workflows::{TRANSLATION, example, parse};
 
 #[path = "fixtures/workflows.rs"]
@@ -404,7 +404,6 @@ fn walk(workflow: &Workflow, seed: u64, is_hard: bool) -> Walk {
 
         let mut outcome = Done;
         let mut points = Vec::new();
-        let mut sent = Vec::new();
 
         match task.as_str() {
             "code" => {
@@ -421,7 +420,6 @@ fn walk(workflow: &Workflow, seed: u64, is_hard: bool) -> Walk {
                 for point in to_fix {
                     if let Point::Finding { id, .. } = point {
                         points.push(fixed(&id));
-                        sent.push(id);
                     }
                 }
 
@@ -451,13 +449,8 @@ fn walk(workflow: &Workflow, seed: u64, is_hard: bool) -> Walk {
         }
 
         let what = report(task, outcome, head, points);
-        let assignment = Assignment {
-            task: task.clone(),
-            findings: sent,
-        };
-
         if let What::Report { report } = &what {
-            let checked = assignment.check(report, &head.to_string(), &journal);
+            let checked = check(report, task, &head.to_string(), &journal);
 
             checked.unwrap_or_else(|refused| panic!("seed {seed}: {refused}"));
         }

@@ -1,7 +1,7 @@
 //! Checks the reports that end a task.
 
 use flow_api::{Outcome, Point, Report, Severity};
-use flow_core::Assignment;
+use flow_core::check;
 use flow_core::journal::{Entry, What};
 
 const HEAD: &str = "3e03c9e42718473aa607252aab95aa4533f4c428";
@@ -27,22 +27,6 @@ fn finding(id: &str, severity: Severity, again: Option<&str>) -> Point {
     }
 }
 
-fn fixed(id: &str) -> Point {
-    Point::Fixed {
-        text: "x".to_owned(),
-        id: id.to_owned(),
-        detail: None,
-    }
-}
-
-fn departure(id: Option<&str>) -> Point {
-    Point::Departure {
-        text: "x".to_owned(),
-        id: id.map(str::to_owned),
-        detail: None,
-    }
-}
-
 fn question() -> Point {
     Point::Question {
         text: "x".to_owned(),
@@ -51,9 +35,9 @@ fn question() -> Point {
     }
 }
 
-/// The problems of `report`, for a task sent the findings `sent`. The journal holds the high `H1` and the low `L1`,
-/// then the high `H2` in a report that failed.
-fn problems(report: &Report, sent: &[&str]) -> String {
+/// The problems of `report`, for the task `fix`. The journal holds the high `H1` and the low `L1`, then the high `H2` in
+/// a report that failed.
+fn problems(report: &Report) -> String {
     let mut journal = Vec::new();
 
     for (outcome, points) in [
@@ -75,43 +59,28 @@ fn problems(report: &Report, sent: &[&str]) -> String {
         });
     }
 
-    let assignment = Assignment {
-        task: "fix".to_owned(),
-        findings: sent.iter().map(|&id| id.to_owned()).collect(),
-    };
-    let checked = assignment.check(report, HEAD, &journal);
+    let checked = check(report, "fix", HEAD, &journal);
 
     checked.map_or_else(|refused| refused.to_string(), |()| String::new())
 }
 
 #[test]
 fn a_right_report_is_taken() {
-    for (outcome, points, sent) in [
-        (
-            Outcome::Done,
-            vec![fixed("H1"), departure(Some("L1"))],
-            &["H1", "L1"][..],
-        ),
+    for (outcome, points) in [
+        (Outcome::Done, Vec::new()),
         (
             Outcome::Done,
             vec![finding("H3", Severity::High, Some("H1"))],
-            &[],
         ),
         // The same bug, still there.
         (
             Outcome::Done,
             vec![finding("H1", Severity::High, Some("H1"))],
-            &[],
         ),
-        // The task is not over: it says nothing yet of what it was sent.
-        (Outcome::NeedsDecision, vec![question()], &["H1"]),
-        (Outcome::Failed, Vec::new(), &["H1"]),
+        (Outcome::NeedsDecision, vec![question()]),
+        (Outcome::Failed, Vec::new()),
     ] {
-        assert_eq!(
-            problems(&report(outcome, points.clone()), sent),
-            "",
-            "{points:?}"
-        );
+        assert_eq!(problems(&report(outcome, points.clone())), "", "{points:?}");
     }
 }
 
@@ -161,7 +130,7 @@ fn a_wrong_report_is_refused() {
         ),
     ] {
         assert_eq!(
-            problems(&report(outcome, points.clone()), &[]),
+            problems(&report(outcome, points.clone())),
             expected,
             "{points:?}"
         );
@@ -173,21 +142,9 @@ fn an_id_of_an_earlier_finding_is_explained() {
     let kept = report(Outcome::Done, vec![finding("H1", Severity::High, None)]);
 
     assert_eq!(
-        problems(&kept, &[]),
+        problems(&kept),
         "\"H1\" is an earlier `high` finding: for the same bug, set `again` to it, else give a new id"
     );
-}
-
-#[test]
-fn the_end_of_a_finding_that_was_not_sent_is_refused() {
-    for point in [fixed("L1"), departure(Some("L1"))] {
-        let report = report(Outcome::Done, vec![fixed("H1"), point]);
-
-        assert_eq!(
-            problems(&report, &["H1"]),
-            "the task was sent no finding \"L1\""
-        );
-    }
 }
 
 #[test]
@@ -195,15 +152,15 @@ fn every_problem_is_given() {
     let wrong = Report {
         task: "review".to_owned(),
         head: "abc".to_owned(),
-        ..report(Outcome::NothingToDo, vec![departure(None), fixed("L1")])
+        ..report(Outcome::Done, vec![question()])
     };
 
     assert_eq!(
-        problems(&wrong, &["H1", "L1"]),
+        problems(&wrong),
         format!(
             "task is \"review\", not \"fix\"\n\
              head is \"abc\", but HEAD is {HEAD:?}\n\
-             the finding \"H1\" has no `fixed` or `departure` point"
+             a `question` point needs the outcome \"needs_decision\""
         )
     );
 }
