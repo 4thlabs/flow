@@ -48,7 +48,7 @@ impl Desk {
         self.folder.path().join(file)
     }
 
-    /// Makes `orca terminal <command>` answer `answer`.
+    /// Makes `orca` answer `answer` to `command`, such as `terminal-show`.
     fn answers(&self, command: &str, answer: &str) {
         fs::write(self.path(&format!("{command}.json")), answer).expect("it writes");
     }
@@ -126,13 +126,24 @@ async fn an_agent_that_cannot_start_is_refused_before_orca() {
         assert!(error.contains(expected), "{error}");
     }
 
+    let start = Start {
+        title: "flow",
+        worktree: desk.folder.path(),
+        agent: &desk.agent,
+        system: None,
+        prompt: Path::new("Cargo.toml"),
+    };
+    let error = orca().start(start).await.expect_err("a relative path");
+
+    assert!(error.to_string().contains("not absolute"), "{error}");
+
     desk.agent.model = "a\nb".to_owned();
 
     let error = desk.start("it's.md").await.expect_err("a line break");
 
     assert_eq!(
         error.to_string(),
-        "the agent cannot start: \"a\\nb\" cannot be typed in a shell"
+        "the agent did not start: \"a\\nb\" cannot be typed in a shell"
     );
     assert!(!desk.path("calls").exists());
 }
@@ -147,11 +158,71 @@ async fn a_message_goes_to_the_terminal() {
 
     assert_eq!(desk.calls()[3..], ["--text=--go on", "--enter", "--json"]);
 
-    desk.answers("send", GONE);
+    for (answer, expected) in [
+        (GONE, "orca refused: terminal_handle_stale"),
+        (
+            r#"{"result": {"send": {"accepted": false}}}"#,
+            "orca did not take the text: {\"send\":{\"accepted\":false}}",
+        ),
+    ] {
+        desk.answers("terminal-send", answer);
 
-    let error = orca().send(&terminal, "x").await.expect_err("it has ended");
+        let error = orca().send(&terminal, "x").await.expect_err(answer);
 
-    assert_eq!(error.to_string(), "orca refused: terminal_handle_stale");
+        assert_eq!(error.to_string(), expected);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_is_found_again_by_its_process() {
+    let (desk, moved) = (Desk::new(), Desk::new());
+    let terminal = desk.start("it's.md").await.expect("it starts");
+    let handle = moved.folder.path().display();
+    let listed = format!(
+        r#"{{"result": {{"terminals": [{{"handle": "{handle}", "incarnationId": "agent"}}]}}}}"#
+    );
+
+    for command in ["terminal-show", "terminal-send", "terminal-close"] {
+        desk.answers(command, GONE);
+    }
+
+    desk.answers("terminal-list", &listed);
+
+    assert_eq!(orca().is_running(&terminal).await, Ok(true));
+    orca().send(&terminal, "go on").await.expect("it is sent");
+    orca().stop(&terminal).await.expect("it stops");
+
+    let calls = moved.calls();
+
+    for command in ["show", "send", "close"] {
+        assert!(calls.contains(&command.to_owned()), "{calls:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_does_not_begin_is_stopped() {
+    for (agents, show, expected) in [
+        (
+            r#"{"result": {"agents": [{"paneKey": "pane", "state": "waiting"}]}}"#,
+            r#"{"result": {"terminal": {"connected": true, "preview": "Do you trust?"}}}"#,
+            "the agent did not start: it asks something in its terminal: Do you trust?",
+        ),
+        (
+            r#"{"result": {"agents": [{"paneKey": "other", "state": "working"}]}}"#,
+            GONE,
+            "the agent did not start: it ended at once",
+        ),
+    ] {
+        let desk = Desk::new();
+
+        desk.answers("agent-list", agents);
+        desk.answers("terminal-show", show);
+
+        let error = desk.start("it's.md").await.expect_err(expected);
+
+        assert_eq!(error.to_string(), expected);
+        assert!(desk.calls().contains(&"close".to_owned()));
+    }
 }
 
 #[tokio::test]
@@ -166,16 +237,17 @@ async fn an_agent_that_ended_is_seen() {
             Ok(false),
         ),
         (GONE, Ok(false)),
+        (r#"{"error": {"code": "terminal_gone"}}"#, Ok(false)),
         (
             r#"{"error": {"code": "runtime_unavailable", "message": "busy"}}"#,
             Err("orca refused: runtime_unavailable: busy"),
         ),
         (
             r#"{"result": {}}"#,
-            Err("orca terminal show does not say if it runs: {}"),
+            Err("orca gave no /terminal/connected: {}"),
         ),
     ] {
-        desk.answers("show", answer);
+        desk.answers("terminal-show", answer);
 
         let running = orca().is_running(&terminal).await;
 
@@ -207,18 +279,25 @@ async fn an_agent_stops() {
         .concat()
     );
 
-    desk.answers("close", GONE);
+    desk.answers("terminal-close", GONE);
     orca().stop(&terminal).await.expect("it had ended");
 
-    desk.answers("close", r#"{"error": {"code": "no"}}"#);
+    desk.answers("terminal-close", r#"{"error": {"code": "no"}}"#);
     orca().stop(&terminal).await.expect_err("it is refused");
+
+    desk.answers("terminal-close", r#"{"result": {}}"#);
+    desk.answers(
+        "terminal-wait",
+        r#"{"result": {"wait": {"satisfied": false}}}"#,
+    );
+    orca().stop(&terminal).await.expect_err("it still runs");
 }
 
 #[tokio::test]
 async fn an_orca_that_does_not_answer_is_told() {
     let desk = Desk::new();
 
-    desk.answers("create", "no JSON");
+    desk.answers("terminal-create", "no JSON");
 
     let error = desk.start("it's.md").await.expect_err("no JSON");
 
@@ -271,9 +350,10 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
         prompt: &desk.path("prompt.md"),
     };
     let terminal = orca.start(start).await.expect("it starts");
-    let first = called(&listener).await;
-    let message = format!("Now run `curl -s http://{address}/second`.");
+    let message = format!("Then run `curl -s http://{address}/second`.");
+    // At once: an agent that has not begun would lose it.
     let sent = orca.send(&terminal, &message).await;
+    let first = called(&listener).await;
     let second = called(&listener).await;
     let running = orca.is_running(&terminal).await;
 

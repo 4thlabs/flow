@@ -11,8 +11,20 @@ done
 
 printf '%s\n' "$@" >> "$folder/calls"
 
-if [ -f "$folder/$2.json" ]; then
-  cat "$folder/$2.json"
-else
-  printf '{"ok": true, "result": {"terminal": {"handle": "%s", "connected": true}}}' "$folder"
+if [ -f "$folder/$1-$2.json" ]; then
+  cat "$folder/$1-$2.json"
+  exit
 fi
+
+case "$1 $2" in
+  "terminal create")
+    result='{"terminal": {"handle": "'$folder'", "paneKey": "pane", "incarnationId": "agent"}}' ;;
+  "terminal show") result='{"terminal": {"connected": true, "preview": "what it shows"}}' ;;
+  "terminal list") result='{"terminals": [{"handle": "a shell", "incarnationId": "shell"}]}' ;;
+  "terminal send") result='{"send": {"accepted": true}}' ;;
+  "terminal close") result='{"close": {}}' ;;
+  "terminal wait") result='{"wait": {"satisfied": true}}' ;;
+  "agent list") result='{"agents": [{"paneKey": "pane", "state": "working"}]}' ;;
+esac
+
+printf '{"ok": true, "result": %s}' "$result"
