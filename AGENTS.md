@@ -4,8 +4,8 @@ Guidance for AI coding agents working in this repository.
 
 flow orchestrates a team of coding agents, from workflows written as data: TOML files, whose guards are CEL expressions.
 It will be a server in Rust, that Claude Code sessions reach by MCP. It will start the agents, take their reports,
-decide the next step, and pass their questions to the maintainer. Today it reads a workflow, checks a report and
-keeps the journal, and runs no workflow yet.
+decide the next step, and pass their questions to the maintainer. Today it has the engine: it reads a workflow,
+checks a report, keeps the journal, takes the next transition and fills a prompt. It starts no agent yet.
 
 The maintainer writes in French: answer in French. Code, comments, docs and commit messages are in English.
 
@@ -17,7 +17,8 @@ order of the work. Read it before any change. When a decision changes, change th
 - **The engine names no workflow, state, task or guard.** What is particular to a loop goes in its TOML file or its
   prompts, never in Rust.
 - **A guard reads the journal, and nothing else**, and no model evaluates it.
-- **After a change of the loop, test it again** before saying that it works.
+- **After a change of the loop, test it again** before saying that it works. The tests read the one of the note:
+  `FLOW_RUNS=8000 cargo test --release -p flow-core --test engine` goes through it at random.
 
 The first server, `4thlabs/flow-test` (archived), is a stock of code to take from, not the base. Read its `origin/main`.
 

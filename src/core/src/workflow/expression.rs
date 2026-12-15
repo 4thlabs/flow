@@ -8,10 +8,10 @@ use cel::{Env, IdedExpr, Program};
 use crate::problems::Finder;
 
 /// The names that flow gives to an expression. A `let` cannot take one. `run` is for the prompts only.
-const JOURNAL: &str = "journal";
-const REPORTS: &str = "reports";
-const REPORT: &str = "report";
-const RUN: &str = "run";
+pub(super) const JOURNAL: &str = "journal";
+pub(super) const REPORTS: &str = "reports";
+pub(super) const REPORT: &str = "report";
+pub(super) const RUN: &str = "run";
 
 /// A CEL expression that compiles.
 #[derive(Debug)]
@@ -21,16 +21,25 @@ pub struct Expression {
 }
 
 impl Expression {
-    /// Compiles `source`, or says what is wrong in it.
-    pub(super) fn compile(source: String) -> Result<Self, Vec<String>> {
+    /// Compiles `source`, which is at the byte `at` of the file, or `None` when it is wrong.
+    pub(super) fn compile_at(at: usize, source: String, finder: &mut Finder<'_>) -> Option<Self> {
         match Program::compile(&source) {
-            Ok(program) => Ok(Self { source, program }),
+            Ok(program) => Some(Self { source, program }),
             Err(errors) => {
-                let problems = errors.errors.into_iter();
+                for error in errors.errors {
+                    let problem = error.msg.replace('\n', " ");
 
-                Err(problems.map(|error| error.msg.replace('\n', " ")).collect())
+                    finder.add(at, format!("not a CEL expression: {problem}"));
+                }
+
+                None
             }
         }
+    }
+
+    /// What evaluates it.
+    pub(super) fn program(&self) -> &Program {
+        &self.program
     }
 
     /// The expression, as the workflow writes it.
@@ -88,6 +97,8 @@ enum Object {
     Report,
     /// A point of a report.
     Point,
+    /// `run`, what only flow knows.
+    Run,
 }
 
 impl Object {
@@ -105,6 +116,10 @@ impl Object {
             (Self::Point, "kind" | "text" | "id" | "severity" | "where" | "detail" | "again") => {
                 Some(Shape::Value)
             }
+            (
+                Self::Run,
+                "repo" | "subject" | "worktree" | "branch" | "head" | "scratch" | "language",
+            ) => Some(Shape::Value),
             _ => None,
         }
     }
@@ -114,6 +129,7 @@ impl Object {
             Self::Entry => "an entry of the journal",
             Self::Given | Self::Report => "a report",
             Self::Point => "a point",
+            Self::Run => "run",
         }
     }
 }
@@ -143,32 +159,48 @@ impl Shape {
 }
 
 /// The expressions of `[let]` by name, each with its place in the file, and `None` for one that does not compile.
-pub(super) type Lets = BTreeMap<String, (usize, Option<Expression>)>;
+pub(super) type Lets<'a> = BTreeMap<&'a str, (usize, Option<&'a Expression>)>;
 
 /// Checks the names and the keys that the expressions of a workflow read.
-pub(super) struct Checker {
+pub(super) struct Checker<'a> {
     /// The functions and the types of CEL.
     cel: Env,
-    lets: Lets,
+    lets: Lets<'a>,
     /// What each `let` gives, once it is checked, or `None` while it is.
-    shapes: BTreeMap<String, Option<Shape>>,
+    shapes: BTreeMap<&'a str, Option<Shape>>,
+    /// Whether `run` can be read.
+    is_prompt: bool,
 }
 
-impl Checker {
-    pub(super) fn new(lets: Lets) -> Self {
+impl<'a> Checker<'a> {
+    /// For the expressions of a workflow.
+    pub(super) fn new(lets: Lets<'a>) -> Self {
         Self {
             cel: Env::stdlib(),
             lets,
             shapes: BTreeMap::new(),
+            is_prompt: false,
+        }
+    }
+
+    /// For the expressions of a prompt, with the `let` of its workflow, which are checked already.
+    pub(super) fn for_prompt(lets: &'a BTreeMap<String, Expression>) -> Self {
+        let lets = lets
+            .iter()
+            .map(|(name, expression)| (name.as_str(), (0, Some(expression))));
+
+        Self {
+            is_prompt: true,
+            ..Self::new(lets.collect())
         }
     }
 
     /// Checks every `let`, even one that nothing uses.
     pub(super) fn check_lets(&mut self, finder: &mut Finder<'_>) {
-        let names: Vec<String> = self.lets.keys().cloned().collect();
+        let names: Vec<&str> = self.lets.keys().copied().collect();
 
         for name in names {
-            self.shape_of_let(&name, finder);
+            self.shape_of_let(name, finder);
         }
     }
 
@@ -181,16 +213,14 @@ impl Checker {
         }
     }
 
-    pub(super) fn into_lets(self) -> BTreeMap<String, Expression> {
-        let lets = self.lets.into_iter();
-
-        lets.filter_map(|(name, (_, expression))| Some((name, expression?)))
-            .collect()
+    /// Checks `expression`, which is at the byte `at` of a prompt.
+    pub(super) fn check_value(&mut self, at: usize, value: &Expression, finder: &mut Finder<'_>) {
+        Walk::new(self, at, finder).shape_of(value.program.expression());
     }
 
     /// What the `let` called `name` gives, or `None` when there is no such `let`. Checks it the first time.
     fn shape_of_let(&mut self, name: &str, finder: &mut Finder<'_>) -> Option<Shape> {
-        let at = self.lets.get(name)?.0;
+        let (&name, &(at, expression)) = self.lets.get_key_value(name)?;
 
         match self.shapes.get(name) {
             Some(Some(shape)) => return Some(shape.clone()),
@@ -201,23 +231,20 @@ impl Checker {
             None => {}
         }
 
-        self.shapes.insert(name.to_owned(), None);
+        self.shapes.insert(name, None);
 
-        // Out of the map while it is walked, as the walk may check the other ones.
-        let expression = self.lets.get_mut(name)?.1.take();
-        let shape = expression.as_ref().map_or(Shape::Any, |expression| {
+        let shape = expression.map_or(Shape::Any, |expression| {
             Walk::new(self, at, finder).shape_of(expression.program.expression())
         });
 
-        self.lets.insert(name.to_owned(), (at, expression));
-        self.shapes.insert(name.to_owned(), Some(shape.clone()));
+        self.shapes.insert(name, Some(shape.clone()));
         Some(shape)
     }
 }
 
 /// The walk of one expression.
-struct Walk<'a, 'f> {
-    checker: &'a mut Checker,
+struct Walk<'a, 'l, 'f> {
+    checker: &'a mut Checker<'l>,
     /// Where the expression is in the file.
     at: usize,
     finder: &'a mut Finder<'f>,
@@ -225,8 +252,8 @@ struct Walk<'a, 'f> {
     scope: Vec<(String, Shape)>,
 }
 
-impl<'a, 'f> Walk<'a, 'f> {
-    fn new(checker: &'a mut Checker, at: usize, finder: &'a mut Finder<'f>) -> Self {
+impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
+    fn new(checker: &'a mut Checker<'l>, at: usize, finder: &'a mut Finder<'f>) -> Self {
         let scope = Vec::new();
 
         Self {
@@ -285,6 +312,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             JOURNAL => return Shape::list(Object::Entry),
             REPORTS => return Shape::list(Object::Report),
             REPORT => return Shape::Object(Object::Report),
+            RUN if self.checker.is_prompt => return Shape::Object(Object::Run),
             RUN => {
                 self.add(format!("{RUN:?} is for the prompts only"));
                 return Shape::Any;

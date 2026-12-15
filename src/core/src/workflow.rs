@@ -1,16 +1,22 @@
 //! A workflow: its states, what each one sends, and the guards that choose the next.
 
 mod expression;
+mod prompt;
+mod values;
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::journal::Entry;
 use crate::problems::{Finder, Problems};
 use expression::{Checker, Lets};
+use values::Values;
 
 pub use expression::Expression;
+pub use prompt::{Prompt, Run};
+pub use values::EvalError;
 
 /// A workflow, read from its file and checked: each name in it exists, and each expression compiles.
 #[derive(Debug)]
@@ -99,7 +105,12 @@ impl Workflow {
 
     /// The workflow of `file`, whose problems go to `finder`.
     fn check(file: WorkflowFile, finder: &mut Finder<'_>) -> Self {
-        let mut checker = Checker::new(compile_lets(file.lets, finder));
+        let lets = compile_lets(file.lets, finder);
+        let named: Lets<'_> = lets
+            .iter()
+            .map(|(name, (at, expression))| (name.as_str(), (*at, expression.as_ref())))
+            .collect();
+        let mut checker = Checker::new(named);
 
         checker.check_lets(finder);
 
@@ -116,29 +127,62 @@ impl Workflow {
 
         files.sort_by_key(|(_, state)| state.span().start);
 
-        let read = files.into_iter().map(|(name, state)| {
-            let state = states.state(&name, state, finder);
+        let states = files
+            .into_iter()
+            .map(|(name, state)| {
+                let state = states.state(&name, state, finder);
 
-            (name, state)
-        });
+                (name, state)
+            })
+            .collect();
+        let lets = lets.into_iter();
 
         Self {
             first: file.first.into_inner(),
-            states: read.collect(),
-            lets: states.checker.into_lets(),
+            lets: lets
+                .filter_map(|(name, (_, expression))| Some((name, expression?)))
+                .collect(),
+            states,
         }
+    }
+
+    /// The transition that a run takes from `state`, once the task of the state is over and its report is the last of
+    /// `journal`: the first one whose guard holds. `None` for a state that ends the run.
+    ///
+    /// # Errors
+    ///
+    /// When a guard tried before it cannot be evaluated, or gives neither true nor false.
+    pub fn next<'a>(
+        &'a self,
+        state: &'a State,
+        journal: &[Entry],
+    ) -> Result<Option<&'a Transition>, EvalError> {
+        let mut values = Values::new(&self.lets, journal);
+
+        for transition in &state.next {
+            let holds = match &transition.guard {
+                Some(guard) => values.holds(guard)?,
+                None => true,
+            };
+
+            if holds {
+                return Ok(Some(transition));
+            }
+        }
+
+        Ok(None)
     }
 }
 
 /// What the check of a state needs to know of the others.
-struct States {
+struct States<'a> {
     names: BTreeSet<String>,
     /// The ids of the transitions checked so far.
     ids: BTreeSet<String>,
-    checker: Checker,
+    checker: Checker<'a>,
 }
 
-impl States {
+impl States<'_> {
     fn state(&mut self, name: &str, file: Spanned<StateFile>, finder: &mut Finder<'_>) -> State {
         let at = file.span().start;
         let StateFile { task, next } = file.into_inner();
@@ -208,7 +252,10 @@ impl States {
 
 /// The expressions of `[let]`, each with its place in the file. One that does not compile is there without its
 /// expression: its name exists.
-fn compile_lets(lets: BTreeMap<String, Spanned<String>>, finder: &mut Finder<'_>) -> Lets {
+fn compile_lets(
+    lets: BTreeMap<String, Spanned<String>>,
+    finder: &mut Finder<'_>,
+) -> BTreeMap<String, (usize, Option<Expression>)> {
     let mut compiled = BTreeMap::new();
 
     for (name, source) in lets {
@@ -227,13 +274,6 @@ fn compile_lets(lets: BTreeMap<String, Spanned<String>>, finder: &mut Finder<'_>
 /// The expression `source`, or `None` when it does not compile.
 fn compile(source: Spanned<String>, finder: &mut Finder<'_>) -> Option<Expression> {
     let at = source.span().start;
-    let compiled = Expression::compile(source.into_inner());
 
-    compiled
-        .map_err(|problems| {
-            for problem in problems {
-                finder.add(at, format!("not a CEL expression: {problem}"));
-            }
-        })
-        .ok()
+    Expression::compile_at(at, source.into_inner(), finder)
 }

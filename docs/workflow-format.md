@@ -1,7 +1,7 @@
 # flow: workflows as data, with no Rust to write
 
 The base of flow, a server in Rust started from zero in a new repository. A design note of 2026-12-15. Built so far:
-steps 1 and 2 of "The order of the work".
+steps 1 to 3 of "The order of the work".
 
 - **The loop** is the one of the plugin `flow` 0.3.1 (`plugins/flow` of the repository `skills`), where a Sonnet session
   applies it by hand, from a table in prose.
@@ -26,7 +26,7 @@ state, task or guard.
 5. **`again` replaces the family of a finding**: see "A bug that comes back".
 6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
    and the agent mends it. Beyond its form, it checks what only flow knows: `again` names a finding of an earlier report,
-   `head` is the worktree's `HEAD`, and each finding sent has its `fixed` or `departure` point.
+   and `head` is the worktree's `HEAD`.
 7. **The forge is an agent's, a Sonnet of its own**, until flow has tools for it: it pushes, opens the pull request, waits
    for the CI, and merges. The developer never merges its own code. A command can take
    its place later, with the same report, and no guard changes.
@@ -44,9 +44,10 @@ state, task or guard.
 
 ## The example
 
-The loop of an issue, with its 20 transitions. A throwaway interpreter, on the crate `cel` 0.16.1, took the right one in
-25 chosen cases, then went through 8,000 random runs: each ended, or came to the task `ask` more than 5 times. In 800
-more, where every look found something to fix, at most 25 tasks went by between two `ask`.
+The loop of an issue, with its 20 transitions. The tests of `flow-core` read it from here, take the right transition in
+25 chosen cases, then go through random runs with made-up reports: each ends, or comes to the task `ask` more than 5
+times. It held over 16,000 of them. In the 8,000 where every look found something to fix, at most 25 tasks went by
+between two `ask`.
 
 `do` is the task sent when the issue enters the state.
 
@@ -216,9 +217,11 @@ What flow refuses, beyond a wrong form:
   or is on a `low`;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and F0 would see no
   change of the code;
-- a `high` with the `id` of an earlier `high`, and no `again`;
-- a finding that the task was sent, with no `fixed` or `departure` point, once the task is over, and such a point for a
-  finding that it was not sent.
+- a `high` with the `id` of an earlier `high`, and no `again`.
+
+It does not check that a `fix` answers each finding: a `high` left out is found again by the next review, and a `low`
+stays in `{{left}}`. One case is not seen: a `fix` that changes no code and says nothing of a `high`, as no review
+follows it (F0).
 
 A wrong form gives its first problem only, as serde does. The rest is given all at once.
 
@@ -256,6 +259,8 @@ What the maintainer said: {{said}}
   and `language` (the maintainer's). Guards do not read it.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
+- An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
+- `report` is not there before the first report, such as in the prompt of `code`.
 
 ## The let expressions
 
@@ -268,6 +273,9 @@ flow evaluates those that are a `let` first, then adds them to the context. So:
   does not protect it. So `looks[size(looks) - 1]` is not a `let`;
 - flow refuses, when it reads a workflow, a `let` that uses itself, and a name that is neither a `let` nor one flow
   gives.
+
+When an expression has no value all the same, such as `p.again` read with no `has`, flow takes no transition, and says
+which expression and why.
 
 It also compares the keys that an expression reads with the form of a report. CEL finds `report.outcom` only when it
 evaluates it.
@@ -325,9 +333,15 @@ The agent that knows the case asks, when its prompt or its task needs it:
 | a task cannot go on, or the issue is already done | the agent of the task |
 | a type of bug is back after its study (R4), or three fixes of the pull request were not enough (P3) | the architect, in the task `ask`: it has the reports, says what does not work, and gives options |
 | the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
+| the merge is blocked, or the pull request moved again after several tries | the agent of the forge, in its task `merge` |
 
 **The prompt of `ask` must always ask**: it is what keeps the loop from going round with nobody told. Whether `merge`
 asks is the choice of each workflow: no guard stands between a pull request that is ready and its merge.
+
+**The prompt of `merge` must say when to ask**: `nothing_to_do` is only for a pull request that moved, and M2 then looks
+at it again. No guard counts these turns, so a merge blocked by anything else, such as a protection of the branch, would
+go round with nobody told. The prompt gives the agent the earlier reports of `merge`, for it to see that it is not the
+first try.
 
 A question ends the agent's turn, not its task:
 
@@ -378,7 +392,7 @@ Five steps, each useful alone. The issues come later.
    can call it later, if it is useful.
 2. **The report and the journal**: validate a report, write the journal, read it again. From `report.rs` and `journal.rs`.
 3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
-   reports, as the throwaway interpreter did: each run must end, or come to the task `ask`.
+   reports: each run must end, or come to the task `ask`.
 4. **The agents in Orca**: start one, send it a message, stop it. From `runner.rs` and `runner/orca.rs`.
 5. **The MCP tools**, each a route of the contract: give a report, answer a question, send a message, restart a task,
    stop a run.

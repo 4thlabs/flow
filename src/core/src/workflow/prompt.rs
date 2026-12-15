@@ -1,0 +1,119 @@
+//! The prompt of a task, and the values that flow puts in it.
+
+use serde::Serialize;
+
+use super::Workflow;
+use super::expression::{Checker, Expression};
+use super::values::{EvalError, Values};
+use crate::journal::Entry;
+use crate::problems::{Finder, Problems};
+
+const OPEN: &str = "{{";
+const CLOSE: &str = "}}";
+
+/// What only flow knows of a run. The prompts read it, and the guards do not.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Run {
+    /// The repository, as the forge names it, such as `4thlabs/flow`.
+    pub repo: String,
+    /// What the run works on, such as the number of an issue.
+    pub subject: String,
+    /// The folder where the agents work.
+    pub worktree: String,
+    /// Its branch.
+    pub branch: String,
+    /// The full hash of its `HEAD`.
+    pub head: String,
+    /// A new folder, for what the agent of the task writes outside of the worktree.
+    pub scratch: String,
+    /// The language of the maintainer.
+    pub language: String,
+}
+
+/// The prompt of a task: a text, with a CEL expression between each `{{` and `}}`.
+#[derive(Debug)]
+pub struct Prompt {
+    pieces: Vec<Piece>,
+}
+
+#[derive(Debug)]
+enum Piece {
+    Text(String),
+    Value(Expression),
+}
+
+impl Prompt {
+    /// Reads a prompt from `text`, whose expressions use the `let` of `workflow`.
+    ///
+    /// # Errors
+    ///
+    /// Every wrong expression of the text, and a `{{` with no `}}`.
+    pub fn parse(text: &str, workflow: &Workflow) -> Result<Self, Problems> {
+        let mut finder = Finder::new(text);
+        let mut checker = Checker::for_prompt(&workflow.lets);
+        let mut pieces = Vec::new();
+        let mut rest = text;
+
+        while let Some((before, after)) = rest.split_once(OPEN) {
+            let at = text.len() - after.len();
+            let Some((source, next)) = after.split_once(CLOSE) else {
+                finder.add(at, format!("`{OPEN}` with no `{CLOSE}`"));
+                break;
+            };
+
+            pieces.push(Piece::Text(before.to_owned()));
+            rest = next;
+
+            let source = source.trim().to_owned();
+
+            if let Some(value) = Expression::compile_at(at, source, &mut finder) {
+                checker.check_value(at, &value, &mut finder);
+                pieces.push(Piece::Value(value));
+            }
+        }
+
+        pieces.push(Piece::Text(rest.to_owned()));
+        finder.finish(Self { pieces })
+    }
+
+    /// The text to send, for a run of `workflow` at the end of `journal`. A text goes in as it is, and anything else as
+    /// JSON. What goes in is never read again for a `{{`.
+    ///
+    /// # Errors
+    ///
+    /// When an expression has no value.
+    pub fn fill(
+        &self,
+        workflow: &Workflow,
+        journal: &[Entry],
+        run: &Run,
+    ) -> Result<String, EvalError> {
+        let mut values = Values::new(&workflow.lets, journal).with_run(run);
+        let mut filled = String::new();
+
+        for piece in &self.pieces {
+            match piece {
+                Piece::Text(text) => filled.push_str(text),
+                Piece::Value(expression) => filled.push_str(&text_of(expression, &mut values)?),
+            }
+        }
+
+        Ok(filled)
+    }
+}
+
+/// The value of `expression`, as a prompt shows it.
+fn text_of(expression: &Expression, values: &mut Values<'_>) -> Result<String, EvalError> {
+    let value = values.get(expression)?;
+
+    if let cel::Value::String(text) = &value {
+        return Ok(text.to_string());
+    }
+
+    let json = value.json().map_err(|error| EvalError {
+        source: expression.source().to_owned(),
+        why: error.to_string(),
+    })?;
+
+    Ok(json.to_string())
+}

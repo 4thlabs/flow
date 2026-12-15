@@ -153,15 +153,15 @@ impl Journal {
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
+}
 
-    /// The reports that a guard sees, in order, each with the `n` of its entry: those of a task that is done, or had
-    /// nothing to do.
-    pub fn reports(&self) -> impl Iterator<Item = (i64, &Report)> {
-        self.entries.iter().filter_map(|entry| match &entry.what {
-            What::Report { report } if is_finished(report.outcome) => Some((entry.n, report)),
-            _ => None,
-        })
-    }
+/// The reports of `entries` that a guard sees, in order, each with the `n` of its entry: those of a task that is done,
+/// or had nothing to do.
+pub fn reports(entries: &[Entry]) -> impl DoubleEndedIterator<Item = (i64, &Report)> {
+    entries.iter().filter_map(|entry| match &entry.what {
+        What::Report { report } if is_finished(report.outcome) => Some((entry.n, report)),
+        _ => None,
+    })
 }
 
 /// Whether a task that ended so is over, and a guard sees its report. The other outcomes are flow's to handle.
