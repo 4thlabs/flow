@@ -291,7 +291,8 @@ nothing else of Orca. Each choice here was tried in Orca 1.4.310:
   text. It has 120 KiB at most.
 - **A message is typed** with `orca terminal send`. An agent at work reads it without stopping. The mail of Orca needs a
   terminal that sends it, and flow has none.
-- **The permissions are those of the maintainer's own settings** of Claude Code: flow sets no mode.
+- **An agent asks for no permission**: flow starts it with `--permission-mode bypassPermissions`, as nobody is at its
+  terminal to allow a command. So it can run anything that the user of flow can.
 
 ## The let expressions
 

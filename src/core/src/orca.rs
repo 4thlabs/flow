@@ -266,7 +266,8 @@ fn command(start: Start<'_>) -> Result<String, OrcaError> {
         cli, model, effort, ..
     } = start.agent;
     let program = match cli {
-        Cli::Claude => "claude",
+        // Nobody is at its terminal to allow a command.
+        Cli::Claude => "claude --permission-mode bypassPermissions",
     };
     let system = match start.system {
         Some(system) => format!(" --append-system-prompt-file {}", quote(system)?),

@@ -101,7 +101,7 @@ async fn an_agent_starts_with_its_prompt_as_it_is() {
     assert_eq!(
         printed,
         format!(
-            "claude\n--model\nclaude-haiku-5-5\n--effort\nlow\n--append-system-prompt-file\n{folder}/system.md\n--\n\
+            "claude\n--permission-mode\nbypassPermissions\n--model\nclaude-haiku-5-5\n--effort\nlow\n--append-system-prompt-file\n{folder}/system.md\n--\n\
              {PROMPT}\n"
         )
     );
