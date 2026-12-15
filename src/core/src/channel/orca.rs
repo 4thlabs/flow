@@ -34,7 +34,12 @@ impl OrcaMail {
     pub async fn join(&self, terminal: &str) -> Result<(), ChannelError> {
         self.check(terminal).await?;
 
-        let kept = tokio::fs::write(&self.file, terminal).await;
+        // In one step, as the file may be read at the same time.
+        let new = self.file.with_extension("new");
+        let kept = match tokio::fs::write(&new, terminal).await {
+            Ok(()) => tokio::fs::rename(&new, &self.file).await,
+            error => error,
+        };
 
         kept.map_err(|error| ChannelError(format!("{}: {error}", self.file.display())))
     }
