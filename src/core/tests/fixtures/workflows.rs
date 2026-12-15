@@ -23,6 +23,16 @@ next = [
 ]
 
 [state.Published]
+
+[agents.writer]
+cli = "claude"
+model = "opus"
+effort = "high"
+keep = true
+
+[tasks]
+translate = { prompt = "translate.md", agent = "writer" }
+proofread = { prompt = "proofread.md", agent = "writer" }
 "#;
 
 /// The example of the note: the first block of TOML in it.

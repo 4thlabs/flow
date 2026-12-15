@@ -1,0 +1,30 @@
+#!/bin/sh
+# An `orca` for the tests. A terminal is the folder of its worktree: each call adds its arguments to `calls` there, and
+# prints the file `<command>.json` of that folder, if there is one.
+
+for arg in "$@"; do
+  case $arg in
+    --worktree=path:*) folder=${arg#--worktree=path:} ;;
+    --terminal=*) folder=${arg#--terminal=} ;;
+  esac
+done
+
+printf '%s\n' "$@" >> "$folder/calls"
+
+if [ -f "$folder/$1-$2.json" ]; then
+  cat "$folder/$1-$2.json"
+  exit
+fi
+
+case "$1 $2" in
+  "terminal create")
+    result='{"terminal": {"handle": "'$folder'", "paneKey": "pane", "incarnationId": "agent"}}' ;;
+  "terminal show") result='{"terminal": {"connected": true, "preview": "what it shows"}}' ;;
+  "terminal list") result='{"terminals": [{"handle": "a shell", "incarnationId": "shell"}]}' ;;
+  "terminal send") result='{"send": {"accepted": true}}' ;;
+  "terminal close") result='{"close": {}}' ;;
+  "terminal wait") result='{"wait": {"satisfied": true}}' ;;
+  "agent list") result='{"agents": [{"paneKey": "pane", "state": "working"}]}' ;;
+esac
+
+printf '{"ok": true, "result": %s}' "$result"

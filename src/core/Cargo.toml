@@ -1,6 +1,6 @@
 [package]
 name = "flow-core"
-description = "The engine of flow: the workflows, their guards and the journal."
+description = "The engine of flow: the workflows, their guards and the journal, and the agents in Orca."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -14,12 +14,15 @@ flow-api = { path = "../api" }
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 # The lines of the journal.
 serde_json = { version = "1", default-features = false, features = ["std"] }
+# The calls of `orca`, with their time limit.
+tokio = { version = "1", default-features = false, features = ["fs", "process", "time"] }
 # A workflow file, with the place of each value.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
 # The folder of a journal.
 tempfile = "3"
+tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt"] }
 
 [lints]
 workspace = true
