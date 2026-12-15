@@ -27,7 +27,7 @@ The first server, `4thlabs/flow-test` (archived), is a stock of code to take fro
 
 ```
 src/api/      flow-api: the contract, declared with quoll: the routes and their types, with no logic
-src/core/     flow-core: the engine, with the workflows, their guards and the journal, and the agents in Orca
+src/core/     flow-core: the engine, with the workflows, their guards and the journal, and what runs the agents
 src/server/   flow-server: the program `flow`, which implements the contract on the engine
 workflows/    the workflows, each in its folder, and what they share: the texts of the agents
 docs/         the design and the coding rules
@@ -46,7 +46,7 @@ cargo test --workspace --all-features --locked
 
 All three pass before a commit, and the CI runs the same. The version is in the root `Cargo.toml` only.
 
-After a change of `src/core/src/orca.rs`, run its test in the real Orca too: it starts a Claude, for some seconds.
+After a change of `src/core/src/runner/orca.rs`, run its test in the real Orca too: it starts a Claude, for some seconds.
 
 ```bash
 cargo test -p flow-core --test orca -- --ignored

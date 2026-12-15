@@ -192,8 +192,9 @@ What the maintainer said: {{said}}
 
 ## The agents
 
-Each agent runs in a terminal of Orca, in the worktree of its run. flow calls the program `orca` for it. Each choice here
-was tried in Orca 1.4.310:
+flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs, stop it.
+`Orca` is its one runner today, which runs each agent in a terminal, in the worktree of its run, through the program
+`orca`. Each choice here was tried in Orca 1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.

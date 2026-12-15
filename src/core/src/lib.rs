@@ -1,13 +1,13 @@
-//! The engine of flow: the workflows, their guards and the journal, and the agents in Orca.
+//! The engine of flow: the workflows, their guards and the journal, and what runs the agents.
 
 mod check;
 pub mod journal;
-pub mod orca;
 mod problems;
+pub mod runner;
 pub mod workflow;
 
 pub use check::{Refused, check};
 pub use journal::Journal;
-pub use orca::Orca;
 pub use problems::{Problem, Problems};
+pub use runner::Runner;
 pub use workflow::{Prompt, Workflow};

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use flow_core::Orca;
-use flow_core::orca::{OrcaError, Start, Terminal};
+use flow_core::Runner;
+use flow_core::runner::{Orca, RunnerError, Start, Terminal};
 use flow_core::workflow::{Agent, Cli, Effort};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -54,7 +54,7 @@ impl Desk {
     }
 
     /// Starts the agent, whose prompt is in `prompt`.
-    async fn start(&self, prompt: &str) -> Result<Terminal, OrcaError> {
+    async fn start(&self, prompt: &str) -> Result<Terminal, RunnerError> {
         let start = Start {
             title: "-flow 12",
             worktree: self.folder.path(),
@@ -159,7 +159,7 @@ async fn a_message_goes_to_the_terminal() {
     assert_eq!(desk.calls()[3..], ["--text=--go on", "--enter", "--json"]);
 
     for (answer, expected) in [
-        (GONE, "orca refused: terminal_handle_stale"),
+        (GONE, "the runner refused: terminal_handle_stale"),
         (
             r#"{"result": {"send": {"accepted": false}}}"#,
             "orca did not take the text: {\"send\":{\"accepted\":false}}",
@@ -240,7 +240,7 @@ async fn an_agent_that_ended_is_seen() {
         (r#"{"error": {"code": "terminal_gone"}}"#, Ok(false)),
         (
             r#"{"error": {"code": "runtime_unavailable", "message": "busy"}}"#,
-            Err("orca refused: runtime_unavailable: busy"),
+            Err("the runner refused: runtime_unavailable: busy"),
         ),
         (
             r#"{"result": {}}"#,
@@ -301,12 +301,12 @@ async fn an_orca_that_does_not_answer_is_told() {
 
     let error = desk.start("it's.md").await.expect_err("no JSON");
 
-    assert!(matches!(error, OrcaError::NoAnswer(_)), "{error}");
+    assert!(matches!(error, RunnerError::NoAnswer(_)), "{error}");
 
     let terminal = Desk::new().start("it's.md").await.expect("it starts");
     let error = Orca::new("/nowhere/orca").is_running(&terminal).await;
 
-    assert!(matches!(error, Err(OrcaError::NoAnswer(_))), "{error:?}");
+    assert!(matches!(error, Err(RunnerError::NoAnswer(_))), "{error:?}");
 }
 
 /// Waits for the agent to call `listener`, and gives the path that it asks for.
