@@ -206,8 +206,8 @@ impl<R: Runner> Run<R> {
         self.journal().entries().to_vec()
     }
 
-    /// Takes the report of the agent at work. The run does not act on it yet: [`Run::advance`] does, once the agent has
-    /// its answer, as it may stop that agent.
+    /// Takes the report of the agent at work. The run does not act on it yet: [`Run::advance`] does, which may take
+    /// a while, and the agent need not wait for it.
     ///
     /// An agent that asked may report too: flow may have stopped after it sent the answer, and before it kept it.
     ///

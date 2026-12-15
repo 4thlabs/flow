@@ -70,10 +70,22 @@ impl<R: Runner + Clone> Runs<R> {
 
         opening.worktree = absolute(&opening.worktree)?;
 
+        // A link may give one worktree two paths.
+        let real = tokio::fs::canonicalize(&opening.worktree)
+            .await
+            .map_err(in_file(&opening.worktree))?;
+
         for (name, run) in self.all() {
             let run = run.lock().await;
 
-            if !run.is_over() && run.opening().worktree == opening.worktree {
+            if run.is_over() {
+                continue;
+            }
+
+            // A worktree that is gone is not this one.
+            let other = tokio::fs::canonicalize(&run.opening().worktree).await;
+
+            if other.is_ok_and(|other| other == real) {
                 return Err(RunError::NotNow(format!(
                     "the run {name} is in this worktree already"
                 )));

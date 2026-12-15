@@ -676,6 +676,17 @@ async fn runs_are_named_found_again_and_watched() {
         "the run flow-12 is in this worktree already"
     );
 
+    let link = place.path("link");
+
+    std::os::unix::fs::symlink(place.path("worktree"), &link).expect("a link");
+
+    let linked = Opening {
+        worktree: link,
+        ..opening("13")
+    };
+
+    runs.start(linked).await.expect_err("the same by a link");
+
     // The same subject again, once the first run is over.
     runs.run("flow-12")
         .await

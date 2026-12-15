@@ -15,7 +15,8 @@ impl TaskServer for App {
 
             run.report(report).await.map_err(refused)?;
 
-            // After the answer, as the run may stop the agent that waits for it.
+            // The agent does not wait for what comes next. It may be stopped before it reads the answer, which loses
+            // nothing: its report is kept.
             tokio::spawn(async move {
                 if let Err(error) = run.advance().await {
                     tracing::error!("{name}: {error}");
