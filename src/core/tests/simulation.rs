@@ -91,6 +91,11 @@ fn random_report(task: &str, head: u64, journal: &[Entry], is_hard: bool, draw: 
         }
     }
 
+    // A guard may read any kind of point. There is no `question`: flow handles it before the guards.
+    let declined = findings(journal, None).pop().filter(|_| draw.under(2) == 0);
+
+    points.extend(others(declined).into_iter().filter(|_| draw.under(4) == 0));
+
     let outcome = match !is_hard && draw.under(8) == 0 {
         true => Outcome::NothingToDo,
         false => Outcome::Done,
@@ -128,6 +133,29 @@ fn findings(journal: &[Entry], severity: Option<Severity>) -> Vec<&str> {
             _ => None,
         })
         .collect()
+}
+
+/// One point of each other kind. The departure is about the finding `declined`, if any.
+fn others(declined: Option<&str>) -> [Point; 3] {
+    let text = || "x".to_owned();
+
+    [
+        Point::Departure {
+            text: text(),
+            id: declined.map(str::to_owned),
+            detail: None,
+        },
+        Point::FollowUp {
+            text: text(),
+            r#where: text(),
+            detail: None,
+        },
+        Point::Answer {
+            text: text(),
+            r#where: text(),
+            detail: None,
+        },
+    ]
 }
 
 fn fixed(id: &str) -> Point {
