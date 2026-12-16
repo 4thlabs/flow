@@ -1,13 +1,6 @@
 # flow: workflows as data, with no Rust to write
 
-The base of flow, a server in Rust started from zero in a new repository. A design note of 2026-12-15. Built so far:
-steps 1 to 4 of "The order of the work".
-
-- **The loop** is the one of the plugin `flow` 0.3.1 (`plugins/flow` of the repository `skills`), where a Sonnet session
-  applies it by hand, from a table in prose.
-- **The format** is new: this note.
-- **The first server**, in the archived repository `4thlabs/flow-test` at `17eab42`, is not the base: it is a stock of code to
-  take from. See "What to take from the first server".
+How a workflow of flow is written, how flow runs it, and why it is so.
 
 ## The goal
 
@@ -98,8 +91,7 @@ What flow needs to go on after a stop, such as the task under way and its termin
 
 ## The report
 
-Every task ends with the same report, whatever the workflow: one JSON object, an envelope and a list of points. It is
-the form of "The report" in the plugin's `rules.md`, with `again` in place of `family`.
+Every task ends with the same report, whatever the workflow: one JSON object, an envelope and a list of points.
 
 ```json
 {
@@ -405,44 +397,3 @@ The agent of a paused run may still be there: after a limit of the API, `runs_sa
 conversation. When a command that it had started wakes it, its report is taken as if the run were not paused.
 
 The journal keeps a `failed` report, but `reports` does not have it: a task that failed counts for nothing in a guard.
-
-## What to take from the first server
-
-| In `4thlabs/flow-test` | What for |
-| --- | --- |
-| `report.rs` | the form of a report, and every problem at its place. It takes a `null` for a key left out: see the trap above |
-| `journal.rs` | the journal of an issue |
-| `ledger.rs` | the state of each finding, computed from the reports |
-| `runner.rs`, `runner/orca.rs` | start an agent in Orca, send it a message, stop it |
-| `workflows/rules.md`, `workflows/prompts/` | the agents' texts, to compare with the plugin's |
-
-Its `workflow/guards.rs` and its catalog of events go away: they are what this note replaces. Read each file before taking
-it: some may depend on the events.
-
-One rule of its guards was missing from the plugin's loop, and is in F1 above, as `spoke`: a fix that builds an answer of
-the maintainer is reviewed, as no finding covers it.
-
-Its loop differs in two other ways, not taken: a `triage` task gives a family to the findings that come back, and nothing
-limits the number of reviews.
-
-## The order of the work
-
-Six steps, each useful alone. The issues come later.
-
-1. **The reading of a workflow**: compile its expressions, and refuse what is wrong: an unknown state, name or key, a
-   `let` that uses itself, a last line with a guard. Every wrong name is given, each with its line; a wrong form gives
-   only its first problem, as serde does. A wrong workflow does not keep the others from running. A command `flow check`
-   can call it later, if it is useful.
-2. **The report and the journal**: validate a report, write the journal, read it again. From `report.rs` and `journal.rs`.
-3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
-   reports: each run must end, or come to the task `stuck`.
-4. **The agents in Orca**: start one, send it a message, stop it. From `runner.rs` and `runner/orca.rs`.
-5. **The run**: start a task, take its report, go to the next one, and go on after a stop.
-6. **The MCP tools**, each a route of the contract: give a report, answer a question, send a message, restart a task,
-   stop a run.
-
-To watch at the first real run: whether the reviewer gives `again` as it should. The study and R4 depend on it.
-
-## For later
-
-- **Tools for the forge in flow**, instead of the agent.
