@@ -7,7 +7,7 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
 
 pub use flow_api::Status;
 use flow_api::{Outcome, Report};
@@ -40,6 +40,8 @@ pub struct Run<R: Runner> {
     reminders: u32,
     /// Whether the agent at work may have ended its turn while flow was not there to take it.
     may_have_stopped: bool,
+    /// When [`Run::look`] asked the agent at work for its report.
+    asked: Option<Instant>,
     turns: Turns,
 }
 
@@ -167,6 +169,7 @@ impl<R: Runner> Run<R> {
             at_work: watch::Sender::default(),
             reminders: 0,
             may_have_stopped: false,
+            asked: None,
             turns: Turns::default(),
         };
 
@@ -228,6 +231,7 @@ impl<R: Runner> Run<R> {
             at_work: watch::Sender::default(),
             reminders: 0,
             may_have_stopped: false,
+            asked: None,
             turns: Turns::default(),
         };
 
@@ -355,6 +359,7 @@ impl<R: Runner> Run<R> {
 
         check(&report, &task, &head, self.journal().entries()).map_err(RunError::Report)?;
         self.push(agent, What::Report { report }).await?;
+        self.may_have_stopped = false;
 
         if let Some(conversation) = self.conversation() {
             self.turns.reported(conversation);
@@ -477,12 +482,19 @@ impl<R: Runner> Run<R> {
 
         if is_at_rest.map_err(RunError::Runner)? {
             self.send(talk, &reminder(task)).await?;
+            self.asked = Some(Instant::now());
             self.reminders += 1;
         }
 
         // From now on, the end of a turn comes to flow.
         self.may_have_stopped = false;
         Ok(())
+    }
+
+    /// Whether [`Run::look`] asked the agent for its report after `moment`. The end of a turn that came to flow before has
+    /// its answer already.
+    pub(crate) fn has_asked_since(&self, moment: Instant) -> bool {
+        self.asked.is_some_and(|asked| asked > moment)
     }
 
     /// Takes the end of a turn of `conversation`, which had given no report: see [`Turns::end`]. When its task has no report
