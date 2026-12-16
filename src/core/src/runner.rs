@@ -73,6 +73,17 @@ pub trait Runner: Clone + Send + Sync + 'static {
         session: &Self::Session,
     ) -> impl Future<Output = Result<bool, RunnerError>> + Send;
 
+    /// Whether an agent that runs has ended its turn, and does nothing until a message comes. A command that it started may
+    /// still wake it.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot say.
+    fn is_at_rest(
+        &self,
+        session: &Self::Session,
+    ) -> impl Future<Output = Result<bool, RunnerError>> + Send;
+
     /// Returns once an agent has ended, whatever ended it. It may take days, and can be dropped at any time.
     ///
     /// # Errors

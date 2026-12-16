@@ -66,7 +66,7 @@ const WANTED: &str = "parallel";
 /// A run that went wrong, by its name, and why.
 pub type Failure = (String, RunError);
 
-/// The time before flow asks again for the end of an agent, when the runner could not tell it.
+/// The time before flow looks again at an agent, when the runner could not tell how it is.
 const AGAIN: Duration = Duration::from_secs(60);
 
 impl<R: Runner> Runs<R> {
@@ -326,8 +326,9 @@ impl<R: Runner> Runs<R> {
         waiting
     }
 
-    /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, sees each
-    /// agent that ends, and tells its news, after what the maintainer knows from `told`.
+    /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, asks an agent
+    /// that stopped meanwhile for its report, sees each agent that ends, and tells its news, after what the maintainer knows
+    /// from `told`.
     fn watch(
         &self,
         name: &str,
@@ -339,7 +340,7 @@ impl<R: Runner> Runs<R> {
         let (news, moved) = (self.news.clone(), Arc::clone(&self.moved));
 
         tokio::spawn(async move {
-            act(&name, &run, true).await;
+            let mut has_looked = act(&name, &run, true).await;
 
             loop {
                 let session = at_work.borrow_and_update().clone();
@@ -363,10 +364,13 @@ impl<R: Runner> Runs<R> {
                     },
                     () = ended => {
                         // Out of the race: the change that it makes must not drop it halfway.
-                        act(&name, &run, false).await;
+                        has_looked = act(&name, &run, false).await;
 
                         // There is none when the runner could not tell.
                         let _ = tokio::time::timeout(AGAIN, at_work.changed()).await;
+                    }
+                    () = tokio::time::sleep(AGAIN), if !has_looked => {
+                        has_looked = act(&name, &run, false).await;
                     }
                 }
             }
@@ -417,21 +421,27 @@ async fn wanted(file: &Path) -> Result<Option<u32>, RunError> {
         .map_err(|error| in_file(file)(io::Error::new(io::ErrorKind::InvalidData, error)))
 }
 
-/// Has the run `name` act on its last report, or else look at its agent, when it is still there. What goes wrong is
-/// logged, as nobody asked for it.
-async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Run<R>>>, is_report: bool) {
+/// Has the run `name` look at its agent, when it is still there, and act before on its last report when it `is_new` to flow.
+/// What goes wrong is logged, as nobody asked for it. Says whether nothing did.
+async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Run<R>>>, is_new: bool) -> bool {
     let Some(run) = run.upgrade() else {
-        return;
+        return true;
     };
     let mut run = run.lock().await;
-    let done = match is_report {
+    let advanced = match is_new {
         true => run.advance().await,
-        false => run.look().await,
+        false => Ok(()),
+    };
+    let done = match advanced {
+        Ok(()) => run.look().await,
+        error => error,
     };
 
-    if let Err(error) = done {
+    if let Err(error) = &done {
         tracing::error!("{name}: {error}");
     }
+
+    done.is_ok()
 }
 
 /// Where a run is: its status, and the length of its journal, as it may ask twice.

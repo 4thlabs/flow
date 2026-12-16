@@ -61,6 +61,8 @@ struct Stage {
     goes_on: Arc<Notify>,
     /// An agent ended.
     ends: Arc<Notify>,
+    /// An agent was sent a message.
+    sends: Arc<Notify>,
 }
 
 #[derive(Debug, Default)]
@@ -69,6 +71,10 @@ struct Scene {
     calls: Vec<String>,
     started: u32,
     there: BTreeSet<u32>,
+    /// The agents at rest. A message wakes them.
+    at_rest: BTreeSet<u32>,
+    /// Whether the runner cannot say, the next time, if an agent is at rest.
+    is_unsure: bool,
     /// The agents that cannot be stopped.
     stubborn: BTreeSet<u32>,
     /// Whether each start waits for `goes_on`.
@@ -91,6 +97,15 @@ impl Stage {
     fn crash(&self, session: u32) {
         self.scene.lock().expect("the scene").there.remove(&session);
         self.ends.notify_waiters();
+    }
+
+    /// The agent `session` ends its turn, and flow is not told.
+    fn rest(&self, session: u32) {
+        self.scene
+            .lock()
+            .expect("the scene")
+            .at_rest
+            .insert(session);
     }
 
     /// Only the agents `sessions` cannot be stopped.
@@ -168,7 +183,9 @@ impl Runner for Stage {
             return Err(RunnerError::NoAnswer("it has ended".to_owned()));
         }
 
+        scene.at_rest.remove(session);
         scene.calls.push(format!("send {session} {text}"));
+        self.sends.notify_one();
         Ok(())
     }
 
@@ -179,6 +196,15 @@ impl Runner for Stage {
             .expect("the scene")
             .there
             .contains(session))
+    }
+
+    async fn is_at_rest(&self, session: &u32) -> Result<bool, RunnerError> {
+        let mut scene = self.scene.lock().expect("the scene");
+
+        match std::mem::take(&mut scene.is_unsure) {
+            true => Err(RunnerError::NoAnswer("it is busy".to_owned())),
+            false => Ok(scene.at_rest.contains(session)),
+        }
     }
 
     async fn ended(&self, session: &u32) -> Result<(), RunnerError> {
@@ -946,6 +972,157 @@ async fn an_agent_that_stops_with_no_report_is_asked_for_it() {
 
     assert!(stops(&mut run).await.is_some());
     assert!(stops(&mut run).await.is_some());
+}
+
+/// What an agent is sent when it stopped with no report of `write` while flow was not there.
+const ASKED: &str = "send 1 You stopped, and flow has no report of what its last message asked you. If it is done, report \
+                     it now with `task_report`, with \"write\" as its `task`. Else go on, or report `needs_decision` to \
+                     ask the maintainer.";
+
+#[tokio::test]
+async fn an_agent_that_stopped_while_flow_was_away_is_asked_for_its_report() {
+    let (place, stage) = (Place::new(), Stage::default());
+
+    drop(place.start(&stage).await.expect("it starts"));
+    stage.calls();
+
+    // It is at work: the end of its turn will come to flow.
+    let mut run = place.reopen(&stage).await;
+
+    run.look().await.expect("it looks");
+    stage.rest(1);
+    run.look().await.expect("it looks");
+    assert!(stage.calls().is_empty());
+    drop(run);
+
+    // It is at rest. A runner that cannot say is asked again, and the agent is told once.
+    let mut run = place.reopen(&stage).await;
+
+    stage.scene.lock().expect("the scene").is_unsure = true;
+    run.look().await.expect_err("the runner cannot say");
+    assert!(stage.calls().is_empty());
+    run.look().await.expect("it looks");
+    assert_eq!(stage.calls(), [ASKED]);
+    stage.rest(1);
+    run.look().await.expect("it looks");
+    assert!(stage.calls().is_empty());
+
+    // It counts among the reminders.
+    assert!(stops(&mut run).await.is_some());
+    assert_eq!(stops(&mut run).await, None);
+    assert!(matches!(run.status(), Status::Paused { .. }));
+}
+
+#[tokio::test]
+async fn an_agent_that_waits_for_a_command_is_never_paused_for_it() {
+    let (place, stage) = (Place::new(), Stage::default());
+
+    drop(place.start(&stage).await.expect("it starts"));
+    stage.calls();
+
+    for _ in 0..5 {
+        let mut run = place.reopen(&stage).await;
+
+        stage.rest(1);
+        run.look().await.expect("it looks");
+        assert_eq!(stage.calls(), [ASKED]);
+
+        let name = conversation(&run);
+        let told = run.turn_ended(&name, Turn::Waits).await;
+
+        assert_eq!(told.expect("it is taken"), None);
+        assert_eq!(*run.status(), Status::Working);
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_owes_no_report_is_not_asked_for_it() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let look = async || {
+        let mut run = place.reopen(&stage).await;
+
+        stage.rest(1);
+        run.advance().await.expect("it goes on");
+        run.look().await.expect("it looks");
+        run
+    };
+
+    // It asked.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    drop(run);
+    stage.calls();
+
+    let mut run = look().await;
+
+    assert!(stage.calls().is_empty());
+
+    // It just got its answer, and Orca may not have seen it at work yet.
+    run.turns().end(&conversation(&run));
+    run.say("a").await.expect("it is sent");
+    stage.rest(1);
+    run.look().await.expect("it looks");
+    assert_eq!(stage.calls(), ["send 1 a"]);
+
+    // Its run is paused.
+    let cut = Turn::Cut {
+        why: "x".to_owned(),
+    };
+    let name = conversation(&run);
+
+    run.turn_ended(&name, cut).await.expect("it is taken");
+    drop(run);
+
+    let mut run = look().await;
+
+    assert_eq!(*run.status(), paused("the agent of write was cut: x"));
+    assert!(stage.calls().is_empty());
+
+    // It gave its report, which flow had no time to act on.
+    run.report(place.report("write", Outcome::Done, vec![]))
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    drop(run);
+
+    let run = look().await;
+
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
+    assert_eq!(stage.calls(), ["start 2 [4thlabs/flow #12 read] Read."]);
+}
+
+#[tokio::test]
+async fn the_runs_ask_the_agents_that_stopped_while_flow_was_away() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let open = async || {
+        let folder = place.path("runs");
+        let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+
+        runs.expect("the folder").0
+    };
+    let mut runs = open().await;
+
+    start(&runs, place.opening()).await.expect("it starts");
+
+    for is_unsure in [false, true] {
+        drop(runs);
+        stage.calls();
+        stage.rest(1);
+        stage.scene.lock().expect("the scene").is_unsure = is_unsure;
+        // The clock goes to the next look at once, when there is nothing else to do.
+        tokio::time::pause();
+
+        runs = open().await;
+        stage.sends.notified().await;
+        assert_eq!(stage.calls(), [ASKED]);
+        tokio::time::resume();
+    }
 }
 
 #[tokio::test]

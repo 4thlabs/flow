@@ -215,9 +215,9 @@ What the maintainer said: {{said}}
 
 ## The agents
 
-flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs and when it
-ends, stop it. It makes the worktrees too. `Orca` is its one runner, which runs each agent in a terminal, in the worktree of its run, through
-the program `orca`. Each choice here was tried in Orca 1.4.310:
+flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs, whether it is at
+rest and when it ends, stop it. It makes the worktrees too. `Orca` is its one runner, which runs each agent in a
+terminal, in the worktree of its run, through the program `orca`. Each choice here was tried in Orca 1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
@@ -233,7 +233,10 @@ the program `orca`. Each choice here was tried in Orca 1.4.310:
 - **Orca tells when an agent ends**, with `orca terminal wait --for exit`, a crash too: flow does not ask again and again.
   Only at the start of an agent does it look, 4 times a second, until it works: Orca has nothing sure that tells it.
 - **Claude tells when an agent ends a turn**, with its hooks `Stop` and `StopFailure`, which flow adds with `--settings`
-  to those of the maintainer. When flow is not there, the agent goes on as if nothing were, and that end of turn is lost.
+  to those of the maintainer. When flow is not there, the agent goes on as if nothing were, and that end of turn is lost:
+  flow makes up for it at its next start, see "An agent that stops".
+- **Orca tells an agent at rest from one at work**, in `orca agent list`: its state is `done` once its turn is over, and
+  `working` before, or while a command that it started in the background still runs. Tried in Orca 1.4.311.
 - **An agent has no other MCP server than flow**, with `--strict-mcp-config`: one that the maintainer added could hold the
   tools that answer an agent.
 - **An agent asks for no permission**: flow starts it with `--permission-mode bypassPermissions`, as nobody is at its
@@ -259,8 +262,8 @@ A run takes one subject through a workflow, in a worktree for it alone. It has a
 - **What fails between two tasks pauses the run**, as an agent that stops does: an agent that does not start, or cannot be
   stopped, a guard with no value. When the task was done, a restart goes on from its report, and does not do it again.
 - **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the
-  agent is still there. When flow stopped while it started an agent, the run is paused, as that agent may be there with
-  flow not knowing it: it never starts a second one on its own.
+  agent is still there, and asks one at rest for its report. When flow stopped while it started an agent, the run is
+  paused, as that agent may be there with flow not knowing it: it never starts a second one on its own.
 
 ## The tools
 
@@ -412,6 +415,12 @@ one task, then pauses the run with its last words. It asks for nothing:
   never ends, such as a server, hides an agent that forgot;
 - while a turn that the agent planned is to come;
 - at the end of the turn where the agent gave a report.
+
+**A turn may also end while flow is stopped**, and nothing tells it later. So when flow opens a run again, whose agent has a
+task with no report, it looks once whether that agent is at rest, and then asks it for the report. This is the first of the
+two times, and the end of the next turn goes on from there. The look alone never pauses the run, however many times flow
+starts again: an agent at rest may wait for a command, which only the end of its turn tells for sure. One at work, one that
+asked the maintainer, and one whose run is paused are told nothing. When Orca cannot say, flow looks again a minute later.
 
 **flow writes to an agent that gave a report once that turn is over**, the next task as well as an answer, and waits 20 s
 for it at most. Claude reads a message in the turn under way or in the next one, and no hook tells which: tried, with
