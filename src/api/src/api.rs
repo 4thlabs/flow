@@ -1,10 +1,11 @@
 //! The routes. Each one is an MCP tool, whose description is its doc: the agents get those of `Task`, and the maintainer
-//! those of `Runs`.
+//! those of the other groups. The doc of the api goes to both.
 
-use crate::{NewRun, Parallel, Report, Run, RunDetail};
+use crate::{NewRun, Parallel, Report, Run, RunDetail, WorkflowSummary};
 
 quoll::api! {
-    /// flow takes issues through workflows, with a team of coding agents.
+    /// flow takes issues through workflows, with a team of coding agents. The session of the maintainer starts with
+    /// `runs_join`, which says how to use it.
     pub api Api = "/api";
 
     /// What an agent does. Its token is the name of its run.
@@ -16,10 +17,13 @@ quoll::api! {
 
     /// What the maintainer does.
     pub group Runs {
-        /// Has flow write to your session from now on, when a run asks, is paused or ends. Gives the runs that wait for
-        /// the maintainer, whose questions come to you. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
+        /// Has flow write to your session from now on, when a run asks, is paused or ends: do not poll. Call it before
+        /// you start a run, and again when `ORCA_TERMINAL_HANDLE` has changed, such as after a restart of Orca. Gives the
+        /// runs that wait for the maintainer, the user of your session. Their questions come to you: show each one in
+        /// full, and never answer in their place. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
         POST "/join" => join(terminal: String) -> Vec<String>;
-        /// Puts a run in the queue. It starts as soon as there is a place, so you can give many issues at once.
+        /// Puts a run in the queue. It starts as soon as there is a place, so you can give many issues at once. Join
+        /// first, else nobody is told of its questions. An issue can have several runs: `flow-12`, then `flow-12-2`.
         POST "/runs" => start(run: NewRun) -> Run;
         /// How many runs work at once.
         GET "/parallel" => parallel() -> Parallel;
@@ -31,11 +35,20 @@ quoll::api! {
         /// A run, with the last report of its agents and the questions that wait for the maintainer.
         GET "/runs/{run}" => show(run: String) -> RunDetail;
         /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
-        /// works. `body` is the maintainer's words, as they are.
+        /// works. `body` is the maintainer's words, as they are. A paused run goes on with them when its agent is still
+        /// there. Else they are refused, and the run needs `runs_restart`.
         POST "/runs/{run}/say" => say(run: String, words: String) -> Run;
-        /// Starts the task of a paused run again, or goes on from its report when the task was done.
+        /// Starts the task of a paused run again, or goes on from its report when the task was done. The agent has a new
+        /// conversation: while the one of the task is still there, `runs_say` keeps what it knows.
         POST "/runs/{run}/restart" => restart(run: String) -> Run;
-        /// Stops a run and its agents for good. Its branch, its worktree and its pull request stay.
+        /// Stops a run and its agents for good, so only when the maintainer says to. Its branch, its worktree and its
+        /// pull request stay.
         POST "/runs/{run}/stop" => stop(run: String) -> Run;
+    }
+
+    /// The workflows, for the maintainer.
+    pub group Workflows {
+        /// The workflows that a run can take, with what each one is for.
+        GET "/workflows" => list() -> Vec<WorkflowSummary>;
     }
 }

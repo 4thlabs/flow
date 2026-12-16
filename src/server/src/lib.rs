@@ -7,6 +7,7 @@ mod settings;
 mod task;
 mod turns;
 mod utils;
+mod workflows;
 
 pub use app::{AGENTS, App, MAINTAINER, TURNS, forward, router, server};
 pub use settings::{Settings, SettingsError};

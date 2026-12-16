@@ -4,9 +4,15 @@ use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::Path;
 
+use flow_api::WorkflowSummary;
+
 use super::{Prompt, Workflow};
+
+/// The file of a workflow, in its folder.
+const FILE: &str = "workflow.toml";
 
 /// A workflow with all that its agents read, from its folder.
 #[derive(Debug)]
@@ -22,6 +28,39 @@ pub struct Loaded {
 /// What is wrong in the files of a workflow, one or more, each with its file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoadError(Vec<String>);
+
+/// The workflows of the folder `workflows`, by name, those that flow refuses too. It blocks on the disk.
+///
+/// # Errors
+///
+/// When the folder cannot be read.
+pub fn list(workflows: &Path) -> io::Result<Vec<WorkflowSummary>> {
+    let mut all = Vec::new();
+
+    for entry in fs::read_dir(workflows)? {
+        let entry = entry?;
+        let folder = entry.path();
+
+        // Such as `shared`, which has the texts of several.
+        if !folder.join(FILE).exists() {
+            continue;
+        }
+
+        let (description, refused) = match Loaded::open(&folder) {
+            Ok(loaded) => (Some(loaded.workflow.description), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+
+        all.push(WorkflowSummary {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            description,
+            refused,
+        });
+    }
+
+    all.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(all)
+}
 
 impl Loaded {
     /// Reads the workflow of `folder`. It blocks on the disk.
@@ -43,10 +82,8 @@ impl Loaded {
                 .map(|problem| format!("{}:{problem}", file.display()))
                 .collect::<Vec<_>>()
         };
-        let workflow = read("workflow.toml")
-            .and_then(|text| {
-                Workflow::parse(&text).map_err(|problems| in_file("workflow.toml", problems))
-            })
+        let workflow = read(FILE)
+            .and_then(|text| Workflow::parse(&text).map_err(|problems| in_file(FILE, problems)))
             .map_err(LoadError)?;
         let mut wrong = Vec::new();
         let mut prompts = BTreeMap::new();

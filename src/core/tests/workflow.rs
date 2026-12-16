@@ -50,9 +50,14 @@ fn a_wrong_form_is_refused() {
     for (from, to, expected) in [
         ("first = \"Draft\"", "", "1: missing field `first`"),
         (
+            "description = \"Translates.\"",
+            "",
+            "1: missing field `description`",
+        ),
+        (
             "first",
             "frist",
-            "2: unknown field `frist`, expected one of `first`, `agents`, `tasks`, `let`, `state`",
+            "2: unknown field `frist`, expected one of `description`, `first`, `agents`, `tasks`, `let`, `state`",
         ),
         (
             "\"Draft\"",

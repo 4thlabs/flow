@@ -1,5 +1,5 @@
-# From an issue of a project to its merge.
-first = "Dev"
+description = "Takes an issue to its merge, with 3 reviews at most, and a study of a bug that comes back: for a large or delicate change."
+first       = "Dev"
 
 # `keep`: one conversation for all its tasks of the run. Else each task has a new one, such as a review, which must not
 # read its own code.

@@ -7,16 +7,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use flow_api::Parallel;
+use flow_api::{Parallel, WorkflowSummary};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
 use crate::news::News;
 use crate::run::{
-    Opening, Run, RunError, Status, absolute, in_file, new_folder, replace, was_over,
+    Opening, Run, RunError, Status, absolute, blocking, in_file, new_folder, replace, was_over,
 };
 use crate::runner::Runner;
 use crate::turns::{Turn, Turns};
+use crate::workflow;
 
 /// The runs of a folder, by name. A run is named after its folder.
 #[derive(Debug)]
@@ -252,6 +253,18 @@ impl<R: Runner> Runs<R> {
         let (_, name, run) = queue.into_iter().min_by_key(|(queued, ..)| *queued)?;
 
         (taken < self.parallel().await.count).then_some((name, run))
+    }
+
+    /// The workflows that a run can take, as their files are now, and those that flow refuses.
+    ///
+    /// # Errors
+    ///
+    /// When their folder cannot be read.
+    pub async fn workflows(&self) -> Result<Vec<WorkflowSummary>, RunError> {
+        let folder = self.workflows.clone();
+        let workflows = blocking(move || workflow::list(&folder)).await;
+
+        workflows.map_err(in_file(&self.workflows))
     }
 
     /// How many runs work at once.

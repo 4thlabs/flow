@@ -3,7 +3,7 @@
 use flow_core::Workflow;
 
 /// A workflow that shares no name with `ultra`.
-pub const TRANSLATION: &str = r#"
+pub const TRANSLATION: &str = r#"description = "Translates."
 first = "Draft"
 
 [let]
