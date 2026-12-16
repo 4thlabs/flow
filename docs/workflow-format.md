@@ -70,6 +70,7 @@ agent reads, nor the form of a report, which the tool that takes it gives.
 
 | Key | What it is |
 | --- | --- |
+| `description` | what the workflow is for, in a sentence: the maintainer's session chooses by it |
 | `first` | the state where a run starts |
 | `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `keep` is false when left out. `system`, the files added to its system prompt, can be left out |
 | `[tasks]` | for each one, `prompt`, its file, and `agent` |
@@ -283,11 +284,14 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 | Address | For | Tools |
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report` |
-| `/mcp` | the maintainer | `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
+| `/mcp` | the maintainer | `workflows_list`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
 
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
 are no tools: the agent does not see them.
 
+- **`runs_join` tells the session of the maintainer how to use flow.** The instructions of the server only name it, as the
+  agents get them too.
+- **`workflows_list` reads the files at each call.** It gives a workflow that flow refuses too, with its problems.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
 - **An agent gets its address as it starts**, with the name of its run as its token. So a report never says its run.

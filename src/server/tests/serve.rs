@@ -4,12 +4,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use flow_api::Api;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
 
 const WORKFLOW: &str = r#"
+description = "Writes, then reads."
 first = "Write"
 
 [agents]
@@ -241,8 +243,14 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
             "runs_show",
             "runs_restart",
             "runs_say",
-            "runs_stop"
+            "runs_stop",
+            "workflows_list"
         ]
+    );
+
+    assert_eq!(
+        flow.call(None, "workflows_list", json!({})).await,
+        Ok(json!([{"name": "small", "description": "Writes, then reads."}]))
     );
 
     let started = flow.call(None, "runs_start", new.clone()).await;
@@ -446,9 +454,14 @@ async fn a_page_of_a_browser_is_refused() {
 
     assert_eq!(hook.send().await.expect("it answers").status(), 403);
 
-    let route = reqwest::get(format!("{}/api/runs", flow.url)).await;
+    // The routes of the tools are not served, as they would not refuse it.
+    let document = serde_json::to_value(Api::openapi()).expect("it is JSON");
 
-    assert_eq!(route.expect("it answers").status(), 404);
+    for path in document["paths"].as_object().expect("the paths").keys() {
+        let route = reqwest::get(format!("{}{path}", flow.url)).await;
+
+        assert_eq!(route.expect("it answers").status(), 404, "{path}");
+    }
 }
 
 #[test]

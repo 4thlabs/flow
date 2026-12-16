@@ -38,6 +38,8 @@ states that do the work:
 
 In `workflow.toml`:
 
+- **`description` says what the workflow is for**, and when to take it rather than another: a session that knows nothing else
+  chooses by it.
 - **Each loop has a limit**, counted in the reports. Its guard comes before the one that goes round, as the first line that
   holds is taken. After the limit, the run goes on with what is left, or comes to a task that always asks the user what to
   do. Call it `stuck`: the simulation knows it by this name. With no loop, there is no `stuck`.

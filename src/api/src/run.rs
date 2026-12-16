@@ -11,11 +11,11 @@ use crate::Report;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct NewRun {
-    /// The name of the workflow, such as `ultra`.
+    /// The name of the workflow, as `workflows_list` gives it.
     pub workflow: String,
     /// The repository, as the forge names it, such as `4thlabs/flow`.
     pub repo: String,
-    /// What the run works on: the number of an issue.
+    /// What the run works on, such as the number of an issue.
     pub subject: String,
     /// Left out: flow makes a worktree on a new branch, from the last state of main, and removes it at the end. Else the
     /// absolute path of one that Orca knows, for this run only, on its own branch.
@@ -72,7 +72,8 @@ pub enum Status {
     Working,
     /// The agent waits for the answer of the maintainer. Its questions are in the last report.
     Asking,
-    /// Nothing goes on until the maintainer restarts the task, or stops the run.
+    /// Nothing goes on until the maintainer writes to its agent, when it is still there, restarts the task, or stops the
+    /// run.
     Paused {
         /// What happened.
         why: String,

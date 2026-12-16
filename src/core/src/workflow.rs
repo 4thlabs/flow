@@ -18,13 +18,15 @@ use values::Values;
 
 pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
-pub use loaded::{LoadError, Loaded};
+pub use loaded::{LoadError, Loaded, list};
 pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
 
 /// A workflow, read from its file and checked: each name in it exists, and each expression compiles.
 #[derive(Debug)]
 pub struct Workflow {
+    /// What it is for, in a sentence: the maintainer chooses by it.
+    pub description: String,
     /// The state where a run starts.
     pub first: String,
     /// The agents, by name.
@@ -62,6 +64,7 @@ pub struct Transition {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct WorkflowFile {
+    description: String,
     first: Spanned<String>,
     agents: BTreeMap<String, Agent>,
     tasks: BTreeMap<String, TaskFile>,
@@ -157,6 +160,7 @@ impl Workflow {
         let lets = lets.into_iter();
 
         Self {
+            description: file.description,
             first: file.first.into_inner(),
             agents: file.agents,
             lets: lets

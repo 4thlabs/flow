@@ -68,16 +68,19 @@ pub fn router(app: App) -> anyhow::Result<Router> {
     let api = Api::router(ApiServices {
         task: app.clone(),
         runs: app.clone(),
+        workflows: app.clone(),
     });
     let hooks = Hooks::router(HooksServices { turns: app }).layer(from_fn(no_browser));
-    let tools = |group| -> anyhow::Result<Tools> {
-        let tools = Tools::new(Api::openapi(), api.clone()).only([group])?;
+    let tools = |groups: &[&str]| -> anyhow::Result<Tools> {
+        let tools = Tools::new(Api::openapi(), api.clone()).only(groups)?;
 
         Ok(tools.allowed_origins(Vec::<&str>::new())?)
     };
-    let agents = tools("Task")?.mcp(AGENTS)?;
+    let agents = tools(&["Task"])?.mcp(AGENTS)?;
 
-    Ok(agents.merge(tools("Runs")?.mcp(MAINTAINER)?).merge(hooks))
+    Ok(agents
+        .merge(tools(&["Runs", "Workflows"])?.mcp(MAINTAINER)?)
+        .merge(hooks))
 }
 
 /// Refuses a page of a browser, as the tools do: only a browser gives an `Origin`.

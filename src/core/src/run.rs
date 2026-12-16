@@ -1014,7 +1014,7 @@ pub(crate) async fn replace(file: &Path, text: Vec<u8>) -> io::Result<()> {
 }
 
 /// The result of `work`, which blocks on the disk.
-async fn blocking<T: Send + 'static>(
+pub(crate) async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
     tokio::task::spawn_blocking(work).await?

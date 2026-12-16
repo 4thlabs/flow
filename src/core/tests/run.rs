@@ -12,7 +12,7 @@ use flow_core::journal::What;
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
 use flow_core::turns::Turn;
-use flow_core::workflow::Loaded;
+use flow_core::workflow::{Loaded, list};
 use flow_core::{News, Run, Runner, Runs};
 use tempfile::TempDir;
 use tokio::sync::Notify;
@@ -21,6 +21,7 @@ use tokio::time::Instant;
 
 /// A workflow where `writer` keeps its conversation, and `reader` does not.
 const WORKFLOW: &str = r#"
+description = "Writes."
 first = "Write"
 
 [let]
@@ -1888,4 +1889,26 @@ fn every_problem_of_the_files_is_given() {
         "{error}"
     );
     assert!(lines[1].contains("rules.md: No such file"), "{error}");
+}
+
+#[test]
+fn the_list_says_what_each_workflow_is_for_or_why_it_is_refused() {
+    let place = Place::new();
+    let wrong = place.path("wrong");
+
+    fs::create_dir(&wrong).expect("a folder");
+    fs::write(wrong.join("workflow.toml"), "first = 1").expect("it writes");
+
+    let listed = list(&place.path("")).expect("the folder is there");
+    let names: Vec<&str> = listed.iter().map(|listed| listed.name.as_str()).collect();
+
+    // The other folders of the place hold no workflow.
+    assert_eq!(names, ["workflow", "wrong"]);
+    assert_eq!(listed[0].description.as_deref(), Some("Writes."));
+    assert_eq!(listed[0].refused, None);
+    assert_eq!(listed[1].description, None);
+
+    let refused = listed[1].refused.as_deref().unwrap_or_default();
+
+    assert!(refused.contains("workflow.toml:1: "), "{refused}");
 }

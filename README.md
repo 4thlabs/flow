@@ -42,6 +42,7 @@ its workflow, such as one whose state is gone.
 Open a Claude Code session in Orca, and talk to it:
 
 - "Join flow": the questions come to this session from now on.
+- "Which workflows are there?"
 - "Run the issues 12, 13 and 14 of 4thlabs/flow with `fast`."
 - "Where are the runs?"
 - "Run 4 at once."
@@ -51,6 +52,7 @@ It calls these tools:
 | Tool | What it does |
 | --- | --- |
 | `runs_join` | has flow write to this session when a run asks, is paused or ends |
+| `workflows_list` | says what each workflow is for |
 | `runs_start` | puts an issue in the queue, with its workflow |
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
@@ -124,7 +126,8 @@ A workflow is a folder of `workflows/`, whose name is its own. It has a `workflo
 one has a text written, then checked, 3 times at most:
 
 ```toml
-first = "Write"
+description = "Writes a text, and has it checked 3 times at most."
+first       = "Write"
 
 # `keep`: the same conversation for all its tasks. Else each task has a new one.
 [agents]
