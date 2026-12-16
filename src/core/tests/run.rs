@@ -55,7 +55,7 @@ next = [{ id = "M", to = "Read" }]
 #[derive(Debug, Clone, Default)]
 struct Stage {
     scene: Arc<Mutex<Scene>>,
-    /// An agent of a slow stage begins to start.
+    /// A slow stage begins to start an agent, or to tell whether one is at rest.
     begins: Arc<Notify>,
     /// It may go on.
     goes_on: Arc<Notify>,
@@ -77,7 +77,7 @@ struct Scene {
     is_unsure: bool,
     /// The agents that cannot be stopped.
     stubborn: BTreeSet<u32>,
-    /// Whether each start waits for `goes_on`.
+    /// Whether each start, and each look at an agent at rest, waits for `goes_on`.
     is_slow: bool,
     /// Why the next start fails.
     fails: Option<String>,
@@ -199,6 +199,13 @@ impl Runner for Stage {
     }
 
     async fn is_at_rest(&self, session: &u32) -> Result<bool, RunnerError> {
+        let is_slow = self.scene.lock().expect("the scene").is_slow;
+
+        if is_slow {
+            self.begins.notify_one();
+            self.goes_on.notified().await;
+        }
+
         let mut scene = self.scene.lock().expect("the scene");
 
         match std::mem::take(&mut scene.is_unsure) {
@@ -1095,6 +1102,73 @@ async fn an_agent_that_owes_no_report_is_not_asked_for_it() {
 
     assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
     assert_eq!(stage.calls(), ["start 2 [4thlabs/flow #12 read] Read."]);
+}
+
+#[tokio::test]
+async fn an_agent_that_asked_is_not_asked_by_a_second_look() {
+    let (place, stage) = (Place::new(), Stage::default());
+
+    drop(place.start(&stage).await.expect("it starts"));
+    stage.calls();
+
+    let mut run = place.reopen(&stage).await;
+
+    stage.scene.lock().expect("the scene").is_unsure = true;
+    run.look().await.expect_err("the runner cannot say");
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    stage.rest(1);
+    run.look().await.expect("it looks");
+    assert_eq!(*run.status(), Status::Asking);
+    assert!(stage.calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_during_the_look_counts_once() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let open = async || {
+        let folder = place.path("runs");
+        let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+
+        runs.expect("the folder").0
+    };
+    let runs = open().await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let writer = conversation(&runs.run(&name).await.expect("it is there"));
+
+    drop(runs);
+    stage.calls();
+    stage.rest(1);
+    stage.scene.lock().expect("the scene").is_slow = true;
+
+    let runs = open().await;
+    let ends = async || {
+        let told = runs.turn_ended(&name, &writer, over()).await;
+
+        told.expect("the run").expect("it is taken")
+    };
+
+    stage.begins.notified().await;
+
+    // The end of the turn waits for the look, which tells the agent.
+    let (told, ()) = tokio::join!(biased; ends(), async { stage.goes_on.notify_one() });
+
+    assert_eq!(told, None);
+    assert_eq!(stage.calls(), [ASKED]);
+
+    // The next ones count.
+    assert!(ends().await.is_some());
+    assert_eq!(ends().await, None);
+    assert!(matches!(
+        runs.run(&name).await.expect("it is there").status(),
+        Status::Paused { .. }
+    ));
 }
 
 #[tokio::test]

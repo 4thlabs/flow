@@ -257,9 +257,12 @@ impl Runner for Orca {
     }
 
     async fn is_at_rest(&self, terminal: &Terminal) -> Result<bool, RunnerError> {
-        // Orca says `working` while a command of the agent runs in the background. An agent that it does not list may be at
-        // work.
-        Ok(self.state(terminal).await?.as_deref() == Some("done"))
+        let state = self.state(terminal).await?;
+        let state = state
+            .ok_or_else(|| RunnerError::NoAnswer("orca does not list the agent".to_owned()))?;
+
+        // Orca says `working` while a command of the agent runs in the background.
+        Ok(state == "done")
     }
 
     async fn ended(&self, terminal: &Terminal) -> Result<(), RunnerError> {

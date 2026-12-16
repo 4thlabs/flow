@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use flow_api::Parallel;
 use tokio::sync::mpsc::UnboundedSender;
@@ -301,6 +301,7 @@ impl<R: Runner> Runs<R> {
         conversation: &str,
         turn: Turn,
     ) -> Option<Result<Option<String>, RunError>> {
+        let came = Instant::now();
         // Before the run, which may be waiting for it to write to the agent.
         let turns = self.map_turns().get(name).cloned();
 
@@ -308,7 +309,14 @@ impl<R: Runner> Runs<R> {
             return Some(Ok(None));
         }
 
-        Some(self.run(name).await?.turn_ended(conversation, turn).await)
+        let mut run = self.run(name).await?;
+
+        // It waited for a look that saw the agent at rest, and asked it for its report.
+        if run.has_asked_since(came) {
+            return Some(Ok(None));
+        }
+
+        Some(run.turn_ended(conversation, turn).await)
     }
 
     /// The news of each run that waits for the maintainer.

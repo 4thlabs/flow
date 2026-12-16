@@ -281,27 +281,21 @@ async fn an_agent_at_rest_is_told_from_one_at_work() {
     let desk = Desk::new();
     let terminal = desk.start("it's.md").await.expect("it starts");
 
-    for (pane, state, expected) in [
-        ("pane", "working", false),
-        ("pane", "waiting", false),
-        ("pane", "done", true),
-        ("other", "done", false),
-    ] {
+    for (state, expected) in [("working", false), ("waiting", false), ("done", true)] {
         let agents =
-            format!(r#"{{"result": {{"agents": [{{"paneKey": "{pane}", "state": "{state}"}}]}}}}"#);
+            format!(r#"{{"result": {{"agents": [{{"paneKey": "pane", "state": "{state}"}}]}}}}"#);
 
         desk.answers("agent-list", &agents);
-        assert_eq!(orca().is_at_rest(&terminal).await, Ok(expected), "{agents}");
+        assert_eq!(orca().is_at_rest(&terminal).await, Ok(expected), "{state}");
     }
 
-    desk.answers(
-        "agent-list",
+    for answer in [
         r#"{"error": {"code": "runtime_unavailable"}}"#,
-    );
-    orca()
-        .is_at_rest(&terminal)
-        .await
-        .expect_err("orca cannot tell");
+        r#"{"result": {"agents": [{"paneKey": "other", "state": "done"}]}}"#,
+    ] {
+        desk.answers("agent-list", answer);
+        orca().is_at_rest(&terminal).await.expect_err(answer);
+    }
 }
 
 #[tokio::test]
