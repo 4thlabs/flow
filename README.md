@@ -71,8 +71,8 @@ A run is one issue that goes through a workflow, in a worktree that flow makes, 
 | `stopped` | you stopped it |
 
 When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile
-could not report it: its run stays `working`, with nobody at work, until you write to the agent, such as "give your report".
-When the machine restarts, the agents stop too: start flow, join it, and restart the paused runs.
+could not report it: flow then asks it for its report. When the machine restarts, the agents stop too: start flow, join it,
+and restart the paused runs.
 
 ## The workflows
 

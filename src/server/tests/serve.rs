@@ -378,10 +378,22 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         .expect("it is right");
     assert_eq!(flow.show().await["run"]["state"], "Read");
 
-    // flow stops, and finds its run again.
+    // flow stops, and finds its run again. Its agent ended its turn meanwhile, and is asked for its report.
     flow.program.kill().await.expect("it stops");
+    fs::write(
+        place.path("worktree/agent-list.json"),
+        r#"{"result": {"agents": [{"paneKey": "pane", "state": "done"}]}}"#,
+    )
+    .expect("it writes");
+
+    let calls = || fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
+
+    assert!(!calls().contains("flow has no report"));
 
     let flow = place.serve().await;
+
+    while !calls().contains("--text=You stopped, and flow has no report") {}
+
     let listed = flow
         .call(None, "runs_list", json!({}))
         .await

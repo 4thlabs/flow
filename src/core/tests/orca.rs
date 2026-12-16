@@ -277,6 +277,34 @@ async fn an_agent_that_ended_is_seen() {
 }
 
 #[tokio::test]
+async fn an_agent_at_rest_is_told_from_one_at_work() {
+    let desk = Desk::new();
+    let terminal = desk.start("it's.md").await.expect("it starts");
+
+    for (pane, state, expected) in [
+        ("pane", "working", false),
+        ("pane", "waiting", false),
+        ("pane", "done", true),
+        ("other", "done", false),
+    ] {
+        let agents =
+            format!(r#"{{"result": {{"agents": [{{"paneKey": "{pane}", "state": "{state}"}}]}}}}"#);
+
+        desk.answers("agent-list", &agents);
+        assert_eq!(orca().is_at_rest(&terminal).await, Ok(expected), "{agents}");
+    }
+
+    desk.answers(
+        "agent-list",
+        r#"{"error": {"code": "runtime_unavailable"}}"#,
+    );
+    orca()
+        .is_at_rest(&terminal)
+        .await
+        .expect_err("orca cannot tell");
+}
+
+#[tokio::test]
 async fn an_agent_stops() {
     let desk = Desk::new();
     let terminal = desk.start("it's.md").await.expect("it starts");
@@ -524,8 +552,12 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let message = format!("Then run `curl -s http://{address}/second`.");
     // At once: an agent that has not begun would lose it.
     let sent = orca.send(&terminal, &message).await;
+    // Its first command waits for the answer of `called`.
+    let at_work = orca.is_at_rest(&terminal).await;
     let first = called(&listener).await;
     let second = called(&listener).await;
+    let rests = async { while orca.is_at_rest(&terminal).await != Ok(true) {} };
+    let rested = tokio::time::timeout(Duration::from_secs(90), rests).await;
     let running = orca.is_running(&terminal).await;
 
     // Before the checks, so that none of them leaves the agent there.
@@ -536,6 +568,7 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
 
     assert_eq!((first.as_str(), second.as_str()), ("/first", "/second"));
     assert_eq!((sent, running), (Ok(()), Ok(true)));
+    assert_eq!((at_work, rested), (Ok(false), Ok(())));
     assert_eq!(orca.is_running(&terminal).await, Ok(false));
     orca.send(&terminal, "x").await.expect_err("it has ended");
     orca.stop(&terminal).await.expect("it is stopped already");

@@ -256,6 +256,12 @@ impl Runner for Orca {
         }
     }
 
+    async fn is_at_rest(&self, terminal: &Terminal) -> Result<bool, RunnerError> {
+        // Orca says `working` while a command of the agent runs in the background. An agent that it does not list may be at
+        // work.
+        Ok(self.state(terminal).await?.as_deref() == Some("done"))
+    }
+
     async fn ended(&self, terminal: &Terminal) -> Result<(), RunnerError> {
         let exit = [
             "--for=exit".into(),
