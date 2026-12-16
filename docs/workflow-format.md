@@ -1,13 +1,6 @@
 # flow: workflows as data, with no Rust to write
 
-The base of flow, a server in Rust started from zero in a new repository. A design note of 2026-12-15. Built so far:
-steps 1 to 4 of "The order of the work".
-
-- **The loop** is the one of the plugin `flow` 0.3.1 (`plugins/flow` of the repository `skills`), where a Sonnet session
-  applies it by hand, from a table in prose.
-- **The format** is new: this note.
-- **The first server**, in the archived repository `4thlabs/flow-test` at `17eab42`, is not the base: it is a stock of code to
-  take from. See "What to take from the first server".
+How a workflow of flow is written, how flow runs it, and why it is so.
 
 ## The goal
 
@@ -23,22 +16,21 @@ state, task or guard.
 3. **A guard reads the journal, and nothing else**: the agents' reports and the maintainer's messages, in order. See
    "The journal".
 4. **`[let]` names an expression**, to use it again. It is flow's, not CEL's: see "The let expressions".
-5. **`again` replaces the family of a finding**: see "A bug that comes back".
+5. **`again` names the earlier finding that came back**: see "A bug that comes back".
 6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
    and the agent mends it. Beyond its form, it checks what only flow knows: `again` names a finding of an earlier report,
    and `head` is the worktree's `HEAD`.
-7. **The forge is an agent's, a Sonnet of its own**, until flow has tools for it: it pushes, opens the pull request, waits
-   for the CI, and merges. The developer never merges its own code. A command can take
-   its place later, with the same report, and no guard changes.
+7. **The forge is an agent's, a Sonnet of its own**: it pushes, opens the pull request, waits for the CI, and merges. The
+   developer never merges its own code.
 8. **Only an agent asks a question**, with a `needs_decision` report. flow writes none: it passes the question to the
    maintainer, and the answer to the agent. See "The maintainer".
 9. **What keeps a pull request from being ready is a `finding`**, like one of a review: a conflict, a red job, an open
    thread. One task, `fix`, takes them all, and a workflow adds no kind of point.
 10. **flow fills the prompts**, and what is between `{{` and `}}` is CEL too: see "The prompts".
 11. **Only a `high` holds a review.** A review nearly always finds something. With no `high`, the branch goes to the pull
-    request, which lists the `low` left. With one, the fix takes every finding of the review, `low` included.
-12. **There is no judge.** A choice that takes a model is a task like another: an agent reads, and its report says. Jev
-    would be one more kind of agent, whose answer flow writes as a report.
+    request, which lists the `low` left. With one, the fix takes every finding of the review, `low` included. `ultra`
+    does 3 reviews at most: a `high` of the third one gets its own issue (R2), and the branch goes to the pull request.
+12. **There is no judge.** A choice that takes a model is a task like another: an agent reads, and its report says.
 13. **An MCP tool is a route of the contract**, declared with [quoll](https://github.com/4thlabs/quoll) in `flow-api`,
     which serves it as a tool. flow has no MCP code of its own.
 
@@ -68,11 +60,33 @@ workflows/
 
 **Three agents are enough.** `dev` keeps its conversation from `code` to each `fix`. `general`, the same without
 `keep`, has a new one for each task: a review never comes from the one who wrote the code. `forge` is a Sonnet. What
-differs between the tasks is in their prompts, so an agent is added only when its model, its system prompt or its `keep`
-must differ.
+differs between the tasks is in their prompts, so an agent is added only when its model, its effort, its system prompt or
+its `keep` must differ.
 
 **A text says only what an agent would get wrong without it.** It does not repeat the rules of the repository, which the
 agent reads, nor the form of a report, which the tool that takes it gives.
+
+## The file
+
+| Key | What it is |
+| --- | --- |
+| `first` | the state where a run starts |
+| `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `keep` is false when left out. `system`, the files added to its system prompt, can be left out |
+| `[tasks]` | for each one, `prompt`, its file, and `agent` |
+| `[let]` | a name for each expression. It can be left out |
+| `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run |
+| a line of `next` | `id`, `if`, the guard, and `to`, a state |
+
+flow reads the whole workflow when a run is put in the queue, and again when flow starts. It refuses:
+
+- an unknown key, and a state, a task, an agent or a file that does not exist;
+- a state with only one of `do` and `next`, and an `id` used twice;
+- a last line of `next` with an `if`, and another line without one;
+- a `let` that uses itself, or has the name of something else, such as `report`;
+- a name, a function or a key of a report that does not exist, in a guard, a `let` or a prompt;
+- a guard that cannot give true or false.
+
+It does not see a state that no line reaches: the simulation does.
 
 ## The journal
 
@@ -84,7 +98,8 @@ One entry per report of an agent and per message of the maintainer, numbered by 
 {"n": 4, "from": "maintainer", "answers": "general", "words": "Keep the old name."}
 ```
 
-A message has `to` when the maintainer speaks first, or `answers` when it answers the question of an agent.
+An entry has `n`, `from`, the name of an agent or `maintainer`, then a `report` or `words`. A message has `to` when the
+maintainer speaks first, or `answers` when it answers the question of an agent.
 
 Expressions get the journal under three names, the last two being shortcuts:
 
@@ -98,8 +113,7 @@ What flow needs to go on after a stop, such as the task under way and its termin
 
 ## The report
 
-Every task ends with the same report, whatever the workflow: one JSON object, an envelope and a list of points. It is
-the form of "The report" in the plugin's `rules.md`, with `again` in place of `family`.
+Every task ends with the same report, whatever the workflow: one JSON object, an envelope and a list of points.
 
 ```json
 {
@@ -126,7 +140,7 @@ The envelope, where every key is required:
 | `summary` | what was done or found, in plain sentences |
 | `points` | the list of points, `[]` when there is none |
 
-The outcomes. A guard sees only the first two: flow handles the others itself, in every workflow.
+The outcomes. `reports` and `report` have the first two only: flow handles the others itself, in every workflow.
 
 | `outcome` | When | What flow does |
 | --- | --- | --- |
@@ -146,6 +160,7 @@ A point has `kind` and `text`, and only those of the other keys that its kind na
 | `follow_up` | something seen outside the task, and left alone | `where`; `detail` |
 | `answer` | the answer to a review thread | `where`, the thread's id; `detail` |
 
+`detail`, `again`, and the `id` of a `departure` can be left out: a guard reads them with `has`. The others are required.
 `where` is a file and its line, or what keeps a pull request from its merge: see "The findings of a pull request".
 
 What flow refuses, beyond a wrong form:
@@ -159,9 +174,8 @@ What flow refuses, beyond a wrong form:
   change of the code;
 - a `high` with the `id` of an earlier `high`, and no `again`.
 
-It does not check that a `fix` answers each finding: a `high` left out is found again by the next review, and a `low`
-stays in `{{left}}`. One case is not seen: a `fix` that changes no code and says nothing of a `high`, as no review
-follows it (F0).
+It does not check that a `fix` answers each finding. What the last review found and no report says `fixed`, `high` or
+`low`, is in `{{left}}`: the pull request and the question of the merge list it.
 
 A wrong form gives its first problem only, as serde does. The rest is given all at once.
 
@@ -171,8 +185,9 @@ In the state `PR`, `findings` is what the agent of the forge reports: all that k
 the CI has ended, and the review of a bot when the repository has one. P1 sends it whole to the developer, in one `fix`. The prompt of `pr` says the form of each: a conflict,
 a red job, an open review thread.
 
-The severity decides what follows the fix: after a fix of `low` findings alone, no review reads the code again (F1). A
-conflict and a red job are `high`, as their fix changes the code.
+In `ultra`, the severity decides what follows the fix. After a fix of `low` findings alone, no review reads the code again
+(F1), unless the maintainer spoke since the last one: no review has read what the fix makes of it. After 3 reviews, none
+follows (F3). In `fast`, none ever does. A conflict and a red job are `high`, as their fix changes the code.
 
 - The developer fixes what a thread asks, or says why not, and gives an `answer` point. At the next `pr` task, the agent
   of the forge posts it and closes the thread.
@@ -191,7 +206,8 @@ What the maintainer said: {{said}}
 
 - Between `{{` and `}}` is a CEL expression, with the same `let` as the guards. A new value is a new `let`, with no Rust.
 - `run` holds what only flow knows: `repo`, `subject` (the issue), `worktree`, `branch`, `head`, `scratch` (a new folder)
-  and `language` (the maintainer's). Guards do not read it.
+  and `language` (the maintainer's). Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and
+  in a `let`.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
@@ -200,7 +216,7 @@ What the maintainer said: {{said}}
 ## The agents
 
 flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs and when it
-ends, stop it. It makes the worktrees too. `Orca` is its one runner today, which runs each agent in a terminal, in the worktree of its run, through
+ends, stop it. It makes the worktrees too. `Orca` is its one runner, which runs each agent in a terminal, in the worktree of its run, through
 the program `orca`. Each choice here was tried in Orca 1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
@@ -209,7 +225,8 @@ the program `orca`. Each choice here was tried in Orca 1.4.310:
   place, with the same tab and the same `ptyId`: flow sees that its agent has ended, and types nothing there. A handle
   that Orca no longer knows is looked for again by this process. When the machine of Orca restarts, the agents
   end: flow then pauses their runs.
-- **The first prompt is a file**, given to the agent as it starts, so no shell changes the text. It has 120 KiB at most.
+- **The first prompt is a file**, given to the agent as it starts, so no shell changes the text. It has 120 KiB at most: a longer
+  one pauses the run.
 - **An agent has started once Orca sees it work.** Orca takes a message sent before, and the agent never gets it.
 - **A message is typed** with `orca terminal send`. An agent at work reads it without stopping. The mail of Orca needs a
   terminal that sends it, and flow has none.
@@ -220,7 +237,8 @@ the program `orca`. Each choice here was tried in Orca 1.4.310:
 - **An agent has no other MCP server than flow**, with `--strict-mcp-config`: one that the maintainer added could hold the
   tools that answer an agent.
 - **An agent asks for no permission**: flow starts it with `--permission-mode bypassPermissions`, as nobody is at its
-  terminal to allow a command. So it can run anything that the user of flow can.
+  terminal to allow a command. So it can run anything that the user of flow can. It has no dialog and no plan mode
+  either, which would wait for somebody: it asks by its report.
 - **The maintainer opens each repository once in Claude Code**, to trust it: its worktrees are then trusted too. Else the
   agent does not start, and flow says what its terminal asks.
 
@@ -235,7 +253,7 @@ A run takes one subject through a workflow, in a worktree for it alone. It has a
 | `prompts/`, `systems/` | what each agent was given |
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
-- **A report is taken, then acted on**, in two steps: the agent has its answer before flow stops it.
+- **A report is kept, then acted on**, in two steps: the agent does not wait for what comes next.
 - **An agent that does not `keep` its conversation is stopped when its task is done.** One that does gets its next task as
   a message, or a new conversation when it has ended.
 - **What fails between two tasks pauses the run**, as an agent that stops does: an agent that does not start, or cannot be
@@ -275,7 +293,8 @@ are no tools: the agent does not see them.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
   even over the number: the maintainer does not wait.
 - **A run that is paused keeps its place.** What paused it, such as a limit of the API, may pause each one: the rest of the
-  queue then waits, in place of starting and failing in turn. A restart or a stop of the run has the queue go on.
+  queue then waits, in place of starting and failing in turn. A stop of the run frees its place. After a
+  restart, it has it until it asks or ends.
 - **`runs_set_parallel` changes the number while flow runs.** It is kept in `parallel`, in the folder of the runs, until
   the maintainer wants the one of the settings again. A smaller one stops no run, and 0 keeps the queue from going on.
 - **flow makes the worktree of a run**, through Orca, on a branch with the name of the run, such as `flow-12`. The
@@ -285,11 +304,11 @@ are no tools: the agent does not see them.
   so. Its branch goes only when it is merged. After `runs_stop`, all stays.
 - **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
 - **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
-  waits already is told as it joins. With no session, flow goes on and nobody is told, until one joins.
+  waits already is told as it joins, but not the end of a run. With no session, flow goes on and nobody is told.
 - **It is the mail of Orca, sent by the session to itself**, as a mail needs a terminal that sends it. It waits while the
   maintainer types. A text typed in their terminal would be sent with what they have begun to write: tried in Orca
   1.4.310.
-- **The news go through the trait `Channel`**, and `OrcaMail` is the one channel today. Slack or Teams can be another.
+- **The news go through the trait `Channel`**, and `OrcaMail` is the one channel.
 - **flow does not start when a run that is not over cannot be opened**, such as after a mistake in its workflow: its agent
   may still be at work, and nobody could stop it.
 
@@ -318,19 +337,13 @@ left out, and writes that type to the journal, never the agent's JSON.
 
 ## A bug that comes back
 
-The question is whether the loop goes round on one problem. A family answered it with a free name, compared letter by
-letter. In the runs of coding-team, 95 high findings came after a first review: 50 had the id or the family of an earlier
-one, and 9 of the other 45 named the same decision at another place, which the comparison missed.
+The question is whether the loop goes round on one problem. The reviewer of `ultra` reads the earlier reviews, so it names
+the earlier finding, in `again`. Its prompt says when two bugs are of the same type. Two examples:
 
-The reviewer reads the earlier reports, so it names an earlier finding instead, in `again`. The prompt of `review` says
-when two bugs are of the same type.
+- the same type: "when a worker asks the maintainer" is wrong in `rules.md`, then in `prompts/code.md`;
+- not the same type: two missing tests, of two behaviours.
 
-Two examples for it, from past runs:
-
-- flow-102, the same type: "when a worker asks the maintainer" is wrong in `rules.md`, then in `prompts/code.md`.
-- flow-127, not the same type: two missing tests, of two behaviours.
-
-Not measured: whether a reviewer gives `again` better than it gave a family.
+A bug that comes back is studied before its next fix (R3). One that is back after its study goes to `stuck` (R4).
 
 ## The maintainer
 
@@ -339,7 +352,8 @@ Not measured: whether a reviewer gives `again` better than it gave a family.
 | has an agent at work | goes to that agent at once |
 | waits on an agent's question | is the answer, and goes to that agent |
 | is paused, and the agent of its task is still there | goes to that agent, and the run goes on |
-| is paused, and that agent has ended or never got its task | is refused: restart the task or stop the run |
+| is paused, and that agent has ended, never got its task or has reported it | is refused: restart the task or stop the run |
+| is in the queue | is refused: no agent is there |
 | has ended | is refused, and flow says so |
 
 The maintainer can also stop a run at any time.
@@ -353,10 +367,12 @@ The agent that knows the case asks, when its prompt or its task needs it:
 
 | The case | Who asks |
 | --- | --- |
-| a task cannot go on, or the issue is already done | the agent of the task |
+| a task cannot go on | the agent of the task |
 | a type of bug is back after its study (R4), or three fixes of the pull request were not enough (P3) | a new agent, in the task `stuck`: it has the reports, says what does not work, and gives options |
 | the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
 | the merge is blocked, or the pull request moved again after several tries | the agent of the forge, in its task `merge` |
+
+When the issue is already done, `code` reports `nothing_to_do`, and the run ends with no question (D2).
 
 **The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether `merge`
 asks is the choice of each workflow: no guard stands between a pull request that is ready and its merge.
@@ -382,9 +398,8 @@ So an agent stays open until its task is finished, even one that is new for each
 ### An agent that stops
 
 An agent can end with no report that a guard reads: it crashed, its terminal was closed, the API cut it, such as at a
-limit, or its report is `failed`. flow then pauses the run and tells the maintainer, with the task and the `summary` when
-there is one. It is a fact, not a
-question: flow proposes nothing, and starts nothing on its own. The maintainer either:
+limit, or its report is `failed`. flow then pauses the run and tells the maintainer why, with the last report. It is a
+fact, not a question: flow starts nothing on its own. The maintainer either:
 
 - **speaks to the agent**, when it is still there;
 - **restarts the task**: the same prompt, filled again, to a new conversation of the agent. The run is still in its state;
@@ -395,6 +410,7 @@ one task, then pauses the run with its last words. It asks for nothing:
 
 - while a command or a subagent of the agent still runs, such as a wait for the CI, as its end wakes the agent. One that
   never ends, such as a server, hides an agent that forgot;
+- while a turn that the agent planned is to come;
 - at the end of the turn where the agent gave a report.
 
 **flow writes to an agent that gave a report once that turn is over**, the next task as well as an answer, and waits 20 s
@@ -404,45 +420,5 @@ for it at most. Claude reads a message in the turn under way or in the next one,
 The agent of a paused run may still be there: after a limit of the API, `runs_say` goes on with it, in the same
 conversation. When a command that it had started wakes it, its report is taken as if the run were not paused.
 
-The journal keeps a `failed` report, but `reports` does not have it: a task that failed counts for nothing in a guard.
-
-## What to take from the first server
-
-| In `4thlabs/flow-test` | What for |
-| --- | --- |
-| `report.rs` | the form of a report, and every problem at its place. It takes a `null` for a key left out: see the trap above |
-| `journal.rs` | the journal of an issue |
-| `ledger.rs` | the state of each finding, computed from the reports |
-| `runner.rs`, `runner/orca.rs` | start an agent in Orca, send it a message, stop it |
-| `workflows/rules.md`, `workflows/prompts/` | the agents' texts, to compare with the plugin's |
-
-Its `workflow/guards.rs` and its catalog of events go away: they are what this note replaces. Read each file before taking
-it: some may depend on the events.
-
-One rule of its guards was missing from the plugin's loop, and is in F1 above, as `spoke`: a fix that builds an answer of
-the maintainer is reviewed, as no finding covers it.
-
-Its loop differs in two other ways, not taken: a `triage` task gives a family to the findings that come back, and nothing
-limits the number of reviews.
-
-## The order of the work
-
-Six steps, each useful alone. The issues come later.
-
-1. **The reading of a workflow**: compile its expressions, and refuse what is wrong: an unknown state, name or key, a
-   `let` that uses itself, a last line with a guard. Every wrong name is given, each with its line; a wrong form gives
-   only its first problem, as serde does. A wrong workflow does not keep the others from running. A command `flow check`
-   can call it later, if it is useful.
-2. **The report and the journal**: validate a report, write the journal, read it again. From `report.rs` and `journal.rs`.
-3. **The engine**: take a transition, and fill a prompt. Its test walks the loop through random runs, with made-up
-   reports: each run must end, or come to the task `stuck`.
-4. **The agents in Orca**: start one, send it a message, stop it. From `runner.rs` and `runner/orca.rs`.
-5. **The run**: start a task, take its report, go to the next one, and go on after a stop.
-6. **The MCP tools**, each a route of the contract: give a report, answer a question, send a message, restart a task,
-   stop a run.
-
-To watch at the first real run: whether the reviewer gives `again` as it should. The study and R4 depend on it.
-
-## For later
-
-- **Tools for the forge in flow**, instead of the agent.
+The journal keeps a `failed` report, but `reports` does not have it: a task that failed counts for nothing in a guard that
+reads `reports`.
