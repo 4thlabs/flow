@@ -17,6 +17,7 @@ use flow_core::{News, Run, Runner, Runs};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::time::Instant;
 
 /// A workflow where `writer` keeps its conversation, and `reader` does not.
 const WORKFLOW: &str = r#"
@@ -76,8 +77,10 @@ struct Scene {
     at_rest: BTreeSet<u32>,
     /// Whether the runner cannot say, the next time, if an agent is at rest.
     is_unsure: bool,
-    /// Whether the runner takes an agent at rest for one at work, the next time, as it was before.
-    is_late: bool,
+    /// Until when the runner takes an agent at rest for one at work, as it was before.
+    late_until: Option<Instant>,
+    /// Whether the runner cannot tell, the next time, when an agent ends.
+    wait_fails: bool,
     /// The agents that cannot be stopped.
     stubborn: BTreeSet<u32>,
     /// Whether each start, each look at an agent at rest, and the end of each message waits for `goes_on`.
@@ -224,12 +227,16 @@ impl Runner for Stage {
             return Err(RunnerError::NoAnswer("it is busy".to_owned()));
         }
 
-        let is_late = std::mem::take(&mut scene.is_late);
+        let is_late = scene.late_until.is_some_and(|until| Instant::now() < until);
 
         Ok(!is_late && scene.at_rest.contains(session))
     }
 
     async fn ended(&self, session: &u32) -> Result<(), RunnerError> {
+        if std::mem::take(&mut self.scene.lock().expect("the scene").wait_fails) {
+            return Err(RunnerError::NoAnswer("it is busy".to_owned()));
+        }
+
         loop {
             // Before the look, so that no end comes between the two.
             let ends = self.ends.notified();
@@ -1145,32 +1152,51 @@ async fn an_agent_that_asked_is_not_asked_by_a_second_look() {
     assert!(stage.calls().is_empty());
 }
 
-#[tokio::test]
-async fn a_turn_that_ends_during_the_look_counts_once() {
-    let (place, stage) = (Place::new(), Stage::default());
-    let open = async || {
-        let folder = place.path("runs");
-        let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+/// The runs of `place`.
+async fn open(place: &Place, stage: &Stage) -> Runs<Stage> {
+    let folder = place.path("runs");
+    let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
 
-        runs.expect("the folder").0
-    };
-    let runs = open().await;
+    runs.expect("the folder").0
+}
+
+/// flow stops: returns once nothing holds the run `name` any more, so that it can be opened again.
+async fn leave(runs: Runs<Stage>, name: &str) {
+    let mut at_work = runs.run(name).await.expect("it is there").at_work();
+
+    drop(runs);
+
+    // It fails once the run is dropped.
+    while at_work.changed().await.is_ok() {}
+}
+
+/// The runs of `place`, with one whose agent stopped while flow was away. A first look at it waits for `goes_on`. Gives
+/// the name of the run and of the conversation too.
+async fn open_during_a_look(place: &Place, stage: &Stage) -> (Runs<Stage>, String, String) {
+    let runs = open(place, stage).await;
     let name = start(&runs, place.opening()).await.expect("it starts");
     let writer = conversation(&runs.run(&name).await.expect("it is there"));
 
-    drop(runs);
+    leave(runs, &name).await;
     stage.calls();
     stage.rest(1);
     stage.scene.lock().expect("the scene").is_slow = true;
 
-    let runs = open().await;
+    let runs = open(place, stage).await;
+
+    stage.begins.notified().await;
+    (runs, name, writer)
+}
+
+#[tokio::test]
+async fn a_turn_that_ends_during_the_look_counts_once() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let (runs, name, writer) = open_during_a_look(&place, &stage).await;
     let ends = async || {
         let told = runs.turn_ended(&name, &writer, over()).await;
 
         told.expect("the run").expect("it is taken")
     };
-
-    stage.begins.notified().await;
 
     // The end of the turn waits for the look, which tells the agent.
     let (told, ()) = tokio::join!(biased; ends(), async {
@@ -1192,76 +1218,73 @@ async fn a_turn_that_ends_during_the_look_counts_once() {
 }
 
 #[tokio::test]
-async fn a_turn_cut_while_the_agent_is_asked_pauses_the_run() {
-    let (place, stage) = (Place::new(), Stage::default());
-    let open = async || {
-        let folder = place.path("runs");
-        let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+async fn a_turn_cut_during_the_look_pauses_the_run() {
+    // Before the agent is asked, then once it has the message, and the runner has not returned yet.
+    for is_asked in [false, true] {
+        let (place, stage) = (Place::new(), Stage::default());
+        let (runs, name, writer) = open_during_a_look(&place, &stage).await;
+        let ask = async || {
+            stage.goes_on.notify_one();
+            stage.sends.notified().await;
+        };
 
-        runs.expect("the folder").0
-    };
-    let runs = open().await;
-    let name = start(&runs, place.opening()).await.expect("it starts");
-    let writer = conversation(&runs.run(&name).await.expect("it is there"));
+        if is_asked {
+            ask().await;
+        }
 
-    drop(runs);
-    stage.rest(1);
-    stage.scene.lock().expect("the scene").is_slow = true;
+        let cut = Turn::Cut {
+            why: "rate_limit".to_owned(),
+        };
+        let (told, ()) = tokio::join!(biased; runs.turn_ended(&name, &writer, cut), async {
+            if !is_asked {
+                ask().await;
+            }
 
-    let runs = open().await;
+            stage.goes_on.notify_one();
+        });
 
-    stage.begins.notified().await;
-    stage.goes_on.notify_one();
-    // The agent has the message, and the runner has not returned yet.
-    stage.sends.notified().await;
-
-    let cut = Turn::Cut {
-        why: "rate_limit".to_owned(),
-    };
-    let (told, ()) = tokio::join!(biased; runs.turn_ended(&name, &writer, cut), async {
-        stage.goes_on.notify_one();
-    });
-
-    assert_eq!(told.expect("the run").expect("it is taken"), None);
-    assert_eq!(
-        runs.run(&name).await.expect("it is there").status(),
-        &paused("the agent of write was cut: rate_limit")
-    );
+        assert_eq!(told.expect("the run").expect("it is taken"), None);
+        assert_eq!(
+            runs.run(&name).await.expect("it is there").status(),
+            &paused("the agent of write was cut: rate_limit"),
+            "asked: {is_asked}"
+        );
+    }
 }
 
 #[tokio::test]
 async fn the_runs_ask_the_agents_that_stopped_while_flow_was_away() {
-    let (place, stage) = (Place::new(), Stage::default());
-    let open = async || {
-        let folder = place.path("runs");
-        let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    for (is_unsure, is_late, wait_fails) in [
+        (false, false, false),
+        (true, false, false),
+        (false, true, false),
+        // The second look must not come at once.
+        (false, true, true),
+    ] {
+        let (place, stage) = (Place::new(), Stage::default());
+        let runs = open(&place, &stage).await;
+        let name = start(&runs, place.opening()).await.expect("it starts");
 
-        runs.expect("the folder").0
-    };
-    let mut runs = open().await;
-
-    start(&runs, place.opening()).await.expect("it starts");
-
-    for (is_unsure, is_late) in [(false, false), (true, false), (false, true)] {
-        drop(runs);
+        leave(runs, &name).await;
         stage.calls();
         stage.rest(1);
+        // The clock goes to the next look at once, when there is nothing else to do.
+        tokio::time::pause();
 
         {
             let mut scene = stage.scene.lock().expect("the scene");
 
             scene.is_unsure = is_unsure;
-            scene.is_late = is_late;
+            scene.late_until = is_late.then(|| Instant::now() + Duration::from_secs(2));
+            scene.wait_fails = wait_fails;
         }
 
-        // The clock goes to the next look at once, when there is nothing else to do.
-        tokio::time::pause();
-
-        runs = open().await;
-
+        let _runs = open(&place, &stage).await;
         let asked = tokio::time::timeout(Duration::from_secs(3600), stage.sends.notified());
 
-        asked.await.expect("it is asked");
+        asked.await.unwrap_or_else(|_| {
+            panic!("unsure: {is_unsure}, late: {is_late}, failed wait: {wait_fails}")
+        });
         assert_eq!(stage.calls(), [ASKED]);
         tokio::time::resume();
     }

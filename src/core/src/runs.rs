@@ -311,8 +311,9 @@ impl<R: Runner> Runs<R> {
 
         let mut run = self.run(name).await?;
 
-        // It waited for a look that saw the agent at rest, and asked it for its report.
-        if run.has_asked_since(came) {
+        // It waited for a look that saw the agent at rest, and asked it for its report. The maintainer must know of a turn
+        // that was cut, all the same.
+        if !matches!(turn, Turn::Cut { .. }) && run.has_asked_since(came) {
             return Some(Ok(None));
         }
 
@@ -363,6 +364,8 @@ impl<R: Runner> Runs<R> {
 
                     if let Err(error) = runner.ended(&session).await {
                         tracing::error!("{name}: {error}");
+                        // Two looks in a row would see the same.
+                        tokio::time::sleep(AGAIN).await;
                     }
                 };
 
@@ -374,7 +377,7 @@ impl<R: Runner> Runs<R> {
                         // Out of the race: the change that it makes must not drop it halfway.
                         has_looked = act(&name, &run, false).await;
 
-                        // There is none when the runner could not tell.
+                        // There is no change when the look failed, or the agent is still there.
                         let _ = tokio::time::timeout(AGAIN, at_work.changed()).await;
                     }
                     () = tokio::time::sleep(AGAIN), if !has_looked => {
