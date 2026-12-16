@@ -207,7 +207,8 @@ the program `orca`. Each choice here was tried in Orca 1.4.310:
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
 - **An agent is known by its process**, the `incarnationId` of Orca. When an agent crashed, Orca may open a shell at its
   place, with the same tab and the same `ptyId`: flow sees that its agent has ended, and types nothing there. A handle
-  that Orca no longer knows is looked for again by this process. Not tried: whether it stays the same when Orca restarts.
+  that Orca no longer knows is looked for again by this process. When the machine of Orca restarts, the agents
+  end: flow then pauses their runs.
 - **The first prompt is a file**, given to the agent as it starts, so no shell changes the text. It has 120 KiB at most.
 - **An agent has started once Orca sees it work.** Orca takes a message sent before, and the agent never gets it.
 - **A message is typed** with `orca terminal send`. An agent at work reads it without stopping. The mail of Orca needs a

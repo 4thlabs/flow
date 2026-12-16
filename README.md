@@ -1,0 +1,162 @@
+# flow
+
+flow takes issues to their merge with a team of coding agents: one codes, another one reviews, a third one takes care of
+the pull request. You give the issues, answer the questions, and say yes to the merge.
+
+What the agents do, and in which order, is in a TOML file. A new workflow is a new folder, with no Rust to write.
+
+It runs [Claude Code](https://claude.com/claude-code) agents in the terminals of Orca, and you talk to it from any Claude
+Code session, by MCP. It is young: only a few small issues have gone through it.
+
+## Start it
+
+You need the latest stable Rust, Orca, Claude Code, and `gh` with your account. Each repository must be in Orca, and opened
+once in Claude Code, which asks whether you trust it.
+
+1. Build it: `cargo build --release -p flow-server`.
+2. Write its settings, `flow.toml`:
+
+   ```toml
+   listen    = "127.0.0.1:4170"
+   workflows = "workflows"  # a relative path starts from the folder of this file
+   runs      = "runs"       # where the runs are kept
+   parallel  = 2            # how many runs work at once
+   language  = "English"    # the one of the questions
+   orca      = "orca"       # the program of Orca
+   ```
+
+3. Start it: `target/release/flow serve flow.toml`.
+4. Tell Claude Code, once: `claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp`.
+
+> [!WARNING]
+> The agents ask for no permission: they can run any command that you can. flow has no password either, so it listens on
+> your machine only.
+
+## Use it
+
+Open a Claude Code session in Orca, and talk to it:
+
+- "Join flow": the questions come to this session from now on.
+- "Run the issues 12, 13 and 14 of 4thlabs/flow with `fast`."
+- "Where are the runs?"
+- "Run 4 at once."
+
+It calls these tools:
+
+| Tool | What it does |
+| --- | --- |
+| `runs_join` | has flow write to this session when a run asks, is paused or ends |
+| `runs_start` | puts an issue in the queue, with its workflow |
+| `runs_list` | gives every run, and where it is |
+| `runs_show` | gives one run, with its last report and its questions |
+| `runs_say` | gives your words to the agent of a run: an answer, or a message while it works |
+| `runs_restart` | starts the task of a paused run again. What was done before it stays |
+| `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
+| `runs_parallel`, `runs_set_parallel` | give and change how many runs work at once |
+
+A run is one issue that goes through a workflow, in a worktree that flow makes, and removes once it has ended. It is:
+
+| Status | What it means |
+| --- | --- |
+| `queued` | it waits for a place |
+| `working` | an agent is at work |
+| `asking` | it waits for your answer, and leaves its place to another run |
+| `paused` | its agent stopped, or something failed. It keeps its place until you restart or stop it |
+| `ended` | it went through its workflow |
+| `stopped` | you stopped it |
+
+When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile
+could not report it: its run stays `working`, with nobody at work, until you write to the agent, such as "give your report".
+When the machine restarts, the agents stop too: start flow, join it, and restart the paused runs.
+
+## The workflows
+
+**`fast`, for a small change**: one review, then the pull request.
+
+```mermaid
+flowchart LR
+  Dev --> Review
+  Review -->|nothing serious| PR
+  Review -->|to fix| Fix
+  Fix --> PR
+  PR -->|conflict, red CI, open thread| Fix
+  PR -->|ready| Merge
+  Merge -->|you want a change| Fix
+  Merge -->|you say yes| End
+```
+
+**`ultra`, for the rest**: it reviews again after a serious fix, 3 times at most. A bug that comes back is studied before its
+next fix, and what is still serious after the last review gets its own issue.
+
+```mermaid
+flowchart LR
+  Dev --> Review
+  Review -->|nothing serious| PR
+  Review -->|to fix| Fix
+  Review -->|the same bug again| Study
+  Review -->|still serious the third time| FollowUp
+  Study --> Fix
+  FollowUp --> PR
+  Fix -->|serious| Review
+  Fix -->|minor| PR
+  PR -->|conflict, red CI, open thread| Fix
+  PR -->|ready| Merge
+  Merge -->|you want a change| Fix
+  Merge -->|you say yes| End
+```
+
+In both, when the fixes do not work, an agent says why and asks you what to do.
+
+## Write a workflow
+
+A workflow is a folder of `workflows/`, whose name is its own. It has a `workflow.toml`, and the prompts of its tasks. This
+one has a text written, then checked, 3 times at most:
+
+```toml
+first = "Write"
+
+# `keep`: the same conversation for all its tasks. Else each task has a new one.
+[agents]
+writer = { cli = "claude", model = "claude-opus-5-5", effort = "medium", keep = true, system = ["../shared/rules.md"] }
+reader = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", system = ["../shared/rules.md"] }
+
+[tasks]
+write = { prompt = "prompts/write.md", agent = "writer" }
+check = { prompt = "prompts/check.md", agent = "reader" }
+
+# Names for the guards and the prompts.
+[let]
+findings = "size(reports) == 0 ? [] : report.points.filter(p, p.kind == 'finding')"
+checks   = "size(reports.filter(r, r.task == 'check'))"
+
+[state.Write]
+do   = "write"
+next = [{ id = "W1", to = "Check" }]
+
+[state.Check]
+do   = "check"
+next = [
+  { id = "C1", if = "size(findings) == 0 || checks >= 3", to = "End" },
+  { id = "C2", to = "Write" },
+]
+
+[state.End]
+```
+
+- **A state does a task, then takes the first line of `next` whose `if` holds.** The last line has none.
+- **An `if` is a [CEL](https://cel.dev) expression on the reports of the agents.** Every task ends with the same form of
+  report: an outcome, a summary, and points such as a `finding` or a `question`.
+- **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{findings}}`.
+- **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
+
+Then have it go through random reports. Each run must end, or come to a task called `stuck`, which asks you what to do, and
+each line of `next` must be taken at least once:
+
+```bash
+FLOW_WORKFLOW=<its folder> cargo test --release -p flow-core --test simulation
+```
+
+## Read more
+
+- [The design](docs/workflow-format.md): the format, the reports, the runs, and why they are so.
+- [The coding rules](docs/CODING_RULES.md), and [the guide of the agents](AGENTS.md) that work on this repository.
