@@ -5,14 +5,14 @@ Guidance for AI coding agents working in this repository.
 flow orchestrates a team of coding agents, from workflows written as data: TOML files, whose guards are CEL expressions.
 It is a server in Rust, that Claude Code sessions reach by MCP. It starts the agents, takes their reports, decides the
 next step, and passes their questions to the maintainer. It takes a run through its workflow, from the reports of its
-agents, which it starts in Orca. Only a few small issues have gone through it.
+agents, which it starts in Orca.
 
 The maintainer writes in French: answer in French. Code, comments, docs and commit messages are in English.
 
 ## Read first
 
 `README.md` says what flow does and how to use it. `docs/workflow-format.md` is the design: the decisions, the loop
-`ultra`, the report, the journal, the prompts, and the order of the work. Read both before any change. When a decision changes, change them in the same commit.
+`ultra`, the report, the journal and the prompts. Read both before any change. When a decision changes, change them in the same commit.
 
 - **The engine names no workflow, state, task or guard.** What is particular to a loop goes in its TOML file or its
   prompts, never in Rust.
@@ -20,8 +20,6 @@ The maintainer writes in French: answer in French. Code, comments, docs and comm
 - **After a change of a workflow, test it again** before saying that it works.
   `FLOW_RUNS=8000 cargo test --release -p flow-core --test simulation` goes through each one at random, with made-up
   reports, and `FLOW_WORKFLOW=ultra` takes one only.
-
-The first server, `4thlabs/flow-test` (archived), is a stock of code to take from, not the base. Read its `origin/main`.
 
 ## Layout
 

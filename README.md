@@ -5,9 +5,6 @@ the pull request. You give the issues, answer the questions, and say yes to the 
 
 What the agents do, and in which order, is in a TOML file. A new workflow is a new folder, with no Rust to write.
 
-It runs [Claude Code](https://claude.com/claude-code) agents in the terminals of Orca, and you talk to it from any Claude
-Code session, by MCP. It is young: only a few small issues have gone through it.
-
 ## Start it
 
 You need the latest stable Rust, Orca, Claude Code, and `gh` with your account. Each repository must be in Orca, and opened
@@ -53,7 +50,7 @@ It calls these tools:
 | `runs_start` | puts an issue in the queue, with its workflow |
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
-| `runs_say` | gives your words to the agent of a run: an answer, or a message while it works |
+| `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there |
 | `runs_restart` | starts the task of a paused run again. What was done before it stays |
 | `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
 | `runs_parallel`, `runs_set_parallel` | give and change how many runs work at once |
@@ -65,7 +62,7 @@ A run is one issue that goes through a workflow, in a worktree that flow makes, 
 | `queued` | it waits for a place |
 | `working` | an agent is at work |
 | `asking` | it waits for your answer, and leaves its place to another run |
-| `paused` | its agent stopped, or something failed. It keeps its place until you restart or stop it |
+| `paused` | its agent stopped, or something failed. It keeps its place, and waits for you to write to its agent, restart it or stop it |
 | `ended` | it went through its workflow |
 | `stopped` | you stopped it |
 
@@ -80,21 +77,24 @@ When the machine restarts, the agents stop too: start flow, join it, and restart
 ```mermaid
 flowchart LR
   Dev --> Review
+  Dev -->|already done| End
   Review -->|nothing serious| PR
   Review -->|to fix| Fix
   Fix --> PR
   PR -->|conflict, red CI, open thread| Fix
   PR -->|ready| Merge
   Merge -->|you want a change| Fix
+  Merge -->|it moved meanwhile| PR
   Merge -->|you say yes| End
 ```
 
-**`ultra`, for the rest**: it reviews again after a serious fix, 3 times at most. A bug that comes back is studied before its
+**`ultra`, for the rest**: it reviews again after a serious fix, with 3 reviews at most in all. A bug that comes back is studied before its
 next fix, and what is still serious after the last review gets its own issue.
 
 ```mermaid
 flowchart LR
   Dev --> Review
+  Dev -->|already done| End
   Review -->|nothing serious| PR
   Review -->|to fix| Fix
   Review -->|the same bug again| Study
@@ -106,6 +106,7 @@ flowchart LR
   PR -->|conflict, red CI, open thread| Fix
   PR -->|ready| Merge
   Merge -->|you want a change| Fix
+  Merge -->|it moved meanwhile| PR
   Merge -->|you say yes| End
 ```
 
@@ -148,13 +149,13 @@ next = [
 ```
 
 - **A state does a task, then takes the first line of `next` whose `if` holds.** The last line has none.
-- **An `if` is a [CEL](https://cel.dev) expression on the reports of the agents.** Every task ends with the same form of
+- **An `if` is a [CEL](https://cel.dev) expression on the journal: the reports of the agents and your messages.** Every task ends with the same form of
   report: an outcome, a summary, and points such as a `finding` or a `question`.
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{findings}}`.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 
 Then have it go through random reports. Each run must end, or come to a task called `stuck`, which asks you what to do, and
-each line of `next` must be taken at least once:
+each line of `next` must be taken at least once. More than 100 tasks before one or the other is a failure too:
 
 ```bash
 FLOW_WORKFLOW=<its folder> cargo test --release -p flow-core --test simulation
