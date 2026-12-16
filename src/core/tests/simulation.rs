@@ -10,8 +10,9 @@
 //! - `FLOW_SEED=12` goes only through the runs of one seed, such as the one of a failure.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
+use std::{env, fs, thread};
 
 use flow_api::{Outcome, Point, Severity};
 use flow_core::check;
@@ -24,6 +25,9 @@ mod made_up;
 
 /// The task that tells the maintainer that the run goes round. By its name, for the tests only: flow knows no task.
 const STUCK: &str = "stuck";
+
+/// The most cores that the runs take: the machine has other work, such as the agents of flow.
+const CORES: usize = 8;
 
 /// How many times a run comes to `stuck` before the maintainer stops it.
 const PATIENCE: u32 = 5;
@@ -212,6 +216,38 @@ fn number(name: &str) -> Option<u64> {
     Some(text.parse().expect("a number"))
 }
 
+/// The usual run and the hard one of each seed, shared between the cores.
+fn walks(name: &str, loaded: &Loaded, seeds: &RangeInclusive<u64>) -> Vec<(Walk, Walk)> {
+    let cores = thread::available_parallelism().map_or(1, |cores| cores.get().min(CORES));
+    let of_core = |core| {
+        let seeds = seeds.clone().skip(core).step_by(cores);
+
+        seeds.map(|seed| {
+            let usual = walk(name, loaded, seed, false);
+            let hard = walk(name, loaded, seed, true);
+
+            assert!(
+                hard.quiet <= limit(name),
+                "{name}, seed {seed}: {} tasks with the maintainer told nothing",
+                hard.quiet
+            );
+            (usual, hard)
+        })
+    };
+
+    thread::scope(|scope| {
+        let threads: Vec<_> = (0..cores)
+            .map(|core| scope.spawn(move || of_core(core).collect::<Vec<_>>()))
+            .collect();
+
+        // One that panics has told its seed.
+        threads
+            .into_iter()
+            .flat_map(|thread| thread.join().expect("each of its runs ends"))
+            .collect()
+    })
+}
+
 #[test]
 fn every_run_ends_or_is_stuck() {
     let seed = number("FLOW_SEED");
@@ -225,19 +261,9 @@ fn every_run_ends_or_is_stuck() {
         let mut taken = BTreeSet::new();
         let (mut quiet, mut hard_quiet) = (0, 0);
 
-        for seed in seeds.clone() {
-            let (usual, hard) = (
-                walk(&name, &loaded, seed, false),
-                walk(&name, &loaded, seed, true),
-            );
-
+        for (usual, hard) in walks(&name, &loaded, &seeds) {
             quiet = quiet.max(usual.quiet);
             hard_quiet = hard_quiet.max(hard.quiet);
-            assert!(
-                hard.quiet <= limit(&name),
-                "{name}, seed {seed}: {} tasks with the maintainer told nothing",
-                hard.quiet
-            );
             taken.extend(usual.taken);
             taken.extend(hard.taken);
         }
