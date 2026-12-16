@@ -7,8 +7,12 @@ What the agents do, and in which order, is in a TOML file. A new workflow is a n
 
 ## Start it
 
-You need the latest stable Rust, Orca, Claude Code, and `gh` with your account. Each repository must be in Orca, and opened
-once in Claude Code, which asks whether you trust it.
+You need Orca, Claude Code, and the latest stable Rust to build flow. For each repository:
+
+- add it to Orca, which makes the worktrees;
+- open it once in Claude Code, and say that you trust it. Else its agents do not start: skipping the permissions, as flow
+  does, does not skip this question;
+- have the program of its forge logged in, such as `gh` for GitHub: the agents open and merge the pull requests with it.
 
 1. Build it: `cargo build --release -p flow-server`.
 2. Write its settings, `flow.toml`:
