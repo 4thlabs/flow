@@ -33,6 +33,7 @@ fn each_case_takes_its_transition() {
     let merge = |points| report("merge", Done, 1, points);
     let fix = |head| report("fix", Done, head, vec![]);
     let study = || report("study", Done, 2, vec![]);
+    let stuck = || report("stuck", Done, 2, vec![]);
     let workflow = parse(ultra());
 
     for (state, what, expected) in [
@@ -117,6 +118,22 @@ fn each_case_takes_its_transition() {
                 pr(high()),
                 pr(high()),
             ],
+            "P3",
+        ),
+        // Those with no finding do not count, nor those before the maintainer was told.
+        (
+            "PR",
+            vec![pr(vec![]), pr(vec![]), pr(vec![]), pr(high())],
+            "P1",
+        ),
+        (
+            "PR",
+            [vec![pr(high()); 4], vec![stuck(), fix(2), pr(high())]].concat(),
+            "P1",
+        ),
+        (
+            "PR",
+            [vec![pr(high()); 4], vec![stuck()], vec![pr(high()); 4]].concat(),
             "P3",
         ),
         ("Merge", vec![merge(vec![])], "M1"),
@@ -215,6 +232,15 @@ fn a_high_that_nobody_fixed_is_left() {
 
         assert!(left.contains("F2") && !left.contains("F1"), "{left}");
     }
+
+    // The next review of `ultra` finds it again: its fix did not work.
+    let again = vec![finding("F1", High, Some("F1"))];
+
+    push(&mut journal, report("review", Done, 2, again));
+
+    let left = fill(&parse(ultra()), "{{left}}", &journal);
+
+    assert!(left.contains("F1"), "{left}");
 }
 
 #[test]
