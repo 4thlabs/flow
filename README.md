@@ -118,6 +118,8 @@ In both, when the fixes do not work, an agent says why and asks you what to do.
 
 ## Write a workflow
 
+In this repository, Claude Code has the skill `create-workflow` for it: say what the workflow must do. By hand:
+
 A workflow is a folder of `workflows/`, whose name is its own. It has a `workflow.toml`, and the prompts of its tasks. This
 one has a text written, then checked, 3 times at most:
 
