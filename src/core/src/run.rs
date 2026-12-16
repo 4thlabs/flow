@@ -38,9 +38,9 @@ pub struct Run<R: Runner> {
     at_work: watch::Sender<Option<R::Session>>,
     /// How many times the agent at work was asked for its report.
     reminders: u32,
-    /// Whether the agent at work may have ended its turn while flow was not there to take it.
-    may_have_stopped: bool,
-    /// When [`Run::look`] asked the agent at work for its report.
+    /// How many more times to look whether the agent at work ended its turn while flow was not there to take it.
+    looks: u32,
+    /// The moment just before [`Run::look`] asked the agent at work for its report.
     asked: Option<Instant>,
     turns: Turns,
 }
@@ -87,6 +87,10 @@ pub enum RunError {
 /// How many times flow asks an agent for the report of one task. More than once, as a message may reach it just after it
 /// ended its turn.
 const REMINDERS: u32 = 2;
+
+/// How many times flow looks whether an agent ended its turn while flow was not there. More than once, as the runner may
+/// take an agent that has just ended its turn for one at work.
+const LOOKS: u32 = 2;
 
 /// What flow needs to go on after it stopped.
 #[derive(Debug, Serialize, Deserialize)]
@@ -168,7 +172,7 @@ impl<R: Runner> Run<R> {
             kept,
             at_work: watch::Sender::default(),
             reminders: 0,
-            may_have_stopped: false,
+            looks: 0,
             asked: None,
             turns: Turns::default(),
         };
@@ -230,7 +234,7 @@ impl<R: Runner> Run<R> {
             kept,
             at_work: watch::Sender::default(),
             reminders: 0,
-            may_have_stopped: false,
+            looks: 0,
             asked: None,
             turns: Turns::default(),
         };
@@ -250,7 +254,10 @@ impl<R: Runner> Run<R> {
             run.turns.reported(conversation);
         }
 
-        run.may_have_stopped = run.kept.status == Status::Working && run.unseen().is_none();
+        if run.kept.status == Status::Working && run.unseen().is_none() {
+            run.looks = LOOKS;
+        }
+
         run.tell();
         Ok(run)
     }
@@ -359,7 +366,7 @@ impl<R: Runner> Run<R> {
 
         check(&report, &task, &head, self.journal().entries()).map_err(RunError::Report)?;
         self.push(agent, What::Report { report }).await?;
-        self.may_have_stopped = false;
+        self.looks = 0;
 
         if let Some(conversation) = self.conversation() {
             self.turns.reported(conversation);
@@ -431,7 +438,7 @@ impl<R: Runner> Run<R> {
         self.send(talk, words).await?;
 
         self.reminders = 0;
-        self.may_have_stopped = false;
+        self.looks = 0;
 
         let words = words.to_owned();
         let what = match is_answer {
@@ -447,7 +454,7 @@ impl<R: Runner> Run<R> {
         self.set(Status::Working).await
     }
 
-    /// Sees whether the agent is still there, and pauses the run when it is not. The first time after [`Run::open`], asks an
+    /// Sees whether the agent is still there, and pauses the run when it is not. The first times after [`Run::open`], asks an
     /// agent at rest for its report, as the end of its turn came while flow was not there.
     ///
     /// # Errors
@@ -473,7 +480,7 @@ impl<R: Runner> Run<R> {
     /// Asks `agent` for the report of `task`, when it is at rest and nothing told flow so. It never pauses the run: a command
     /// may still wake the agent, which only the end of its next turn tells.
     async fn ask_if_stopped(&mut self, task: &str, agent: &str) -> Result<(), RunError> {
-        if !self.may_have_stopped {
+        if self.looks == 0 {
             return Ok(());
         }
 
@@ -481,14 +488,23 @@ impl<R: Runner> Run<R> {
         let is_at_rest = self.runner.is_at_rest(&talk.session).await;
 
         if is_at_rest.map_err(RunError::Runner)? {
+            // Before, as the agent may read it, and end its turn, while the runner still sends it.
+            let asked = Instant::now();
+
             self.send(talk, &reminder(task)).await?;
-            self.asked = Some(Instant::now());
+            self.asked = Some(asked);
             self.reminders += 1;
+            self.looks = 0;
+        } else {
+            self.looks -= 1;
         }
 
-        // From now on, the end of a turn comes to flow.
-        self.may_have_stopped = false;
         Ok(())
+    }
+
+    /// Whether [`Run::look`] must still see if the agent ended its turn while flow was not there.
+    pub(crate) fn is_to_look_again(&self) -> bool {
+        self.looks > 0
     }
 
     /// Whether [`Run::look`] asked the agent for its report after `moment`. The end of a turn that came to flow before has
@@ -517,7 +533,7 @@ impl<R: Runner> Run<R> {
             return Ok(None);
         }
 
-        self.may_have_stopped = false;
+        self.looks = 0;
 
         let (task, _) = self.task()?;
         let why = match turn {
@@ -641,7 +657,7 @@ impl<R: Runner> Run<R> {
     /// Gives the task of the state to its agent: to the one that kept its conversation, or to a new one.
     async fn begin(&mut self) -> Result<(), RunError> {
         self.reminders = 0;
-        self.may_have_stopped = false;
+        self.looks = 0;
 
         if self.kept.worktree.is_none() {
             let (repo, name) = (&self.kept.opening.repo, self.name());

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use flow_api::{Outcome, Point, Report, Severity};
 use flow_core::journal::What;
@@ -75,9 +76,11 @@ struct Scene {
     at_rest: BTreeSet<u32>,
     /// Whether the runner cannot say, the next time, if an agent is at rest.
     is_unsure: bool,
+    /// Whether the runner takes an agent at rest for one at work, the next time, as it was before.
+    is_late: bool,
     /// The agents that cannot be stopped.
     stubborn: BTreeSet<u32>,
-    /// Whether each start, and each look at an agent at rest, waits for `goes_on`.
+    /// Whether each start, each look at an agent at rest, and the end of each message waits for `goes_on`.
     is_slow: bool,
     /// Why the next start fails.
     fails: Option<String>,
@@ -177,15 +180,24 @@ impl Runner for Stage {
     }
 
     async fn send(&self, session: &u32, text: &str) -> Result<(), RunnerError> {
-        let mut scene = self.scene.lock().expect("the scene");
+        let is_slow = {
+            let mut scene = self.scene.lock().expect("the scene");
 
-        if !scene.there.contains(session) {
-            return Err(RunnerError::NoAnswer("it has ended".to_owned()));
+            if !scene.there.contains(session) {
+                return Err(RunnerError::NoAnswer("it has ended".to_owned()));
+            }
+
+            scene.at_rest.remove(session);
+            scene.calls.push(format!("send {session} {text}"));
+            scene.is_slow
+        };
+
+        self.sends.notify_one();
+
+        if is_slow {
+            self.goes_on.notified().await;
         }
 
-        scene.at_rest.remove(session);
-        scene.calls.push(format!("send {session} {text}"));
-        self.sends.notify_one();
         Ok(())
     }
 
@@ -208,10 +220,13 @@ impl Runner for Stage {
 
         let mut scene = self.scene.lock().expect("the scene");
 
-        match std::mem::take(&mut scene.is_unsure) {
-            true => Err(RunnerError::NoAnswer("it is busy".to_owned())),
-            false => Ok(scene.at_rest.contains(session)),
+        if std::mem::take(&mut scene.is_unsure) {
+            return Err(RunnerError::NoAnswer("it is busy".to_owned()));
         }
+
+        let is_late = std::mem::take(&mut scene.is_late);
+
+        Ok(!is_late && scene.at_rest.contains(session))
     }
 
     async fn ended(&self, session: &u32) -> Result<(), RunnerError> {
@@ -993,9 +1008,10 @@ async fn an_agent_that_stopped_while_flow_was_away_is_asked_for_its_report() {
     drop(place.start(&stage).await.expect("it starts"));
     stage.calls();
 
-    // It is at work: the end of its turn will come to flow.
+    // It is at work, twice: the end of its turn will come to flow.
     let mut run = place.reopen(&stage).await;
 
+    run.look().await.expect("it looks");
     run.look().await.expect("it looks");
     stage.rest(1);
     run.look().await.expect("it looks");
@@ -1157,7 +1173,11 @@ async fn a_turn_that_ends_during_the_look_counts_once() {
     stage.begins.notified().await;
 
     // The end of the turn waits for the look, which tells the agent.
-    let (told, ()) = tokio::join!(biased; ends(), async { stage.goes_on.notify_one() });
+    let (told, ()) = tokio::join!(biased; ends(), async {
+        stage.goes_on.notify_one();
+        stage.sends.notified().await;
+        stage.goes_on.notify_one();
+    });
 
     assert_eq!(told, None);
     assert_eq!(stage.calls(), [ASKED]);
@@ -1169,6 +1189,44 @@ async fn a_turn_that_ends_during_the_look_counts_once() {
         runs.run(&name).await.expect("it is there").status(),
         Status::Paused { .. }
     ));
+}
+
+#[tokio::test]
+async fn a_turn_cut_while_the_agent_is_asked_pauses_the_run() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let open = async || {
+        let folder = place.path("runs");
+        let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+
+        runs.expect("the folder").0
+    };
+    let runs = open().await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let writer = conversation(&runs.run(&name).await.expect("it is there"));
+
+    drop(runs);
+    stage.rest(1);
+    stage.scene.lock().expect("the scene").is_slow = true;
+
+    let runs = open().await;
+
+    stage.begins.notified().await;
+    stage.goes_on.notify_one();
+    // The agent has the message, and the runner has not returned yet.
+    stage.sends.notified().await;
+
+    let cut = Turn::Cut {
+        why: "rate_limit".to_owned(),
+    };
+    let (told, ()) = tokio::join!(biased; runs.turn_ended(&name, &writer, cut), async {
+        stage.goes_on.notify_one();
+    });
+
+    assert_eq!(told.expect("the run").expect("it is taken"), None);
+    assert_eq!(
+        runs.run(&name).await.expect("it is there").status(),
+        &paused("the agent of write was cut: rate_limit")
+    );
 }
 
 #[tokio::test]
@@ -1184,16 +1242,26 @@ async fn the_runs_ask_the_agents_that_stopped_while_flow_was_away() {
 
     start(&runs, place.opening()).await.expect("it starts");
 
-    for is_unsure in [false, true] {
+    for (is_unsure, is_late) in [(false, false), (true, false), (false, true)] {
         drop(runs);
         stage.calls();
         stage.rest(1);
-        stage.scene.lock().expect("the scene").is_unsure = is_unsure;
+
+        {
+            let mut scene = stage.scene.lock().expect("the scene");
+
+            scene.is_unsure = is_unsure;
+            scene.is_late = is_late;
+        }
+
         // The clock goes to the next look at once, when there is nothing else to do.
         tokio::time::pause();
 
         runs = open().await;
-        stage.sends.notified().await;
+
+        let asked = tokio::time::timeout(Duration::from_secs(3600), stage.sends.notified());
+
+        asked.await.expect("it is asked");
         assert_eq!(stage.calls(), [ASKED]);
         tokio::time::resume();
     }

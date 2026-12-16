@@ -66,7 +66,7 @@ const WANTED: &str = "parallel";
 /// A run that went wrong, by its name, and why.
 pub type Failure = (String, RunError);
 
-/// The time before flow looks again at an agent, when the runner could not tell how it is.
+/// The time before flow looks again at an agent, when the runner could not tell how it is, or not for sure.
 const AGAIN: Duration = Duration::from_secs(60);
 
 impl<R: Runner> Runs<R> {
@@ -430,7 +430,7 @@ async fn wanted(file: &Path) -> Result<Option<u32>, RunError> {
 }
 
 /// Has the run `name` look at its agent, when it is still there, and act before on its last report when it `is_new` to flow.
-/// What goes wrong is logged, as nobody asked for it. Says whether nothing did.
+/// What goes wrong is logged, as nobody asked for it. Says whether there is no need to look again.
 async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Run<R>>>, is_new: bool) -> bool {
     let Some(run) = run.upgrade() else {
         return true;
@@ -449,7 +449,7 @@ async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Run<R>>>, is_new: bool
         tracing::error!("{name}: {error}");
     }
 
-    done.is_ok()
+    done.is_ok() && !run.is_to_look_again()
 }
 
 /// Where a run is: its status, and the length of its journal, as it may ask twice.

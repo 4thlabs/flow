@@ -417,11 +417,15 @@ one task, then pauses the run with its last words. It asks for nothing:
 - at the end of the turn where the agent gave a report.
 
 **A turn may also end while flow is stopped**, and nothing tells it later. So when flow opens a run again, whose agent has a
-task with no report, it looks once whether that agent is at rest, and then asks it for the report. This is the first of the
-two times, and the end of the next turn goes on from there. The look alone never pauses the run, however many times flow
-starts again: an agent at rest may wait for a command, which only the end of its turn tells for sure. One at work, one that
-asked the maintainer, and one whose run is paused are told nothing. When Orca cannot say, or does not list the agent, flow
-looks again a minute later. A turn that ends during the look counts once.
+task with no report, it looks whether that agent is at rest, and then asks it for the report. This is the first of the two
+times, and the end of the next turn goes on from there.
+
+- **The look alone never pauses the run**, however many times flow starts again: an agent at rest may wait for a command,
+  which only the end of its turn tells for sure.
+- **One at work, one that asked the maintainer, and one whose run is paused are told nothing.**
+- **An agent at work is looked at once more, a minute later**, unless flow hears of it before: Orca may not know yet that its
+  turn has just ended. When Orca cannot say, or does not list the agent, flow looks again each minute.
+- **A turn that ends during the look counts once**: the message answers it.
 
 **flow writes to an agent that gave a report once that turn is over**, the next task as well as an answer, and waits 20 s
 for it at most. Claude reads a message in the turn under way or in the next one, and no hook tells which: tried, with
