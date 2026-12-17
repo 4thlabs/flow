@@ -196,7 +196,8 @@ impl Runner for Orca {
             "--no-parent".into(),
         ];
 
-        // A branch that is gone was merged: Orca removes no other one, and main has its work.
+        // A branch that is gone was merged: Orca removes no other one, and main has its work. One merged with a rebase or a
+        // squash stays, as main does not hold its commits, and the worktree starts from it.
         if let Some(from) = from
             && git::has_branch(path, from)
                 .await

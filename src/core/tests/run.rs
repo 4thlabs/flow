@@ -8,12 +8,12 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use flow_api::{Outcome, Point, Report, Severity};
-use flow_core::journal::What;
+use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
 use flow_core::turns::Turn;
 use flow_core::workflow::{Loaded, list};
-use flow_core::{News, Run, Runner, Runs};
+use flow_core::{Journal, News, Run, Runner, Runs};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -2098,4 +2098,106 @@ async fn an_ended_run_does_not_take_back_a_worktree_of_another_run() {
         runs.run(&name).await.expect("it is there").status(),
         &Status::Ended
     );
+}
+
+#[tokio::test]
+async fn the_branch_stays_kept_when_the_worktree_is_gone() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    {
+        let mut scene = stage.scene.lock().expect("the scene");
+
+        (scene.worktree, scene.is_dirty) = (Some(place.path("worktree")), true);
+    }
+
+    let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let mut run = run.expect("it is made");
+
+    run.launch().await.expect("it starts");
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!(run.status(), &Status::Ended);
+    // flow stops while its worktree stays, then it is gone.
+    drop(run);
+    fs::remove_dir_all(place.path("worktree")).expect("it is removed");
+    stage.scene.lock().expect("the scene").is_dirty = false;
+
+    let mut run = place.reopen(&stage).await;
+
+    run.advance().await.expect("it removes the worktree");
+    assert_eq!(run.worktree(), None);
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.restart_at("Read", "x")
+        .await
+        .expect("its branch is kept");
+    stage.calls();
+    run.launch().await.expect("it is launched");
+    assert_eq!(stage.calls()[0], "make 4thlabs/flow run from issue-12");
+}
+
+#[tokio::test]
+async fn a_restart_that_flow_did_not_keep_is_done_at_its_next_start() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    // flow stops after it stopped the reader and wrote the entry, and before it kept the state.
+    drop(run);
+    stage.crash(2);
+
+    let mut journal = Journal::open(&place.path("run/journal.jsonl")).expect("the journal");
+    let sent = What::Restart {
+        state: "Mend".to_owned(),
+        words: "x".to_owned(),
+    };
+
+    journal.push(MAINTAINER, sent).expect("it is written");
+    drop(journal);
+
+    let mut run = place.reopen(&stage).await;
+
+    assert_eq!(
+        (run.state(), run.status()),
+        (
+            "Mend",
+            &paused("flow stopped while it sent the run to Mend: restart its task")
+        )
+    );
+
+    stage.calls();
+    run.restart().await.expect("it restarts");
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 1",
+            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 0."
+        ]
+    );
+    assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
+}
+
+#[tokio::test]
+async fn an_ended_run_reads_its_workflow_again() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!(run.status(), &Status::Ended);
+
+    let file = place.path("workflow/workflow.toml");
+    let again = "\n[state.Again]\ndo = \"read\"\nnext = [{ id = \"A\", to = \"End\" }]\n";
+
+    fs::write(&file, format!("{WORKFLOW}{again}")).expect("it writes");
+    run.restart_at("Again", "x")
+        .await
+        .expect("the state is there");
+    assert_eq!((run.state(), run.status()), ("Again", &Status::Queued));
 }

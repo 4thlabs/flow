@@ -458,7 +458,9 @@ async fn a_worktree_is_made_from_the_last_main() {
     }
 
     let orca = Orca::new(path("orca"), TOOLS, TURNS);
-    // A branch that is gone was merged: main has its work.
+    // A branch that is gone was merged: main has its work. One under its name is not it.
+    git("repo", &["branch", "gone/x"]);
+
     let made = orca
         .make_worktree("4thlabs/flow", "flow-12", Some("gone"))
         .await;

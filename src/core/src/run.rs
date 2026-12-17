@@ -31,6 +31,8 @@ pub(crate) const KEPT: &str = "run.json";
 #[derive(Debug)]
 pub struct Run<R: Runner> {
     runner: R,
+    /// The folder of the workflows, to read the one of the run again.
+    workflows: PathBuf,
     loaded: Loaded,
     folder: PathBuf,
     journal: Arc<Mutex<Journal>>,
@@ -134,8 +136,8 @@ impl<R: Runner> Run<R> {
         folder: PathBuf,
         mut opening: Opening,
     ) -> Result<Self, RunError> {
-        let folder = absolute(&folder)?;
-        let loaded = load(workflows, &opening.workflow).await?;
+        let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
+        let loaded = load(&workflows, &opening.workflow).await?;
 
         if let Some(worktree) = &mut opening.worktree {
             *worktree = absolute(worktree)?;
@@ -170,6 +172,7 @@ impl<R: Runner> Run<R> {
         };
         let run = Self {
             runner,
+            workflows,
             loaded,
             journal,
             folder,
@@ -204,14 +207,38 @@ impl<R: Runner> Run<R> {
     ///
     /// When a file of the run cannot be read, its workflow is wrong, or no longer has the state of the run.
     pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
-        let folder = absolute(&folder)?;
+        let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
         // First, as another flow may still write the rest.
         let journal = open_journal(&folder).await?;
         let file = folder.join(KEPT);
         let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
         let mut kept: Kept<R::Session> =
             serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
-        let loaded = load(workflows, &kept.opening.workflow).await?;
+        let loaded = load(&workflows, &kept.opening.workflow).await?;
+        let last = lock(&journal).entries().last().cloned();
+
+        // flow stopped after it wrote that the maintainer sent the run to a state, and before it kept it there.
+        if let Some(Entry {
+            n,
+            what: What::Restart { state, .. },
+            ..
+        }) = &last
+            && *n > kept.seen
+        {
+            kept.status = match kept.status {
+                Status::Ended | Status::Queued => {
+                    kept.queued = SystemTime::now();
+                    Status::Queued
+                }
+                // Its agent may have been stopped, and nothing started.
+                _ => Status::Paused {
+                    why: format!("flow stopped while it sent the run to {state}: restart its task"),
+                },
+            };
+            kept.state.clone_from(state);
+            kept.seen = *n;
+            kept.given = false;
+        }
 
         if !loaded.workflow.states.contains_key(&kept.state) {
             let state = &kept.state;
@@ -222,8 +249,6 @@ impl<R: Runner> Run<R> {
         }
 
         // flow stopped after it kept the answer, and before it kept that the agent is at work again.
-        let last = lock(&journal).entries().last().cloned();
-
         if kept.status == Status::Asking
             && last.is_some_and(|entry| matches!(entry.what, What::Answer { .. }))
         {
@@ -232,6 +257,7 @@ impl<R: Runner> Run<R> {
 
         let mut run = Self {
             runner,
+            workflows,
             loaded,
             journal,
             folder,
@@ -587,9 +613,14 @@ impl<R: Runner> Run<R> {
     ///
     /// # Errors
     ///
-    /// When the workflow has no such state, the run is stopped, or an agent cannot be stopped: the run is then paused, as
-    /// [`Run::stop`] does.
+    /// When the workflow has no such state, or is wrong for a run that ended, the run is stopped, or an agent cannot be
+    /// stopped: the run is then paused, as [`Run::stop`] does.
     pub async fn restart_at(&mut self, state: &str, words: &str) -> Result<(), RunError> {
+        // It goes back to the queue, where a run takes its workflow as its files are now.
+        if self.kept.status == Status::Ended {
+            self.loaded = load(&self.workflows, &self.kept.opening.workflow).await?;
+        }
+
         if !self.loaded.workflow.states.contains_key(state) {
             let workflow = &self.kept.opening.workflow;
 
@@ -797,9 +828,14 @@ impl<R: Runner> Run<R> {
             return Ok(());
         };
 
-        // A restart makes the worktree again from its branch.
+        // A restart makes the worktree again from its branch: it is kept before the worktree goes, which flow may not see
+        // if it stops meanwhile. A worktree that is gone already leaves the branch kept before.
         match git::branch(&worktree).await {
-            Ok(branch) => self.kept.branch = Some(branch),
+            Ok(branch) if self.kept.branch.as_ref() != Some(&branch) => {
+                self.kept.branch = Some(branch);
+                self.save().await?;
+            }
+            Ok(_) => {}
             Err(GitError(why)) => tracing::warn!("{}: its branch is not kept: {why}", self.name()),
         }
 

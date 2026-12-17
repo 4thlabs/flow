@@ -404,15 +404,18 @@ journal, and the reviewer gets it, with `{{said}}`: else it reports as missing w
 journal: to take again a run that ended, at a later step, or to send one back. The run does the task of the state.
 
 - **The journal says it first**, with an entry that has `state`: a guard reads that the run was sent there, and a prompt
-  what the maintainer said, with `said`. The run does not act on the report of the task that it leaves.
+  what the maintainer said, with `said`. The run does not act on the report of the task that it leaves. When flow stops
+  between that entry and the run at its state, it puts the run there at its next start: paused, as its agent may have
+  been stopped, or in the queue after its end.
 - **A run at work, asking or paused has its agent stopped first**, as `runs_stop` does: when one cannot be stopped, the
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
   state, unless it was on the task with no report: its next task is then a new conversation.
-- **A run that ended goes back to the queue**, behind the others, and works once it has a place. flow makes its worktree
-  again, from the branch that it kept when it removed the worktree. That branch stays, and the new one has a name of its
-  own, as Orca gives a suffix to a name that is taken: its pull request is a new one too. A branch that git no longer has
-  was merged, and the worktree starts from main. A worktree of the maintainer was never removed: the run takes it back,
-  unless another run has it now.
+- **A run that ended goes back to the queue**, behind the others, and works once it has a place. flow reads its workflow
+  again, as for any run put in the queue, and makes its worktree again, from the branch that it kept before it removed
+  the worktree. That branch stays, and the new one has a name of its own, as Orca gives a suffix to a name that is taken:
+  its pull request is a new one too. A branch that git no longer has was merged, and the worktree starts from main. One
+  merged with a rebase or a squash is still there, as main does not hold its commits: the run starts from it, not from
+  main. A worktree of the maintainer was never removed: the run takes it back, unless another run has it now.
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
 - **Words with no state are refused**: `runs_say` gives them to the agent. With no state, `runs_restart` starts the task
   of a paused run again, as in "An agent that stops".

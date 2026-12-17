@@ -19,7 +19,7 @@ pub trait Runner: Clone + Send + Sync + 'static {
     type Session: Clone + fmt::Debug + Serialize + DeserializeOwned + Send + Sync + 'static;
 
     /// Makes a worktree of the repository `repo`, such as `4thlabs/flow`, from the last state of its main branch, or from the
-    /// branch `from` when the repository still has it. It is on a new branch called `name`, or almost when there is one
+    /// branch `from` when the repository still has it, even when its work is in main through a rebase or a squash. It is on a new branch called `name`, or almost when there is one
     /// already.
     ///
     /// # Errors
