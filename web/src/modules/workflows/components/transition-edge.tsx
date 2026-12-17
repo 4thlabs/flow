@@ -22,7 +22,7 @@ export function TransitionEdgeView({ data, markerEnd }: EdgeProps<TransitionEdge
         <div
           title={transition.if ?? undefined}
           style={{ transform: `translate(-50%, -50%) translate(${label.x}px, ${label.y}px)`, maxWidth: labelMaxWidth }}
-          className="nodrag nopan absolute flex flex-col items-center rounded-sm bg-background/90 px-1 text-center"
+          className="nodrag nopan pointer-events-auto absolute flex flex-col items-center rounded-sm bg-background/90 px-1 text-center"
         >
           <span className="text-xs font-semibold">{transition.id}</span>
           {transition.if == null ? null : (

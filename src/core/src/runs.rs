@@ -274,7 +274,7 @@ impl<R: Runner> Runs<R> {
     /// When flow refuses it, with its problems, or its folder cannot be read.
     pub async fn workflow(&self, name: &str) -> Result<Option<WorkflowDetail>, RunError> {
         let (folder, owned) = (self.workflows.clone(), name.to_owned());
-        let found = blocking(move || Ok(workflow::find(&folder, &owned))).await;
+        let found = blocking(move || workflow::find(&folder, &owned)).await;
         let Some(loaded) = found.map_err(in_file(&self.workflows))? else {
             return Ok(None);
         };

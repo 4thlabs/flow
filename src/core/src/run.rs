@@ -933,7 +933,7 @@ pub(crate) async fn was_over(folder: &Path) -> bool {
 async fn load(workflows: &Path, name: &str) -> Result<Loaded, RunError> {
     let missing = RunError::NotNow(format!("{name:?} names no workflow"));
     let (folder, name) = (workflows.to_owned(), name.to_owned());
-    let found = blocking(move || Ok(workflow::find(&folder, &name))).await;
+    let found = blocking(move || workflow::find(&folder, &name)).await;
 
     found
         .map_err(in_file(workflows))?

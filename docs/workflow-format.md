@@ -328,13 +328,17 @@ are no tools: the agent does not see them.
 ## The page
 
 flow serves a page for a browser, in `web/`, when `page` names its folder. It draws each workflow: its states, the ways
-out of each one, and their guards, as the files are now.
+out of each one, and their guards, as the files are now. flow does not start when that folder has no `index.html`, as
+before `cargo quoll build`: it says so before it opens the runs.
 
 - **It reads the routes of `Page`**, a second api of the contract, under `/api`. It lists the group `Workflows`, which
   `Api` lists too, so that a route of the page is a tool of the maintainer as well. The tools stay at `/mcp`, and refuse
   a browser.
 - **Its routes are all `GET`**, and a test holds it: flow asks for no password, and a page of any site may send to it.
   It cannot read the answer, which has no CORS header.
+- **Its routes answer a `Host` of this machine only**: `localhost`, or an address of loopback. A site whose name was
+  made to lead to 127.0.0.1 would be of the same origin as flow, and could read the workflows and the paths that a
+  refusal gives. Its `Host` is its own name, and it gets a 403.
 - **Its TypeScript is written from the contract**: `cargo quoll gen` prints the OpenAPI document of `Page`, from the
   binary `openapi` of `flow-api`, and orval writes the hooks of TanStack Query from it. Neither is committed.
 - **Its stack is Hangar's**: Vite, React with its compiler, TanStack Router and Query, Tailwind and shadcn, Paraglide

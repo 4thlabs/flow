@@ -47,6 +47,20 @@ describe("/workflows/:workflow", () => {
     expect(router.state.location.search).toEqual({ state: "Fix" });
   });
 
+  it("reads a workflow whose name the URL would cut", async () => {
+    network.use(
+      http.get("*/api/workflows/:workflow", ({ request }) =>
+        new URL(request.url).pathname === "/api/workflows/c%23%3F%25"
+          ? HttpResponse.json({ ...reviewed, name: "c#?%" })
+          : HttpResponse.json({ title: "Not Found", status: 404 }, { status: 404 }),
+      ),
+    );
+
+    renderAt(`/workflows/${encodeURIComponent("c#?%")}`);
+
+    expect(await screen.findByText("Codes, then reviews.")).toBeTruthy();
+  });
+
   it("says why flow refuses a workflow", async () => {
     network.use(
       http.get("*/api/workflows/:workflow", () =>

@@ -25,7 +25,7 @@ You need Orca, Claude Code, and the latest stable Rust to build flow. For each r
    parallel  = 2            # how many runs work at once
    language  = "English"    # the one of the questions
    orca      = "orca"       # the program of Orca
-   page      = "web/dist"   # the page it serves, if any: leave it out for none
+   page      = "web/dist"   # the page it serves, once built: leave it out for none
    ```
 
 3. Start it: `target/release/flow serve flow.toml`.

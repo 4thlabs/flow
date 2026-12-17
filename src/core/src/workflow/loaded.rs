@@ -64,7 +64,11 @@ pub fn list(workflows: &Path) -> io::Result<Vec<WorkflowSummary>> {
 
 /// The workflow `name` of the folder `workflows`, or `None` when it has none of that name: `name` must be one of its
 /// folders, with a `workflow.toml`. It blocks on the disk.
-pub fn find(workflows: &Path, name: &str) -> Option<Result<Loaded, LoadError>> {
+///
+/// # Errors
+///
+/// When the disk cannot tell whether that `workflow.toml` is there.
+pub fn find(workflows: &Path, name: &str) -> io::Result<Option<Result<Loaded, LoadError>>> {
     let mut parts = Path::new(name).components();
     let folder = workflows.join(name);
     let is_folder = matches!(
@@ -72,7 +76,11 @@ pub fn find(workflows: &Path, name: &str) -> Option<Result<Loaded, LoadError>> {
         (Some(Component::Normal(_)), None)
     );
 
-    (is_folder && folder.join(FILE).exists()).then(|| Loaded::open(&folder))
+    if !is_folder || !folder.join(FILE).try_exists()? {
+        return Ok(None);
+    }
+
+    Ok(Some(Loaded::open(&folder)))
 }
 
 impl Loaded {

@@ -1,5 +1,6 @@
 //! The app: its runs, its tools and the server's layers.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::Router;
@@ -11,7 +12,8 @@ use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
 use flow_core::{Channel, Held, News, Runs};
 use http::StatusCode;
-use http::header::ORIGIN;
+use http::header::{HOST, ORIGIN};
+use http::uri::Authority;
 use quoll::server;
 use quoll::tools::Tools;
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -59,7 +61,8 @@ pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
 
 /// The tools, at [`AGENTS`] and [`MAINTAINER`]. An agent does not see those of the maintainer: it could answer its own
 /// question. Their routes are not served, nor the tools to a page of a browser, as flow asks for no password. The hooks
-/// are served at [`TURNS`], as routes only. The routes of the page are served under `/api`: they change nothing.
+/// are served at [`TURNS`], as routes only. The routes of the page are served under `/api`, to a `Host` of this machine
+/// only: they change nothing.
 ///
 /// # Errors
 ///
@@ -72,7 +75,8 @@ pub fn router(app: App) -> anyhow::Result<Router> {
     });
     let page = Page::router(PageServices {
         workflows: app.clone(),
-    });
+    })
+    .layer(from_fn(this_machine));
     let hooks = Hooks::router(HooksServices { turns: app }).layer(from_fn(no_browser));
     let tools = |groups: &[&str]| -> anyhow::Result<Tools> {
         let tools = Tools::new(Api::openapi(), api.clone()).only(groups)?;
@@ -95,10 +99,65 @@ async fn no_browser(request: Request, next: Next) -> Response {
     }
 }
 
+/// Refuses a request whose `Host` is not this machine: a page of a site whose name was made to lead to this machine
+/// would be of the same origin as flow, and could read the answer.
+async fn this_machine(request: Request, next: Next) -> Response {
+    let host = request
+        .headers()
+        .get(HOST)
+        .and_then(|host| host.to_str().ok());
+
+    match host.is_some_and(is_this_machine) {
+        true => next.run(request).await,
+        false => StatusCode::FORBIDDEN.into_response(),
+    }
+}
+
+/// Whether `host`, the value of a header `Host`, names this machine: `localhost`, or an address of loopback.
+fn is_this_machine(host: &str) -> bool {
+    let Ok(authority) = host.parse::<Authority>() else {
+        return false;
+    };
+    let name = authority.host();
+    let address = name.trim_start_matches('[').trim_end_matches(']');
+
+    name.eq_ignore_ascii_case("localhost")
+        || address.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
 /// The layers. There is no time limit: an agent takes a while to start, and the calls of Orca and of git have their own.
 pub fn server() -> server::Builder {
     server::builder()
         .with(server::request_id())
         .with(server::trace())
         .with(server::body_limit(1 << 20))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_this_machine;
+
+    #[test]
+    fn only_a_host_of_this_machine_is_taken() {
+        for host in [
+            "127.0.0.1:4170",
+            "127.1.2.3",
+            "localhost:5173",
+            "LocalHost",
+            "[::1]:4170",
+        ] {
+            assert!(is_this_machine(host), "{host}");
+        }
+
+        for host in [
+            "evil.example:4170",
+            "localhost.evil.example",
+            "10.0.0.1:4170",
+            "[::2]",
+            "",
+            "a b",
+        ] {
+            assert!(!is_this_machine(host), "{host}");
+        }
+    }
 }

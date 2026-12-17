@@ -578,6 +578,16 @@ async fn the_page_reads_a_workflow() {
         assert_eq!(get(path).await.0, 404, "{path}");
     }
 
+    // A site whose name leads to this machine is refused: its page would read the answer.
+    let rebound = reqwest::Client::new()
+        .get(format!("{}/api/workflows", flow.url))
+        .header("host", "evil.example")
+        .send()
+        .await
+        .expect("it answers");
+
+    assert_eq!(rebound.status(), 403);
+
     // The page has the paths of its router.
     for path in ["/", "/workflows/small"] {
         assert_eq!(get(path).await, (200, "<p>flow</p>".to_owned()), "{path}");
@@ -597,6 +607,11 @@ fn wrong_settings_are_refused() {
             "other machines could reach flow",
         ),
         ("language", "langage", "unknown field `langage`"),
+        (
+            "parallel  = 1",
+            "parallel  = 1\npage = 'nowhere'",
+            "`page` has no",
+        ),
     ] {
         fs::write(&file, right.replace(from, to)).expect("it writes");
 
@@ -607,4 +622,7 @@ fn wrong_settings_are_refused() {
         assert!(!output.status.success());
         assert!(error.contains(expected), "{error}");
     }
+
+    // Refused before flow opens its runs.
+    assert!(!place.path("runs").exists());
 }
