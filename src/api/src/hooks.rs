@@ -9,11 +9,11 @@ quoll::api! {
     /// What the program of an agent tells flow.
     pub api Hooks = "/hooks";
 
-    /// The turns of the agents. The token is the name of the run.
-    #[auth(Bearer)]
+    /// The turns of the agents. The header `X-Flow-Run` is the name of the run.
     pub group Turns {
         /// A turn of `conversation` ended, in the hooks `Stop` and `StopFailure`.
-        POST "/turns/{conversation}" => ended(conversation: String, turn: EndedTurn) -> AfterTurn;
+        POST "/turns/{conversation}"
+            => ended(header("X-Flow-Run") run: String, conversation: String, turn: EndedTurn) -> AfterTurn;
     }
 }
 

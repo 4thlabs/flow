@@ -1280,8 +1280,8 @@ dependencies = [
 
 [[package]]
 name = "quoll"
-version = "0.17.0"
-source = "git+https://github.com/4thlabs/quoll?tag=v0.17.0#911d0a3141d2d061577c317ed518f56cb374e2a5"
+version = "0.18.0"
+source = "git+https://github.com/4thlabs/quoll?tag=v0.18.0#0c33c07bacd159a197276441c2cf24314e5655a1"
 dependencies = [
  "axum",
  "backon",
@@ -1316,8 +1316,8 @@ dependencies = [
 
 [[package]]
 name = "quoll-cache"
-version = "0.17.0"
-source = "git+https://github.com/4thlabs/quoll?tag=v0.17.0#911d0a3141d2d061577c317ed518f56cb374e2a5"
+version = "0.18.0"
+source = "git+https://github.com/4thlabs/quoll?tag=v0.18.0#0c33c07bacd159a197276441c2cf24314e5655a1"
 dependencies = [
  "futures-util",
  "hashbrown",
@@ -1327,8 +1327,8 @@ dependencies = [
 
 [[package]]
 name = "quoll-macros"
-version = "0.17.0"
-source = "git+https://github.com/4thlabs/quoll?tag=v0.17.0#911d0a3141d2d061577c317ed518f56cb374e2a5"
+version = "0.18.0"
+source = "git+https://github.com/4thlabs/quoll?tag=v0.18.0#0c33c07bacd159a197276441c2cf24314e5655a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1337,8 +1337,8 @@ dependencies = [
 
 [[package]]
 name = "quoll-redact"
-version = "0.17.0"
-source = "git+https://github.com/4thlabs/quoll?tag=v0.17.0#911d0a3141d2d061577c317ed518f56cb374e2a5"
+version = "0.18.0"
+source = "git+https://github.com/4thlabs/quoll?tag=v0.18.0#0c33c07bacd159a197276441c2cf24314e5655a1"
 
 [[package]]
 name = "quote"

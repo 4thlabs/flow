@@ -13,11 +13,11 @@ const LONGEST: usize = 1000;
 impl TurnsServer for App {
     async fn ended(
         &self,
-        name: &String,
+        name: String,
         conversation: String,
         turn: EndedTurn,
     ) -> Result<Response<AfterTurn>> {
-        let (app, name) = (self.clone(), name.clone());
+        let app = self.clone();
 
         to_its_end(async move {
             let told = app.runs.turn_ended(&name, &conversation, read(turn)).await;

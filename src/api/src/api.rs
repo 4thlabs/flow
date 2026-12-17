@@ -3,16 +3,20 @@
 
 use crate::{NewRun, Parallel, Report, Run, RunDetail, WorkflowSummary};
 
+/// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
+/// so the model never writes it.
+pub const RUN: &str = "X-Flow-Run";
+
 quoll::api! {
     /// flow takes issues through workflows, with a team of coding agents. The session of the maintainer starts with
     /// `runs_join`, which says how to use it.
     pub api Api = "/api";
 
-    /// What an agent does. Its token is the name of its run.
-    #[auth(Bearer)]
+    /// What an agent does. The header `X-Flow-Run` is the name of its run, which flow writes in its settings: it is no
+    /// argument of the tool.
     pub group Task {
         /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again.
-        POST "/report" => report(report: Report) -> String;
+        POST "/report" => report(header("X-Flow-Run") run: String, report: Report) -> String;
     }
 
     /// What the maintainer does.

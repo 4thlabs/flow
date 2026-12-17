@@ -294,7 +294,9 @@ are no tools: the agent does not see them.
 - **`workflows_list` reads the files at each call.** It gives a workflow that flow refuses too, with its problems.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
-- **An agent gets its address as it starts**, with the name of its run as its token. So a report never says its run.
+- **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
+  hooks. It is no argument of `task_report`, so the model never writes it, and a report never says its run. It is no
+  credential either: flow has none.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many issues at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,

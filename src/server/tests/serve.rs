@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use flow_api::Api;
+use flow_api::{Api, RUN};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -44,6 +44,14 @@ orca      = './orca'
 
 /// The folders of a test: the settings, a workflow and a worktree.
 struct Place(TempDir);
+
+/// Who calls flow.
+#[derive(Debug, Clone, Copy)]
+enum Caller<'a> {
+    Maintainer,
+    /// An agent, which says its run if it is given.
+    Agent(Option<&'a str>),
+}
 
 /// The program, which ends with the test.
 struct Flow {
@@ -141,12 +149,11 @@ impl Place {
 }
 
 impl Flow {
-    /// The result of `method`, for the agent of the run `token`, or else for the maintainer.
-    async fn ask(&self, token: Option<&str>, method: &str, params: Value) -> Value {
-        let path = if token.is_some() {
-            "/agent/mcp"
-        } else {
-            "/mcp"
+    /// The result of `method`, for `caller`.
+    async fn ask(&self, caller: Caller<'_>, method: &str, params: Value) -> Value {
+        let path = match caller {
+            Caller::Agent(_) => "/agent/mcp",
+            Caller::Maintainer => "/mcp",
         };
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let mut request = reqwest::Client::new()
@@ -155,8 +162,8 @@ impl Flow {
             .header("content-type", "application/json")
             .body(body.to_string());
 
-        if let Some(token) = token {
-            request = request.bearer_auth(token);
+        if let Caller::Agent(Some(run)) = caller {
+            request = request.header(RUN, run);
         }
 
         let answer = request.send().await.expect("it answers");
@@ -171,11 +178,11 @@ impl Flow {
     }
 
     /// What the program of the conversation `name` is told when it ends a turn, as the hook of Claude Code gives it.
-    async fn turn(&self, token: &str, name: &str, turn: Value) -> (u16, Value) {
+    async fn turn(&self, run: &str, name: &str, turn: Value) -> (u16, Value) {
         let answer = reqwest::Client::new()
             .post(format!("{}/hooks/turns/{name}", self.url))
             .header("content-type", "application/json")
-            .bearer_auth(token)
+            .header(RUN, run)
             .body(turn.to_string())
             .send()
             .await
@@ -187,8 +194,8 @@ impl Flow {
     }
 
     /// The names of the tools.
-    async fn tools(&self, token: Option<&str>) -> Vec<String> {
-        let list = self.ask(token, "tools/list", json!({})).await;
+    async fn tools(&self, caller: Caller<'_>) -> Vec<String> {
+        let list = self.ask(caller, "tools/list", json!({})).await;
         let tools = list["tools"].as_array().expect("tools").iter();
 
         tools
@@ -199,12 +206,12 @@ impl Flow {
     /// What the tool `name` answers, or its error.
     async fn call(
         &self,
-        token: Option<&str>,
+        caller: Caller<'_>,
         name: &str,
         arguments: Value,
     ) -> Result<Value, String> {
         let params = json!({"name": name, "arguments": arguments});
-        let result = self.ask(token, "tools/call", params).await;
+        let result = self.ask(caller, "tools/call", params).await;
         let text = result["content"][0]["text"].as_str().unwrap_or_default();
 
         match result["isError"] == true {
@@ -216,7 +223,9 @@ impl Flow {
     async fn show(&self) -> Value {
         let run = json!({"run": "flow-12"});
 
-        self.call(None, "runs_show", run).await.expect("the run")
+        self.call(Caller::Maintainer, "runs_show", run)
+            .await
+            .expect("the run")
     }
 }
 
@@ -224,7 +233,7 @@ impl Flow {
 async fn an_issue_goes_through_its_workflow_by_the_tools() {
     let place = Place::new();
     let mut flow = place.serve().await;
-    let agent = Some("flow-12");
+    let agent = Caller::Agent(Some("flow-12"));
     let run = json!({"run": "flow-12"});
     let new = json!({"body": {
         "workflow": "small", "repo": "4thlabs/flow", "subject": "12", "worktree": place.path("worktree"),
@@ -233,7 +242,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     // An agent cannot answer its own question, nor stop a run.
     assert_eq!(flow.tools(agent).await, ["task_report"]);
     assert_eq!(
-        flow.tools(None).await,
+        flow.tools(Caller::Maintainer).await,
         [
             "runs_join",
             "runs_parallel",
@@ -249,11 +258,14 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     );
 
     assert_eq!(
-        flow.call(None, "workflows_list", json!({})).await,
+        flow.call(Caller::Maintainer, "workflows_list", json!({}))
+            .await,
         Ok(json!([{"name": "small", "description": "Writes, then reads."}]))
     );
 
-    let started = flow.call(None, "runs_start", new.clone()).await;
+    let started = flow
+        .call(Caller::Maintainer, "runs_start", new.clone())
+        .await;
 
     assert_eq!(started.expect("it is taken")["status"], "queued");
 
@@ -279,7 +291,11 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
             json!({"count": 1, "default": 1}),
         ),
     ] {
-        assert_eq!(flow.call(None, tool, count).await, Ok(expected), "{tool}");
+        assert_eq!(
+            flow.call(Caller::Maintainer, tool, count).await,
+            Ok(expected),
+            "{tool}"
+        );
     }
 
     // The agent has its prompt, and where to report.
@@ -290,11 +306,14 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         calls.contains(&format!("{}/agent/mcp", flow.url)),
         "{calls}"
     );
-    assert!(calls.contains("Bearer flow-12"), "{calls}");
+    assert!(calls.contains(r#""X-Flow-Run":"flow-12""#), "{calls}");
     assert_eq!(prompt.expect("the prompt"), "Write 12 in French.");
 
     // No second run in the same worktree.
-    let error = flow.call(None, "runs_start", new).await.expect_err("twice");
+    let error = flow
+        .call(Caller::Maintainer, "runs_start", new)
+        .await
+        .expect_err("twice");
 
     assert!(
         error.contains("flow-12 is in this worktree already"),
@@ -312,9 +331,31 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     let nobody = place.report("write", "done", json!([]));
 
-    flow.call(Some("flow-13"), "task_report", nobody)
+    flow.call(
+        Caller::Agent(Some("flow-13")),
+        "task_report",
+        nobody.clone(),
+    )
+    .await
+    .expect_err("no such run");
+
+    // The run is no argument of the tool: the model cannot say it, even by mistake.
+    let list = flow.ask(agent, "tools/list", json!({})).await;
+    let says_its_run = json!({RUN: "flow-12", "body": nobody["body"]});
+
+    let arguments = list["tools"][0]["inputSchema"]["properties"].as_object();
+
+    assert_eq!(
+        arguments.expect("its arguments").keys().collect::<Vec<_>>(),
+        ["body"]
+    );
+
+    let error = flow
+        .call(Caller::Agent(None), "task_report", says_its_run)
         .await
-        .expect_err("no such run");
+        .expect_err("no run");
+
+    assert!(error.contains("no header `X-Flow-Run`"), "{error}");
 
     // A question, and its answer.
     let points = json!([{"kind": "question", "text": "Which one?", "options": ["a", "b"]}]);
@@ -334,7 +375,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     fs::create_dir(place.path("session")).expect("a folder");
 
-    let waiting = flow.call(None, "runs_join", session).await;
+    let waiting = flow.call(Caller::Maintainer, "runs_join", session).await;
     let mail = fs::read_to_string(place.path("session/calls")).expect("the calls of orca");
 
     assert_eq!(waiting.expect("it joins"), json!(["flow-12"]));
@@ -353,7 +394,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     let answer = json!({"run": "flow-12", "body": "a"});
     let said = flow
-        .call(None, "runs_say", answer)
+        .call(Caller::Maintainer, "runs_say", answer)
         .await
         .expect("it is sent");
 
@@ -367,7 +408,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         flow.turn("flow-12", "1-write", waits).await,
         (200, json!({}))
     );
-    assert_eq!(flow.turn("flow-13", "1-write", over.clone()).await.0, 401);
+    assert_eq!(flow.turn("flow-13", "1-write", over.clone()).await.0, 404);
 
     let (_, told) = flow.turn("flow-12", "1-write", over).await;
 
@@ -403,7 +444,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     while !calls().contains("--text=You stopped, and flow has no report") {}
 
     let listed = flow
-        .call(None, "runs_list", json!({}))
+        .call(Caller::Maintainer, "runs_list", json!({}))
         .await
         .expect("the runs");
 
@@ -421,14 +462,14 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     );
 
     let stopped = flow
-        .call(None, "runs_stop", run.clone())
+        .call(Caller::Maintainer, "runs_stop", run.clone())
         .await
         .expect("it stops");
 
     assert_eq!(stopped["status"], "stopped");
 
     let error = flow
-        .call(None, "runs_restart", run)
+        .call(Caller::Maintainer, "runs_restart", run)
         .await
         .expect_err("it is over");
 
