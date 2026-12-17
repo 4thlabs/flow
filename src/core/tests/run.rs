@@ -2201,3 +2201,87 @@ async fn an_ended_run_reads_its_workflow_again() {
         .expect("the state is there");
     assert_eq!((run.state(), run.status()), ("Again", &Status::Queued));
 }
+
+#[tokio::test]
+async fn an_ended_run_goes_on_when_its_workflow_lost_its_end() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
+
+    let file = place.path("workflow/workflow.toml");
+
+    fs::write(&file, WORKFLOW.replace("End", "Done")).expect("it writes");
+
+    let error = run.restart_at("End", "x").await.expect_err("it is gone");
+
+    assert_eq!(
+        error.to_string(),
+        "the workflow \"workflow\" has no state \"End\""
+    );
+    assert_eq!(run.conversation(), None);
+
+    run.restart_at("Read", "x").await.expect("it goes on");
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Queued));
+}
+
+#[tokio::test]
+async fn a_run_sent_to_its_end_ends_at_the_next_start_of_flow() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    // flow stops after it stopped the writer and wrote the entry, and before the run ended.
+    drop(run);
+    stage.crash(1);
+
+    let mut journal = Journal::open(&place.path("run/journal.jsonl")).expect("the journal");
+    let sent = What::Restart {
+        state: "End".to_owned(),
+        words: "Done by hand.".to_owned(),
+    };
+
+    journal.push(MAINTAINER, sent).expect("it is written");
+    drop(journal);
+    run = place.reopen(&stage).await;
+
+    assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
+}
+
+#[tokio::test]
+async fn a_branch_of_an_earlier_worktree_is_not_kept() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let mut run = run.expect("it is made");
+
+    run.launch().await.expect("it starts");
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    run.restart_at("Read", "x")
+        .await
+        .expect("its branch is kept");
+    run.launch().await.expect("it starts again");
+
+    // Its new worktree is on no branch when the run ends.
+    git(
+        &place.path("worktree"),
+        &["checkout", "--quiet", "--detach"],
+    );
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!((run.status(), run.worktree()), (&Status::Ended, None));
+
+    let error = run.restart_at("Read", "x").await.expect_err("no branch");
+
+    assert!(
+        error.to_string().contains("flow did not keep its branch"),
+        "{error}"
+    );
+}

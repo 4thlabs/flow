@@ -225,7 +225,15 @@ impl<R: Runner> Run<R> {
         }) = &last
             && *n > kept.seen
         {
+            let has_task = loaded
+                .workflow
+                .states
+                .get(state)
+                .map(|state| state.task.is_some());
+
             kept.status = match kept.status {
+                // `advance` removes its worktree.
+                _ if has_task == Some(false) => Status::Ended,
                 Status::Ended | Status::Queued => {
                     kept.queued = SystemTime::now();
                     Status::Queued
@@ -616,12 +624,15 @@ impl<R: Runner> Run<R> {
     /// When the workflow has no such state, or is wrong for a run that ended, the run is stopped, or an agent cannot be
     /// stopped: the run is then paused, as [`Run::stop`] does.
     pub async fn restart_at(&mut self, state: &str, words: &str) -> Result<(), RunError> {
-        // It goes back to the queue, where a run takes its workflow as its files are now.
-        if self.kept.status == Status::Ended {
-            self.loaded = load(&self.workflows, &self.kept.opening.workflow).await?;
-        }
+        // It goes back to the queue, where a run takes its workflow as its files are now. That one may no longer have the
+        // state where the run ended: it is kept only once the run leaves it.
+        let reread = match self.kept.status {
+            Status::Ended => Some(load(&self.workflows, &self.kept.opening.workflow).await?),
+            _ => None,
+        };
+        let loaded = reread.as_ref().unwrap_or(&self.loaded);
 
-        if !self.loaded.workflow.states.contains_key(state) {
+        if !loaded.workflow.states.contains_key(state) {
             let workflow = &self.kept.opening.workflow;
 
             return Err(RunError::NotNow(format!(
@@ -639,10 +650,15 @@ impl<R: Runner> Run<R> {
             _ => {}
         }
 
+        if let Some(reread) = reread {
+            self.loaded = reread;
+        }
+
         let mut over = self.over_at(state);
 
-        // Its agent is at work on the task, or may be: one whose report is in has done it.
-        if self.unseen().is_none()
+        // Its agent is at work on the task, or may be: one whose report is in has done it. One that is over has no task.
+        if !self.is_over()
+            && self.unseen().is_none()
             && let Ok((_, agent)) = self.task()
             && !over.contains(&agent)
         {
@@ -777,6 +793,8 @@ impl<R: Runner> Run<R> {
             let made = self.runner.make_worktree(repo, &name, branch).await;
 
             self.kept.worktree = Some(made.map_err(RunError::Runner)?);
+            // `clean` keeps the branch of this one: an older one would miss its commits.
+            self.kept.branch = None;
             self.save().await?;
         }
 

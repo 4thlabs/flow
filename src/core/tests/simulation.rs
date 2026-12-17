@@ -212,12 +212,14 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
     let mut walk = Walk::default();
     let (mut state, mut head) = (workflow.first.clone(), 0);
     let (mut stuck, mut quiet, mut restarts) = (0, 0, 0);
-    let mut restart = |journal: &mut Vec<Entry>, draw: &mut Draw| {
+    // Draws of their own: the reports of a run are the same until the maintainer sends it somewhere.
+    let mut sends = Draw(!seed);
+    let mut restart = |journal: &mut Vec<Entry>| {
         if is_hard {
             return None;
         }
 
-        random_restart(workflow, journal, &mut restarts, draw)
+        random_restart(workflow, journal, &mut restarts, &mut sends)
     };
 
     'run: loop {
@@ -227,6 +229,12 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
                 .unwrap_or_else(|error| {
                     panic!("{name}, seed {seed}: the prompt of {task}: {error}")
                 });
+
+            // While its agent works, even before the first report.
+            if let Some(to) = restart(&mut journal) {
+                (state, quiet) = (to, 0);
+                continue;
+            }
 
             if task == STUCK {
                 (stuck, quiet) = (stuck + 1, 0);
@@ -267,7 +275,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
             push(&mut journal, what);
 
             // The run leaves its task, and the report of it is not acted on.
-            if let Some(to) = restart(&mut journal, &mut draw) {
+            if let Some(to) = restart(&mut journal) {
                 (state, quiet) = (to, 0);
                 continue;
             }
@@ -278,7 +286,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
             state = to;
         }
 
-        match restart(&mut journal, &mut draw) {
+        match restart(&mut journal) {
             Some(to) => state = to,
             None => break,
         }

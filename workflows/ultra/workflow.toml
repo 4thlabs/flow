@@ -19,7 +19,7 @@ pr               = { prompt = "../shared/prompts/pr.md", agent = "forge" }
 merge            = { prompt = "../shared/prompts/merge.md", agent = "forge" }
 
 [let]
-findings   = "report.points.filter(p, p.kind == 'finding')"
+findings   = "size(reports) == 0 ? [] : report.points.filter(p, p.kind == 'finding')"  # none before the first report, where the maintainer may send the run
 highs      = "findings.filter(p, p.severity == 'high')"
 back       = "highs.filter(p, has(p.again))"  # the same type of bug came back
 reviews    = "reports.filter(r, r.task == 'review')"
