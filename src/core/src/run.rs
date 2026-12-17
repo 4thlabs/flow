@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime};
 
@@ -20,7 +20,7 @@ use crate::journal::{Entry, Journal, What};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
 use crate::turns::{Turn, Turns};
-use crate::workflow::{EvalError, Facts, LoadError, Loaded, State};
+use crate::workflow::{self, EvalError, Facts, LoadError, Loaded, State};
 
 /// The file of what flow needs to go on after it stopped. No guard sees it.
 pub(crate) const KEPT: &str = "run.json";
@@ -931,20 +931,13 @@ pub(crate) async fn was_over(folder: &Path) -> bool {
 
 /// The workflow `name`, from the folder `workflows`.
 async fn load(workflows: &Path, name: &str) -> Result<Loaded, RunError> {
-    let mut parts = Path::new(name).components();
+    let missing = RunError::NotNow(format!("{name:?} names no workflow"));
+    let (folder, name) = (workflows.to_owned(), name.to_owned());
+    let found = blocking(move || workflow::find(&folder, &name)).await;
 
-    if !matches!(
-        (parts.next(), parts.next()),
-        (Some(Component::Normal(_)), None)
-    ) {
-        return Err(RunError::NotNow(format!("{name:?} names no workflow")));
-    }
-
-    let folder = workflows.join(name);
-    let loaded = blocking(move || Ok(Loaded::open(&folder))).await;
-
-    loaded
+    found
         .map_err(in_file(workflows))?
+        .ok_or(missing)?
         .map_err(RunError::Workflow)
 }
 

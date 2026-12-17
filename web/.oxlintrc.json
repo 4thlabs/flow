@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  // oxlint's default plugins. Its React rules stay off: ESLint runs React's own plugin, and a rule is in one tool.
+  "categories": { "correctness": "error" },
+  "options": { "typeAware": true, "denyWarnings": true },
+  "ignorePatterns": [
+    "src/libs/api/generated.ts",
+    "src/libs/api/generated.msw.ts",
+    "src/routeTree.gen.ts",
+    "src/paraglide/**",
+    "src/modules/common/ui/**"
+  ],
+  "rules": {
+    "no-unused-vars": "error",
+    "typescript/await-thenable": "error",
+    "typescript/no-explicit-any": "error",
+    "typescript/no-floating-promises": "error",
+    "typescript/no-misused-promises": "error",
+    "typescript/no-unnecessary-type-assertion": "error",
+    "typescript/prefer-promise-reject-errors": "error",
+    "typescript/switch-exhaustiveness-check": "error",
+    "typescript/unbound-method": "error"
+  }
+}

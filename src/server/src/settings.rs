@@ -23,6 +23,9 @@ pub struct Settings {
     pub language: String,
     /// The program of Orca: its path, or its name in the `PATH`.
     pub orca: PathBuf,
+    /// The folder of the page that `cargo quoll build` writes, `web/dist`, which flow serves. Left out, it serves none.
+    #[serde(default)]
+    pub page: Option<PathBuf>,
 }
 
 /// Why the settings cannot be used, with their file.
@@ -34,7 +37,7 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// When the file cannot be read, is wrong, or has flow listen to other machines.
+    /// When the file cannot be read, is wrong, has flow listen to other machines, or names a page with no `index.html`.
     pub fn read(file: &Path) -> Result<Self, SettingsError> {
         let wrong = |why: String| SettingsError(format!("{}: {why}", file.display()));
         let text = std::fs::read_to_string(file).map_err(|error| wrong(error.to_string()))?;
@@ -50,6 +53,21 @@ impl Settings {
 
         settings.workflows = folder.join(settings.workflows);
         settings.runs = folder.join(settings.runs);
+        settings.page = settings.page.map(|page| folder.join(page));
+
+        // Checked before flow opens its runs, rather than once it serves.
+        if let Some(page) = &settings.page {
+            let index = page.join("index.html");
+
+            if !index.is_file() {
+                let why = format!(
+                    "`page` has no {}: build the page with `cargo quoll build`, or leave `page` out",
+                    index.display()
+                );
+
+                return Err(wrong(why));
+            }
+        }
 
         // A name alone is looked for in the `PATH`.
         if settings.orca.components().count() > 1 {

@@ -1,0 +1,7 @@
+# The settings of the flow that `cargo quoll dev` starts: it reads the workflows of this repository, and starts no run.
+listen    = "127.0.0.1:4171"
+workflows = "../workflows"
+runs      = "runs"
+parallel  = 0
+language  = "English"
+orca      = "orca"

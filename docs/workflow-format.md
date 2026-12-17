@@ -33,6 +33,8 @@ state, task or guard.
 12. **There is no judge.** A choice that takes a model is a task like another: an agent reads, and its report says.
 13. **An MCP tool is a route of the contract**, declared with [quoll](https://github.com/4thlabs/quoll) in `flow-api`,
     which serves it as a tool. flow has no MCP code of its own.
+14. **The page of a browser only reads.** Its routes are those of `Page`, in the contract, all `GET`: flow asks for no
+    password, and a page of any site may send to it. See "The page".
 
 ## The examples
 
@@ -277,6 +279,7 @@ runs      = "runs"
 parallel  = 2            # how many runs work at once
 language  = "French"
 orca      = "orca"       # the program of Orca
+page      = "web/dist"   # the page it serves, if any
 ```
 
 Each tool is a route of the contract, in `src/api/src/api.rs`. There are two addresses:
@@ -284,7 +287,7 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 | Address | For | Tools |
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report` |
-| `/mcp` | the maintainer | `workflows_list`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
+| `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
 
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
 are no tools: the agent does not see them.
@@ -292,6 +295,7 @@ are no tools: the agent does not see them.
 - **`runs_join` tells the session of the maintainer how to use flow.** The instructions of the server only name it, as the
   agents get them too.
 - **`workflows_list` reads the files at each call.** It gives a workflow that flow refuses too, with its problems.
+  `workflows_show` gives one, with its states and their guards: what the page draws.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
 - **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
@@ -320,6 +324,26 @@ are no tools: the agent does not see them.
 - **The news go through the trait `Channel`**, and `OrcaMail` is the one channel.
 - **flow does not start when a run that is not over cannot be opened**, such as after a mistake in its workflow: its agent
   may still be at work, and nobody could stop it.
+
+## The page
+
+flow serves a page for a browser, in `web/`, when `page` names its folder. It draws each workflow: its states, the ways
+out of each one, and their guards, as the files are now. flow does not start when that folder has no `index.html`, as
+before `cargo quoll build`: it says so before it opens the runs.
+
+- **It reads the routes of `Page`**, a second api of the contract, under `/api`. It lists the group `Workflows`, which
+  `Api` lists too, so that a route of the page is a tool of the maintainer as well. The tools stay at `/mcp`, and refuse
+  a browser.
+- **Its routes are all `GET`**, and a test holds it: flow asks for no password, and a page of any site may send to it.
+  It cannot read the answer, which has no CORS header.
+- **Its routes answer a `Host` of this machine only**: `localhost`, or an address of loopback. A site whose name was
+  made to lead to 127.0.0.1 would be of the same origin as flow, and could read the workflows and the paths that a
+  refusal gives. Its `Host` is its own name, and it gets a 403.
+- **Its TypeScript is written from the contract**: `cargo quoll gen` prints the OpenAPI document of `Page`, from the
+  binary `openapi` of `flow-api`, and orval writes the hooks of TanStack Query from it. Neither is committed.
+- **Its stack is Hangar's**: Vite, React with its compiler, TanStack Router and Query, Tailwind and shadcn, Paraglide
+  for the words, Vitest with msw, oxlint, ESLint and Prettier. React Flow draws the workflow, on the layout of dagre,
+  as mermaid does. [`web.md`](web.md) says how to work on it.
 
 ## The let expressions
 

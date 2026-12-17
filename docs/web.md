@@ -1,0 +1,67 @@
+# The page
+
+The page of flow is in `web/`: a Vite application in TypeScript 7, with React and its compiler, TanStack Router and
+Query, on the hooks that orval writes from the contract. Its stack is [Hangar](https://github.com/4thlabs/hangar)'s,
+and so are its rules, which this file gives in short. Why flow serves a page, and what it may read, is in "The page" of
+[the design](workflow-format.md#the-page).
+
+## Work on it
+
+You need Node 24 and `cargo quoll`, at the tag of the quoll that the contract uses:
+
+```bash
+cargo install --git https://github.com/4thlabs/quoll --tag v0.18.0 quoll-cli --locked
+npm ci --prefix web
+cargo quoll dev
+```
+
+`cargo quoll dev` writes the OpenAPI document of `Page` and orval's hooks, starts a flow with `web/dev.toml`, then Vite,
+which serves the page at <http://localhost:5173> and sends `/api` to that flow. It listens on 4171, beside a flow on 4170,
+reads the workflows of this repository, and starts no run. A change of a crate starts it again, and a change of the
+contract writes the hooks again.
+
+| Command | What it does |
+| --- | --- |
+| `cargo quoll dev` | flow, orval and Vite, each run again as its sources change |
+| `cargo quoll build` | the OpenAPI document, orval's TypeScript, then `tsc` and Vite's build, in `web/dist` |
+| `npm test --prefix web` | the tests, Vitest once |
+| `npm run lint --prefix web` | oxlint with the types, then ESLint, warnings as errors, once orval's TypeScript is written |
+| `npm run format --prefix web` | Prettier, which `format:check` checks |
+
+The CI runs the same, in its job `web`. flow serves the build when its settings say `page = "web/dist"`.
+
+## Its layout
+
+```
+web/src/
+  main.tsx, page.ts, router.ts   the wiring: the query client, the router, the providers
+  routes/                        one file per route, its page; its tests beside it; __root.tsx is the frame
+  modules/<name>/
+    api/                         the options of the reads
+    components/                  the pieces that the pages are made of
+    helpers/                     plain functions, with no React, tested without rendering
+  modules/common/                what two modules or more share; ui/ is shadcn's, as its CLI writes it
+  libs/api/                      orval's hooks, the fetch they call, the query client; mock/, orval's MSW handlers
+  mock/                          what the tests run the page on
+web/messages/en.json             every word, which Paraglide compiles into src/paraglide/
+```
+
+Written by a tool, and not committed: `web/openapi.json`, `src/libs/api/generated*.ts`, `src/paraglide/` and
+`src/routeTree.gen.ts`.
+
+## The rules
+
+- **No `any`, and no cast where the type can be narrowed.** What the server sends is typed by the contract. What comes
+  from elsewhere, as the search of the URL, is checked before use.
+- **A component reads with `useQuery`, on the options of its module's `api/`.** orval's `use*` hooks stay in
+  `#libs/api`: ESLint refuses them elsewhere.
+- **A module imports only `common`, `#libs/`, `#paraglide/` and itself.** The routes compose the modules. Every import
+  names its module, with no `..` segment.
+- **A module's `helpers/` are pure**: no React, no component, no TanStack. The layout of a workflow is one.
+- **Every word is a message of `messages/en.json`**, read with `m`, from `#paraglide/messages.js`. Its id is
+  `<module>_<group>_<message>`.
+- **The React compiler is on**: no `useMemo`, `useCallback` or `memo` for speed, and render is pure.
+- **Blank lines** after a multi-line statement, after the declarations, and before a `return` that is not alone.
+  `npm run lint:fix --prefix web` writes them, and Prettier sorts the imports.
+- **A test answers the page's calls at the network**, with orval's handlers through `network.use(...)`. A call that no
+  handler answers fails it.

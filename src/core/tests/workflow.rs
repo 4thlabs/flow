@@ -324,3 +324,32 @@ fn an_id_taken_twice_is_told_at_its_second_place() {
 
     assert_eq!(problems(&text), "14: the id \"T1\" is already taken");
 }
+
+#[test]
+fn a_workflow_that_the_disk_does_not_tell_is_an_error() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let workflows = tempfile::tempdir().expect("a folder");
+    let folder = workflows.path().join("hidden");
+
+    fs::create_dir(&folder).expect("a folder");
+    fs::write(folder.join("workflow.toml"), "").expect("it writes");
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o000)).expect("it is closed");
+
+    // Root reads it all the same: there is nothing to test then.
+    let closed = fs::metadata(folder.join("workflow.toml")).is_err();
+    let found = flow_core::workflow::find(workflows.path(), "hidden");
+
+    fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).expect("it is open");
+
+    if closed {
+        let error = found.expect_err("the disk does not tell");
+
+        assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
+    }
+
+    let none = flow_core::workflow::find(workflows.path(), "none").expect("the disk tells");
+
+    assert!(none.is_none());
+}

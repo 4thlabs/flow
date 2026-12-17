@@ -1,7 +1,7 @@
-//! The routes. Each one is an MCP tool, whose description is its doc: the agents get those of `Task`, and the maintainer
-//! those of the other groups. The doc of the api goes to both.
+//! The routes. Each one of `Api` is an MCP tool, whose description is its doc: the agents get those of `Task`, and the
+//! maintainer those of the other groups. The doc of the api goes to both. `Page` is what the page of a browser reads.
 
-use crate::{NewRun, Parallel, Report, Run, RunDetail, WorkflowSummary};
+use crate::{NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary};
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
 /// so the model never writes it.
@@ -10,7 +10,7 @@ pub const RUN: &str = "X-Flow-Run";
 quoll::api! {
     /// flow takes issues through workflows, with a team of coding agents. The session of the maintainer starts with
     /// `runs_join`, which says how to use it.
-    pub api Api = "/api";
+    pub api Api = "/api" { Workflows };
 
     /// What an agent does. The header `X-Flow-Run` is the name of its run, which flow writes in its settings: it is no
     /// argument of the tool.
@@ -49,10 +49,20 @@ quoll::api! {
         /// pull request stay.
         POST "/runs/{run}/stop" => stop(run: String) -> Run;
     }
+}
 
-    /// The workflows, for the maintainer.
+quoll::group! {
+    /// The workflows, for the maintainer and the page.
     pub group Workflows {
         /// The workflows that a run can take, with what each one is for.
         GET "/workflows" => list() -> Vec<WorkflowSummary>;
+        /// A workflow as its files are now: its states, and the ways out of each one, with their guards.
+        GET "/workflows/{workflow}" => show(workflow: String) -> WorkflowDetail;
     }
+}
+
+quoll::api! {
+    /// What the page of flow reads. Its routes only read: flow asks for no password, and a page of any site may send to
+    /// it.
+    pub api Page = "/api" { Workflows };
 }

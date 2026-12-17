@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use flow_api::{Parallel, WorkflowSummary};
+use flow_api::{Parallel, WorkflowDetail, WorkflowSummary};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
@@ -265,6 +265,23 @@ impl<R: Runner> Runs<R> {
         let workflows = blocking(move || workflow::list(&folder)).await;
 
         workflows.map_err(in_file(&self.workflows))
+    }
+
+    /// The workflow `name`, as its files are now, or `None` when there is none of that name.
+    ///
+    /// # Errors
+    ///
+    /// When flow refuses it, with its problems, or its folder cannot be read.
+    pub async fn workflow(&self, name: &str) -> Result<Option<WorkflowDetail>, RunError> {
+        let (folder, owned) = (self.workflows.clone(), name.to_owned());
+        let found = blocking(move || workflow::find(&folder, &owned)).await;
+        let Some(loaded) = found.map_err(in_file(&self.workflows))? else {
+            return Ok(None);
+        };
+
+        Ok(Some(
+            loaded.map_err(RunError::Workflow)?.workflow.detail(name),
+        ))
     }
 
     /// How many runs work at once.

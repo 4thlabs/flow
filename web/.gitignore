@@ -1,0 +1,18 @@
+/node_modules
+/dist
+# The OpenAPI document of the page's routes, which `cargo quoll gen` writes from the contract.
+/openapi.json
+# Written by orval from openapi.json.
+/src/libs/api/generated.ts
+/src/libs/api/generated.msw.ts
+# Written by Paraglide from messages/, by `paraglide-js compile` or the Vite plugin, and what the inlang SDK writes
+# beside the project's settings.
+/src/paraglide/
+/project.inlang/*
+!/project.inlang/settings.json
+!/project.inlang/paraglide.config.ts
+# Written by TanStack Router from src/routes/, by `tsr generate` or the Vite plugin, and its scratch files.
+/src/routeTree.gen.ts
+/.tanstack
+# The runs of `dev.toml`, which starts none.
+/runs/
