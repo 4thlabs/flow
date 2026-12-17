@@ -4,6 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use flow_api::RUN;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -378,7 +379,7 @@ fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerE
         None => String::new(),
     };
     // Alone: the other servers of the maintainer may hold the tools that answer an agent.
-    let headers = json!({"Authorization": format!("Bearer {}", start.run)});
+    let headers = json!({RUN: start.run});
     let tools = json!({"mcpServers": {"flow": {"type": "http", "url": tools, "headers": headers}}});
     let hook = json!([{"hooks": [{
         "type": "http",

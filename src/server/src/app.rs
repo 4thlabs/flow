@@ -6,7 +6,7 @@ use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use flow_api::{Api, ApiServices, Hooks, HooksServices};
+use flow_api::{Api, ApiServices, Hooks, HooksServices, RUN};
 use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
 use flow_core::{Channel, Held, News, Runs};
@@ -76,7 +76,7 @@ pub fn router(app: App) -> anyhow::Result<Router> {
 
         Ok(tools.allowed_origins(Vec::<&str>::new())?)
     };
-    let agents = tools(&["Task"])?.mcp(AGENTS)?;
+    let agents = tools(&["Task"])?.from_request([RUN])?.mcp(AGENTS)?;
 
     Ok(agents
         .merge(tools(&["Runs", "Workflows"])?.mcp(MAINTAINER)?)

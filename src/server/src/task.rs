@@ -7,8 +7,8 @@ use crate::App;
 use crate::utils::{refused, to_its_end};
 
 impl TaskServer for App {
-    async fn report(&self, name: &String, report: Report) -> Result<Response<String>> {
-        let (app, name) = (self.clone(), name.clone());
+    async fn report(&self, name: String, report: Report) -> Result<Response<String>> {
+        let app = self.clone();
 
         to_its_end(async move {
             let mut run = app.run(&name).await?;
