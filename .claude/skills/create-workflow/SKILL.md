@@ -46,8 +46,9 @@ In `workflow.toml`:
 - **The count starts again after `stuck`**, else the run is back there at once. The simulation does not see it.
 - **The user can send a run to any state**, with their words, even after its end: a state that no line reaches is valid.
   The journal has an entry with `state` for it, and `journal.filter(e, e.from == 'maintainer')` gives their words to a
-  prompt. It may come before the first report: a `let` that a prompt uses and that reads `report` needs
-  `size(reports) == 0 ? [] : ...`.
+  prompt: give it in each one, as flow sends nothing else. It may come before the first report, or after any task: a
+  `let` that a prompt uses and that reads `report` needs `size(reports) == 0 ? [] : ...`, and one that needs the report
+  of a given task looks for it in `reports`.
 - **A guard reads facts of a report**: its `outcome`, the `kind` and the `severity` of its points. Never the words of a
   text. The prompt tells the agent which fact to give in which case.
 - **A `let` must have a value each time it is used**, with no item taken from an empty list:

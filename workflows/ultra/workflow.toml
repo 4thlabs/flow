@@ -34,7 +34,11 @@ left       = "size(reviews) == 0 ? [] : reviews[size(reviews) - 1].points.filter
 pr_looks   = "size(reports.filter(r, r.task == 'pr' && r.points.exists(p, p.kind == 'finding') && !reports.exists(s, s.task in ['review', 'stuck'] && s.n > r.n)))"
 # What to do, from a study or from `stuck`, since the last look: the prompt of `fix` gives it.
 advice     = "reports.filter(r, r.task in ['study', 'stuck'] && looks.all(l, l.n < r.n))"
-said       = "journal.filter(e, e.from == 'maintainer')"  # for the review: what the maintainer settled
+# The highs of the last review that nobody fixed since, and those that came back: for the study and the issues, whatever
+# task came before, as the maintainer may send the run there.
+open_highs = "left.filter(p, p.severity == 'high')"
+open_back  = "open_highs.filter(p, has(p.again))"
+said       = "journal.filter(e, e.from == 'maintainer')"  # for each task: what the maintainer settled
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "said.exists(e, reviews.all(r, r.n < e.n))"
 

@@ -3,7 +3,10 @@
 use Outcome::{Done, NothingToDo};
 use Severity::{High, Low};
 use flow_api::{Outcome, Point, Severity};
-use flow_core::journal::Entry;
+use std::path::Path;
+
+use flow_core::journal::{Entry, What};
+use flow_core::workflow::Loaded;
 use flow_core::{Prompt, Workflow};
 use made_up::{finding, push, report, run, step, words};
 use workflows::{TRANSLATION, parse, ultra};
@@ -354,6 +357,66 @@ fn a_wrong_prompt_is_refused() {
     }
 
     Prompt::parse("{{}}", &workflow).expect_err("no expression");
+}
+
+/// The maintainer may send the run to the study or to the issues after any task: they read the last review, without what
+/// was fixed since.
+#[test]
+fn the_study_and_the_issues_read_the_last_review() {
+    let mut journal = Vec::new();
+    let fixed = Point::Fixed {
+        text: "x".to_owned(),
+        id: "F2".to_owned(),
+        detail: None,
+    };
+    let found = vec![
+        finding("F1", High, Some("F0")),
+        finding("F2", High, Some("F0")),
+        finding("F3", High, None),
+        finding("F4", Low, None),
+    ];
+
+    push(&mut journal, report("review", Done, 1, found));
+    push(&mut journal, report("fix", Done, 2, vec![fixed]));
+
+    let workflow = parse(ultra());
+    let ids = |text: &str| {
+        let ids = ["F1", "F2", "F3", "F4"].into_iter();
+
+        ids.filter(|id| text.contains(id)).collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        ids(&fill(&workflow, "{{open_highs}}", &journal)),
+        ["F1", "F3"]
+    );
+    assert_eq!(ids(&fill(&workflow, "{{open_back}}", &journal)), ["F1"]);
+}
+
+/// The maintainer may send the run to any state, with words for its agent.
+#[test]
+fn each_prompt_gives_the_words_of_the_maintainer() {
+    let mut journal = Vec::new();
+    let sent = What::Restart {
+        state: "Dev".to_owned(),
+        words: "Rename it.".to_owned(),
+    };
+
+    push(&mut journal, sent);
+
+    for name in ["fast", "ultra"] {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../workflows")
+            .join(name);
+        let loaded = Loaded::open(&folder).unwrap_or_else(|error| panic!("{error}"));
+
+        for (task, prompt) in &loaded.prompts {
+            let text = prompt.fill(&loaded.workflow, &journal, &run());
+            let text = text.unwrap_or_else(|error| panic!("{name}, {task}: {error}"));
+
+            assert!(text.contains("Rename it."), "{name}, {task}: {text}");
+        }
+    }
 }
 
 /// A prompt can be sent before the first report: it must not read the last one.

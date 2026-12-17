@@ -27,7 +27,7 @@ fn ultra_is_right() {
     assert_eq!(workflow.agents.len(), 3);
     assert!(!workflow.agents["general"].keep);
     assert_eq!(workflow.tasks.len(), 8);
-    assert_eq!(workflow.lets.len(), 11);
+    assert_eq!(workflow.lets.len(), 13);
     assert_eq!(workflow.states.len(), 9);
     assert_eq!(transitions.count(), 20);
 }
