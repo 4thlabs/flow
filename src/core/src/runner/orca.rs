@@ -158,7 +158,12 @@ impl Orca {
 impl Runner for Orca {
     type Session = Terminal;
 
-    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, RunnerError> {
+    async fn make_worktree(
+        &self,
+        repo: &str,
+        name: &str,
+        from: Option<&str>,
+    ) -> Result<PathBuf, RunnerError> {
         let refused = |why: String| RunnerError::Refused {
             code: "no_worktree".to_owned(),
             message: why,
@@ -176,17 +181,30 @@ impl Runner for Orca {
             )));
         };
 
+        let path = text(setup, "/path")?;
+        let path = Path::new(&path);
+
         // Orca starts from what the repository knew of its main branch, which may be old.
-        git::fetch(Path::new(&text(setup, "/path")?))
+        git::fetch(path)
             .await
             .map_err(|GitError(why)| refused(why))?;
 
-        let args = [
+        let mut args = vec![
             flag("--repo=id:", text(setup, "/repoId")?),
             flag("--name=", name),
             flag("--branch=", name),
             "--no-parent".into(),
         ];
+
+        // A branch that is gone was merged: Orca removes no other one, and main has its work.
+        if let Some(from) = from
+            && git::has_branch(path, from)
+                .await
+                .map_err(|GitError(why)| refused(why))?
+        {
+            args.push(flag("--base-branch=", from));
+        }
+
         let made = self
             .program
             .call_for(CREATE, ["worktree", "create"], &args)

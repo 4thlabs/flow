@@ -43,8 +43,13 @@ quoll::api! {
         /// there. Else they are refused, and the run needs `runs_restart`.
         POST "/runs/{run}/say" => say(run: String, words: String) -> Run;
         /// Starts the task of a paused run again, or goes on from its report when the task was done. The agent has a new
-        /// conversation: while the one of the task is still there, `runs_say` keeps what it knows.
-        POST "/runs/{run}/restart" => restart(run: String) -> Run;
+        /// conversation: while the one of the task is still there, `runs_say` keeps what it knows. With a `state` of its
+        /// workflow, the run goes on at that state instead, with its journal, and does its task there: its agent is
+        /// stopped first, when one is at work, asks or is paused, and a run that ended goes back to the queue, with its
+        /// worktree made again from its branch. `body` is then the maintainer's words, as they are, for the agents: why
+        /// the run goes there. Only a stopped run is refused.
+        POST "/runs/{run}/restart?state={state}"
+            => restart(run: String, state: Option<String>, words: Option<String>) -> Run;
         /// Stops a run and its agents for good, so only when the maintainer says to. Its branch, its worktree and its
         /// pull request stay.
         POST "/runs/{run}/stop" => stop(run: String) -> Run;

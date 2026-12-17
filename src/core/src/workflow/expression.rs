@@ -106,7 +106,9 @@ impl Object {
     fn key(self, key: &str) -> Option<Shape> {
         match (self, key) {
             (Self::Entry, "report") => Some(Shape::Object(Self::Given)),
-            (Self::Entry, "n" | "from" | "to" | "answers" | "words") => Some(Shape::Value),
+            (Self::Entry, "n" | "from" | "to" | "answers" | "state" | "words") => {
+                Some(Shape::Value)
+            }
             (Self::Report, "n") => Some(Shape::Value),
             (Self::Given | Self::Report, "points") => Some(Shape::list(Self::Point)),
             (Self::Given | Self::Report, "task" | "outcome" | "head" | "summary") => {
@@ -502,6 +504,10 @@ mod tests {
             },
             What::Answer {
                 answers: words(),
+                words: words(),
+            },
+            What::Restart {
+                state: words(),
                 words: words(),
             },
         ] {

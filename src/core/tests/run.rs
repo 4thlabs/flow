@@ -128,11 +128,17 @@ impl Stage {
 impl Runner for Stage {
     type Session = u32;
 
-    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, RunnerError> {
+    async fn make_worktree(
+        &self,
+        repo: &str,
+        name: &str,
+        from: Option<&str>,
+    ) -> Result<PathBuf, RunnerError> {
         let mut scene = self.scene.lock().expect("the scene");
         let made = scene.worktree.clone();
+        let from = from.map_or_else(String::new, |from| format!(" from {from}"));
 
-        scene.calls.push(format!("make {repo} {name}"));
+        scene.calls.push(format!("make {repo} {name}{from}"));
         made.ok_or_else(|| RunnerError::NoAnswer("no such repository".to_owned()))
     }
 
@@ -1911,4 +1917,185 @@ fn the_list_says_what_each_workflow_is_for_or_why_it_is_refused() {
     let refused = listed[1].refused.as_deref().unwrap_or_default();
 
     assert!(refused.contains("workflow.toml:1: "), "{refused}");
+}
+
+#[tokio::test]
+async fn the_maintainer_sends_a_run_to_a_state() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    stage.calls();
+
+    let error = run.restart_at("Nowhere", "x").await.expect_err("no state");
+
+    assert_eq!(
+        error.to_string(),
+        "the workflow \"workflow\" has no state \"Nowhere\""
+    );
+
+    // The reader at work is stopped, and the writer keeps its conversation.
+    run.restart_at("Mend", "Mend the title.")
+        .await
+        .expect("it goes on");
+    assert_eq!(stage.calls(), ["stop 2", "send 1 Mend 0."]);
+    assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
+
+    let last = run.entries().pop().expect("an entry");
+    let sent = What::Restart {
+        state: "Mend".to_owned(),
+        words: "Mend the title.".to_owned(),
+    };
+
+    assert_eq!((last.from.as_str(), last.what), ("maintainer", sent));
+
+    // The agent of the task is stopped too, even one that keeps its conversation.
+    run.restart_at("Write", "").await.expect("it goes on");
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 1",
+            "start 3 [4thlabs/flow #12 write] (Be brief.) Write 12 on issue-12."
+        ]
+    );
+
+    // Unless its report is in: the run does not act on that report.
+    let name = conversation(&run);
+
+    run.report(place.report("write", Outcome::Done, vec![]))
+        .await
+        .expect("it is right");
+    assert!(run.turns().end(&name), "{name} has reported");
+    run.restart_at("Mend", "").await.expect("it goes on");
+    assert_eq!(stage.calls(), ["send 3 Mend 0."]);
+    run.advance().await.expect("there is nothing to do");
+    assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
+
+    // One that cannot be stopped pauses the run, at its state.
+    stage.hold(&[3]);
+
+    let error = run.restart_at("Read", "x").await.expect_err("it holds on");
+
+    assert_eq!(
+        (run.state(), run.status()),
+        ("Mend", &paused(&error.to_string()))
+    );
+
+    stage.hold(&[]);
+    run.restart_at("End", "Done by hand.")
+        .await
+        .expect("it ends");
+    assert_eq!(stage.calls(), ["stop 3"]);
+    assert_eq!(run.status(), &Status::Ended);
+
+    // An ended run goes back to the queue, in the worktree of the maintainer, which flow never removes.
+    run.restart_at("Read", "Read it again.")
+        .await
+        .expect("it goes on");
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Queued));
+    run.launch().await.expect("it starts");
+    assert_eq!(stage.calls(), ["start 4 [4thlabs/flow #12 read] Read."]);
+
+    run.stop().await.expect("it stops");
+    run.restart_at("Read", "x")
+        .await
+        .expect_err("it is stopped");
+}
+
+#[tokio::test]
+async fn an_ended_run_goes_on_from_its_branch() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = Runs::open(
+        stage.clone(),
+        place.0.path(),
+        &place.path("runs"),
+        nobody(),
+        9,
+    )
+    .await;
+    let (runs, _) = runs.expect("the folder");
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let name = start(&runs, opening).await.expect("it starts");
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!((run.status(), run.worktree()), (&Status::Ended, None));
+    drop(run);
+    stage.calls();
+
+    let refused = runs.restart(&name, None, Some("x")).await;
+    let error = refused.expect("it is there").expect_err("no state");
+
+    assert!(
+        error.to_string().contains("words go with a state"),
+        "{error}"
+    );
+    assert!(runs.restart("flow-99", Some("Read"), None).await.is_none());
+
+    let restarted = runs
+        .restart(&name, Some("Read"), Some("Read it again."))
+        .await;
+    let run = restarted.expect("it is there").expect("it goes on");
+
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Queued));
+    drop(run);
+
+    runs.launch().await;
+    assert_eq!(
+        stage.calls(),
+        [
+            "make 4thlabs/flow flow-12 from issue-12",
+            "start 3 [4thlabs/flow #12 read] Read."
+        ]
+    );
+    assert_eq!(
+        runs.run(&name).await.expect("it is there").status(),
+        &Status::Working
+    );
+}
+
+#[tokio::test]
+async fn an_ended_run_does_not_take_back_a_worktree_of_another_run() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = Runs::open(
+        stage.clone(),
+        place.0.path(),
+        &place.path("runs"),
+        nobody(),
+        9,
+    )
+    .await;
+    let (runs, _) = runs.expect("the folder");
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    drop(run);
+
+    let other = Opening {
+        subject: "13".to_owned(),
+        ..place.opening()
+    };
+
+    start(&runs, other).await.expect("the worktree is free");
+
+    let restarted = runs.restart(&name, Some("Read"), None).await;
+    let error = restarted.expect("it is there").expect_err("it is taken");
+
+    assert_eq!(
+        error.to_string(),
+        "the run flow-13 is in this worktree already"
+    );
+    assert_eq!(
+        runs.run(&name).await.expect("it is there").status(),
+        &Status::Ended
+    );
 }

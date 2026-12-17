@@ -26,6 +26,14 @@ pub(crate) async fn fetch(path: &Path) -> Result<(), GitError> {
     git(path, &["fetch", "--quiet", "origin"]).await.map(drop)
 }
 
+/// Whether the repository at `path` has the branch `name`.
+pub(crate) async fn has_branch(path: &Path, name: &str) -> Result<bool, GitError> {
+    let reference = format!("refs/heads/{name}");
+    let found = git(path, &["for-each-ref", "--format=%(refname)", &reference]).await?;
+
+    Ok(!found.is_empty())
+}
+
 /// The branch of `worktree`.
 pub(crate) async fn branch(worktree: &Path) -> Result<String, GitError> {
     let branch = git(worktree, &["branch", "--show-current"]).await?;

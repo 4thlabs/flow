@@ -48,6 +48,7 @@ Open a Claude Code session in Orca, and talk to it:
 - "Run the issues 12, 13 and 14 of 4thlabs/flow with `fast`."
 - "Where are the runs?"
 - "Run 4 at once."
+- "Send flow-12 back to `Review`: the fix missed the point."
 
 It calls these tools:
 
@@ -60,7 +61,7 @@ It calls these tools:
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
 | `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there |
-| `runs_restart` | starts the task of a paused run again. What was done before it stays |
+| `runs_restart` | starts the task of a paused run again. With a state, has a run go on there, with your words: one at work has its agent stopped first, and one that ended goes back to the queue. What was done before it stays |
 | `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
 | `runs_parallel`, `runs_set_parallel` | give and change how many runs work at once |
 
@@ -72,7 +73,7 @@ A run is one issue that goes through a workflow, in a worktree that flow makes, 
 | `working` | an agent is at work |
 | `asking` | it waits for your answer, and leaves its place to another run |
 | `paused` | its agent stopped, or something failed. It keeps its place, and waits for you to write to its agent, restart it or stop it |
-| `ended` | it went through its workflow |
+| `ended` | it went through its workflow. `runs_restart` with a state takes it again, in a worktree made from its branch |
 | `stopped` | you stopped it |
 
 When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile
@@ -169,8 +170,9 @@ next = [
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{findings}}`.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 
-Then have it go through random reports. Each run must end, or come to a task called `stuck`, which asks you what to do, and
-each line of `next` must be taken at least once. More than 100 tasks before one or the other is a failure too:
+Then have it go through random reports. Now and then, the test sends a run to a state, as you can: a state that no line
+reaches is valid. Each run must end, or come to a task called `stuck`, which asks you what to do, and each line of `next`
+must be taken at least once. More than 100 tasks before one or the other is a failure too:
 
 ```bash
 FLOW_WORKFLOW=<its folder> cargo test --release -p flow-core --test simulation

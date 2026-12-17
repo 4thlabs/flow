@@ -147,7 +147,7 @@ impl<R: Runner> Runs<R> {
 
         if let Some(worktree) = &mut opening.worktree {
             *worktree = absolute(worktree)?;
-            self.refuse_taken(worktree).await?;
+            self.refuse_taken(worktree, None).await?;
         }
 
         let (name, folder) = new_folder(&self.folder, &name_of(&opening)).await?;
@@ -179,14 +179,18 @@ impl<R: Runner> Runs<R> {
         Ok((name, held))
     }
 
-    /// Refuses `worktree` when another run has it.
-    async fn refuse_taken(&self, worktree: &Path) -> Result<(), RunError> {
+    /// Refuses `worktree` when a run has it, other than the run `except`, which must not be held.
+    async fn refuse_taken(&self, worktree: &Path, except: Option<&str>) -> Result<(), RunError> {
         // A link may give one worktree two paths.
         let real = tokio::fs::canonicalize(worktree)
             .await
             .map_err(in_file(worktree))?;
 
         for (name, run) in self.all() {
+            if except == Some(name.as_str()) {
+                continue;
+            }
+
             let run = run.lock().await;
             let Some(other) = run.taken() else {
                 continue;
@@ -202,6 +206,50 @@ impl<R: Runner> Runs<R> {
         }
 
         Ok(())
+    }
+
+    /// Restarts the run `name`, and gives it: at `state` with the maintainer's `words`, as [`Run::restart_at`] does, or
+    /// else its task, as [`Run::restart`] does. `None` when there is no such run.
+    ///
+    /// # Errors
+    ///
+    /// When the run cannot do it, `words` come with no state, or the run ended in a worktree of the maintainer that another
+    /// run has now.
+    pub async fn restart(
+        &self,
+        name: &str,
+        state: Option<&str>,
+        words: Option<&str>,
+    ) -> Option<Result<Held<R>, RunError>> {
+        // Before the run, as a run put in the queue takes it first, then looks at the others.
+        let queuing = self.queuing.lock().await;
+        let mut run = self.run(name).await?;
+        // Only one that ended takes a worktree back. The others do not keep the queue waiting while they start an agent.
+        let _queuing = (*run.status() == Status::Ended).then_some(queuing);
+        let restarted = async {
+            let Some(state) = state else {
+                if words.is_some() {
+                    let why = "words go with a state: `runs_say` gives them to the agent";
+
+                    return Err(RunError::NotNow(why.to_owned()));
+                }
+
+                return run.restart().await;
+            };
+
+            // flow never removes it, so it is not kept for this run once it ended.
+            if *run.status() == Status::Ended
+                && let Some(worktree) = &run.opening().worktree
+            {
+                self.refuse_taken(worktree, Some(name)).await?;
+            }
+
+            run.restart_at(state, words.unwrap_or_default()).await?;
+            self.moved.notify_one();
+            Ok(())
+        };
+
+        Some(restarted.await.map(|()| run))
     }
 
     /// Starts the runs of the queue, each one as soon as there is a place. It never returns.

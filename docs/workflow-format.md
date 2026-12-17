@@ -40,8 +40,9 @@ state, task or guard.
 
 `ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The tests of `flow-core` take
 the right one in 25 chosen cases, then simulate random runs of each workflow, with made-up reports: each prompt is filled,
-and each run ends, or comes to the task `stuck` more than 5 times. When every look finds something to fix, `ultra` does
-27 tasks at most before it tells the maintainer: that is its longest way, worked out from its guards.
+and each run ends, or comes to the task `stuck` more than 5 times. Now and then, the maintainer sends a run to a state,
+even one that has ended. When every look finds something to fix, `ultra` does 27 tasks at most before it tells the
+maintainer: that is its longest way, worked out from its guards.
 
 `fast`, in `workflows/fast/workflow.toml`, is the same loop for a small change, with one review: no second one reads the
 fix, and nothing is studied. The CI, the threads of the pull request and the maintainer, who is asked before the merge,
@@ -89,7 +90,7 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a name, a function or a key of a report that does not exist, in a guard, a `let` or a prompt;
 - a guard that cannot give true or false.
 
-It does not see a state that no line reaches: the simulation does.
+A state that no line reaches is valid, as the maintainer can send a run there: see "A run sent to a state".
 
 ## The journal
 
@@ -99,10 +100,12 @@ One entry per report of an agent and per message of the maintainer, numbered by 
 {"n": 2, "from": "general", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
 {"n": 3, "from": "maintainer", "to": "dev", "words": "Drop this test."}
 {"n": 4, "from": "maintainer", "answers": "general", "words": "Keep the old name."}
+{"n": 5, "from": "maintainer", "state": "Review", "words": "Review it again, the fix missed the point."}
 ```
 
 An entry has `n`, `from`, the name of an agent or `maintainer`, then a `report` or `words`. A message has `to` when the
-maintainer speaks first, or `answers` when it answers the question of an agent.
+maintainer speaks first, `answers` when it answers the question of an agent, or `state` when it sends the run to that
+state. Its `words` are then empty when the maintainer said none.
 
 Expressions get the journal under three names, the last two being shortcuts:
 
@@ -255,7 +258,7 @@ A run takes one subject through a workflow, in a worktree for it alone. It has a
 | In the folder | What it is |
 | --- | --- |
 | `journal.jsonl` | the journal |
-| `run.json` | what flow needs to go on after a stop: the state, its agents, and the last report that it acted on |
+| `run.json` | what flow needs to go on after a stop: the state, its agents, the last report that it acted on, and the branch of the worktree that flow removed |
 | `prompts/`, `systems/` | what each agent was given |
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
@@ -314,7 +317,8 @@ are no tools: the agent does not see them.
   maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
 - **It is removed when the run ends**, without force: one with changes in no commit stays, and the news of the end say
-  so. Its branch goes only when it is merged. After `runs_stop`, all stays.
+  so. Its branch goes only when it is merged, and flow keeps its name: a run sent to a state after its end starts from it.
+  After `runs_stop`, all stays.
 - **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
 - **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
   waits already is told as it joins, but not the end of a run. With no session, flow goes on and nobody is told.
@@ -389,10 +393,29 @@ A bug that comes back is studied before its next fix (R3). One that is back afte
 | is in the queue | is refused: no agent is there |
 | has ended | is refused, and flow says so |
 
-The maintainer can also stop a run at any time.
+The maintainer can also stop a run at any time, or send it to a state: see "A run sent to a state".
 
 No message is ever kept for later, and no guard reads its text: the agent does. All that the maintainer says is in the
 journal, and the reviewer gets it, with `{{said}}`: else it reports as missing what the maintainer dropped.
+
+### A run sent to a state
+
+`runs_restart` with a `state` of the workflow, and the maintainer's words, has the run go on at that state, with its
+journal: to take again a run that ended, at a later step, or to send one back. The run does the task of the state.
+
+- **The journal says it first**, with an entry that has `state`: a guard reads that the run was sent there, and a prompt
+  what the maintainer said, with `said`. The run does not act on the report of the task that it leaves.
+- **A run at work, asking or paused has its agent stopped first**, as `runs_stop` does: when one cannot be stopped, the
+  run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
+  state, unless it was on the task with no report: its next task is then a new conversation.
+- **A run that ended goes back to the queue**, behind the others, and works once it has a place. flow makes its worktree
+  again, from the branch that it kept when it removed the worktree. That branch stays, and the new one has a name of its
+  own, as Orca gives a suffix to a name that is taken: its pull request is a new one too. A branch that git no longer has
+  was merged, and the worktree starts from main. A worktree of the maintainer was never removed: the run takes it back,
+  unless another run has it now.
+- **A run in the queue stays there**, at its new state. A stopped run does not go on.
+- **Words with no state are refused**: `runs_say` gives them to the agent. With no state, `runs_restart` starts the task
+  of a paused run again, as in "An agent that stops".
 
 ### A question of an agent
 

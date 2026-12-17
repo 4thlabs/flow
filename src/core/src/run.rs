@@ -98,6 +98,9 @@ struct Kept<S> {
     opening: Opening,
     /// The folder where the agents work, once it is there.
     worktree: Option<PathBuf>,
+    /// The branch of the worktree that flow made, kept when flow removes it: a restart makes it again from there.
+    #[serde(default)]
+    branch: Option<String>,
     state: String,
     /// The `n` of the last report that the run acted on.
     seen: i64,
@@ -156,6 +159,7 @@ impl<R: Runner> Run<R> {
 
         let kept = Kept {
             worktree: opening.worktree.clone(),
+            branch: None,
             opening,
             state: loaded.workflow.first.clone(),
             seen: 0,
@@ -576,6 +580,77 @@ impl<R: Runner> Run<R> {
         self.enter().await
     }
 
+    /// Has the run go on at `state`, with its journal, and do its task there. The journal keeps the maintainer's `words`,
+    /// with the state, before the run goes on. The agent of the task is stopped first, and so are those that do not keep
+    /// their conversation, as when the run leaves a state. A run that ended goes back to the queue: flow makes its
+    /// worktree again, from its branch, once it has a place. One in the queue stays there.
+    ///
+    /// # Errors
+    ///
+    /// When the workflow has no such state, the run is stopped, or an agent cannot be stopped: the run is then paused, as
+    /// [`Run::stop`] does.
+    pub async fn restart_at(&mut self, state: &str, words: &str) -> Result<(), RunError> {
+        if !self.loaded.workflow.states.contains_key(state) {
+            let workflow = &self.kept.opening.workflow;
+
+            return Err(RunError::NotNow(format!(
+                "the workflow {workflow:?} has no state {state:?}"
+            )));
+        }
+
+        match self.kept.status {
+            Status::Stopped => return Err(self.not_now("a stopped run does not go on")),
+            Status::Ended if self.worktree().is_none() && self.kept.branch.is_none() => {
+                return Err(
+                    self.not_now("flow did not keep its branch, to make its worktree again")
+                );
+            }
+            _ => {}
+        }
+
+        let mut over = self.over_at(state);
+
+        // Its agent is at work on the task, or may be: one whose report is in has done it.
+        if self.unseen().is_none()
+            && let Ok((_, agent)) = self.task()
+            && !over.contains(&agent)
+        {
+            over.push(agent);
+        }
+
+        if let Err(error) = self.dismiss(over).await {
+            // The report of one that is still there must not start the run again.
+            self.kept.given = false;
+            self.pause(error.to_string()).await?;
+
+            return Err(error);
+        }
+
+        let what = What::Restart {
+            state: state.to_owned(),
+            words: words.to_owned(),
+        };
+
+        self.push(crate::journal::MAINTAINER.to_owned(), what)
+            .await?;
+
+        let n = self.journal().entries().len() as i64;
+
+        // A report before it is not acted on: the run leaves its task.
+        self.kept.seen = n;
+        self.kept.state = state.to_owned();
+        self.kept.given = false;
+
+        match self.kept.status {
+            Status::Ended => {
+                self.kept.queued = SystemTime::now();
+                self.set(Status::Queued).await
+            }
+            Status::Queued => self.save().await,
+            _ => self.enter().await,
+        }
+    }
+
     /// Stops the run and its agents. Its branch, its worktree and its folder stay.
     ///
     /// # Errors
@@ -613,22 +688,28 @@ impl<R: Runner> Run<R> {
             Ok(to) => to.unwrap_or_else(|| self.kept.state.clone()),
             Err(error) => return self.pause(error.to_string()).await,
         };
-        let workflow = &self.loaded.workflow;
-        let is_end = workflow.states[&to].task.is_none();
-        let is_kept = |name: &str| workflow.agents.get(name).is_some_and(|agent| agent.keep);
-        let agents = self.kept.sessions.keys();
-        let over = agents
-            .filter(|name| is_end || !is_kept(name))
-            .cloned()
-            .collect();
 
-        if let Err(error) = self.dismiss(over).await {
+        if let Err(error) = self.dismiss(self.over_at(&to)).await {
             return self.pause(error.to_string()).await;
         }
 
         self.kept.seen = n;
         self.kept.state = to;
         self.enter().await
+    }
+
+    /// The agents to stop before the run goes to the state `to`: all of them when it ends the run, else those that do not
+    /// keep their conversation.
+    fn over_at(&self, to: &str) -> Vec<String> {
+        let workflow = &self.loaded.workflow;
+        let is_end = workflow.states[to].task.is_none();
+        let is_kept = |name: &str| workflow.agents.get(name).is_some_and(|agent| agent.keep);
+        let agents = self.kept.sessions.keys();
+
+        agents
+            .filter(|name| is_end || !is_kept(name))
+            .cloned()
+            .collect()
     }
 
     /// Starts the task of the state, or ends the run when the state has none.
@@ -661,7 +742,8 @@ impl<R: Runner> Run<R> {
 
         if self.kept.worktree.is_none() {
             let (repo, name) = (&self.kept.opening.repo, self.name());
-            let made = self.runner.make_worktree(repo, &name).await;
+            let branch = self.kept.branch.as_deref();
+            let made = self.runner.make_worktree(repo, &name, branch).await;
 
             self.kept.worktree = Some(made.map_err(RunError::Runner)?);
             self.save().await?;
@@ -711,11 +793,17 @@ impl<R: Runner> Run<R> {
 
     /// Removes the worktree, when flow made it. One that holds changes stays, and the news of the run say so.
     async fn clean(&mut self) -> Result<(), RunError> {
-        let Some(worktree) = self.left() else {
+        let Some(worktree) = self.left().map(Path::to_owned) else {
             return Ok(());
         };
 
-        if let Err(error) = self.runner.remove_worktree(worktree).await {
+        // A restart makes the worktree again from its branch.
+        match git::branch(&worktree).await {
+            Ok(branch) => self.kept.branch = Some(branch),
+            Err(GitError(why)) => tracing::warn!("{}: its branch is not kept: {why}", self.name()),
+        }
+
+        if let Err(error) = self.runner.remove_worktree(&worktree).await {
             tracing::warn!("{}: its worktree stays: {error}", self.name());
 
             return Ok(());

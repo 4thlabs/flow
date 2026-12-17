@@ -55,6 +55,13 @@ pub enum What {
         /// The maintainer's words.
         words: String,
     },
+    /// The maintainer sends the run to a state, where it goes on with its task.
+    Restart {
+        /// The state.
+        state: String,
+        /// The maintainer's words, empty when they said none.
+        words: String,
+    },
 }
 
 impl Journal {
