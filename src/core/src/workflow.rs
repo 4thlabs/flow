@@ -8,6 +8,7 @@ mod values;
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use flow_api::{WorkflowDetail, WorkflowLet, WorkflowState, WorkflowTransition};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -18,7 +19,7 @@ use values::Values;
 
 pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
-pub use loaded::{LoadError, Loaded, list};
+pub use loaded::{LoadError, Loaded, find, list};
 pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
 
@@ -168,6 +169,43 @@ impl Workflow {
                 .collect(),
             states,
             tasks,
+        }
+    }
+
+    /// What the page draws of the workflow, whose name is `name`.
+    pub fn detail(&self, name: &str) -> WorkflowDetail {
+        let states = self.states.iter().map(|(state_name, state)| {
+            let agent = state
+                .task
+                .as_ref()
+                .map(|task| self.tasks[task].agent.clone());
+            let next = state.next.iter().map(|transition| WorkflowTransition {
+                id: transition.id.clone(),
+                guard: transition
+                    .guard
+                    .as_ref()
+                    .map(|guard| guard.source().to_owned()),
+                to: transition.to.clone(),
+            });
+
+            WorkflowState {
+                name: state_name.clone(),
+                task: state.task.clone(),
+                agent,
+                next: next.collect(),
+            }
+        });
+        let lets = self.lets.iter().map(|(let_name, expression)| WorkflowLet {
+            name: let_name.clone(),
+            expression: expression.source().to_owned(),
+        });
+
+        WorkflowDetail {
+            name: name.to_owned(),
+            description: self.description.clone(),
+            first: self.first.clone(),
+            states: states.collect(),
+            lets: lets.collect(),
         }
     }
 

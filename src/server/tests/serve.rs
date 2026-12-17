@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use flow_api::{Api, RUN};
+use flow_api::{Api, Page, RUN};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -253,7 +253,8 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
             "runs_restart",
             "runs_say",
             "runs_stop",
-            "workflows_list"
+            "workflows_list",
+            "workflows_show"
         ]
     );
 
@@ -495,13 +496,91 @@ async fn a_page_of_a_browser_is_refused() {
 
     assert_eq!(hook.send().await.expect("it answers").status(), 403);
 
-    // The routes of the tools are not served, as they would not refuse it.
-    let document = serde_json::to_value(Api::openapi()).expect("it is JSON");
+    // The routes of the tools are not served, as they would not refuse it, but those of the page, which only read.
+    let paths = |document| {
+        let document = serde_json::to_value(document).expect("it is JSON");
 
-    for path in document["paths"].as_object().expect("the paths").keys() {
+        document["paths"].as_object().expect("the paths").clone()
+    };
+    let page = paths(Page::openapi());
+
+    for (path, methods) in &page {
+        let methods: Vec<_> = methods.as_object().expect("its methods").keys().collect();
+
+        assert_eq!(methods, ["get"], "{path}");
+    }
+
+    for path in paths(Api::openapi())
+        .keys()
+        .filter(|path| !page.contains_key(*path))
+    {
         let route = reqwest::get(format!("{}{path}", flow.url)).await;
 
         assert_eq!(route.expect("it answers").status(), 404, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_page_reads_a_workflow() {
+    let place = Place::new();
+
+    fs::create_dir(place.path("page")).expect("a folder");
+    fs::write(place.path("page/index.html"), "<p>flow</p>").expect("it writes");
+
+    let settings = fs::read_to_string(place.path("flow.toml")).expect("the settings");
+
+    fs::write(
+        place.path("flow.toml"),
+        format!("{settings}page = 'page'\n"),
+    )
+    .expect("it writes");
+    fs::create_dir(place.path("workflows/wrong")).expect("a folder");
+    fs::write(place.path("workflows/wrong/workflow.toml"), "first = 'A'").expect("it writes");
+
+    let flow = place.serve().await;
+    let get = async |path: &str| {
+        let answer = reqwest::Client::new()
+            .get(format!("{}{path}", flow.url))
+            .header("accept", "text/html")
+            .send()
+            .await
+            .expect("it answers");
+        let status = answer.status().as_u16();
+
+        (status, answer.text().await.expect("it ends"))
+    };
+
+    let (status, small) = get("/api/workflows/small").await;
+    let small: Value = serde_json::from_str(&small).expect("JSON");
+
+    assert_eq!(status, 200);
+    assert_eq!(
+        small,
+        json!({
+            "name": "small", "description": "Writes, then reads.", "first": "Write", "lets": [],
+            "states": [
+                {"name": "End", "next": []},
+                {"name": "Read", "task": "read", "agent": "writer", "next": [{"id": "R", "to": "End"}]},
+                {"name": "Write", "task": "write", "agent": "writer", "next": [{"id": "W", "to": "Read"}]},
+            ],
+        })
+    );
+
+    let (status, error) = get("/api/workflows/wrong").await;
+
+    assert_eq!(status, 422);
+    assert!(error.contains("missing field"), "{error}");
+
+    for path in [
+        "/api/workflows/none",
+        "/api/workflows/..%2Fworkflows%2Fsmall",
+    ] {
+        assert_eq!(get(path).await.0, 404, "{path}");
+    }
+
+    // The page has the paths of its router.
+    for path in ["/", "/workflows/small"] {
+        assert_eq!(get(path).await, (200, "<p>flow</p>".to_owned()), "{path}");
     }
 }
 

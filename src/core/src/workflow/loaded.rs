@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path};
 
 use flow_api::WorkflowSummary;
 
@@ -60,6 +60,19 @@ pub fn list(workflows: &Path) -> io::Result<Vec<WorkflowSummary>> {
 
     all.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(all)
+}
+
+/// The workflow `name` of the folder `workflows`, or `None` when it has none of that name: `name` must be one of its
+/// folders, with a `workflow.toml`. It blocks on the disk.
+pub fn find(workflows: &Path, name: &str) -> Option<Result<Loaded, LoadError>> {
+    let mut parts = Path::new(name).components();
+    let folder = workflows.join(name);
+    let is_folder = matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    );
+
+    (is_folder && folder.join(FILE).exists()).then(|| Loaded::open(&folder))
 }
 
 impl Loaded {

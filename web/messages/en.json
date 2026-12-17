@@ -1,0 +1,22 @@
+{
+  "$schema": "https://inlang.com/schema/inlang-message-format",
+  "common_shell_title": "flow",
+  "common_shell_workflows_link": "Workflows",
+  "common_query_failed": "It could not be read: {message}",
+  "common_query_loading": "Reading…",
+  "workflows_list_title": "Workflows",
+  "workflows_list_description": "The workflows that a run can take, as their files are now.",
+  "workflows_list_refused": "flow refuses it",
+  "workflows_list_empty": "There is no workflow.",
+  "workflows_state_first": "start",
+  "workflows_state_end": "end",
+  "workflows_state_task": "does {task}",
+  "workflows_state_agent": "by {agent}",
+  "workflows_panel_title": "{state}",
+  "workflows_panel_ends": "A run ends here.",
+  "workflows_panel_next": "Ways out, in the order they are tried",
+  "workflows_panel_otherwise": "otherwise",
+  "workflows_panel_to": "to {state}",
+  "workflows_panel_lets": "Names",
+  "workflows_panel_no_lets": "This workflow names no expression."
+}

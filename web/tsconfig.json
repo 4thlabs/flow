@@ -1,0 +1,26 @@
+{
+  "compilerOptions": {
+    "strict": true,
+    "target": "es2023",
+    "lib": ["es2023", "dom", "dom.iterable"],
+    "noEmit": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "skipLibCheck": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "allowImportingTsExtensions": true,
+    "resolvePackageJsonImports": true,
+    "verbatimModuleSyntax": true,
+    "jsx": "react-jsx",
+    "types": ["vite/client", "node"],
+    "paths": {
+      "#*": ["./src/*"],
+      "#libs/*": ["./src/libs/*/index.ts"],
+      "#paraglide/*": ["./src/paraglide/*"]
+    }
+  },
+  "include": ["src", "*.config.ts", "project.inlang/paraglide.config.ts"]
+}

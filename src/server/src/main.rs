@@ -69,8 +69,15 @@ async fn serve(file: &Path) -> anyhow::Result<()> {
     let queue = Arc::clone(&runs);
 
     tokio::spawn(async move { queue.serve().await });
+    let mut server = flow_server::server();
+
+    if let Some(page) = settings.page {
+        tracing::info!("the page of flow is at {url}");
+        server = server.page(page);
+    }
+
     tracing::info!("the tools of flow are at {url}{}", flow_server::MAINTAINER);
-    flow_server::server().serve_on(listener, router).await?;
+    server.serve_on(listener, router).await?;
     runs.close().await;
     Ok(())
 }

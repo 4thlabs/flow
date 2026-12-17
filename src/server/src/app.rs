@@ -6,7 +6,7 @@ use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use flow_api::{Api, ApiServices, Hooks, HooksServices, RUN};
+use flow_api::{Api, ApiServices, Hooks, HooksServices, Page, PageServices, RUN};
 use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
 use flow_core::{Channel, Held, News, Runs};
@@ -59,7 +59,7 @@ pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
 
 /// The tools, at [`AGENTS`] and [`MAINTAINER`]. An agent does not see those of the maintainer: it could answer its own
 /// question. Their routes are not served, nor the tools to a page of a browser, as flow asks for no password. The hooks
-/// are served at [`TURNS`], as routes only.
+/// are served at [`TURNS`], as routes only. The routes of the page are served under `/api`: they change nothing.
 ///
 /// # Errors
 ///
@@ -68,6 +68,9 @@ pub fn router(app: App) -> anyhow::Result<Router> {
     let api = Api::router(ApiServices {
         task: app.clone(),
         runs: app.clone(),
+        workflows: app.clone(),
+    });
+    let page = Page::router(PageServices {
         workflows: app.clone(),
     });
     let hooks = Hooks::router(HooksServices { turns: app }).layer(from_fn(no_browser));
@@ -80,7 +83,8 @@ pub fn router(app: App) -> anyhow::Result<Router> {
 
     Ok(agents
         .merge(tools(&["Runs", "Workflows"])?.mcp(MAINTAINER)?)
-        .merge(hooks))
+        .merge(hooks)
+        .merge(page))
 }
 
 /// Refuses a page of a browser, as the tools do: only a browser gives an `Origin`.

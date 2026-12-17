@@ -23,6 +23,9 @@ pub struct Settings {
     pub language: String,
     /// The program of Orca: its path, or its name in the `PATH`.
     pub orca: PathBuf,
+    /// The folder of the page that `cargo quoll build` writes, `web/dist`, which flow serves. Left out, it serves none.
+    #[serde(default)]
+    pub page: Option<PathBuf>,
 }
 
 /// Why the settings cannot be used, with their file.
@@ -50,6 +53,7 @@ impl Settings {
 
         settings.workflows = folder.join(settings.workflows);
         settings.runs = folder.join(settings.runs);
+        settings.page = settings.page.map(|page| folder.join(page));
 
         // A name alone is looked for in the `PATH`.
         if settings.orca.components().count() > 1 {

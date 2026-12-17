@@ -18,3 +18,29 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
+
+  # The page, in web/: the TypeScript written from the contract of the commit, type-checked and bundled, linted with its
+  # types, then its tests. A change of the contract that breaks the page breaks the pull request. These are the steps of
+  # `cargo quoll build`, run one by one, so that the job needs no `cargo quoll`.
+  web:
+    name: the page
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: rustup update stable --no-self-update && rustup default stable
+      - run: npm ci
+      - run: cargo run --locked -p flow-api --bin openapi > openapi.json
+      # `--no`: the orval of package-lock.json, which `npm ci` installed, never one npx downloads.
+      - run: npx --no orval
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run build
+      - run: npm test

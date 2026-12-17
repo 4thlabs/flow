@@ -14,3 +14,25 @@ missing_docs = "warn"
 [workspace.dependencies]
 # The contract: its routes, the server's traits, and the client.
 quoll = { git = "https://github.com/4thlabs/quoll", tag = "v0.18.0" }
+
+# The config of `cargo quoll`, run from the root, its paths relative to it. The contract's binary writes the document of
+# the page's routes, and orval the page's TypeScript from it, both gitignored.
+[[workspace.metadata.quoll.api]]
+package = "flow-api"
+bin = "openapi"
+output = "web/openapi.json"
+# Run in `web/`. `--no`: the orval of the page's package-lock.json, which `npm ci` installs, never one npx downloads.
+after = [["npx", "--no", "orval"]]
+
+# Run by `cargo quoll dev`, ready once its url accepts a connection, beside a flow that serves on 4170. Its settings,
+# `web/dev.toml`, listen on this url, and the page's vite.config.ts proxies `/api` to it: the three change together.
+[[workspace.metadata.quoll.server]]
+package = "flow-server"
+url = "http://127.0.0.1:4171"
+args = ["serve", "web/dev.toml"]
+
+# The page: `dev` runs beside the server in `cargo quoll dev`, `build` after the document in `cargo quoll build`.
+[workspace.metadata.quoll.web]
+dir = "web"
+dev = ["npm", "run", "dev"]
+build = ["npm", "run", "build"]

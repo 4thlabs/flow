@@ -1,0 +1,14 @@
+dist
+node_modules
+package-lock.json
+openapi.json
+runs
+# Generated: shadcn's components, orval's client and its MSW handlers, Paraglide's messages and TanStack Router's tree
+src/modules/common/ui
+src/libs/api/generated.ts
+src/libs/api/generated.msw.ts
+src/paraglide
+src/routeTree.gen.ts
+project.inlang/*
+!project.inlang/settings.json
+!project.inlang/paraglide.config.ts

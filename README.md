@@ -14,7 +14,8 @@ You need Orca, Claude Code, and the latest stable Rust to build flow. For each r
   does, does not skip this question;
 - have the program of its forge logged in, such as `gh` for GitHub: the agents open and merge the pull requests with it.
 
-1. Build it: `cargo build --release -p flow-server`.
+1. Build it: `cargo build --release -p flow-server`. Its page, which draws the workflows, needs Node 24 and
+   [`cargo quoll`](docs/web.md): `npm ci --prefix web && cargo quoll build`.
 2. Write its settings, `flow.toml`:
 
    ```toml
@@ -24,6 +25,7 @@ You need Orca, Claude Code, and the latest stable Rust to build flow. For each r
    parallel  = 2            # how many runs work at once
    language  = "English"    # the one of the questions
    orca      = "orca"       # the program of Orca
+   page      = "web/dist"   # the page it serves, if any: leave it out for none
    ```
 
 3. Start it: `target/release/flow serve flow.toml`.
@@ -53,6 +55,7 @@ It calls these tools:
 | --- | --- |
 | `runs_join` | has flow write to this session when a run asks, is paused or ends |
 | `workflows_list` | says what each workflow is for |
+| `workflows_show` | gives a workflow, with its states and their guards |
 | `runs_start` | puts an issue in the queue, with its workflow |
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
@@ -75,6 +78,9 @@ A run is one issue that goes through a workflow, in a worktree that flow makes, 
 When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile
 could not report it: flow then asks it for its report. When the machine restarts, the agents stop too: start flow, join it,
 and restart the paused runs.
+
+With `page` in its settings, flow also serves a page at its address, such as <http://127.0.0.1:4170>: it draws each
+workflow, with the guards of its ways out.
 
 ## The workflows
 
@@ -173,4 +179,5 @@ FLOW_WORKFLOW=<its folder> cargo test --release -p flow-core --test simulation
 ## Read more
 
 - [The design](docs/workflow-format.md): the format, the reports, the runs, and why they are so.
+- [The page](docs/web.md): how to work on it, and its rules.
 - [The coding rules](docs/CODING_RULES.md), and [the guide of the agents](AGENTS.md) that work on this repository.
