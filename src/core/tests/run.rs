@@ -132,13 +132,13 @@ impl Runner for Stage {
         &self,
         repo: &str,
         name: &str,
-        from: Option<&str>,
+        branch: Option<&str>,
     ) -> Result<PathBuf, RunnerError> {
         let mut scene = self.scene.lock().expect("the scene");
         let made = scene.worktree.clone();
-        let from = from.map_or_else(String::new, |from| format!(" from {from}"));
+        let branch = branch.map_or_else(String::new, |branch| format!(" on {branch}"));
 
-        scene.calls.push(format!("make {repo} {name}{from}"));
+        scene.calls.push(format!("make {repo} {name}{branch}"));
         made.ok_or_else(|| RunnerError::NoAnswer("no such repository".to_owned()))
     }
 
@@ -2014,7 +2014,7 @@ async fn the_maintainer_sends_a_run_to_a_state() {
 }
 
 #[tokio::test]
-async fn an_ended_run_goes_on_from_its_branch() {
+async fn an_ended_run_goes_on_in_its_branch() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
         stage.clone(),
@@ -2062,7 +2062,7 @@ async fn an_ended_run_goes_on_from_its_branch() {
     assert_eq!(
         stage.calls(),
         [
-            "make 4thlabs/flow flow-12 from issue-12",
+            "make 4thlabs/flow flow-12 on issue-12",
             "start 3 [4thlabs/flow #12 read] Read.\n\nThe maintainer sent the run to this task, and said: Read it again.\n"
         ]
     );
@@ -2150,7 +2150,7 @@ async fn the_branch_stays_kept_when_the_worktree_is_gone() {
         .expect("its branch is kept");
     stage.calls();
     run.launch().await.expect("it is launched");
-    assert_eq!(stage.calls()[0], "make 4thlabs/flow run from issue-12");
+    assert_eq!(stage.calls()[0], "make 4thlabs/flow run on issue-12");
 }
 
 #[tokio::test]

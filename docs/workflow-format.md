@@ -318,7 +318,7 @@ are no tools: the agent does not see them.
   maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
 - **It is removed when the run ends**, without force: one with changes in no commit stays, and the news of the end say
-  so. Its branch goes only when it is merged, and flow keeps its name: a run sent to a state after its end starts from it.
+  so. Its branch goes only when it is merged, and flow keeps its name: a run sent to a state after its end goes on in it.
   After `runs_stop`, all stays.
 - **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
 - **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
@@ -414,15 +414,16 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
   state, unless it was on the task with no report: its next task is then a new conversation.
 - **A run that ended goes back to the queue**, behind the others, and works once it has a place. flow reads its workflow
-  again, as for any run put in the queue, and makes its worktree again, from the branch that it kept before it removed
-  the worktree. That branch stays, and the new one has a name of its own, as Orca gives a suffix to a name that is taken:
-  its pull request is a new one too. A branch that git no longer has was merged, and the worktree starts from main. One
-  merged with a rebase or a squash is still there, as main does not hold its commits: the run starts from it, not from
-  main. A worktree of the maintainer was never removed: the run takes it back, unless another run has it now.
+  again, as for any run put in the queue, and makes its worktree again, on the branch that it kept before it removed
+  the worktree: the run goes on in its pull request. Orca makes no worktree on a branch that is there, and gives a
+  suffix to the name: flow puts the worktree on the branch of the run, and deletes the new one. A branch that git no
+  longer has was merged, and the worktree starts from main, on a new branch. One merged with a rebase or a squash is
+  still there, as main does not hold its commits: the run goes on in it, not from main. A worktree of the maintainer
+  was never removed: the run takes it back, unless another run has it now.
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
 - **A prompt may be filled before the first report**, when the run is sent to its state then: `report` is then empty,
-  with no task, no outcome and no point. Nor is `report` always the one that a state expects, after another task: the study and the issues of `ultra` read the last review, with what was fixed
-  since, in `open_back` and `open_highs`.
+  with no task, no outcome and no point. Nor is `report` always the one that a state expects, after another task: the
+  study and the issues of `ultra` read the last review, with what was fixed since, in `open_back` and `open_highs`.
 - **Words with no state are refused**: `runs_say` gives them to the agent. With no state, `runs_restart` starts the task
   of a paused run again, as in "An agent that stops".
 

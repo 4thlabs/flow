@@ -162,7 +162,7 @@ impl Runner for Orca {
         &self,
         repo: &str,
         name: &str,
-        from: Option<&str>,
+        branch: Option<&str>,
     ) -> Result<PathBuf, RunnerError> {
         let refused = |why: String| RunnerError::Refused {
             code: "no_worktree".to_owned(),
@@ -189,29 +189,49 @@ impl Runner for Orca {
             .await
             .map_err(|GitError(why)| refused(why))?;
 
-        let mut args = vec![
+        // A branch that is gone was merged: Orca removes no other one, and main has its work. One merged with a rebase or a
+        // squash stays, as main does not hold its commits, and the worktree goes on in it.
+        let branch = match branch {
+            Some(branch) => git::has_branch(path, branch)
+                .await
+                .map_err(|GitError(why)| refused(why))?
+                .then_some(branch),
+            None => None,
+        };
+        let args = [
             flag("--repo=id:", text(setup, "/repoId")?),
             flag("--name=", name),
             flag("--branch=", name),
             "--no-parent".into(),
         ];
-
-        // A branch that is gone was merged: Orca removes no other one, and main has its work. One merged with a rebase or a
-        // squash stays, as main does not hold its commits, and the worktree starts from it.
-        if let Some(from) = from
-            && git::has_branch(path, from)
-                .await
-                .map_err(|GitError(why)| refused(why))?
-        {
-            args.push(flag("--base-branch=", from));
-        }
-
         let made = self
             .program
             .call_for(CREATE, ["worktree", "create"], &args)
             .await?;
+        let made = PathBuf::from(text(&made, "/worktree/path")?);
 
-        Ok(text(&made, "/worktree/path")?.into())
+        let Some(branch) = branch else {
+            return Ok(made);
+        };
+
+        // Orca makes no worktree on a branch that is there: it gives a suffix to the name. The worktree goes to the branch
+        // of the run, so that its pull request goes on, and the new one goes.
+        let on_branch = async {
+            let new = git::branch(&made).await?;
+
+            git::switch(&made, branch).await?;
+            git::delete_branch(&made, &new).await
+        };
+
+        let Err(GitError(why)) = on_branch.await else {
+            return Ok(made);
+        };
+        let removed = match self.remove_worktree(&made).await {
+            Ok(()) => String::new(),
+            Err(error) => format!("; and {} stays: {error}", made.display()),
+        };
+
+        Err(refused(format!("{why}{removed}")))
     }
 
     async fn remove_worktree(&self, worktree: &Path) -> Result<(), RunnerError> {

@@ -55,6 +55,20 @@ pub(crate) async fn branch(worktree: &Path) -> Result<String, GitError> {
     }
 }
 
+/// Puts `worktree` on the branch `name`, which no other worktree has. Those whose folder is gone are forgotten first: git
+/// would still count them.
+pub(crate) async fn switch(worktree: &Path, name: &str) -> Result<(), GitError> {
+    git(worktree, &["worktree", "prune"]).await?;
+    git(worktree, &["switch", "--quiet", name]).await.map(drop)
+}
+
+/// Deletes the branch `name` of the repository at `path`, with what git keeps of it, such as its base.
+pub(crate) async fn delete_branch(path: &Path, name: &str) -> Result<(), GitError> {
+    git(path, &["branch", "--quiet", "--delete", "--force", name])
+        .await
+        .map(drop)
+}
+
 /// What git prints, when it succeeds.
 async fn git(worktree: &Path, args: &[&str]) -> Result<String, GitError> {
     let output = run(worktree, args).await?;

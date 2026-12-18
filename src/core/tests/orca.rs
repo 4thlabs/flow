@@ -480,18 +480,62 @@ async fn a_worktree_is_made_from_the_last_main() {
         "{calls}"
     );
 
-    // A run that goes on after its end starts from its branch.
+    // A run that goes on after its end goes on in its branch: Orca makes the worktree on a new one, which goes.
     git("repo", &["branch", "flow-12"]);
+    git(
+        "repo",
+        &["worktree", "add", "--quiet", "-b", "flow-12-2", "../w"],
+    );
+    fs::write(
+        path("worktree-create.json"),
+        format!(
+            r#"{{"result": {{"worktree": {{"path": "{}"}}}}}}"#,
+            path("w").display()
+        ),
+    )
+    .expect("it writes");
 
     let made = orca
         .make_worktree("4thlabs/flow", "flow-12", Some("flow-12"))
         .await;
     let calls = fs::read_to_string(path("calls")).expect("the calls");
 
-    made.expect("it is made");
+    assert_eq!(made, Ok(path("w")));
     assert!(
-        calls.ends_with("--branch=flow-12\n--no-parent\n--base-branch=flow-12\n--json\n"),
+        calls.ends_with("--branch=flow-12\n--no-parent\n--json\n"),
         "{calls}"
+    );
+    assert_eq!(git("w", &["branch", "--show-current"]), "flow-12\n");
+    assert_eq!(git("repo", &["branch", "--list", "flow-12-2"]), "");
+
+    // A branch that another worktree has cannot be taken: the new worktree goes.
+    git(
+        "repo",
+        &["worktree", "add", "--quiet", "-b", "flow-12-3", "../v"],
+    );
+    fs::write(
+        path("worktree-create.json"),
+        format!(
+            r#"{{"result": {{"worktree": {{"path": "{}"}}}}}}"#,
+            path("v").display()
+        ),
+    )
+    .expect("it writes");
+
+    let made = orca
+        .make_worktree("4thlabs/flow", "flow-12", Some("flow-12"))
+        .await;
+    let error = made.expect_err("w has the branch").to_string();
+    // The `orca` of the tests writes a call in a worktree in that worktree.
+    let calls = fs::read_to_string(path("v/calls")).expect("the calls");
+
+    assert!(error.contains("git switch --quiet flow-12"), "{error}");
+    assert_eq!(
+        calls,
+        format!(
+            "worktree\nrm\n--worktree=path:{}\n--delete-branch\n--json\n",
+            path("v").display()
+        )
     );
 
     // On another forge than GitHub, the id has its host too.

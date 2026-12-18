@@ -617,7 +617,7 @@ impl<R: Runner> Run<R> {
     /// Has the run go on at `state`, with its journal, and do its task there. The journal keeps the maintainer's `words`,
     /// with the state, before the run goes on. The agent of the task is stopped first, and so are those that do not keep
     /// their conversation, as when the run leaves a state. A run that ended goes back to the queue: flow makes its
-    /// worktree again, from its branch, once it has a place. One in the queue stays there.
+    /// worktree again, on its branch, once it has a place. One in the queue stays there.
     ///
     /// # Errors
     ///
@@ -793,7 +793,7 @@ impl<R: Runner> Run<R> {
             let made = self.runner.make_worktree(repo, &name, branch).await;
 
             self.kept.worktree = Some(made.map_err(RunError::Runner)?);
-            // `clean` keeps the branch of this one: an older one would miss its commits.
+            // `clean` keeps the branch of this one: it is a new one when the branch of the run was merged and is gone.
             self.kept.branch = None;
             self.save().await?;
         }
@@ -846,7 +846,7 @@ impl<R: Runner> Run<R> {
             return Ok(());
         };
 
-        // A restart makes the worktree again from its branch: it is kept before the worktree goes, which flow may not see
+        // A restart makes the worktree again on its branch: it is kept before the worktree goes, which flow may not see
         // if it stops meanwhile. A worktree that is gone already leaves the branch kept before.
         match git::branch(&worktree).await {
             Ok(branch) if self.kept.branch.as_ref() != Some(&branch) => {
