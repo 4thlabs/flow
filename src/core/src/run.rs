@@ -222,19 +222,20 @@ impl<R: Runner> Run<R> {
         }) = &last
             && *n > kept.seen
         {
-            let has_task = loaded
-                .workflow
-                .states
-                .get(state)
-                .map(|state| state.task.is_some());
+            let to = loaded.workflow.states.get(state);
+            let has_task = to.map(|to| to.task.is_some());
 
             kept.status = match kept.status {
+                // Its agents were stopped first: nothing is to start.
+                _ if to.is_some_and(|to| to.wait) => Status::Waiting,
                 // `advance` removes its worktree.
                 _ if has_task == Some(false) => Status::Ended,
                 Status::Ended | Status::Queued => {
                     kept.queued = SystemTime::now();
                     Status::Queued
                 }
+                // It keeps its place in the order of the queue.
+                Status::Waiting => Status::Queued,
                 // Its agent may have been stopped, and nothing started.
                 _ => Status::Paused {
                     why: format!("flow stopped while it sent the run to {state}: restart its task"),
@@ -615,7 +616,8 @@ impl<R: Runner> Run<R> {
     /// Has the run go on at `state`, with its journal, and do its task there. The journal keeps the maintainer's `words`,
     /// with the state, before the run goes on. The agent of the task is stopped first, and so are those that do not keep
     /// their conversation, as when the run leaves a state. A run that ended goes back to the queue, and goes on in its
-    /// worktree once it has a place. One in the queue stays there.
+    /// worktree once it has a place. One that waits for the maintainer goes back to the queue too, at the place it had in
+    /// its order. One in the queue stays there.
     ///
     /// # Errors
     ///
@@ -697,6 +699,8 @@ impl<R: Runner> Run<R> {
                 self.kept.queued = SystemTime::now();
                 self.set(Status::Queued).await
             }
+            // It goes before the runs put in the queue after it.
+            Status::Waiting => self.set(Status::Queued).await,
             Status::Queued => self.save().await,
             _ => self.enter().await,
         }
@@ -749,8 +753,8 @@ impl<R: Runner> Run<R> {
         self.enter().await
     }
 
-    /// The agents to stop before the run goes to the state `to`: all of them when it ends the run, else those that do not
-    /// keep their conversation.
+    /// The agents to stop before the run goes to the state `to`: all of them when it has no task, as the run ends there,
+    /// or waits for the maintainer, maybe for long; else those that do not keep their conversation.
     fn over_at(&self, to: &str) -> Vec<String> {
         let workflow = &self.loaded.workflow;
         let is_end = workflow.states[to].task.is_none();
@@ -763,8 +767,13 @@ impl<R: Runner> Run<R> {
             .collect()
     }
 
-    /// Starts the task of the state, or ends the run when the state has none.
+    /// Starts the task of the state, or, when the state has none, has the run wait for the maintainer, or ends it.
     async fn enter(&mut self) -> Result<(), RunError> {
+        // Its agents were stopped as it left its last state.
+        if self.current().wait {
+            return self.set(Status::Waiting).await;
+        }
+
         if self.current().task.is_none() {
             self.set(Status::Ended).await?;
 

@@ -2341,3 +2341,158 @@ async fn a_run_sent_to_its_end_ends_at_the_next_start_of_flow() {
 
     assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
 }
+
+/// `WORKFLOW`, where the run waits for the maintainer once read, rather than ends.
+fn with_a_wait(place: &Place) {
+    let workflow = WORKFLOW.replace(
+        r#"{ id = "R2", to = "End" }"#,
+        r#"{ id = "R2", to = "Ready" }"#,
+    );
+    let file = place.path("workflow/workflow.toml");
+
+    fs::write(file, format!("{workflow}\n[state.Ready]\nwait = true\n")).expect("it writes");
+}
+
+#[tokio::test]
+async fn a_run_waits_for_the_maintainer_at_a_state_that_waits() {
+    let (place, stage) = (Place::new(), Stage::default());
+
+    with_a_wait(&place);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    stage.calls();
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+
+    // Its agents are stopped, even the one that keeps its conversation, and its worktree stays.
+    assert_eq!((run.state(), run.status()), ("Ready", &Status::Waiting));
+    assert_eq!(stage.calls(), ["stop 2", "stop 1"]);
+    assert_eq!(run.worktree(), Some(place.path("worktree").as_path()));
+    assert!(!run.is_over());
+    run.say("x").await.expect_err("no agent is there");
+    run.restart().await.expect_err("it is not paused");
+    drop(run);
+
+    // It waits as it did once flow starts again, and `runs_join` tells what to do.
+    leave(runs, &name).await;
+
+    let runs = open(&place, &stage).await;
+    let waiting = runs.waiting().await;
+
+    assert_eq!(waiting.len(), 1);
+
+    let news = waiting[0].to_string();
+
+    assert!(news.contains("is waiting for the maintainer."), "{news}");
+    assert!(news.contains("`runs_restart` with a state"), "{news}");
+
+    // Sent on, with the maintainer's words.
+    let restarted = runs.restart(&name, Some("Mend"), Some("Shorter."));
+
+    restarted.await.expect("it is there").expect("it goes on");
+    runs.launch().await;
+
+    let run = runs.run(&name).await.expect("it is there");
+
+    assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
+    assert_eq!(
+        stage.calls(),
+        [
+            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 0.\n\nThe maintainer sent the run to this task, and said: Shorter.\n"
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_waits_frees_its_place_and_keeps_its_order() {
+    let (place, stage) = (Place::new(), Stage::default());
+
+    with_a_wait(&place);
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let folder = place.path("runs");
+    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 1);
+    let (runs, _) = opened.await.expect("the folder");
+    let queue = async |subject: &str| {
+        let opening = Opening {
+            subject: subject.to_owned(),
+            worktree: None,
+            ..place.opening()
+        };
+
+        runs.queue(opening).await.expect("it is in the queue").0
+    };
+    let states = async || {
+        let mut states = Vec::new();
+
+        for name in ["flow-9", "flow-8", "flow-7"] {
+            if let Some(run) = runs.run(name).await {
+                states.push(run.status().to_string());
+            }
+        }
+
+        states.join(", ")
+    };
+    let read = async |name: &str| {
+        let mut run = runs.run(name).await.expect("it is there");
+
+        give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+        give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    };
+
+    queue("9").await;
+    queue("8").await;
+    runs.launch().await;
+    assert_eq!(states().await, "at work, in the queue");
+
+    // One that waits holds no place.
+    read("flow-9").await;
+    runs.launch().await;
+    assert_eq!(states().await, "waiting for the maintainer, at work");
+
+    // Sent on, it goes before a run put in the queue after it.
+    queue("7").await;
+
+    let restarted = runs.restart("flow-9", Some("Read"), None);
+
+    restarted.await.expect("it is there").expect("it goes on");
+    runs.launch().await;
+    assert_eq!(states().await, "in the queue, at work, in the queue");
+    read("flow-8").await;
+    runs.launch().await;
+    assert_eq!(
+        states().await,
+        "at work, waiting for the maintainer, in the queue"
+    );
+}
+
+#[tokio::test]
+async fn a_run_sent_to_a_state_that_waits_waits_at_the_next_start_of_flow() {
+    let (place, stage) = (Place::new(), Stage::default());
+
+    with_a_wait(&place);
+
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    // flow stops after it stopped the agents and wrote the entry, and before it kept the state.
+    drop(run);
+    stage.crash(1);
+    stage.crash(2);
+
+    let mut journal = Journal::open(&place.path("run/journal.jsonl")).expect("the journal");
+    let sent = What::Restart {
+        state: "Ready".to_owned(),
+        words: "x".to_owned(),
+    };
+
+    journal.push(MAINTAINER, sent).expect("it is written");
+    drop(journal);
+
+    let run = place.reopen(&stage).await;
+
+    assert_eq!((run.state(), run.status()), ("Ready", &Status::Waiting));
+}

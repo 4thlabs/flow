@@ -72,6 +72,9 @@ pub enum Status {
     Working,
     /// The agent waits for the answer of the maintainer. Its questions are in the last report.
     Asking,
+    /// It is at a state that waits for the maintainer, with no agent, and holds no place: `runs_restart` with a state of
+    /// its workflow sends it on. Its worktree stays.
+    Waiting,
     /// Nothing goes on until the maintainer writes to its agent, when it is still there, restarts the task, or stops the
     /// run.
     Paused {
@@ -90,6 +93,7 @@ impl fmt::Display for Status {
             Self::Queued => f.write_str("in the queue"),
             Self::Working => f.write_str("at work"),
             Self::Asking => f.write_str("waiting for an answer"),
+            Self::Waiting => f.write_str("waiting for the maintainer"),
             Self::Paused { why } => write!(f, "paused ({why})"),
             Self::Ended => f.write_str("ended"),
             Self::Stopped => f.write_str("stopped"),

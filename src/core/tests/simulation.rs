@@ -1,6 +1,6 @@
-//! Goes through random runs of each workflow of `workflows/`, with made-up reports and no agent: each run must end, or
-//! come to the task `stuck`, which tells the maintainer. Now and then, the maintainer sends a run to a state, even one
-//! that has ended.
+//! Goes through random runs of each workflow of `workflows/`, with made-up reports and no agent: each run must end, wait
+//! for the maintainer, or come to the task `stuck`, which tells them. Now and then, the maintainer sends a run to a
+//! state, even one that has ended, and always one that waits for them.
 //!
 //! ```bash
 //! cargo test -p flow-core --test simulation
@@ -170,14 +170,16 @@ fn fixed(id: &str) -> Point {
     }
 }
 
-/// The state where the maintainer sends the run, now and then: any one, as a restart can lead to each.
+/// The state where the maintainer sends the run, now and then, or each time it `waits` for them: any one, as a restart
+/// can lead to each.
 fn random_restart(
     workflow: &Workflow,
     journal: &mut Vec<Entry>,
     restarts: &mut u32,
+    waits: bool,
     draw: &mut Draw,
 ) -> Option<String> {
-    if *restarts >= RESTARTS || draw.under(16) != 0 {
+    if *restarts >= RESTARTS || !waits && draw.under(16) != 0 {
         return None;
     }
 
@@ -214,12 +216,12 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
     let (mut stuck, mut quiet, mut restarts) = (0, 0, 0);
     // Draws of their own: the reports of a run are the same until the maintainer sends it somewhere.
     let mut sends = Draw(!seed);
-    let mut restart = |journal: &mut Vec<Entry>| {
+    let mut restart = |journal: &mut Vec<Entry>, waits| {
         if is_hard {
             return None;
         }
 
-        random_restart(workflow, journal, &mut restarts, &mut sends)
+        random_restart(workflow, journal, &mut restarts, waits, &mut sends)
     };
 
     'run: loop {
@@ -231,7 +233,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
                 });
 
             // While its agent works, even before the first report.
-            if let Some(to) = restart(&mut journal) {
+            if let Some(to) = restart(&mut journal, false) {
                 (state, quiet) = (to, 0);
                 continue;
             }
@@ -275,7 +277,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
             push(&mut journal, what);
 
             // The run leaves its task, and the report of it is not acted on.
-            if let Some(to) = restart(&mut journal) {
+            if let Some(to) = restart(&mut journal, false) {
                 (state, quiet) = (to, 0);
                 continue;
             }
@@ -286,8 +288,9 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
             state = to;
         }
 
-        match restart(&mut journal) {
-            Some(to) => state = to,
+        // It ended, or waits for the maintainer: they are told.
+        match restart(&mut journal, workflow.states[&state].wait) {
+            Some(to) => (state, quiet) = (to, 0),
             None => break,
         }
     }

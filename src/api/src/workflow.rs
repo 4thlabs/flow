@@ -42,8 +42,11 @@ pub struct WorkflowState {
     /// The agent that does the task. Left out in a state that ends the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
-    /// The ways out, in the order they are tried. None in a state that ends the run.
+    /// The ways out, in the order they are tried. None in a state that ends the run, or waits.
     pub next: Vec<WorkflowTransition>,
+    /// Whether a run waits there for the maintainer, who sends it on, rather than ends.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait: bool,
 }
 
 /// A way out of a state.

@@ -21,7 +21,8 @@ quoll::api! {
 
     /// What the maintainer does.
     pub group Runs {
-        /// Has flow write to your session from now on, when a run asks, is paused or ends: do not poll. Call it before
+        /// Has flow write to your session from now on, when a run asks, is paused, waits for the maintainer or ends: do not
+        /// poll. Call it before
         /// you start a run, and again when `ORCA_TERMINAL_HANDLE` has changed, such as after a restart of Orca. Gives the
         /// runs that wait for the maintainer, the user of your session. Their questions come to you: show each one in
         /// full, and never answer in their place. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
@@ -45,8 +46,9 @@ quoll::api! {
         /// Starts the task of a paused run again, or goes on from its report when the task was done. The agent has a new
         /// conversation: while the one of the task is still there, `runs_say` keeps what it knows. With a `state` of its
         /// workflow, the run goes on at that state instead, with its journal, and does its task there: its agent is
-        /// stopped first, when one is at work, asks or is paused, and a run that ended goes back to the queue, and goes
-        /// on in its worktree, which stays while its branch is on the forge. `body` is then the maintainer's words, as they are, for the agents: why
+        /// stopped first, when one is at work, asks or is paused. A run that waits for the maintainer goes back to the queue,
+        /// at its place in its order, and one that ended goes back to the queue too, and goes on in its worktree, which
+        /// stays while its branch is on the forge. `body` is then the maintainer's words, as they are, for the agents: why
         /// the run goes there. Only a stopped run is refused.
         POST "/runs/{run}/restart?state={state}"
             => restart(run: String, state: Option<String>, words: Option<String>) -> Run;

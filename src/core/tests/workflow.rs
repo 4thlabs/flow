@@ -46,6 +46,15 @@ fn another_workflow_is_right() {
 }
 
 #[test]
+fn a_state_waits_for_the_maintainer() {
+    let text = TRANSLATION.replace("[state.Published]\n", "[state.Published]\nwait = true\n");
+    let workflow = parse(&text);
+
+    assert!(workflow.states["Published"].wait);
+    assert!(!workflow.states["Draft"].wait);
+}
+
+#[test]
 fn a_wrong_form_is_refused() {
     for (from, to, expected) in [
         ("first = \"Draft\"", "", "1: missing field `first`"),
@@ -106,12 +115,17 @@ fn a_wrong_transition_is_refused() {
         (
             "do = \"translate\"",
             "",
-            "7: the state \"Draft\" must have both `do` and `next`, or none of them to end the run",
+            "7: the state \"Draft\" must have both `do` and `next`, or none of them to end the run, or wait",
         ),
         (
             "[{ id = \"T1\", to = \"Proofread\" }]",
             "[]",
-            "7: the state \"Draft\" must have both `do` and `next`, or none of them to end the run",
+            "7: the state \"Draft\" must have both `do` and `next`, or none of them to end the run, or wait",
+        ),
+        (
+            "do = \"translate\"",
+            "do = \"translate\"\nwait = true",
+            "7: the state \"Draft\" waits for the maintainer: it has no `do` nor `next`",
         ),
         ("\"T3\"", "\"T1\"", "15: the id \"T1\" is already taken"),
         (

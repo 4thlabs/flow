@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use flow_api::{Point, Report, Status};
 
-/// A run that asks, is paused, or has ended.
+/// A run that asks, waits for the maintainer, is paused, or has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct News {
     /// The name of the run.
@@ -25,6 +25,9 @@ impl News {
     fn todo(&self) -> &'static str {
         match self.status {
             Status::Asking => "Give their answer with `runs_say`, in their own words.",
+            Status::Waiting => {
+                "Once they looked at its work, `runs_restart` with a state of its workflow sends it on, with their words, and `runs_stop` stops it. Its workflow says where it may go. It holds no place in the queue meanwhile."
+            }
             Status::Paused { .. } => {
                 "`runs_say` gives their words to its agent, when it is still there, `runs_restart` starts its task again, or sends the run to another state with their words, and `runs_stop` stops the run. It keeps its place until then, and the queue waits for it."
             }

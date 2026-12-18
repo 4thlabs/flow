@@ -398,7 +398,7 @@ impl<R: Runner> Runs<R> {
         Some(run.turn_ended(conversation, turn).await)
     }
 
-    /// The news of each run that waits for the maintainer.
+    /// The news of each run that waits for the maintainer: that asks, is paused, or is at a state that waits for them.
     pub async fn waiting(&self) -> Vec<News> {
         let mut waiting = Vec::new();
 

@@ -81,13 +81,13 @@ agent reads, nor the form of a report, which the tool that takes it gives.
 | `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `keep` is false when left out. `system`, the files added to its system prompt, can be left out |
 | `[tasks]` | for each one, `prompt`, its file, and `agent` |
 | `[let]` | a name for each expression. It can be left out |
-| `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run |
+| `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run, or has it wait for the maintainer with `wait = true` |
 | a line of `next` | `id`, `if`, the guard, and `to`, a state |
 
 flow reads the whole workflow when a run is put in the queue, and again when flow starts. It refuses:
 
 - an unknown key, and a state, a task, an agent or a file that does not exist;
-- a state with only one of `do` and `next`, and an `id` used twice;
+- a state with only one of `do` and `next`, one with `wait` and a task, and an `id` used twice;
 - a last line of `next` with an `if`, and another line without one;
 - a `let` that uses itself, or has the name of something else, such as `report`;
 - a name, a function or a key of a report that does not exist, in a guard, a `let` or a prompt;
@@ -314,6 +314,11 @@ are no tools: the agent does not see them.
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
   even over the number: the maintainer does not wait.
+- **A run that waits for the maintainer holds no place**, at a state with `wait = true`: they look at its work when they
+  will, such as the next morning, and send it on with `runs_restart` and a state, with their words. Its agents are
+  stopped as it comes there, even one that keeps its conversation, as it may wait for long, and its worktree stays: it
+  is not over. Sent on, it goes back to the queue, at the place it had in its order: before the runs put there after
+  it. Its workflow says where it may go, in the comment of its state: flow names no state.
 - **A run that is paused keeps its place.** What paused it, such as a limit of the API, may pause each one: the rest of the
   queue then waits, in place of starting and failing in turn. A stop of the run frees its place. After a
   restart, it has it until it asks or ends.
@@ -329,8 +334,8 @@ are no tools: the agent does not see them.
   branches keeps their worktrees too: have it delete the branch of a pull request when it is merged. One with changes in no commit stays too, and the news of the end say so. Its branch goes only when it is
   merged. After `runs_stop`, all stays.
 - **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
-- **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
-  waits already is told as it joins, but not the end of a run. With no session, flow goes on and nobody is told.
+- **The maintainer is told in the last session that called `runs_join`**: a question, a pause, a run that waits for
+  them, the end of a run. What waits already is told as it joins, but not the end of a run. With no session, flow goes on and nobody is told.
 - **It is the mail of Orca, sent by the session to itself**, as a mail needs a terminal that sends it. It waits while the
   maintainer types. A text typed in their terminal would be sent with what they have begun to write: tried in Orca
   1.4.310.
@@ -403,7 +408,7 @@ A bug that comes back is studied before its next fix (R3). One that is back afte
 | waits on an agent's question | is the answer, and goes to that agent |
 | is paused, and the agent of its task is still there | goes to that agent, and the run goes on |
 | is paused, and that agent has ended, never got its task or has reported it | is refused: restart the task or stop the run |
-| is in the queue | is refused: no agent is there |
+| is in the queue, or waits for the maintainer at its state | is refused: no agent is there |
 | has ended | is refused, and flow says so |
 
 The maintainer can also stop a run at any time, or send it to a state: see "A run sent to a state".
@@ -421,7 +426,8 @@ journal: to take again a run that ended, at a later step, or to send one back. T
 - **The agent of the task gets the words**, after its prompt, whatever the workflow: flow adds them to each prompt of the
   task until it is over, as when its agent is started again. When flow stops
   between that entry and the run at its state, it puts the run there at its next start: paused, as its agent may have
-  been stopped, in the queue after its end, or ended at a state that ends the run.
+  been stopped, in the queue after its end or a wait, waiting at a state that waits, or ended at a state that ends the
+  run.
 - **A run at work, asking or paused has its agent stopped first**, as `runs_stop` does: when one cannot be stopped, the
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
   state, unless it was on the task with no report: its next task is then a new conversation.
@@ -432,6 +438,7 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   removed: the run takes it back, unless another run has it now.
 - **A worktree that is gone, as removed by hand, is not made again**, as it would not have the work of the run. flow
   forgets one that it made for a run that ended, which then does not go on. At the start of a task, it pauses the run.
+- **A run that waits for the maintainer goes back to the queue**, at its place in its order, in its worktree.
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
 - **A prompt may be filled before the first report**, when the run is sent to its state then: `report` is then empty,
   with no task, no outcome and no point. Nor is `report` always the one that a state expects, after another task: the

@@ -43,11 +43,14 @@ pub struct Workflow {
 /// A state of a workflow.
 #[derive(Debug)]
 pub struct State {
-    /// The name of the task sent when a run enters the state, or `None` for a state that ends the run.
+    /// The name of the task sent when a run enters the state, or `None` for a state that ends the run, or waits.
     pub task: Option<String>,
     /// The transitions, in the order they are tried. Only the last one has no guard, so one is always taken. There is
-    /// none in a state that ends the run.
+    /// none in a state that ends the run, or waits.
     pub next: Vec<Transition>,
+    /// Whether a run waits there for the maintainer, who sends it on with a state, rather than ends. Such a state has no
+    /// task.
+    pub wait: bool,
 }
 
 /// A way out of a state.
@@ -89,6 +92,8 @@ struct StateFile {
     task: Option<Spanned<String>>,
     #[serde(default)]
     next: Vec<Spanned<TransitionFile>>,
+    #[serde(default)]
+    wait: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -187,12 +192,14 @@ impl Workflow {
                     .map(|guard| guard.source().to_owned()),
                 to: transition.to.clone(),
             });
+            let wait = state.wait;
 
             WorkflowState {
                 name: state_name.clone(),
                 task: state.task.clone(),
                 agent,
                 next: next.collect(),
+                wait,
             }
         });
         let lets = self.lets.iter().map(|(let_name, expression)| WorkflowLet {
@@ -249,10 +256,14 @@ struct States<'a> {
 impl States<'_> {
     fn state(&mut self, name: &str, file: Spanned<StateFile>, finder: &mut Finder<'_>) -> State {
         let at = file.span().start;
-        let StateFile { task, next } = file.into_inner();
+        let StateFile { task, next, wait } = file.into_inner();
 
         if task.is_some() == next.is_empty() {
-            let problem = "must have both `do` and `next`, or none of them to end the run";
+            let problem = "must have both `do` and `next`, or none of them to end the run, or wait";
+
+            finder.add(at, format!("the state {name:?} {problem}"));
+        } else if wait && task.is_some() {
+            let problem = "waits for the maintainer: it has no `do` nor `next`";
 
             finder.add(at, format!("the state {name:?} {problem}"));
         }
@@ -274,6 +285,7 @@ impl States<'_> {
         State {
             task: task.map(Spanned::into_inner),
             next,
+            wait,
         }
     }
 

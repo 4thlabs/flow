@@ -54,14 +54,14 @@ It calls these tools:
 
 | Tool | What it does |
 | --- | --- |
-| `runs_join` | has flow write to this session when a run asks, is paused or ends |
+| `runs_join` | has flow write to this session when a run asks, is paused, waits for you or ends |
 | `workflows_list` | says what each workflow is for |
 | `workflows_show` | gives a workflow, with its states and their guards |
 | `runs_start` | puts an issue in the queue, with its workflow |
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
 | `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there |
-| `runs_restart` | starts the task of a paused run again. With a state, has a run go on there, and gives your words to its agent: one at work has its agent stopped first, and one that ended goes back to the queue. What was done before it stays |
+| `runs_restart` | starts the task of a paused run again. With a state, has a run go on there, and gives your words to its agent: one at work has its agent stopped first, and one that waits for you or ended goes back to the queue. What was done before it stays |
 | `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
 | `runs_parallel`, `runs_set_parallel` | give and change how many runs work at once |
 
@@ -72,6 +72,7 @@ A run is one issue that goes through a workflow, in a worktree that flow makes, 
 | `queued` | it waits for a place |
 | `working` | an agent is at work |
 | `asking` | it waits for your answer, and leaves its place to another run |
+| `waiting` | it is at a state of its workflow that waits for you, such as a pull request to look at, and holds no place. `runs_restart` with a state sends it on, in its worktree |
 | `paused` | its agent stopped, or something failed. It keeps its place, and waits for you to write to its agent, restart it or stop it |
 | `ended` | it went through its workflow. `runs_restart` with a state takes it again, in its worktree, which stays while its branch is on the forge: its pull request goes on |
 | `stopped` | you stopped it |

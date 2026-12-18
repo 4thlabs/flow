@@ -33,6 +33,9 @@ states that do the work:
 - Who checks a work is not who did it: an agent without `keep` has a new conversation for each task.
 - A question to the user needs no state: the prompt of a task says to ask, and the same agent acts on the answer. When the
   answer can send the work back, that agent reports it as a fact that a guard reads, such as a `finding`.
+- When the user looks at the work before it goes on, such as a pull request before its merge, the run comes to a state
+  with `wait = true`, and no `do` nor `next`: it waits for them, with no agent and no place in the queue, until they send
+  it to a state. Its comment says which states they may send it to, and why.
 
 ## 4. Write it
 
