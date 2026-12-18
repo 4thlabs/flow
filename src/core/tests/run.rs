@@ -2496,3 +2496,38 @@ async fn a_run_sent_to_a_state_that_waits_waits_at_the_next_start_of_flow() {
 
     assert_eq!((run.state(), run.status()), ("Ready", &Status::Waiting));
 }
+
+#[tokio::test]
+async fn a_run_that_waits_reads_its_workflow_again() {
+    let (place, stage) = (Place::new(), Stage::default());
+
+    with_a_wait(&place);
+
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!(run.status(), &Status::Waiting);
+
+    // While it waits, the maintainer renames its state, and adds another.
+    let file = place.path("workflow/workflow.toml");
+    let workflow = fs::read_to_string(&file).expect("it reads");
+    let again = "\n[state.Again]\ndo = \"read\"\nnext = [{ id = \"A\", to = \"End\" }]\n";
+
+    fs::write(
+        &file,
+        format!("{}{again}", workflow.replace("Ready", "Looked")),
+    )
+    .expect("it writes");
+
+    // flow starts again: the run is there all the same, and goes to the new state.
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    assert_eq!((run.state(), run.status()), ("Ready", &Status::Waiting));
+    run.restart_at("Again", "x")
+        .await
+        .expect("the state is there");
+    assert_eq!((run.state(), run.status()), ("Again", &Status::Queued));
+}

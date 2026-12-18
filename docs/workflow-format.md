@@ -94,7 +94,7 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a guard that cannot give true or false.
 
 A state that no line reaches is valid, as the maintainer can send a run there: see "A run sent to a state". A run that
-ended may be at a state that its workflow no longer has: flow keeps it all the same, and checks only the state where the
+ended, or waits for the maintainer, may be at a state that its workflow no longer has: flow keeps it all the same, and checks only the state where the
 maintainer sends it.
 
 ## The journal
@@ -438,7 +438,8 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   removed: the run takes it back, unless another run has it now.
 - **A worktree that is gone, as removed by hand, is not made again**, as it would not have the work of the run. flow
   forgets one that it made for a run that ended, which then does not go on. At the start of a task, it pauses the run.
-- **A run that waits for the maintainer goes back to the queue**, at its place in its order, in its worktree.
+- **A run that waits for the maintainer goes back to the queue**, at its place in its order, in its worktree. As for a
+  run that ended, flow reads its workflow again, which may have changed while it waited.
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
 - **A prompt may be filled before the first report**, when the run is sent to its state then: `report` is then empty,
   with no task, no outcome and no point. Nor is `report` always the one that a state expects, after another task: the

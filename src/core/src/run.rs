@@ -202,7 +202,7 @@ impl<R: Runner> Run<R> {
     /// # Errors
     ///
     /// When a file of the run cannot be read, its workflow is wrong, or no longer has the state of a run that has not
-    /// ended.
+    /// ended, and does not wait for the maintainer.
     pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
         let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
         // First, as another flow may still write the rest.
@@ -246,8 +246,11 @@ impl<R: Runner> Run<R> {
             kept.given = false;
         }
 
-        // An ended run has nothing to do at its state: the one where the maintainer sends it is checked then.
-        if kept.status != Status::Ended && !loaded.workflow.states.contains_key(&kept.state) {
+        // A run that ended, or waits for the maintainer, maybe for long, has nothing to do at its state: the one where the
+        // maintainer sends it is checked then.
+        let is_still = matches!(kept.status, Status::Ended | Status::Waiting);
+
+        if !is_still && !loaded.workflow.states.contains_key(&kept.state) {
             let state = &kept.state;
 
             return Err(RunError::NotNow(format!(
@@ -627,7 +630,9 @@ impl<R: Runner> Run<R> {
         // It goes back to the queue, where a run takes its workflow as its files are now. That one may no longer have the
         // state where the run ended: it is kept only once the run leaves it.
         let reread = match self.kept.status {
-            Status::Ended => Some(load(&self.workflows, &self.kept.opening.workflow).await?),
+            Status::Ended | Status::Waiting => {
+                Some(load(&self.workflows, &self.kept.opening.workflow).await?)
+            }
             _ => None,
         };
         let loaded = reread.as_ref().unwrap_or(&self.loaded);

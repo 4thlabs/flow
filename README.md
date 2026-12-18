@@ -32,8 +32,8 @@ You need Orca, Claude Code, and the latest stable Rust to build flow. For each r
 4. Tell Claude Code, once: `claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp`.
 
 To update it, build it again, stop it with Ctrl-C, and start it: it finds its runs again. A run reads its whole workflow when
-you put it in the queue, and again each time flow starts. flow does not start when a run that is not over no longer fits
-its workflow, such as one whose state is gone.
+you put it in the queue, and again each time flow starts. flow does not start when a run that is not over, nor waits
+for you, no longer fits its workflow, such as one whose state is gone.
 
 > [!WARNING]
 > The agents ask for no permission: they can run any command that you can. flow has no password either, so it listens on
