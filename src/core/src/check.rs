@@ -62,6 +62,7 @@ fn check_findings(report: &Report, journal: &[Entry], problems: &mut Vec<String>
         let Point::Finding {
             id,
             severity,
+            root,
             again,
             ..
         } = point
@@ -71,6 +72,10 @@ fn check_findings(report: &Report, journal: &[Entry], problems: &mut Vec<String>
 
         if !ids.insert(id) {
             problems.push(format!("two findings have the id {id:?}"));
+        }
+
+        if root.is_some() && *severity != Severity::High {
+            problems.push(format!("the finding {id:?} has `root`, and is not `high`"));
         }
 
         let Some(again) = again else {
