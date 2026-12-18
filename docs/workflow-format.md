@@ -329,7 +329,8 @@ are no tools: the agent does not see them.
   commit. Its branch goes only when it is merged. After `runs_stop`, all stays, until `runs_clean` too.
 - **A cleaned run leaves every list**: `runs_join`, `runs_list` and the page. Its folder, with its journal, goes to
   `cleaned/`, in the folder of the runs, where flow does not look for runs. `runs_clean` refuses a run that is not over:
-  `runs_stop` comes first.
+  `runs_stop` comes first. A run that was over and that flow cannot open again, such as one whose workflow is gone, is
+  cleaned from its file. A stopped run keeps the worktree that flow made too: no other run has it until the clean.
 - **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
 - **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
   waits already is told as it joins, a run that ended too, until they clean it. With no session, flow goes on and nobody is told.

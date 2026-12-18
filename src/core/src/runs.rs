@@ -1,6 +1,6 @@
 //! Every run that flow knows, each in its folder.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +13,8 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
 use crate::news::News;
 use crate::run::{
-    Opening, Run, RunError, Status, absolute, blocking, in_file, new_folder, replace, was_over,
+    Opening, Run, RunError, Status, absolute, blocking, clean_kept, in_file, new_folder, replace,
+    was_over,
 };
 use crate::runner::Runner;
 use crate::turns::{Turn, Turns};
@@ -37,6 +38,8 @@ pub struct Runs<R: Runner> {
     closes: AtomicBool,
     news: UnboundedSender<News>,
     turns: Mutex<BTreeMap<String, Turns>>,
+    /// The runs that were over and that flow could not open: the maintainer can still clean them.
+    left_out: Mutex<BTreeSet<String>>,
 }
 
 type Shared<R> = Arc<AsyncMutex<Run<R>>>;
@@ -124,6 +127,7 @@ impl<R: Runner> Runs<R> {
             closes: AtomicBool::new(false),
             news,
             turns: Mutex::default(),
+            left_out: Mutex::new(left_out.iter().map(|(name, _)| name.clone()).collect()),
         };
 
         for (name, run) in opened {
@@ -413,29 +417,47 @@ impl<R: Runner> Runs<R> {
     }
 
     /// The end of the run `name`, once the maintainer is done with it: [`Run::clean`] removes the worktree that flow made,
-    /// and its folder, with its journal, goes to `cleaned/` in the folder of the runs. It leaves every list. Gives it as it
-    /// was, or `None` when there is no such run.
+    /// and its folder, with its journal, goes to `cleaned/` in the folder of the runs. It leaves every list. A run that was
+    /// over and that flow could not open is cleaned too. Gives where its folder went, or `None` when there is no such run.
     ///
     /// # Errors
     ///
     /// When the run is not over, its worktree stays, or its folder cannot be put away: it stays a run of flow.
-    pub async fn clean(&self, name: &str) -> Option<Result<Held<R>, RunError>> {
-        let mut run = self.run(name).await?;
-        let cleaned = async {
-            run.clean().await?;
+    pub async fn clean(&self, name: &str) -> Option<Result<PathBuf, RunError>> {
+        // First, as `queue` and `restart`: no run takes its name, nor goes on in it, while it goes.
+        let _queuing = self.queuing.lock().await;
+        let run = self.run(name).await;
 
+        if run.is_none() && !self.map_left_out().contains(name) {
+            return None;
+        }
+
+        let cleaned = async {
+            let folder = match run {
+                Some(mut run) => {
+                    run.clean().await?;
+                    run.folder().to_owned()
+                }
+                None => {
+                    let folder = self.folder.join(name);
+
+                    clean_kept(&self.runner, &folder).await?;
+                    folder
+                }
+            };
             // Its folder may have the name of a run cleaned before.
             let (_, put_away) = new_folder(&self.folder.join(CLEANED), name).await?;
 
-            tokio::fs::rename(run.folder(), &put_away)
+            tokio::fs::rename(&folder, &put_away)
                 .await
                 .map_err(in_file(&put_away))?;
             self.map().remove(name);
             self.map_turns().remove(name);
-            Ok(())
+            self.map_left_out().remove(name);
+            Ok(put_away)
         };
 
-        Some(cleaned.await.map(|()| run))
+        Some(cleaned.await)
     }
 
     /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, asks an agent
@@ -510,6 +532,10 @@ impl<R: Runner> Runs<R> {
         runs.iter()
             .map(|(name, run)| (name.clone(), Arc::clone(run)))
             .collect()
+    }
+
+    fn map_left_out(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.left_out.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn map_turns(&self) -> MutexGuard<'_, BTreeMap<String, Turns>> {

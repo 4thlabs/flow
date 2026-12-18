@@ -61,8 +61,11 @@ impl RunsServer for App {
     async fn list(&self) -> Result<Response<Vec<RunView>>> {
         let mut views = Vec::new();
 
+        // One cleaned meanwhile is no longer there.
         for name in self.runs.names() {
-            views.push(view(&name, &*self.run(&name).await?));
+            if let Some(run) = self.runs.run(&name).await {
+                views.push(view(&name, &run));
+            }
         }
 
         Ok(Response::new(views))
@@ -122,14 +125,14 @@ impl RunsServer for App {
         .await
     }
 
-    async fn clean(&self, name: String) -> Result<Response<RunView>> {
+    async fn clean(&self, name: String) -> Result<Response<String>> {
         let app = self.clone();
 
         to_its_end(async move {
             let cleaned = app.runs.clean(&name).await;
-            let run = cleaned.ok_or_else(|| no_run(&name))?.map_err(refused)?;
+            let folder = cleaned.ok_or_else(|| no_run(&name))?.map_err(refused)?;
 
-            Ok(Response::new(view(&name, &run)))
+            Ok(Response::new(folder.display().to_string()))
         })
         .await
     }

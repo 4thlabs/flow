@@ -848,29 +848,21 @@ impl<R: Runner> Run<R> {
             );
         }
 
-        self.forget_gone().await?;
-
-        let Some(worktree) = self.left().map(Path::to_owned) else {
-            return Ok(());
-        };
-
-        if let Err(error) = self.runner.remove_worktree(&worktree).await {
-            let worktree = worktree.display();
-
-            return Err(self.not_now(&format!("its worktree {worktree} stays: {error}")));
+        if let Some(made) = self.left() {
+            remove_made(&self.runner, made).await?;
+            self.kept.worktree = None;
+            self.save().await?;
         }
 
-        self.kept.worktree = None;
-        self.save().await
+        Ok(())
     }
 
-    /// The worktree that no other run can have: until the end of the run, and then while it stays for a restart, until the
+    /// The worktree that no other run can have: until the end of the run, and then the one that flow made, until the
     /// maintainer cleans the run.
     pub(crate) fn taken(&self) -> Option<&Path> {
-        match self.kept.status {
-            Status::Stopped => None,
-            Status::Ended => self.left(),
-            _ => self.worktree(),
+        match self.is_over() {
+            true => self.left(),
+            false => self.worktree(),
         }
     }
 
@@ -1085,6 +1077,56 @@ fn reminder(task: &str) -> String {
         "You stopped, and flow has no report of what its last message asked you. If it is done, report it now with \
          `task_report`, with {task:?} as its `task`. Else go on, or report `needs_decision` to ask the maintainer."
     )
+}
+
+/// The end of the run kept in `folder`, which flow could not open: [`Run::clean`] for it, from its file only, as its
+/// workflow may be gone.
+///
+/// # Errors
+///
+/// When its file cannot be read, the run is not over, or its worktree stays.
+pub(crate) async fn clean_kept<R: Runner>(runner: &R, folder: &Path) -> Result<(), RunError> {
+    #[derive(Deserialize)]
+    struct Given {
+        worktree: Option<PathBuf>,
+    }
+
+    #[derive(Deserialize)]
+    struct Last {
+        status: Status,
+        opening: Given,
+        worktree: Option<PathBuf>,
+    }
+
+    let file = folder.join(KEPT);
+    let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
+    let last: Last = serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
+
+    if !matches!(last.status, Status::Ended | Status::Stopped) {
+        let status = last.status;
+
+        return Err(RunError::NotNow(format!(
+            "the run is {status}: only a run that ended or was stopped is cleaned"
+        )));
+    }
+
+    match (last.opening.worktree, last.worktree) {
+        (None, Some(made)) => remove_made(runner, &made).await,
+        _ => Ok(()),
+    }
+}
+
+/// Removes `made`, a worktree that flow made, without force, unless it is gone already.
+async fn remove_made<R: Runner>(runner: &R, made: &Path) -> Result<(), RunError> {
+    if !tokio::fs::try_exists(made).await.map_err(in_file(made))? {
+        return Ok(());
+    }
+
+    let removed = runner.remove_worktree(made).await;
+
+    removed.map_err(|error| {
+        RunError::NotNow(format!("its worktree {} stays: {error}", made.display()))
+    })
 }
 
 /// Whether the run kept in `folder` was over, when its file still tells it.

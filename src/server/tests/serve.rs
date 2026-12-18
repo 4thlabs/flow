@@ -517,7 +517,12 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         .await
         .expect("it is cleaned");
 
-    assert_eq!(cleaned["status"], "stopped");
+    assert!(
+        cleaned
+            .as_str()
+            .is_some_and(|folder| folder.ends_with("cleaned/flow-12")),
+        "{cleaned}"
+    );
 
     let listed = flow
         .call(Caller::Maintainer, "runs_list", json!({}))

@@ -1697,7 +1697,10 @@ async fn flow_makes_the_worktree_and_removes_it_once_cleaned() {
 
     let cleaned = runs.clean(&name).await.expect("it is there");
 
-    assert_eq!(cleaned.expect("it is cleaned").worktree(), None);
+    assert_eq!(
+        cleaned.expect("it is cleaned"),
+        place.path("runs/cleaned/flow-12")
+    );
     assert_eq!(stage.calls(), ["remove"]);
     assert!(runs.names().is_empty());
 }
@@ -2390,4 +2393,80 @@ async fn a_run_sent_to_its_end_ends_at_the_next_start_of_flow() {
     run = place.reopen(&stage).await;
 
     assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
+}
+
+#[tokio::test]
+async fn a_stopped_run_keeps_the_worktree_of_flow_until_it_is_cleaned() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let name = start(&runs, opening).await.expect("it starts");
+
+    runs.run(&name)
+        .await
+        .expect("it is there")
+        .stop()
+        .await
+        .expect("it stops");
+
+    // Else a clean would remove it under another run.
+    let error = start(&runs, place.opening())
+        .await
+        .expect_err("it is taken");
+
+    assert!(
+        error.to_string().contains("in this worktree already"),
+        "{error}"
+    );
+}
+
+#[tokio::test]
+async fn a_run_that_flow_cannot_open_is_cleaned_all_the_same() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let name = start(&runs, opening).await.expect("it starts");
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    drop(run);
+    leave(runs, &name).await;
+
+    // Its workflow is gone: flow leaves it out.
+    fs::rename(place.path("workflow"), place.path("gone")).expect("it moves");
+
+    let folder = place.path("runs");
+    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let (runs, left_out) = opened.expect("the folder");
+
+    assert_eq!(left_out.len(), 1);
+    assert!(runs.names().is_empty());
+    stage.calls();
+
+    let cleaned = runs.clean(&name).await.expect("it is known");
+
+    assert_eq!(
+        cleaned.expect("it is cleaned"),
+        place.path("runs/cleaned/flow-12")
+    );
+    assert_eq!(stage.calls(), ["remove"]);
+    assert!(runs.clean(&name).await.is_none());
+    drop(runs);
+
+    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+
+    assert!(opened.expect("the folder").1.is_empty());
 }
