@@ -64,6 +64,9 @@ impl Places {
 /// The file of [`Places::wanted`], in the folder of the runs.
 const WANTED: &str = "parallel";
 
+/// The folder of the runs that the maintainer cleaned, in the folder of the runs. It holds no run of flow.
+const CLEANED: &str = "cleaned";
+
 /// A run that went wrong, by its name, and why.
 pub type Failure = (String, RunError);
 
@@ -398,19 +401,41 @@ impl<R: Runner> Runs<R> {
         Some(run.turn_ended(conversation, turn).await)
     }
 
-    /// The news of each run that waits for the maintainer.
+    /// The news of each run that waits for the maintainer: one that ended waits until they clean it.
     pub async fn waiting(&self) -> Vec<News> {
         let mut waiting = Vec::new();
 
         for (name, run) in self.all() {
-            let run = run.lock().await;
-
-            if !run.is_over() {
-                waiting.extend(run.news(&name));
-            }
+            waiting.extend(run.lock().await.news(&name));
         }
 
         waiting
+    }
+
+    /// The end of the run `name`, once the maintainer is done with it: [`Run::clean`] removes the worktree that flow made,
+    /// and its folder, with its journal, goes to `cleaned/` in the folder of the runs. It leaves every list. Gives it as it
+    /// was, or `None` when there is no such run.
+    ///
+    /// # Errors
+    ///
+    /// When the run is not over, its worktree stays, or its folder cannot be put away: it stays a run of flow.
+    pub async fn clean(&self, name: &str) -> Option<Result<Held<R>, RunError>> {
+        let mut run = self.run(name).await?;
+        let cleaned = async {
+            run.clean().await?;
+
+            // Its folder may have the name of a run cleaned before.
+            let (_, put_away) = new_folder(&self.folder.join(CLEANED), name).await?;
+
+            tokio::fs::rename(run.folder(), &put_away)
+                .await
+                .map_err(in_file(&put_away))?;
+            self.map().remove(name);
+            self.map_turns().remove(name);
+            Ok(())
+        };
+
+        Some(cleaned.await.map(|()| run))
     }
 
     /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, asks an agent

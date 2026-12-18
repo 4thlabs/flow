@@ -296,7 +296,7 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 | Address | For | Tools |
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report` |
-| `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop` |
+| `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
 
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
 are no tools: the agent does not see them.
@@ -322,15 +322,17 @@ are no tools: the agent does not see them.
 - **flow makes the worktree of a run**, through Orca, on a branch with the name of the run, such as `flow-12`. The
   maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
-- **It is removed when the run ends and its branch is no longer on the forge**, without force. While `origin` has the
-  branch, its pull request may go on: the worktree stays, and a run sent to a state after its end goes on in it. flow
-  asks `origin` itself, and keeps the worktree when git cannot tell; one on no branch has none there. It asks again at
-  each of its starts, so a branch merged and deleted since frees its worktree then. A forge that keeps the merged
-  branches keeps their worktrees too: have it delete the branch of a pull request when it is merged. One with changes in no commit stays too, and the news of the end say so. Its branch goes only when it is
-  merged. After `runs_stop`, all stays.
+- **It is removed when the maintainer cleans the run**, with `runs_clean`, without force. Until then, a run that ended
+  waits for them, with no agent and no place: its pull request may go on, and a run sent to a state after its end goes
+  on in its worktree. flow does not guess from git, nor from the forge, whether the maintainer is done with it. One with
+  changes in no commit stays, and so does the run: `runs_clean` says why, and is called again once they are in a
+  commit. Its branch goes only when it is merged. After `runs_stop`, all stays, until `runs_clean` too.
+- **A cleaned run leaves every list**: `runs_join`, `runs_list` and the page. Its folder, with its journal, goes to
+  `cleaned/`, in the folder of the runs, where flow does not look for runs. `runs_clean` refuses a run that is not over:
+  `runs_stop` comes first.
 - **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
 - **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
-  waits already is told as it joins, but not the end of a run. With no session, flow goes on and nobody is told.
+  waits already is told as it joins, a run that ended too, until they clean it. With no session, flow goes on and nobody is told.
 - **It is the mail of Orca, sent by the session to itself**, as a mail needs a terminal that sends it. It waits while the
   maintainer types. A text typed in their terminal would be sent with what they have begun to write: tried in Orca
   1.4.310.
@@ -425,11 +427,10 @@ journal: to take again a run that ended, at a later step, or to send one back. T
 - **A run at work, asking or paused has its agent stopped first**, as `runs_stop` does: when one cannot be stopped, the
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
   state, unless it was on the task with no report: its next task is then a new conversation.
-- **A run that ended goes back to the queue**, behind the others, and works once it has a place. flow reads its workflow
-  again, as for any run put in the queue, and the run goes on in the worktree that stayed, so in its pull request. flow
-  makes no worktree again: one that it removed had its branch off the forge, merged or never pushed, and that work is
-  for a new run. Orca makes no worktree on a branch that is there either. A worktree of the maintainer was never
-  removed: the run takes it back, unless another run has it now.
+- **A run that ended goes back to the queue**, at the place that it had in its order: before the runs put there after
+  it, so a merge sent in the morning does not wait for the work of the day. It works once it has a place. flow reads its
+  workflow again, as for any run put in the queue, and the run goes on in the worktree that stayed, so in its pull
+  request. A worktree of the maintainer was never removed: the run takes it back, unless another run has it now.
 - **A worktree that is gone, as removed by hand, is not made again**, as it would not have the work of the run. flow
   forgets one that it made for a run that ended, which then does not go on. At the start of a task, it pauses the run.
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.

@@ -231,10 +231,8 @@ impl<R: Runner> Run<R> {
             kept.status = match kept.status {
                 // `advance` removes its worktree.
                 _ if has_task == Some(false) => Status::Ended,
-                Status::Ended | Status::Queued => {
-                    kept.queued = SystemTime::now();
-                    Status::Queued
-                }
+                // It keeps its place in the order of the queue.
+                Status::Ended | Status::Queued => Status::Queued,
                 // Its agent may have been stopped, and nothing started.
                 _ => Status::Paused {
                     why: format!("flow stopped while it sent the run to {state}: restart its task"),
@@ -365,7 +363,7 @@ impl<R: Runner> Run<R> {
             subject: format!("{} #{}", self.kept.opening.repo, self.kept.opening.subject),
             status: self.kept.status.clone(),
             last_report: self.last_report(),
-            worktree: self.left().map(Path::to_owned),
+            worktree: self.worktree().map(Path::to_owned),
         })
     }
 
@@ -424,11 +422,6 @@ impl<R: Runner> Run<R> {
     ///
     /// When a file of the run cannot be written.
     pub async fn advance(&mut self) -> Result<(), RunError> {
-        // flow may have stopped before it removed the worktree, or the changes there are in a commit now.
-        if self.kept.status == Status::Ended {
-            return self.clean().await;
-        }
-
         let Some((n, outcome, summary)) = self.unseen() else {
             return Ok(());
         };
@@ -614,8 +607,8 @@ impl<R: Runner> Run<R> {
 
     /// Has the run go on at `state`, with its journal, and do its task there. The journal keeps the maintainer's `words`,
     /// with the state, before the run goes on. The agent of the task is stopped first, and so are those that do not keep
-    /// their conversation, as when the run leaves a state. A run that ended goes back to the queue, and goes on in its
-    /// worktree once it has a place. One in the queue stays there.
+    /// their conversation, as when the run leaves a state. A run that ended goes back to the queue, at the place it had in
+    /// its order, and goes on in its worktree once it has a place. One in the queue stays there.
     ///
     /// # Errors
     ///
@@ -642,7 +635,7 @@ impl<R: Runner> Run<R> {
             return Err(self.not_now("a stopped run does not go on"));
         }
 
-        // An ended run goes on in the worktree that stayed, as its branch was on the forge. One removed by hand is
+        // An ended run goes on in its worktree, which stays until the maintainer cleans the run. One removed by hand is
         // forgotten, as `clean` would.
         if self.kept.status == Status::Ended {
             self.forget_gone().await?;
@@ -693,10 +686,8 @@ impl<R: Runner> Run<R> {
         self.kept.given = false;
 
         match self.kept.status {
-            Status::Ended => {
-                self.kept.queued = SystemTime::now();
-                self.set(Status::Queued).await
-            }
+            // It goes before the runs put in the queue after it: the maintainer sends it on when they choose.
+            Status::Ended => self.set(Status::Queued).await,
             Status::Queued => self.save().await,
             _ => self.enter().await,
         }
@@ -765,10 +756,9 @@ impl<R: Runner> Run<R> {
 
     /// Starts the task of the state, or ends the run when the state has none.
     async fn enter(&mut self) -> Result<(), RunError> {
+        // It waits for the maintainer, in its worktree, until they clean it.
         if self.current().task.is_none() {
-            self.set(Status::Ended).await?;
-
-            return self.clean().await;
+            return self.set(Status::Ended).await;
         }
 
         // What the run is when flow stops before the end of the start.
@@ -843,38 +833,39 @@ impl<R: Runner> Run<R> {
         sent.map_err(RunError::Runner)
     }
 
-    /// Removes the worktree, when flow made it and its branch is no longer on the forge: a restart goes on in it while its
-    /// pull request may. One that holds changes stays too, and the news of the run say so.
-    async fn clean(&mut self) -> Result<(), RunError> {
+    /// The end of a run that ended or was stopped, once the maintainer is done with it: removes the worktree that flow
+    /// made, without force. A worktree of the maintainer stays. [`Runs::clean`](crate::Runs::clean) then puts its folder
+    /// away.
+    ///
+    /// # Errors
+    ///
+    /// When the run is not over, or its worktree stays, such as for changes that are in no commit: the run is then as it
+    /// was.
+    pub async fn clean(&mut self) -> Result<(), RunError> {
+        if !self.is_over() {
+            return Err(
+                self.not_now("only a run that ended or was stopped is cleaned: stop it first")
+            );
+        }
+
         self.forget_gone().await?;
 
         let Some(worktree) = self.left().map(Path::to_owned) else {
             return Ok(());
         };
 
-        // Kept when git cannot tell: a worktree that stays loses nothing.
-        match git::is_on_origin(&worktree).await {
-            Ok(false) => {}
-            Ok(true) => return Ok(()),
-            Err(GitError(why)) => {
-                tracing::warn!("{}: its worktree stays: {why}", self.name());
-
-                return Ok(());
-            }
-        }
-
         if let Err(error) = self.runner.remove_worktree(&worktree).await {
-            tracing::warn!("{}: its worktree stays: {error}", self.name());
+            let worktree = worktree.display();
 
-            return Ok(());
+            return Err(self.not_now(&format!("its worktree {worktree} stays: {error}")));
         }
 
         self.kept.worktree = None;
         self.save().await
     }
 
-    /// The worktree that no other run can have: until the end of the run, and then while it stays for a restart, or flow
-    /// is to remove it.
+    /// The worktree that no other run can have: until the end of the run, and then while it stays for a restart, until the
+    /// maintainer cleans the run.
     pub(crate) fn taken(&self) -> Option<&Path> {
         match self.kept.status {
             Status::Stopped => None,

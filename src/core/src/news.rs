@@ -16,7 +16,7 @@ pub struct News {
     pub status: Status,
     /// The last report of its agents.
     pub last_report: Option<Report>,
-    /// The worktree that flow made for it, when it is still there.
+    /// Its worktree, of flow or of the maintainer, while the run has one.
     pub worktree: Option<PathBuf>,
 }
 
@@ -27,6 +27,9 @@ impl News {
             Status::Asking => "Give their answer with `runs_say`, in their own words.",
             Status::Paused { .. } => {
                 "`runs_say` gives their words to its agent, when it is still there, `runs_restart` starts its task again, or sends the run to another state with their words, and `runs_stop` stops the run. It keeps its place until then, and the queue waits for it."
+            }
+            Status::Ended => {
+                "Once they looked at its work, `runs_restart` with a state of its workflow sends it on, with their words, in its worktree, so in its pull request. Once they are done with it, `runs_clean` removes the worktree that flow made, and the run: it waits for them until then."
             }
             _ => "There is nothing to do.",
         }
@@ -74,12 +77,7 @@ impl fmt::Display for News {
                 }
 
                 if let (Status::Ended, Some(worktree)) = (status, &self.worktree) {
-                    writeln!(
-                        f,
-                        "Its worktree stays, in {}: while its branch is on the forge, `runs_restart` goes on in it. Else look \
-                         for changes that are in no commit, or at the log of flow\n",
-                        worktree.display()
-                    )?;
+                    writeln!(f, "Its worktree: {}\n", worktree.display())?;
                 }
             }
         }

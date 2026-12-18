@@ -121,6 +121,18 @@ impl RunsServer for App {
         })
         .await
     }
+
+    async fn clean(&self, name: String) -> Result<Response<RunView>> {
+        let app = self.clone();
+
+        to_its_end(async move {
+            let cleaned = app.runs.clean(&name).await;
+            let run = cleaned.ok_or_else(|| no_run(&name))?.map_err(refused)?;
+
+            Ok(Response::new(view(&name, &run)))
+        })
+        .await
+    }
 }
 
 fn view<R: Runner>(name: &str, run: &Run<R>) -> RunView {
