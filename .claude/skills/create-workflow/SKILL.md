@@ -84,7 +84,7 @@ FLOW_WORKFLOW=<name> cargo test --release -p flow-core --test simulation -- --no
 It reads the files as flow does, then goes through random runs, which the user sends to a random state now and then. Each
 one must end or come to `stuck`, within 100 tasks, and each transition must be taken. It prints the most tasks done with the user told nothing: see that it is what you meant.
 `FLOW_RUNS=200` goes through more runs, and `FLOW_SEED=<seed>` takes again the one that a failure names. Mend the workflow,
-not the test.
+not the test, and change no other test of `flow-core` for it: flow does not depend on a workflow.
 
 Its reports are made up and it does not read what the prompts say, so go through one run by hand, from the first task to
 the end. For each task: does its prompt give all that it needs, and ask for each fact that the guards of its state read?
