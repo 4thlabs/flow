@@ -38,11 +38,14 @@ state, task or guard.
 
 ## The examples
 
-`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The tests of `flow-core` take
-the right one in 25 chosen cases, then simulate random runs of each workflow, with made-up reports: each prompt is filled,
-and each run ends, or comes to the task `stuck` more than 5 times. Now and then, the maintainer sends a run to a state,
-even one that has ended. When every look finds something to fix, `ultra` does 27 tasks at most before it tells the
-maintainer: that is its longest way, worked out from its guards.
+The workflows of `workflows/` are examples, and the maintainer's own: flow depends on none of them, and another folder
+of workflows works the same.
+
+`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The simulation of `flow-core`
+goes through random runs of each workflow, with made-up reports: each prompt is filled, and each run ends, or comes to
+the task `stuck` more than 5 times. Now and then, the maintainer sends a run to a state, even one that has ended. When
+every look finds something to fix, `ultra` does 27 tasks at most before it tells the maintainer: that is its longest
+way, worked out from its guards.
 
 `fast`, in `workflows/fast/workflow.toml`, is the same loop for a small change, with one review: no second one reads the
 fix, and nothing is studied. The CI, the threads of the pull request and the maintainer, who is asked before the merge,
