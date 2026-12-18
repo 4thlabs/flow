@@ -128,17 +128,11 @@ impl Stage {
 impl Runner for Stage {
     type Session = u32;
 
-    async fn make_worktree(
-        &self,
-        repo: &str,
-        name: &str,
-        branch: Option<&str>,
-    ) -> Result<PathBuf, RunnerError> {
+    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, RunnerError> {
         let mut scene = self.scene.lock().expect("the scene");
         let made = scene.worktree.clone();
-        let branch = branch.map_or_else(String::new, |branch| format!(" on {branch}"));
 
-        scene.calls.push(format!("make {repo} {name}{branch}"));
+        scene.calls.push(format!("make {repo} {name}"));
         made.ok_or_else(|| RunnerError::NoAnswer("no such repository".to_owned()))
     }
 
@@ -291,7 +285,15 @@ impl Place {
             fs::write(workflow.join(file), text).expect("it writes");
         }
 
+        // Its `origin` has none of its branches, until a test pushes one.
+        let origin = place.path("origin");
+
+        git(place.0.path(), &["init", "--quiet", "--bare", "origin"]);
         git(&worktree, &["init", "--quiet", "--initial-branch=issue-12"]);
+        git(
+            &worktree,
+            &["remote", "add", "origin", &origin.to_string_lossy()],
+        );
         commit(&worktree);
         place
     }
@@ -2014,7 +2016,7 @@ async fn the_maintainer_sends_a_run_to_a_state() {
 }
 
 #[tokio::test]
-async fn an_ended_run_goes_on_in_its_branch() {
+async fn an_ended_run_goes_on_in_its_worktree() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
         stage.clone(),
@@ -2035,11 +2037,19 @@ async fn an_ended_run_goes_on_in_its_branch() {
     let name = start(&runs, opening).await.expect("it starts");
     let mut run = runs.run(&name).await.expect("it is there");
 
+    // Its pull request may go on: its branch is on the forge.
+    git(
+        &place.path("worktree"),
+        &["push", "--quiet", "origin", "issue-12"],
+    );
     give(&mut run, &place, "write", Outcome::Done, vec![]).await;
     give(&mut run, &place, "read", Outcome::Done, vec![]).await;
-    assert_eq!((run.status(), run.worktree()), (&Status::Ended, None));
+    assert_eq!(
+        (run.status(), run.worktree()),
+        (&Status::Ended, Some(place.path("worktree").as_path()))
+    );
     drop(run);
-    stage.calls();
+    assert!(!stage.calls().contains(&"remove".to_owned()));
 
     let refused = runs.restart(&name, None, Some("x")).await;
     let error = refused.expect("it is there").expect_err("no state");
@@ -2062,7 +2072,6 @@ async fn an_ended_run_goes_on_in_its_branch() {
     assert_eq!(
         stage.calls(),
         [
-            "make 4thlabs/flow flow-12 on issue-12",
             "start 3 [4thlabs/flow #12 read] Read.\n\nThe maintainer sent the run to this task, and said: Read it again.\n"
         ]
     );
@@ -2070,6 +2079,31 @@ async fn an_ended_run_goes_on_in_its_branch() {
         runs.run(&name).await.expect("it is there").status(),
         &Status::Working
     );
+}
+
+#[tokio::test]
+async fn an_ended_run_whose_branch_left_the_forge_does_not_go_on() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let mut run = run.expect("it is made");
+
+    run.launch().await.expect("it starts");
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!((run.status(), run.worktree()), (&Status::Ended, None));
+    assert_eq!(stage.calls().last().expect("a call"), "remove");
+
+    let error = run.restart_at("Read", "x").await.expect_err("no worktree");
+
+    assert!(error.to_string().contains("start a new run"), "{error}");
+    assert_eq!(run.status(), &Status::Ended);
 }
 
 #[tokio::test]
@@ -2112,7 +2146,7 @@ async fn an_ended_run_does_not_take_back_a_worktree_of_another_run() {
 }
 
 #[tokio::test]
-async fn the_branch_stays_kept_when_the_worktree_is_gone() {
+async fn a_worktree_that_is_gone_is_not_made_again() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = Opening {
         worktree: None,
@@ -2132,58 +2166,65 @@ async fn the_branch_stays_kept_when_the_worktree_is_gone() {
     give(&mut run, &place, "write", Outcome::Done, vec![]).await;
     give(&mut run, &place, "read", Outcome::Done, vec![]).await;
     assert_eq!(run.status(), &Status::Ended);
-    // flow stops while its worktree stays, then it is gone.
-    drop(run);
+
+    // Removed by hand: flow would make one without its work.
     fs::remove_dir_all(place.path("worktree")).expect("it is removed");
-    stage.scene.lock().expect("the scene").is_dirty = false;
 
-    let mut run = place.reopen(&stage).await;
+    let error = run.restart_at("Read", "x").await.expect_err("it is gone");
 
-    run.advance().await.expect("it removes the worktree");
-    assert_eq!(run.worktree(), None);
-    drop(run);
+    assert!(error.to_string().contains("start a new run"), "{error}");
+    assert_eq!((run.status(), run.worktree()), (&Status::Ended, None));
 
-    let mut run = place.reopen(&stage).await;
-
-    run.restart_at("Read", "x")
-        .await
-        .expect("its branch is kept");
+    // flow forgets it, and does not ask Orca to remove it.
     stage.calls();
-    run.launch().await.expect("it is launched");
-    assert_eq!(stage.calls()[0], "make 4thlabs/flow run on issue-12");
+    run.advance().await.expect("nothing is left to remove");
+    assert_eq!(stage.calls(), Vec::<String>::new());
 }
 
 #[tokio::test]
-async fn a_worktree_that_stayed_and_is_gone_is_made_again() {
+async fn a_worktree_on_no_branch_is_removed() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = Opening {
         worktree: None,
         ..place.opening()
     };
 
-    {
-        let mut scene = stage.scene.lock().expect("the scene");
-
-        (scene.worktree, scene.is_dirty) = (Some(place.path("worktree")), true);
-    }
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
 
     let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
     let mut run = run.expect("it is made");
 
+    git(
+        &place.path("worktree"),
+        &["push", "--quiet", "origin", "issue-12"],
+    );
     run.launch().await.expect("it starts");
     give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    git(
+        &place.path("worktree"),
+        &["checkout", "--quiet", "--detach"],
+    );
     give(&mut run, &place, "read", Outcome::Done, vec![]).await;
-    assert_eq!(run.status(), &Status::Ended);
-    assert_eq!(run.worktree(), Some(place.path("worktree").as_path()));
+    assert_eq!((run.status(), run.worktree()), (&Status::Ended, None));
+    assert_eq!(stage.calls().last().expect("a call"), "remove");
+}
 
+#[tokio::test]
+async fn a_run_whose_worktree_is_gone_pauses() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    let report = place.report("write", Outcome::Done, vec![]);
+
+    run.report(report).await.expect("it is taken");
     fs::remove_dir_all(place.path("worktree")).expect("it is removed");
-    run.restart_at("Read", "x")
-        .await
-        .expect("its branch is kept");
-    assert_eq!(run.worktree(), None);
-    stage.calls();
-    run.launch().await.expect("it is launched");
-    assert_eq!(stage.calls()[0], "make 4thlabs/flow run on issue-12");
+    run.advance().await.expect("it pauses");
+
+    let Status::Paused { why } = run.status() else {
+        panic!("{:?}", run.status());
+    };
+
+    assert!(why.ends_with("is gone"), "{why}");
 }
 
 #[tokio::test]
@@ -2298,41 +2339,4 @@ async fn a_run_sent_to_its_end_ends_at_the_next_start_of_flow() {
     run = place.reopen(&stage).await;
 
     assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
-}
-
-#[tokio::test]
-async fn a_branch_of_an_earlier_worktree_is_not_kept() {
-    let (place, stage) = (Place::new(), Stage::default());
-    let opening = Opening {
-        worktree: None,
-        ..place.opening()
-    };
-
-    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
-
-    let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
-    let mut run = run.expect("it is made");
-
-    run.launch().await.expect("it starts");
-    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
-    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
-    run.restart_at("Read", "x")
-        .await
-        .expect("its branch is kept");
-    run.launch().await.expect("it starts again");
-
-    // Its new worktree is on no branch when the run ends.
-    git(
-        &place.path("worktree"),
-        &["checkout", "--quiet", "--detach"],
-    );
-    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
-    assert_eq!((run.status(), run.worktree()), (&Status::Ended, None));
-
-    let error = run.restart_at("Read", "x").await.expect_err("no branch");
-
-    assert!(
-        error.to_string().contains("flow did not keep its branch"),
-        "{error}"
-    );
 }

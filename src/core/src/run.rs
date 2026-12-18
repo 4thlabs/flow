@@ -100,9 +100,6 @@ struct Kept<S> {
     opening: Opening,
     /// The folder where the agents work, once it is there.
     worktree: Option<PathBuf>,
-    /// The branch of the worktree that flow made, kept when flow removes it: a restart makes it again from there.
-    #[serde(default)]
-    branch: Option<String>,
     state: String,
     /// The `n` of the last report that the run acted on.
     seen: i64,
@@ -161,7 +158,6 @@ impl<R: Runner> Run<R> {
 
         let kept = Kept {
             worktree: opening.worktree.clone(),
-            branch: None,
             opening,
             state: loaded.workflow.first.clone(),
             seen: 0,
@@ -618,13 +614,13 @@ impl<R: Runner> Run<R> {
 
     /// Has the run go on at `state`, with its journal, and do its task there. The journal keeps the maintainer's `words`,
     /// with the state, before the run goes on. The agent of the task is stopped first, and so are those that do not keep
-    /// their conversation, as when the run leaves a state. A run that ended goes back to the queue: flow makes its
-    /// worktree again, on its branch, once it has a place. One in the queue stays there.
+    /// their conversation, as when the run leaves a state. A run that ended goes back to the queue, and goes on in its
+    /// worktree once it has a place. One in the queue stays there.
     ///
     /// # Errors
     ///
-    /// When the workflow has no such state, or is wrong for a run that ended, the run is stopped, or an agent cannot be
-    /// stopped: the run is then paused, as [`Run::stop`] does.
+    /// When the workflow has no such state, or is wrong for a run that ended, the run is stopped, its worktree is gone, or
+    /// an agent cannot be stopped: the run is then paused, as [`Run::stop`] does.
     pub async fn restart_at(&mut self, state: &str, words: &str) -> Result<(), RunError> {
         // It goes back to the queue, where a run takes its workflow as its files are now. That one may no longer have the
         // state where the run ended: it is kept only once the run leaves it.
@@ -642,25 +638,21 @@ impl<R: Runner> Run<R> {
             )));
         }
 
-        // A worktree that stayed, as it held changes, and that is gone now: flow makes it again, on its branch.
-        if self.kept.status == Status::Ended
-            && let Some(worktree) = self.worktree()
-            && !tokio::fs::try_exists(worktree)
-                .await
-                .map_err(in_file(worktree))?
-        {
-            self.kept.worktree = None;
+        if self.kept.status == Status::Stopped {
+            return Err(self.not_now("a stopped run does not go on"));
         }
 
-        match self.kept.status {
-            Status::Stopped => return Err(self.not_now("a stopped run does not go on")),
-            Status::Ended if self.worktree().is_none() && self.kept.branch.is_none() => {
-                return Err(
-                    self.not_now("flow did not keep its branch, to make its worktree again")
-                );
+        // An ended run goes on in the worktree that stayed, as its branch was on the forge. One removed by hand is
+        // forgotten, as `clean` would.
+        if self.kept.status == Status::Ended {
+            self.forget_gone().await?;
+
+            if self.worktree().is_none() {
+                return Err(self.not_now("its worktree was removed: start a new run"));
             }
-            _ => {}
         }
+
+        self.check_worktree().await?;
 
         if let Some(reread) = reread {
             self.loaded = reread;
@@ -801,14 +793,13 @@ impl<R: Runner> Run<R> {
 
         if self.kept.worktree.is_none() {
             let (repo, name) = (&self.kept.opening.repo, self.name());
-            let branch = self.kept.branch.as_deref();
-            let made = self.runner.make_worktree(repo, &name, branch).await;
+            let made = self.runner.make_worktree(repo, &name).await;
 
             self.kept.worktree = Some(made.map_err(RunError::Runner)?);
-            // `clean` keeps the branch of this one: it is a new one when the branch of the run was merged and is gone.
-            self.kept.branch = None;
             self.save().await?;
         }
+
+        self.check_worktree().await?;
 
         let (task, agent) = self.task()?;
         let name = format!("{}-{task}", self.journal().entries().len() + 1);
@@ -852,21 +843,24 @@ impl<R: Runner> Run<R> {
         sent.map_err(RunError::Runner)
     }
 
-    /// Removes the worktree, when flow made it. One that holds changes stays, and the news of the run say so.
+    /// Removes the worktree, when flow made it and its branch is no longer on the forge: a restart goes on in it while its
+    /// pull request may. One that holds changes stays too, and the news of the run say so.
     async fn clean(&mut self) -> Result<(), RunError> {
+        self.forget_gone().await?;
+
         let Some(worktree) = self.left().map(Path::to_owned) else {
             return Ok(());
         };
 
-        // A restart makes the worktree again on its branch: it is kept before the worktree goes, which flow may not see
-        // if it stops meanwhile. A worktree that is gone already leaves the branch kept before.
-        match git::branch(&worktree).await {
-            Ok(branch) if self.kept.branch.as_ref() != Some(&branch) => {
-                self.kept.branch = Some(branch);
-                self.save().await?;
+        // Kept when git cannot tell: a worktree that stays loses nothing.
+        match git::is_on_origin(&worktree).await {
+            Ok(false) => {}
+            Ok(true) => return Ok(()),
+            Err(GitError(why)) => {
+                tracing::warn!("{}: its worktree stays: {why}", self.name());
+
+                return Ok(());
             }
-            Ok(_) => {}
-            Err(GitError(why)) => tracing::warn!("{}: its branch is not kept: {why}", self.name()),
         }
 
         if let Err(error) = self.runner.remove_worktree(&worktree).await {
@@ -879,7 +873,8 @@ impl<R: Runner> Run<R> {
         self.save().await
     }
 
-    /// The worktree that no other run can have: until the end of the run, and then while flow is to remove it.
+    /// The worktree that no other run can have: until the end of the run, and then while it stays for a restart, or flow
+    /// is to remove it.
     pub(crate) fn taken(&self) -> Option<&Path> {
         match self.kept.status {
             Status::Stopped => None,
@@ -893,6 +888,37 @@ impl<R: Runner> Run<R> {
         match self.kept.opening.worktree {
             Some(_) => None,
             None => self.worktree(),
+        }
+    }
+
+    /// Forgets the worktree that flow made, when its folder is gone, as removed by hand.
+    async fn forget_gone(&mut self) -> Result<(), RunError> {
+        let Some(worktree) = self.left() else {
+            return Ok(());
+        };
+
+        if tokio::fs::try_exists(worktree)
+            .await
+            .map_err(in_file(worktree))?
+        {
+            return Ok(());
+        }
+
+        self.kept.worktree = None;
+        self.save().await
+    }
+
+    /// Refuses a worktree whose folder is gone, as removed by hand: flow does not make it again, as it would not have its
+    /// work.
+    async fn check_worktree(&self) -> Result<(), RunError> {
+        let Some(worktree) = self.worktree() else {
+            return Ok(());
+        };
+
+        match tokio::fs::try_exists(worktree).await {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(self.not_now(&format!("its worktree {} is gone", worktree.display()))),
+            Err(error) => Err(in_file(worktree)(error)),
         }
     }
 

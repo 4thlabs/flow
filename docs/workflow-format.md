@@ -261,7 +261,7 @@ A run takes one subject through a workflow, in a worktree for it alone. It has a
 | In the folder | What it is |
 | --- | --- |
 | `journal.jsonl` | the journal |
-| `run.json` | what flow needs to go on after a stop: the state, its agents, the last report that it acted on, and the branch of the worktree that flow removed |
+| `run.json` | what flow needs to go on after a stop: the state, its agents, and the last report that it acted on |
 | `prompts/`, `systems/` | what each agent was given |
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
@@ -319,9 +319,12 @@ are no tools: the agent does not see them.
 - **flow makes the worktree of a run**, through Orca, on a branch with the name of the run, such as `flow-12`. The
   maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
-- **It is removed when the run ends**, without force: one with changes in no commit stays, and the news of the end say
-  so. Its branch goes only when it is merged, and flow keeps its name: a run sent to a state after its end goes on in it.
-  After `runs_stop`, all stays.
+- **It is removed when the run ends and its branch is no longer on the forge**, without force. While `origin` has the
+  branch, its pull request may go on: the worktree stays, and a run sent to a state after its end goes on in it. flow
+  asks `origin` itself, and keeps the worktree when git cannot tell; one on no branch has none there. It asks again at
+  each of its starts, so a branch merged and deleted since frees its worktree then. A forge that keeps the merged
+  branches keeps their worktrees too: have it delete the branch of a pull request when it is merged. One with changes in no commit stays too, and the news of the end say so. Its branch goes only when it is
+  merged. After `runs_stop`, all stays.
 - **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
 - **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
   waits already is told as it joins, but not the end of a run. With no session, flow goes on and nobody is told.
@@ -416,13 +419,12 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
   state, unless it was on the task with no report: its next task is then a new conversation.
 - **A run that ended goes back to the queue**, behind the others, and works once it has a place. flow reads its workflow
-  again, as for any run put in the queue, and makes its worktree again, on the branch that it kept before it removed
-  the worktree: the run goes on in its pull request. Orca makes no worktree on a branch that is there, and gives a
-  suffix to the name: flow puts the worktree on the branch of the run, and deletes the new one. A branch that git no
-  longer has was merged, and the worktree starts from main, on a new branch. One merged with a rebase or a squash is
-  still there, as main does not hold its commits: the run goes on in it, not from main. A worktree that stayed, with
-  changes, and that is gone now is made again too. A worktree of the maintainer was never removed: the run takes it
-  back, unless another run has it now.
+  again, as for any run put in the queue, and the run goes on in the worktree that stayed, so in its pull request. flow
+  makes no worktree again: one that it removed had its branch off the forge, merged or never pushed, and that work is
+  for a new run. Orca makes no worktree on a branch that is there either. A worktree of the maintainer was never
+  removed: the run takes it back, unless another run has it now.
+- **A worktree that is gone, as removed by hand, is not made again**, as it would not have the work of the run. flow
+  forgets one that it made for a run that ended, which then does not go on. At the start of a task, it pauses the run.
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
 - **A prompt may be filled before the first report**, when the run is sent to its state then: `report` is then empty,
   with no task, no outcome and no point. Nor is `report` always the one that a state expects, after another task: the

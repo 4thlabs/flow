@@ -73,7 +73,7 @@ A run is one issue that goes through a workflow, in a worktree that flow makes, 
 | `working` | an agent is at work |
 | `asking` | it waits for your answer, and leaves its place to another run |
 | `paused` | its agent stopped, or something failed. It keeps its place, and waits for you to write to its agent, restart it or stop it |
-| `ended` | it went through its workflow. `runs_restart` with a state takes it again, in a worktree made on its branch: its pull request goes on |
+| `ended` | it went through its workflow. `runs_restart` with a state takes it again, in its worktree, which stays while its branch is on the forge: its pull request goes on |
 | `stopped` | you stopped it |
 
 When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile

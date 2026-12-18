@@ -76,7 +76,8 @@ impl fmt::Display for News {
                 if let (Status::Ended, Some(worktree)) = (status, &self.worktree) {
                     writeln!(
                         f,
-                        "Its worktree stays, as flow could not remove it: look for changes that are in no commit, in {}\n",
+                        "Its worktree stays, in {}: while its branch is on the forge, `runs_restart` goes on in it. Else look \
+                         for changes that are in no commit, or at the log of flow\n",
                         worktree.display()
                     )?;
                 }

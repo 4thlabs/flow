@@ -62,8 +62,9 @@ In the prompts:
 - **Say what `high` and `low` mean here.** The agent only knows that a `high` must be fixed before the merge.
 - **An agent that can find again what an earlier one found** gets the earlier findings, and is told to name the `high` one
   in `again`. flow refuses a `high` with the `id` of an earlier one and no `again`.
-- **Say where the result goes.** flow removes the worktree at the end, and the branch stays on this machine: a task must
-  commit and push, or publish, what the run is for. With nothing to keep, the worktree stays clean, else flow leaves it.
+- **Say where the result goes.** At the end, flow keeps the worktree while its branch is on the forge, else removes it,
+  and the branch stays on this machine: a task must commit and push, or publish, what the run is for. With nothing to
+  keep, the worktree stays clean, else flow leaves it.
 - **A task can be started again**, after a pause: before it publishes, it looks at what is there already. The user is asked
   before what cannot be undone.
 - At the end, the user is sent the `summary` of the last report, and nothing else: say what it must hold.

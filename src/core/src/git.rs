@@ -27,18 +27,25 @@ pub(crate) async fn fetch(path: &Path) -> Result<(), GitError> {
     git(path, &["fetch", "--quiet", "origin"]).await.map(drop)
 }
 
-/// Whether the repository at `path` has the branch `name`, and not only one under it, such as `name/x`.
-pub(crate) async fn has_branch(path: &Path, name: &str) -> Result<bool, GitError> {
-    let reference = format!("refs/heads/{name}");
-    let args = ["show-ref", "--verify", "--quiet", &reference];
-    let output = run(path, &args).await?;
+/// Whether `origin` has the branch of `worktree`: its pull request may go on. A worktree on no branch has none there.
+/// Asked of `origin` itself, as what the repository knows of it may be old.
+pub(crate) async fn is_on_origin(worktree: &Path) -> Result<bool, GitError> {
+    let branch = git(worktree, &["branch", "--show-current"]).await?;
 
-    // Git says that the reference is not there with 1, and any other failure with another code.
+    if branch.is_empty() {
+        return Ok(false);
+    }
+
+    let reference = format!("refs/heads/{branch}");
+    let args = ["ls-remote", "--quiet", "--exit-code", "origin", &reference];
+    let output = run(worktree, &args).await?;
+
+    // Git says that `origin` has no such reference with 2, and any other failure with another code.
     match output.status.code() {
         Some(0) => Ok(true),
-        Some(1) => Ok(false),
+        Some(2) => Ok(false),
         _ => Err(failed(
-            path,
+            worktree,
             &args,
             String::from_utf8_lossy(&output.stderr).trim(),
         )),
@@ -53,20 +60,6 @@ pub(crate) async fn branch(worktree: &Path) -> Result<String, GitError> {
         true => Err(GitError(format!("{} is on no branch", worktree.display()))),
         false => Ok(branch),
     }
-}
-
-/// Puts `worktree` on the branch `name`, which no other worktree has. Those whose folder is gone are forgotten first: git
-/// would still count them.
-pub(crate) async fn switch(worktree: &Path, name: &str) -> Result<(), GitError> {
-    git(worktree, &["worktree", "prune"]).await?;
-    git(worktree, &["switch", "--quiet", name]).await.map(drop)
-}
-
-/// Deletes the branch `name` of the repository at `path`, with what git keeps of it, such as its base.
-pub(crate) async fn delete_branch(path: &Path, name: &str) -> Result<(), GitError> {
-    git(path, &["branch", "--quiet", "--delete", "--force", name])
-        .await
-        .map(drop)
 }
 
 /// What git prints, when it succeeds.
