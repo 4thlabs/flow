@@ -205,7 +205,8 @@ impl<R: Runner> Run<R> {
     ///
     /// # Errors
     ///
-    /// When a file of the run cannot be read, its workflow is wrong, or no longer has the state of the run.
+    /// When a file of the run cannot be read, its workflow is wrong, or no longer has the state of a run that has not
+    /// ended.
     pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
         let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
         // First, as another flow may still write the rest.
@@ -248,7 +249,8 @@ impl<R: Runner> Run<R> {
             kept.given = false;
         }
 
-        if !loaded.workflow.states.contains_key(&kept.state) {
+        // An ended run has nothing to do at its state: the one where the maintainer sends it is checked then.
+        if kept.status != Status::Ended && !loaded.workflow.states.contains_key(&kept.state) {
             let state = &kept.state;
 
             return Err(RunError::NotNow(format!(
@@ -640,6 +642,16 @@ impl<R: Runner> Run<R> {
             )));
         }
 
+        // A worktree that stayed, as it held changes, and that is gone now: flow makes it again, on its branch.
+        if self.kept.status == Status::Ended
+            && let Some(worktree) = self.worktree()
+            && !tokio::fs::try_exists(worktree)
+                .await
+                .map_err(in_file(worktree))?
+        {
+            self.kept.worktree = None;
+        }
+
         match self.kept.status {
             Status::Stopped => return Err(self.not_now("a stopped run does not go on")),
             Status::Ended if self.worktree().is_none() && self.kept.branch.is_none() => {
@@ -971,7 +983,9 @@ impl<R: Runner> Run<R> {
 
     /// The task of the state, and the name of its agent.
     fn task(&self) -> Result<(String, String), RunError> {
-        let Some(task) = &self.current().task else {
+        // The state of an ended run may be gone from its workflow.
+        let state = self.loaded.workflow.states.get(&self.kept.state);
+        let Some(task) = state.and_then(|state| state.task.as_ref()) else {
             return Err(self.not_now("it is over"));
         };
 

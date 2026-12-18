@@ -90,7 +90,9 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a name, a function or a key of a report that does not exist, in a guard, a `let` or a prompt;
 - a guard that cannot give true or false.
 
-A state that no line reaches is valid, as the maintainer can send a run there: see "A run sent to a state".
+A state that no line reaches is valid, as the maintainer can send a run there: see "A run sent to a state". A run that
+ended may be at a state that its workflow no longer has: flow keeps it all the same, and checks only the state where the
+maintainer sends it.
 
 ## The journal
 
@@ -418,8 +420,9 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   the worktree: the run goes on in its pull request. Orca makes no worktree on a branch that is there, and gives a
   suffix to the name: flow puts the worktree on the branch of the run, and deletes the new one. A branch that git no
   longer has was merged, and the worktree starts from main, on a new branch. One merged with a rebase or a squash is
-  still there, as main does not hold its commits: the run goes on in it, not from main. A worktree of the maintainer
-  was never removed: the run takes it back, unless another run has it now.
+  still there, as main does not hold its commits: the run goes on in it, not from main. A worktree that stayed, with
+  changes, and that is gone now is made again too. A worktree of the maintainer was never removed: the run takes it
+  back, unless another run has it now.
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
 - **A prompt may be filled before the first report**, when the run is sent to its state then: `report` is then empty,
   with no task, no outcome and no point. Nor is `report` always the one that a state expects, after another task: the

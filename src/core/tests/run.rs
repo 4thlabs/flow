@@ -2154,6 +2154,39 @@ async fn the_branch_stays_kept_when_the_worktree_is_gone() {
 }
 
 #[tokio::test]
+async fn a_worktree_that_stayed_and_is_gone_is_made_again() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    {
+        let mut scene = stage.scene.lock().expect("the scene");
+
+        (scene.worktree, scene.is_dirty) = (Some(place.path("worktree")), true);
+    }
+
+    let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let mut run = run.expect("it is made");
+
+    run.launch().await.expect("it starts");
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!(run.status(), &Status::Ended);
+    assert_eq!(run.worktree(), Some(place.path("worktree").as_path()));
+
+    fs::remove_dir_all(place.path("worktree")).expect("it is removed");
+    run.restart_at("Read", "x")
+        .await
+        .expect("its branch is kept");
+    assert_eq!(run.worktree(), None);
+    stage.calls();
+    run.launch().await.expect("it is launched");
+    assert_eq!(stage.calls()[0], "make 4thlabs/flow run on issue-12");
+}
+
+#[tokio::test]
 async fn a_restart_that_flow_did_not_keep_is_done_at_its_next_start() {
     let (place, stage) = (Place::new(), Stage::default());
     let mut run = place.start(&stage).await.expect("it starts");
@@ -2225,6 +2258,13 @@ async fn an_ended_run_goes_on_when_its_workflow_lost_its_end() {
     let file = place.path("workflow/workflow.toml");
 
     fs::write(&file, WORKFLOW.replace("End", "Done")).expect("it writes");
+
+    // flow starts again: the run is there all the same.
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
 
     let error = run.restart_at("End", "x").await.expect_err("it is gone");
 
