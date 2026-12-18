@@ -162,13 +162,13 @@ A point has `kind` and `text`, and only those of the other keys that its kind na
 | `kind` | What it is | Its other keys |
 | --- | --- | --- |
 | `question` | what only the maintainer can settle | `options`, the recommended first; `detail` |
-| `finding` | something to fix | `id`, `severity` (`high` or `low`), `where`; `detail`; `again`, only on a `high` |
+| `finding` | something to fix | `id`, `severity` (`high` or `low`), `where`; `detail`; `root` and `again`, only on a `high` |
 | `fixed` | a finding that the task was sent, and fixed | `id`; `detail`, its test |
 | `departure` | what the issue or a finding says, what was done instead, and why | `id`, when it is about a finding; `detail` |
 | `follow_up` | something seen outside the task, and left alone | `where`; `detail` |
 | `answer` | the answer to a review thread | `where`, the thread's id; `detail` |
 
-`detail`, `again`, and the `id` of a `departure` can be left out: a guard reads them with `has`. The others are required.
+`detail`, `root`, `again`, and the `id` of a `departure` can be left out: a guard reads them with `has`. The others are required.
 `where` is a file and its line, or what keeps a pull request from its merge: see "The findings of a pull request".
 
 What flow refuses, beyond a wrong form:
@@ -177,7 +177,7 @@ What flow refuses, beyond a wrong form:
 - a `task` that is not the one sent;
 - a `question` in a report that is not `needs_decision`, and a `needs_decision` with no `question`;
 - two findings with one `id`, and an `again` that names no `high` finding of an earlier report,
-  or is on a `low`;
+  or is on a `low`, and a `root` on a `low`;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and F0 would see no
   change of the code;
 - a `high` with the `id` of an earlier `high`, and no `again`.
@@ -381,10 +381,14 @@ left out, and writes that type to the journal, never the agent's JSON.
 ## A bug that comes back
 
 The question is whether the loop goes round on one problem. The reviewer of `ultra` reads the earlier reviews, so it names
-the earlier finding, in `again`. Its prompt says when two bugs are of the same type. Two examples:
+the earlier finding, in `again`. Two bugs of one family rarely look alike: one is in the order of the steps of a
+function, the other in what Orca does with a branch, and a reviewer that compares symptoms sees no family. So it writes
+the `root` of each `high`, the fix that would have prevented it beyond its line, and compares roots: `again` follows
+from that comparison. Two examples:
 
-- the same type: "when a worker asks the maintainer" is wrong in `rules.md`, then in `prompts/code.md`;
-- not the same type: two missing tests, of two behaviours.
+- the same root: a branch lost when flow stops while it removes a worktree, then a branch that Orca deletes at the next
+  restart. Both come from a branch that flow reads from the worktree and from Orca, rather than keeping it itself;
+- not the same root: two missing tests, of two behaviours.
 
 A bug that comes back is studied before its next fix (R3). One that is back after its study goes to `stuck` (R4).
 

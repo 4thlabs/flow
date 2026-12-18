@@ -12,6 +12,7 @@ pub fn finding(id: &str, severity: Severity, again: Option<&str>) -> Point {
         severity,
         r#where: "a.rs:1".to_owned(),
         detail: None,
+        root: None,
         again: again.map(str::to_owned),
     }
 }

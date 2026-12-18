@@ -23,6 +23,7 @@ fn finding(id: &str, severity: Severity, again: Option<&str>) -> Point {
         severity,
         r#where: "a.rs:1".to_owned(),
         detail: None,
+        root: None,
         again: again.map(str::to_owned),
     }
 }
@@ -112,6 +113,19 @@ fn a_wrong_report_is_refused() {
             Outcome::Done,
             vec![finding("F1", Severity::Low, Some("H1"))],
             "the finding \"F1\" has `again`, and is not `high`".to_owned(),
+        ),
+        (
+            Outcome::Done,
+            vec![Point::Finding {
+                text: "x".to_owned(),
+                id: "F1".to_owned(),
+                severity: Severity::Low,
+                r#where: "a.rs:1".to_owned(),
+                detail: None,
+                root: Some("r".to_owned()),
+                again: None,
+            }],
+            "the finding \"F1\" has `root`, and is not `high`".to_owned(),
         ),
         (
             Outcome::Done,

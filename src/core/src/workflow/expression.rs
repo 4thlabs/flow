@@ -115,9 +115,10 @@ impl Object {
                 Some(Shape::Value)
             }
             (Self::Point, "options") => Some(Shape::List(Box::new(Shape::Value))),
-            (Self::Point, "kind" | "text" | "id" | "severity" | "where" | "detail" | "again") => {
-                Some(Shape::Value)
-            }
+            (
+                Self::Point,
+                "kind" | "text" | "id" | "severity" | "where" | "detail" | "root" | "again",
+            ) => Some(Shape::Value),
             (
                 Self::Run,
                 "repo" | "subject" | "worktree" | "branch" | "head" | "scratch" | "language",
@@ -488,7 +489,7 @@ mod tests {
     fn a_guard_can_read_every_key_of_the_journal() {
         let points = r#"[
             {"kind": "question", "text": "x", "options": ["a"], "detail": "d"},
-            {"kind": "finding", "text": "x", "id": "F1", "severity": "high", "where": "a", "detail": "d", "again": "F0"}
+            {"kind": "finding", "text": "x", "id": "F1", "severity": "high", "where": "a", "detail": "d", "root": "r", "again": "F0"}
         ]"#;
         let report = format!(
             r#"{{"task": "t", "outcome": "done", "head": "abc", "summary": "s", "points": {points}}}"#

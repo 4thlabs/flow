@@ -371,6 +371,7 @@ fn finding() -> Point {
         severity: Severity::High,
         r#where: "a.rs:1".to_owned(),
         detail: None,
+        root: None,
         again: None,
     }
 }

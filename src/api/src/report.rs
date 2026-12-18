@@ -60,6 +60,10 @@ pub enum Point {
         /// What shows it, and how to fix it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
+        /// Its root: the fix that would have prevented it, beyond the line where it shows. A later review compares it
+        /// with the root of what it finds. Only on a `high`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        root: Option<String>,
         /// The `id` of the earlier `high` finding of the same type. Only on a `high`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         again: Option<String>,

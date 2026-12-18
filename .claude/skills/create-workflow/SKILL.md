@@ -60,8 +60,9 @@ In the prompts:
 - **Write only what the agent would get wrong without it**: the goal, what it needs, and which points to report. Not the
   form of a report, nor the rules of the repository: it has both.
 - **Say what `high` and `low` mean here.** The agent only knows that a `high` must be fixed before the merge.
-- **An agent that can find again what an earlier one found** gets the earlier findings, and is told to name the `high` one
-  in `again`. flow refuses a `high` with the `id` of an earlier one and no `again`.
+- **An agent that can find again what an earlier one found** gets the earlier findings, and is told to write the `root`
+  of each `high` and to compare roots, then to name the earlier `high` of the same root in `again`. flow refuses a `high`
+  with the `id` of an earlier one and no `again`.
 - **Say where the result goes.** At the end, flow keeps the worktree while its branch is on the forge, else removes it,
   and the branch stays on this machine: a task must commit and push, or publish, what the run is for. With nothing to
   keep, the worktree stays clean, else flow leaves it.
