@@ -44,6 +44,10 @@ In `workflow.toml`:
   holds is taken. After the limit, the run goes on with what is left, or comes to a task that always asks the user what to
   do. Call it `stuck`: the simulation knows it by this name. With no loop, there is no `stuck`.
 - **The count starts again after `stuck`**, else the run is back there at once. The simulation does not see it.
+- **The user can send a run to any state**, with their words, even after its end: a state that no line reaches is valid.
+  The journal has an entry with `state` for it, and flow adds their words to the prompt of that task. It may come before
+  the first report, where `report` is empty, or after any task: a `let` that needs the report of a given task looks for
+  it in `reports`.
 - **A guard reads facts of a report**: its `outcome`, the `kind` and the `severity` of its points. Never the words of a
   text. The prompt tells the agent which fact to give in which case.
 - **A `let` must have a value each time it is used**, with no item taken from an empty list:
@@ -58,8 +62,9 @@ In the prompts:
 - **Say what `high` and `low` mean here.** The agent only knows that a `high` must be fixed before the merge.
 - **An agent that can find again what an earlier one found** gets the earlier findings, and is told to name the `high` one
   in `again`. flow refuses a `high` with the `id` of an earlier one and no `again`.
-- **Say where the result goes.** flow removes the worktree at the end, and the branch stays on this machine: a task must
-  commit and push, or publish, what the run is for. With nothing to keep, the worktree stays clean, else flow leaves it.
+- **Say where the result goes.** At the end, flow keeps the worktree while its branch is on the forge, else removes it,
+  and the branch stays on this machine: a task must commit and push, or publish, what the run is for. With nothing to
+  keep, the worktree stays clean, else flow leaves it.
 - **A task can be started again**, after a pause: before it publishes, it looks at what is there already. The user is asked
   before what cannot be undone.
 - At the end, the user is sent the `summary` of the last report, and nothing else: say what it must hold.
@@ -75,8 +80,8 @@ an issue that ends in a pull request, need some names in `[let]`, and some read 
 FLOW_WORKFLOW=<name> cargo test --release -p flow-core --test simulation -- --nocapture
 ```
 
-It reads the files as flow does, then goes through random runs. Each one must end or come to `stuck`, within 100 tasks, and
-each transition must be taken. It prints the most tasks done with the user told nothing: see that it is what you meant.
+It reads the files as flow does, then goes through random runs, which the user sends to a random state now and then. Each
+one must end or come to `stuck`, within 100 tasks, and each transition must be taken. It prints the most tasks done with the user told nothing: see that it is what you meant.
 `FLOW_RUNS=200` goes through more runs, and `FLOW_SEED=<seed>` takes again the one that a failure names. Mend the workflow,
 not the test.
 

@@ -3,7 +3,10 @@
 use Outcome::{Done, NothingToDo};
 use Severity::{High, Low};
 use flow_api::{Outcome, Point, Severity};
-use flow_core::journal::Entry;
+use std::path::Path;
+
+use flow_core::journal::{Entry, What};
+use flow_core::workflow::Loaded;
 use flow_core::{Prompt, Workflow};
 use made_up::{finding, push, report, run, step, words};
 use workflows::{TRANSLATION, parse, ultra};
@@ -356,18 +359,95 @@ fn a_wrong_prompt_is_refused() {
     Prompt::parse("{{}}", &workflow).expect_err("no expression");
 }
 
-/// A prompt can be sent before the first report: it must not read the last one.
+/// The maintainer may send the run to the study or to the issues after any task: they read the last review, without what
+/// was fixed since.
+#[test]
+fn the_study_and_the_issues_read_the_last_review() {
+    let mut journal = Vec::new();
+    let fixed = Point::Fixed {
+        text: "x".to_owned(),
+        id: "F2".to_owned(),
+        detail: None,
+    };
+    let found = vec![
+        finding("F1", High, Some("F0")),
+        finding("F2", High, Some("F0")),
+        finding("F3", High, None),
+        finding("F4", Low, None),
+    ];
+
+    push(&mut journal, report("review", Done, 1, found));
+    push(&mut journal, report("fix", Done, 2, vec![fixed]));
+
+    let workflow = parse(ultra());
+    let ids = |text: &str| {
+        let ids = ["F1", "F2", "F3", "F4"].into_iter();
+
+        ids.filter(|id| text.contains(id)).collect::<Vec<_>>()
+    };
+
+    assert_eq!(
+        ids(&fill(&workflow, "{{open_highs}}", &journal)),
+        ["F1", "F3"]
+    );
+    assert_eq!(ids(&fill(&workflow, "{{open_back}}", &journal)), ["F1"]);
+}
+
+/// The maintainer may send the run to any state, with words for its agent: flow gives them, whatever the prompt says,
+/// until the task is over.
+#[test]
+fn each_prompt_gives_the_words_of_the_maintainer() {
+    let mut journal = Vec::new();
+    let sent = |words: &str| What::Restart {
+        state: "Dev".to_owned(),
+        words: words.to_owned(),
+    };
+    let workflow = parse(ultra());
+
+    push(&mut journal, sent("Rename it."));
+    assert_eq!(
+        fill(&workflow, "Fix it.", &journal),
+        "Fix it.\n\nThe maintainer sent the run to this task, and said: Rename it.\n"
+    );
+
+    push(&mut journal, words());
+    assert!(fill(&workflow, "Fix it.", &journal).ends_with("said: Rename it.\n"));
+
+    push(&mut journal, report("code", Done, 1, vec![]));
+    assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
+
+    push(&mut journal, sent(""));
+    assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
+
+    journal.truncate(1);
+
+    for name in ["fast", "ultra"] {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../workflows")
+            .join(name);
+        let loaded = Loaded::open(&folder).unwrap_or_else(|error| panic!("{error}"));
+
+        for (task, prompt) in &loaded.prompts {
+            let text = prompt.fill(&loaded.workflow, &journal, &run());
+            let text = text.unwrap_or_else(|error| panic!("{name}, {task}: {error}"));
+
+            assert!(text.contains("Rename it."), "{name}, {task}: {text}");
+        }
+    }
+}
+
+/// A prompt can be sent before the first report: `report` is then empty, for each workflow.
 #[test]
 fn a_prompt_with_no_report_yet_is_told() {
     let workflow = parse(ultra());
 
     assert_eq!(fill(&workflow, "{{to_fix}} {{said}}", &[]), "[] []");
-
-    let prompt = Prompt::parse("{{report.task}}", &workflow).expect("it is right");
-    let error = prompt.fill(&workflow, &[], &run()).expect_err("no report");
-
     assert_eq!(
-        error.to_string(),
-        "`report.task` has no value: Undeclared reference to 'report'"
+        fill(
+            &workflow,
+            "{{findings}} {{report.points}} {{report.task}}.",
+            &[]
+        ),
+        "[] [] ."
     );
 }

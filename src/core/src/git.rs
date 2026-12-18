@@ -1,6 +1,7 @@
 //! What flow asks git.
 
 use std::path::Path;
+use std::process::Output;
 use std::time::Duration;
 
 use tokio::process::Command;
@@ -26,6 +27,31 @@ pub(crate) async fn fetch(path: &Path) -> Result<(), GitError> {
     git(path, &["fetch", "--quiet", "origin"]).await.map(drop)
 }
 
+/// Whether `origin` has the branch of `worktree`: its pull request may go on. A worktree on no branch has none there.
+/// Asked of `origin` itself, as what the repository knows of it may be old.
+pub(crate) async fn is_on_origin(worktree: &Path) -> Result<bool, GitError> {
+    let branch = git(worktree, &["branch", "--show-current"]).await?;
+
+    if branch.is_empty() {
+        return Ok(false);
+    }
+
+    let reference = format!("refs/heads/{branch}");
+    let args = ["ls-remote", "--quiet", "--exit-code", "origin", &reference];
+    let output = run(worktree, &args).await?;
+
+    // Git says that `origin` has no such reference with 2, and any other failure with another code.
+    match output.status.code() {
+        Some(0) => Ok(true),
+        Some(2) => Ok(false),
+        _ => Err(failed(
+            worktree,
+            &args,
+            String::from_utf8_lossy(&output.stderr).trim(),
+        )),
+    }
+}
+
 /// The branch of `worktree`.
 pub(crate) async fn branch(worktree: &Path) -> Result<String, GitError> {
     let branch = git(worktree, &["branch", "--show-current"]).await?;
@@ -36,12 +62,21 @@ pub(crate) async fn branch(worktree: &Path) -> Result<String, GitError> {
     }
 }
 
+/// What git prints, when it succeeds.
 async fn git(worktree: &Path, args: &[&str]) -> Result<String, GitError> {
-    let failed = |why: &str| {
-        let args = args.join(" ");
+    let output = run(worktree, args).await?;
 
-        GitError(format!("git {args} in {}: {why}", worktree.display()))
-    };
+    if !output.status.success() {
+        let why = String::from_utf8_lossy(&output.stderr);
+
+        return Err(failed(worktree, args, why.trim()));
+    }
+
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+/// What git gives, whether it succeeds or not.
+async fn run(worktree: &Path, args: &[&str]) -> Result<Output, GitError> {
     let mut git = Command::new("git");
 
     git.arg("-C").arg(worktree).args(args).kill_on_drop(true);
@@ -50,14 +85,14 @@ async fn git(worktree: &Path, args: &[&str]) -> Result<String, GitError> {
         git.env_remove(name);
     }
 
-    let output = timeout(TIMEOUT, git.output())
+    timeout(TIMEOUT, git.output())
         .await
-        .map_err(|_| failed(&format!("it did not end in {TIMEOUT:?}")))?
-        .map_err(|error| failed(&error.to_string()))?;
+        .map_err(|_| failed(worktree, args, &format!("it did not end in {TIMEOUT:?}")))?
+        .map_err(|error| failed(worktree, args, &error.to_string()))
+}
 
-    if !output.status.success() {
-        return Err(failed(String::from_utf8_lossy(&output.stderr).trim()));
-    }
+fn failed(worktree: &Path, args: &[&str], why: &str) -> GitError {
+    let args = args.join(" ");
 
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    GitError(format!("git {args} in {}: {why}", worktree.display()))
 }

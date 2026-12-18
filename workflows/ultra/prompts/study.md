@@ -1,6 +1,6 @@
 The same type of bug came back after its fix, on the branch {{run.branch}} of {{run.repo}}, in {{run.worktree}}:
 
-{{back}}
+{{open_back}}
 
 The earlier reviews: {{reviews}}
 

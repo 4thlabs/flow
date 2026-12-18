@@ -8,7 +8,7 @@ use http::StatusCode;
 use quoll::{Error, Response, Result};
 
 use crate::App;
-use crate::utils::{refused, to_its_end};
+use crate::utils::{no_run, refused, to_its_end};
 
 impl RunsServer for App {
     async fn join(&self, terminal: String) -> Result<Response<Vec<String>>> {
@@ -90,13 +90,21 @@ impl RunsServer for App {
         .await
     }
 
-    async fn restart(&self, name: String) -> Result<Response<RunView>> {
+    async fn restart(
+        &self,
+        name: String,
+        state: Option<String>,
+        words: Option<String>,
+    ) -> Result<Response<RunView>> {
         let app = self.clone();
 
         to_its_end(async move {
-            let mut run = app.run(&name).await?;
+            let restarted = app
+                .runs
+                .restart(&name, state.as_deref(), words.as_deref())
+                .await;
+            let run = restarted.ok_or_else(|| no_run(&name))?.map_err(refused)?;
 
-            run.restart().await.map_err(refused)?;
             Ok(Response::new(view(&name, &run)))
         })
         .await

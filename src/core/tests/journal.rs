@@ -35,6 +35,13 @@ fn message(words: &str) -> What {
     }
 }
 
+fn restart(state: &str, words: &str) -> What {
+    What::Restart {
+        state: state.to_owned(),
+        words: words.to_owned(),
+    }
+}
+
 #[test]
 fn a_journal_is_read_as_it_was_written() {
     let (_folder, path) = folder();
@@ -49,6 +56,7 @@ fn a_journal_is_read_as_it_was_written() {
         (MAINTAINER, answer),
         ("dev", report("code", Outcome::Done)),
         (MAINTAINER, message("Drop this test.")),
+        (MAINTAINER, restart("Review", "Read it again.")),
     ] {
         journal.push(from, what).expect("it is written");
     }
@@ -71,10 +79,14 @@ fn an_entry_has_the_form_of_the_note() {
     journal
         .push(MAINTAINER, message("Drop this test."))
         .expect("it is written");
+    journal
+        .push(MAINTAINER, restart("Review", "Read it again."))
+        .expect("it is written");
 
     assert_eq!(
         fs::read_to_string(&path).expect("the file"),
-        "{\"n\":1,\"from\":\"maintainer\",\"to\":\"dev\",\"words\":\"Drop this test.\"}\n"
+        "{\"n\":1,\"from\":\"maintainer\",\"to\":\"dev\",\"words\":\"Drop this test.\"}\n\
+         {\"n\":2,\"from\":\"maintainer\",\"state\":\"Review\",\"words\":\"Read it again.\"}\n"
     );
 }
 

@@ -26,7 +26,7 @@ impl News {
         match self.status {
             Status::Asking => "Give their answer with `runs_say`, in their own words.",
             Status::Paused { .. } => {
-                "`runs_say` gives their words to its agent, when it is still there, `runs_restart` starts its task again, and `runs_stop` stops the run. It keeps its place until then, and the queue waits for it."
+                "`runs_say` gives their words to its agent, when it is still there, `runs_restart` starts its task again, or sends the run to another state with their words, and `runs_stop` stops the run. It keeps its place until then, and the queue waits for it."
             }
             _ => "There is nothing to do.",
         }
@@ -76,7 +76,8 @@ impl fmt::Display for News {
                 if let (Status::Ended, Some(worktree)) = (status, &self.worktree) {
                     writeln!(
                         f,
-                        "Its worktree stays, as flow could not remove it: look for changes that are in no commit, in {}\n",
+                        "Its worktree stays, in {}: while its branch is on the forge, `runs_restart` goes on in it. Else look \
+                         for changes that are in no commit, or at the log of flow\n",
                         worktree.display()
                     )?;
                 }

@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::Workflow;
 use super::expression::{Checker, Expression};
 use super::values::{EvalError, Values};
-use crate::journal::Entry;
+use crate::journal::{Entry, words_of_restart};
 use crate::problems::{Finder, Problems};
 
 const OPEN: &str = "{{";
@@ -77,7 +77,8 @@ impl Prompt {
     }
 
     /// The text to send, for a run of `workflow` at the end of `journal`. A text goes in as it is, and anything else as
-    /// JSON. What goes in is never read again for a `{{`.
+    /// JSON. What goes in is never read again for a `{{`. When the maintainer sent the run to its state with words, they
+    /// come after it, whatever the prompt says: the agent must know why it is there.
     ///
     /// # Errors
     ///
@@ -96,6 +97,13 @@ impl Prompt {
                 Piece::Text(text) => filled.push_str(text),
                 Piece::Value(expression) => filled.push_str(&text_of(expression, &mut values)?),
             }
+        }
+
+        if let Some(words) = words_of_restart(journal) {
+            filled = format!(
+                "{}\n\nThe maintainer sent the run to this task, and said: {words}\n",
+                filled.trim_end()
+            );
         }
 
         Ok(filled)

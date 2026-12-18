@@ -55,6 +55,13 @@ pub enum What {
         /// The maintainer's words.
         words: String,
     },
+    /// The maintainer sends the run to a state, where it goes on with its task.
+    Restart {
+        /// The state.
+        state: String,
+        /// The maintainer's words, empty when they said none.
+        words: String,
+    },
 }
 
 impl Journal {
@@ -171,6 +178,20 @@ pub fn reports(entries: &[Entry]) -> impl DoubleEndedIterator<Item = (i64, &Repo
         What::Report { report } if is_finished(report.outcome) => Some((entry.n, report)),
         _ => None,
     })
+}
+
+/// The words of the maintainer who sent the run to the state of the task under way, when they said some: those of the
+/// last entry with `state`, when no task is over since.
+pub(crate) fn words_of_restart(entries: &[Entry]) -> Option<&str> {
+    for entry in entries.iter().rev() {
+        match &entry.what {
+            What::Report { report } if is_finished(report.outcome) => return None,
+            What::Restart { words, .. } => return (!words.is_empty()).then_some(words.as_str()),
+            _ => {}
+        }
+    }
+
+    None
 }
 
 /// Whether a task that ended so is over, and a guard sees its report. The other outcomes are flow's to handle.

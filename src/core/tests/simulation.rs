@@ -1,5 +1,6 @@
 //! Goes through random runs of each workflow of `workflows/`, with made-up reports and no agent: each run must end, or
-//! come to the task `stuck`, which tells the maintainer.
+//! come to the task `stuck`, which tells the maintainer. Now and then, the maintainer sends a run to a state, even one
+//! that has ended.
 //!
 //! ```bash
 //! cargo test -p flow-core --test simulation
@@ -17,7 +18,7 @@ use std::{env, fs, thread};
 use flow_api::{Outcome, Point, Severity};
 use flow_core::check;
 use flow_core::journal::{Entry, What, reports};
-use flow_core::workflow::Loaded;
+use flow_core::workflow::{Loaded, Workflow};
 use made_up::{finding, push, report, run, step, words};
 
 #[path = "fixtures/reports.rs"]
@@ -31,6 +32,9 @@ const CORES: usize = 8;
 
 /// How many times a run comes to `stuck` before the maintainer stops it.
 const PATIENCE: u32 = 5;
+
+/// How many times the maintainer sends a run to a state, at most.
+const RESTARTS: u32 = 3;
 
 /// The folder of each workflow, or of the one in `FLOW_WORKFLOW`, by name.
 fn folders() -> BTreeMap<String, PathBuf> {
@@ -166,6 +170,29 @@ fn fixed(id: &str) -> Point {
     }
 }
 
+/// The state where the maintainer sends the run, now and then: any one, as a restart can lead to each.
+fn random_restart(
+    workflow: &Workflow,
+    journal: &mut Vec<Entry>,
+    restarts: &mut u32,
+    draw: &mut Draw,
+) -> Option<String> {
+    if *restarts >= RESTARTS || draw.under(16) != 0 {
+        return None;
+    }
+
+    let states: Vec<&String> = workflow.states.keys().collect();
+    let state = states[draw.under(states.len() as u64) as usize].clone();
+    let sent = What::Restart {
+        state: state.clone(),
+        words: "x".to_owned(),
+    };
+
+    *restarts += 1;
+    push(journal, sent);
+    Some(state)
+}
+
 /// What a random run went through.
 #[derive(Default)]
 struct Walk {
@@ -174,7 +201,8 @@ struct Walk {
     quiet: u32,
 }
 
-/// Goes through a run, each report checked as a real one is.
+/// Goes through a run, each report checked as a real one is. Only a run that `is_hard` is never restarted: it gives the
+/// longest way of the workflow.
 fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
     let Loaded {
         workflow, prompts, ..
@@ -183,55 +211,85 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
     let mut journal = Vec::new();
     let mut walk = Walk::default();
     let (mut state, mut head) = (workflow.first.clone(), 0);
-    let (mut stuck, mut quiet) = (0, 0);
+    let (mut stuck, mut quiet, mut restarts) = (0, 0, 0);
+    // Draws of their own: the reports of a run are the same until the maintainer sends it somewhere.
+    let mut sends = Draw(!seed);
+    let mut restart = |journal: &mut Vec<Entry>| {
+        if is_hard {
+            return None;
+        }
 
-    while let Some(task) = &workflow.states[&state].task {
-        prompts[task]
-            .fill(workflow, &journal, &run())
-            .unwrap_or_else(|error| panic!("{name}, seed {seed}: the prompt of {task}: {error}"));
+        random_restart(workflow, journal, &mut restarts, &mut sends)
+    };
 
-        if task == STUCK {
-            (stuck, quiet) = (stuck + 1, 0);
+    'run: loop {
+        while let Some(task) = &workflow.states[&state].task {
+            prompts[task]
+                .fill(workflow, &journal, &run())
+                .unwrap_or_else(|error| {
+                    panic!("{name}, seed {seed}: the prompt of {task}: {error}")
+                });
 
-            if stuck > PATIENCE {
-                break;
+            // While its agent works, even before the first report.
+            if let Some(to) = restart(&mut journal) {
+                (state, quiet) = (to, 0);
+                continue;
             }
 
-            let answer = What::Answer {
-                answers: "general".to_owned(),
-                words: "x".to_owned(),
-            };
+            if task == STUCK {
+                (stuck, quiet) = (stuck + 1, 0);
 
-            push(&mut journal, answer);
-        } else {
-            quiet += 1;
-            walk.quiet = walk.quiet.max(quiet);
-            assert!(
-                quiet <= 100,
-                "{name}, seed {seed}: the run goes round, with nobody told"
-            );
+                if stuck > PATIENCE {
+                    break 'run;
+                }
+
+                let answer = What::Answer {
+                    answers: "general".to_owned(),
+                    words: "x".to_owned(),
+                };
+
+                push(&mut journal, answer);
+            } else {
+                quiet += 1;
+                walk.quiet = walk.quiet.max(quiet);
+                assert!(
+                    quiet <= 100,
+                    "{name}, seed {seed}: the run goes round, with nobody told"
+                );
+            }
+
+            if draw.under(12) == 0 {
+                push(&mut journal, words());
+            }
+
+            head += u64::from(draw.under(10) < 8);
+
+            let what = random_report(task, head, &journal, is_hard, &mut draw);
+
+            if let What::Report { report } = &what {
+                let checked = check(report, task, &head.to_string(), &journal);
+
+                checked.unwrap_or_else(|refused| panic!("{name}, seed {seed}: {refused}"));
+            }
+
+            push(&mut journal, what);
+
+            // The run leaves its task, and the report of it is not acted on.
+            if let Some(to) = restart(&mut journal) {
+                (state, quiet) = (to, 0);
+                continue;
+            }
+
+            let (id, to) = step(workflow, &state, &journal);
+
+            walk.taken.insert(id);
+            state = to;
         }
 
-        if draw.under(12) == 0 {
-            push(&mut journal, words());
+        match restart(&mut journal) {
+            Some(to) => state = to,
+            None => break,
         }
-
-        head += u64::from(draw.under(10) < 8);
-
-        let what = random_report(task, head, &journal, is_hard, &mut draw);
-
-        if let What::Report { report } = &what {
-            let checked = check(report, task, &head.to_string(), &journal);
-
-            checked.unwrap_or_else(|refused| panic!("{name}, seed {seed}: {refused}"));
-        }
-
-        push(&mut journal, what);
-
-        let (id, to) = step(workflow, &state, &journal);
-
-        walk.taken.insert(id);
-        state = to;
     }
 
     walk

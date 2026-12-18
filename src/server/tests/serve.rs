@@ -462,6 +462,31 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         "the agent of read was cut: rate_limit: 429 Too Many Requests"
     );
 
+    // The maintainer sends it back, with their words, which the journal keeps.
+    let back = json!({"run": "flow-12", "state": "Write", "body": "Write it again."});
+    let sent = flow
+        .call(Caller::Maintainer, "runs_restart", back)
+        .await
+        .expect("it goes on");
+    let journal = fs::read_to_string(place.path("runs/flow-12/journal.jsonl"));
+
+    assert_eq!(
+        (&sent["state"], &sent["status"]),
+        (&json!("Write"), &json!("working"))
+    );
+    assert!(journal.expect("the journal").ends_with(
+        r#""from":"maintainer","state":"Write","words":"Write it again."}
+"#
+    ),);
+
+    let words = json!({"run": "flow-12", "body": "x"});
+    let error = flow
+        .call(Caller::Maintainer, "runs_restart", words)
+        .await
+        .expect_err("no state");
+
+    assert!(error.contains("words go with a state"), "{error}");
+
     let stopped = flow
         .call(Caller::Maintainer, "runs_stop", run.clone())
         .await
@@ -475,6 +500,14 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         .expect_err("it is over");
 
     assert!(error.contains("the run is stopped"), "{error}");
+
+    let back = json!({"run": "flow-12", "state": "Read"});
+    let error = flow
+        .call(Caller::Maintainer, "runs_restart", back)
+        .await
+        .expect_err("it is stopped");
+
+    assert!(error.contains("a stopped run does not go on"), "{error}");
 }
 
 #[tokio::test]
