@@ -12,7 +12,5 @@ found and what was fixed, then each point left open, `departure` and `follow_up`
 
 Left open: {{left}}
 
-What the maintainer said, such as when they sent the run here: {{said}}
-
 The reports, with the earlier tries of the merge:
 {{reports.filter(r, r.task in ['code', 'review', 'fix', 'follow_up_issues', 'merge'])}}

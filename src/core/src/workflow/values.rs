@@ -5,7 +5,7 @@ use std::error::Error;
 use std::fmt;
 
 use cel::{Context, Value};
-use flow_api::Report;
+use flow_api::{Point, Report};
 use serde::Serialize;
 
 use super::expression::{Expression, JOURNAL, REPORT, REPORTS, RUN};
@@ -37,17 +37,32 @@ struct Numbered<'a> {
     report: &'a Report,
 }
 
+/// `report` before the first one: the keys of a report, with no task, no outcome and no point.
+#[derive(Debug, Default, Serialize)]
+struct Empty {
+    n: i64,
+    task: &'static str,
+    outcome: &'static str,
+    head: &'static str,
+    summary: &'static str,
+    points: [Point; 0],
+}
+
 impl<'a> Values<'a> {
     pub(super) fn new(lets: &'a BTreeMap<String, Expression>, journal: &[Entry]) -> Self {
         let numbered: Vec<Numbered<'_>> = reports(journal)
             .map(|(n, report)| Numbered { n, report })
             .collect();
-        let mut known =
-            HashMap::from([(JOURNAL, value_of(journal)), (REPORTS, value_of(&numbered))]);
-
-        if let Some(last) = numbered.last() {
-            known.insert(REPORT, value_of(last));
-        }
+        // Before the first report, as when the maintainer sends the run to a state then, `report` has no point.
+        let report = match numbered.last() {
+            Some(last) => value_of(last),
+            None => value_of(Empty::default()),
+        };
+        let known = HashMap::from([
+            (JOURNAL, value_of(journal)),
+            (REPORTS, value_of(&numbered)),
+            (REPORT, report),
+        ]);
 
         Self { lets, known }
     }
@@ -86,7 +101,7 @@ impl<'a> Values<'a> {
         })
     }
 
-    /// The value called `name`, or `None` when there is none, such as `report` before the first one.
+    /// The value called `name`, or `None` when there is none.
     fn named(&mut self, name: &str) -> Result<Option<Value>, EvalError> {
         if let Some(value) = self.known.get(name) {
             return Ok(Some(value.clone()));

@@ -393,16 +393,33 @@ fn the_study_and_the_issues_read_the_last_review() {
     assert_eq!(ids(&fill(&workflow, "{{open_back}}", &journal)), ["F1"]);
 }
 
-/// The maintainer may send the run to any state, with words for its agent.
+/// The maintainer may send the run to any state, with words for its agent: flow gives them, whatever the prompt says,
+/// until the task is over.
 #[test]
 fn each_prompt_gives_the_words_of_the_maintainer() {
     let mut journal = Vec::new();
-    let sent = What::Restart {
+    let sent = |words: &str| What::Restart {
         state: "Dev".to_owned(),
-        words: "Rename it.".to_owned(),
+        words: words.to_owned(),
     };
+    let workflow = parse(ultra());
 
-    push(&mut journal, sent);
+    push(&mut journal, sent("Rename it."));
+    assert_eq!(
+        fill(&workflow, "Fix it.", &journal),
+        "Fix it.\n\nThe maintainer sent the run to this task, and said: Rename it.\n"
+    );
+
+    push(&mut journal, words());
+    assert!(fill(&workflow, "Fix it.", &journal).ends_with("said: Rename it.\n"));
+
+    push(&mut journal, report("code", Done, 1, vec![]));
+    assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
+
+    push(&mut journal, sent(""));
+    assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
+
+    journal.truncate(1);
 
     for name in ["fast", "ultra"] {
         let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -419,18 +436,18 @@ fn each_prompt_gives_the_words_of_the_maintainer() {
     }
 }
 
-/// A prompt can be sent before the first report: it must not read the last one.
+/// A prompt can be sent before the first report: `report` is then empty, for each workflow.
 #[test]
 fn a_prompt_with_no_report_yet_is_told() {
     let workflow = parse(ultra());
 
     assert_eq!(fill(&workflow, "{{to_fix}} {{said}}", &[]), "[] []");
-
-    let prompt = Prompt::parse("{{report.task}}", &workflow).expect("it is right");
-    let error = prompt.fill(&workflow, &[], &run()).expect_err("no report");
-
     assert_eq!(
-        error.to_string(),
-        "`report.task` has no value: Undeclared reference to 'report'"
+        fill(
+            &workflow,
+            "{{findings}} {{report.points}} {{report.task}}.",
+            &[]
+        ),
+        "[] [] ."
     );
 }

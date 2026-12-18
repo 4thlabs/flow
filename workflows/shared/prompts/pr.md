@@ -8,8 +8,6 @@ What the developer did: {{reports.filter(r, r.task in ['code', 'fix'])}}
 - Post each `answer` that is not posted yet in its thread, and resolve the thread.
 - A bare `@name` notifies that person: write none by accident.
 
-What the maintainer said, such as when they sent the run here: {{said}}
-
 Then wait until the CI has ended, and the review of a bot when the repository has one. Report what keeps the pull request
 from its merge, each as a `finding`:
 

@@ -1938,7 +1938,13 @@ async fn the_maintainer_sends_a_run_to_a_state() {
     run.restart_at("Mend", "Mend the title.")
         .await
         .expect("it goes on");
-    assert_eq!(stage.calls(), ["stop 2", "send 1 Mend 0."]);
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 2",
+            "send 1 Mend 0.\n\nThe maintainer sent the run to this task, and said: Mend the title.\n"
+        ]
+    );
     assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
 
     let last = run.entries().pop().expect("an entry");
@@ -1994,7 +2000,12 @@ async fn the_maintainer_sends_a_run_to_a_state() {
         .expect("it goes on");
     assert_eq!((run.state(), run.status()), ("Read", &Status::Queued));
     run.launch().await.expect("it starts");
-    assert_eq!(stage.calls(), ["start 4 [4thlabs/flow #12 read] Read."]);
+    assert_eq!(
+        stage.calls(),
+        [
+            "start 4 [4thlabs/flow #12 read] Read.\n\nThe maintainer sent the run to this task, and said: Read it again.\n"
+        ]
+    );
 
     run.stop().await.expect("it stops");
     run.restart_at("Read", "x")
@@ -2052,7 +2063,7 @@ async fn an_ended_run_goes_on_from_its_branch() {
         stage.calls(),
         [
             "make 4thlabs/flow flow-12 from issue-12",
-            "start 3 [4thlabs/flow #12 read] Read."
+            "start 3 [4thlabs/flow #12 read] Read.\n\nThe maintainer sent the run to this task, and said: Read it again.\n"
         ]
     );
     assert_eq!(
@@ -2177,7 +2188,7 @@ async fn a_restart_that_flow_did_not_keep_is_done_at_its_next_start() {
         stage.calls(),
         [
             "stop 1",
-            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 0."
+            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 0.\n\nThe maintainer sent the run to this task, and said: x\n"
         ]
     );
     assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));

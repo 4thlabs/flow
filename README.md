@@ -61,7 +61,7 @@ It calls these tools:
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
 | `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there |
-| `runs_restart` | starts the task of a paused run again. With a state, has a run go on there, with your words: one at work has its agent stopped first, and one that ended goes back to the queue. What was done before it stays |
+| `runs_restart` | starts the task of a paused run again. With a state, has a run go on there, and gives your words to its agent: one at work has its agent stopped first, and one that ended goes back to the queue. What was done before it stays |
 | `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
 | `runs_parallel`, `runs_set_parallel` | give and change how many runs work at once |
 
@@ -147,7 +147,7 @@ check = { prompt = "prompts/check.md", agent = "reader" }
 
 # Names for the guards and the prompts.
 [let]
-findings = "size(reports) == 0 ? [] : report.points.filter(p, p.kind == 'finding')"
+findings = "report.points.filter(p, p.kind == 'finding')"
 checks   = "size(reports.filter(r, r.task == 'check'))"
 
 [state.Write]
