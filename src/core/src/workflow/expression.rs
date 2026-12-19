@@ -222,7 +222,10 @@ impl<'a> Checker<'a> {
         let shape = Walk::new(self, at, finder).shape_of(expression);
         let is_texts = match &shape {
             Shape::Any | Shape::Nothing => !self.gives_true_or_false(&expression.expr, 0),
-            Shape::List(element) => matches!(**element, Shape::Any | Shape::Nothing | Shape::Value),
+            Shape::List(element) => {
+                matches!(**element, Shape::Any | Shape::Nothing | Shape::Value)
+                    && !self.gives_list_of_true_or_false(&expression.expr)
+            }
             _ => false,
         };
 
@@ -284,6 +287,30 @@ impl<'a> Checker<'a> {
             }
             _ => false,
         }
+    }
+
+    /// Whether `expression` is a `map` whose elements are true or false, as `report.points.map(p, has(p.root))`.
+    fn gives_list_of_true_or_false(&self, expression: &Expr) -> bool {
+        let Expr::Comprehension(comprehension) = expression else {
+            return false;
+        };
+        // `map` adds `[element]` to its list at each step, when the element is kept.
+        let step = match &comprehension.loop_step.expr {
+            Expr::Call(call) if call.func_name == operators::CONDITIONAL => &call.args[1].expr,
+            step => step,
+        };
+        let Expr::Call(add) = step else {
+            return false;
+        };
+        let Some(Expr::List(added)) = add.args.last().map(|added| &added.expr) else {
+            return false;
+        };
+
+        add.func_name == operators::ADD
+            && added
+                .elements
+                .iter()
+                .any(|element| self.gives_true_or_false(&element.expr, 0))
     }
 
     /// Checks `expression`, which is at the byte `at` of a prompt.

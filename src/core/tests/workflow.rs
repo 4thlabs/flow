@@ -285,6 +285,14 @@ fn a_wrong_check_is_refused() {
             "31: a check must give a list of texts, the problems that it finds",
         ),
         (
+            "report.points.map(p, has(p.root))",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.points.filter(p, p.kind == 'finding').map(p, p.severity == 'high')",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
             "report.summary.contains('x')",
             "31: a check must give a list of texts, the problems that it finds",
         ),
