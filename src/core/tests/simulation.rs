@@ -237,7 +237,7 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
                 quiet += 1;
                 walk.quiet = walk.quiet.max(quiet);
                 assert!(
-                    quiet <= 100,
+                    quiet <= cases.most.max(100),
                     "{name}, seed {seed}: the run goes round, with nobody told"
                 );
             }

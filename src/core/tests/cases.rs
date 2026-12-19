@@ -73,27 +73,44 @@ state = "Draft"
 journal = []
 expect = "W1"
 
+[[case]]
+state = "Write"
+journal = [{ task = "write", says = "x" }]
+expect = "W2"
+
 [[value]]
 of = "wrong"
 journal = [{ task = "write", points = [{ high = "F1" }] }]
 has = ["F2"]
 lacks = ["F1"]
+
+# The words that flow adds after the prompt are not the value.
+[[value]]
+of = "wrong"
+journal = [{ sent = "Write", says = "F3" }]
+has = ["F3"]
 "#;
     let workflow = Workflow::parse(workflow).unwrap_or_else(|problems| panic!("{problems}"));
     let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
     let wrong = cases.wrong("small", &workflow);
 
-    assert_eq!(wrong.len(), 4, "{}", wrong.join("\n"));
+    assert_eq!(wrong.len(), 6, "{}", wrong.join("\n"));
     assert_eq!(wrong[0], "small, case 2 at Write: takes W2, not W1");
     assert_eq!(wrong[1], "small, case 3 at Draft: no such state");
     assert!(
-        wrong[2].starts_with("small, value 1 of wrong: no F2 in "),
+        wrong[2].starts_with("small, case 4 at Write: an entry is a report of `task`"),
         "{}",
         wrong[2]
     );
     assert!(
-        wrong[3].starts_with("small, value 1 of wrong: F1 in "),
+        wrong[3].starts_with("small, value 1 of wrong: no F2 in "),
         "{}",
         wrong[3]
     );
+    assert!(
+        wrong[4].starts_with("small, value 1 of wrong: F1 in "),
+        "{}",
+        wrong[4]
+    );
+    assert_eq!(wrong[5], "small, value 2 of wrong: no F3 in []");
 }

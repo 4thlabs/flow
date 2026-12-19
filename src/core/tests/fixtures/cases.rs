@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
+use std::{env, fs, io};
 
 use flow_api::{Outcome, Point, Severity};
 use flow_core::journal::{Entry, What};
@@ -106,59 +106,80 @@ struct MadePoint {
 }
 
 impl MadePoint {
-    fn point(&self) -> Point {
+    /// The point, or why it mixes kinds.
+    fn point(&self) -> Result<Point, String> {
         let again = self.again.as_deref();
 
-        match (&self.high, &self.low, &self.fixed) {
-            (Some(id), None, None) => finding(id, Severity::High, again),
-            (None, Some(id), None) => finding(id, Severity::Low, again),
-            (None, None, Some(id)) => Point::Fixed {
+        match (&self.high, &self.low, &self.fixed, again) {
+            (Some(id), None, None, _) => Ok(finding(id, Severity::High, again)),
+            (None, Some(id), None, _) => Ok(finding(id, Severity::Low, again)),
+            (None, None, Some(id), None) => Ok(Point::Fixed {
                 text: "x".to_owned(),
                 id: id.clone(),
                 detail: None,
-            },
-            _ => panic!("a point is one of `high`, `low` and `fixed`: {self:?}"),
+            }),
+            _ => Err(format!(
+                "a point is one of `high`, `low` and `fixed`, and only a finding has `again`: {self:?}"
+            )),
         }
     }
 }
 
 impl Made {
-    fn what(&self) -> What {
-        let words = self.says.clone().unwrap_or_default();
+    /// The entry, or why it mixes kinds: a case that says more than it makes would test something else.
+    fn what(&self) -> Result<What, String> {
+        let is_report = self.outcome.is_some() || self.head.is_some() || !self.points.is_empty();
 
-        match (&self.task, &self.sent) {
-            (Some(task), None) => {
-                let points = self.points.iter().map(MadePoint::point).collect();
+        match (&self.task, &self.sent, &self.says) {
+            (Some(task), None, None) => {
+                let points = self.points.iter().map(MadePoint::point);
 
-                report(
+                Ok(report(
                     task,
                     self.outcome.unwrap_or(Outcome::Done),
                     self.head.unwrap_or(1),
-                    points,
-                )
+                    points.collect::<Result<_, _>>()?,
+                ))
             }
-            (None, Some(state)) => What::Restart {
+            (None, Some(state), says) if !is_report => Ok(What::Restart {
                 state: state.clone(),
-                words,
-            },
-            (None, None) if self.says.is_some() => What::Message {
+                words: says.clone().unwrap_or_default(),
+            }),
+            (None, None, Some(says)) if !is_report => Ok(What::Message {
                 to: "agent".to_owned(),
-                words,
-            },
-            _ => panic!("an entry is one of `task`, `sent` and `says`: {self:?}"),
+                words: says.clone(),
+            }),
+            _ => Err(format!(
+                "an entry is a report of `task`, the run `sent` to a state with what it `says`, or what the \
+                 maintainer `says` alone: {self:?}"
+            )),
         }
     }
 }
 
-/// The journal of `made`.
-fn journal(made: &[Made]) -> Vec<Entry> {
+/// The journal of `made`, or why an entry of it mixes kinds.
+fn journal(made: &[Made]) -> Result<Vec<Entry>, String> {
     let mut journal = Vec::new();
 
     for made in made {
-        push(&mut journal, made.what());
+        push(&mut journal, made.what()?);
     }
 
-    journal
+    Ok(journal)
+}
+
+/// What `of` gives, alone: flow adds the words of the maintainer after a prompt, which are not its value.
+fn value_of(of: &str, workflow: &Workflow, journal: &[Entry]) -> Result<String, String> {
+    const END: &str = "\u{1}";
+
+    let prompt = Prompt::parse(&format!("{{{{{of}}}}}{END}"), workflow)
+        .map_err(|problems| problems.to_string())?;
+    let filled = prompt
+        .fill(workflow, journal, &run())
+        .map_err(|error| error.to_string())?;
+    let (value, _) = filled.split_once(END).expect("the prompt ends with END");
+
+    Ok(value.to_owned())
 }
 
 impl Cases {
@@ -166,8 +187,10 @@ impl Cases {
     pub fn open(folder: &Path) -> Self {
         let path = folder.join("cases.toml");
 
-        let Ok(text) = fs::read_to_string(&path) else {
-            return Self::default();
+        let text = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
+            Err(error) => panic!("{}: {error}", path.display()),
         };
 
         Self::parse(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
@@ -188,8 +211,15 @@ impl Cases {
         let mut wrong = Vec::new();
 
         for (i, case) in self.cases.iter().enumerate() {
-            let journal = journal(&case.journal);
             let place = format!("{name}, case {} at {}", i + 1, case.state);
+
+            let journal = match journal(&case.journal) {
+                Ok(journal) => journal,
+                Err(error) => {
+                    wrong.push(format!("{place}: {error}"));
+                    continue;
+                }
+            };
 
             let Some(state) = workflow.states.get(&case.state) else {
                 wrong.push(format!("{place}: no such state"));
@@ -207,17 +237,11 @@ impl Cases {
         }
 
         for (i, value) in self.values.iter().enumerate() {
-            let journal = journal(&value.journal);
             let place = format!("{name}, value {} of {}", i + 1, value.of);
-            let filled = Prompt::parse(&format!("{{{{{}}}}}", value.of), workflow)
-                .map_err(|problems| problems.to_string())
-                .and_then(|prompt| {
-                    prompt
-                        .fill(workflow, &journal, &run())
-                        .map_err(|error| error.to_string())
-                });
+            let text =
+                journal(&value.journal).and_then(|journal| value_of(&value.of, workflow, &journal));
 
-            let text = match filled {
+            let text = match text {
                 Ok(text) => text,
                 Err(error) => {
                     wrong.push(format!("{place}: {error}"));
