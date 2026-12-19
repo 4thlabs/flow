@@ -57,8 +57,7 @@ quoll::api! {
         /// The end of a run that ended or was stopped, once the maintainer is done with it: flow removes the worktree that
         /// it made, without force, and the run leaves every list. Its folder, with its journal, is kept in `cleaned/`, in
         /// the folder of the runs. A worktree with changes in no commit stays, and the run with it; a worktree of the
-        /// maintainer is never removed. A run that flow could not open again, such as one whose workflow is gone, is
-        /// cleaned too. Gives the folder where its journal is kept.
+        /// maintainer is never removed. Gives the folder where its journal is kept.
         POST "/runs/{run}/clean" => clean(run: String) -> String;
     }
 }

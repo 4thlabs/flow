@@ -853,7 +853,8 @@ async fn runs_are_named_found_again_and_watched() {
     assert_eq!(error.to_string(), "\"../workflow\" names no workflow");
     assert!(!folder.join("flow-14").exists());
 
-    // flow stops, and an agent ends meanwhile. What is no run is not looked at, and a run that is over may be broken.
+    // flow stops, and an agent ends meanwhile. What is no run is not looked at, and a run that is over may be broken: one
+    // whose state is gone is not, as it needs its workflow only to go on.
     assert_eq!(
         start(&runs, opening("15")).await.expect("it starts"),
         "flow-15"
@@ -865,12 +866,13 @@ async fn runs_are_named_found_again_and_watched() {
     let text = fs::read_to_string(&over).expect("it is there");
 
     fs::write(&over, text.replace("Write", "Gone")).expect("it writes");
+    fs::write(folder.join("flow-12-2/run.json"), r#"{"status":"stopped"}"#).expect("it writes");
     stage.crash(3);
 
     let (runs, left_out) = open().await;
 
-    assert_eq!(runs.names(), ["flow-12-2", "flow-15"]);
-    assert_eq!(left_out[0].0, "flow-12");
+    assert_eq!(runs.names(), ["flow-12", "flow-15"]);
+    assert_eq!(left_out[0].0, "flow-12-2");
     is_paused(&runs, "flow-15").await;
 
     // One that is not over may have an agent: flow does not go on without it.
@@ -2427,7 +2429,7 @@ async fn a_stopped_run_keeps_the_worktree_of_flow_until_it_is_cleaned() {
 }
 
 #[tokio::test]
-async fn a_run_that_flow_cannot_open_is_cleaned_all_the_same() {
+async fn a_run_whose_workflow_is_gone_is_there_until_it_is_cleaned() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = open(&place, &stage).await;
     let opening = Opening {
@@ -2445,28 +2447,44 @@ async fn a_run_that_flow_cannot_open_is_cleaned_all_the_same() {
     drop(run);
     leave(runs, &name).await;
 
-    // Its workflow is gone: flow leaves it out.
-    fs::rename(place.path("workflow"), place.path("gone")).expect("it moves");
+    // Its workflow is renamed: flow opens the run all the same, as it needs its workflow only to go on.
+    fs::rename(place.path("workflow"), place.path("other")).expect("it moves");
 
     let folder = place.path("runs");
     let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
     let (runs, left_out) = opened.expect("the folder");
 
-    assert_eq!(left_out.len(), 1);
-    assert!(runs.names().is_empty());
+    assert!(left_out.is_empty());
+    assert_eq!(runs.waiting().await.len(), 1);
+
+    let restarted = runs.restart(&name, Some("Read"), None).await;
+    let error = restarted.expect("it is there").expect_err("no workflow");
+
+    assert!(error.to_string().contains("workflow"), "{error}");
+
+    // It keeps its worktree from a run of another workflow.
+    let other = Opening {
+        workflow: "other".to_owned(),
+        subject: "13".to_owned(),
+        worktree: Some(place.path("worktree")),
+        ..place.opening()
+    };
+    let error = start(&runs, other).await.expect_err("it is taken");
+
+    assert_eq!(
+        error.to_string(),
+        "the run flow-12 is in this worktree already"
+    );
+
+    // Until the maintainer cleans it.
     stage.calls();
 
-    let cleaned = runs.clean(&name).await.expect("it is known");
+    let cleaned = runs.clean(&name).await.expect("it is there");
 
     assert_eq!(
         cleaned.expect("it is cleaned"),
         place.path("runs/cleaned/flow-12")
     );
     assert_eq!(stage.calls(), ["remove"]);
-    assert!(runs.clean(&name).await.is_none());
-    drop(runs);
-
-    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
-
-    assert!(opened.expect("the folder").1.is_empty());
+    assert!(runs.names().is_empty());
 }
