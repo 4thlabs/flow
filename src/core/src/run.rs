@@ -1108,6 +1108,25 @@ fn reminder(task: &str) -> String {
     )
 }
 
+/// The end of the run kept in `folder`, which was over and that flow could not read: removes the worktree that flow made
+/// for it, as its file tells, without force. Nothing else of the run is read.
+///
+/// # Errors
+///
+/// When its file does not tell its worktree, or the worktree stays.
+pub(crate) async fn clean_unread<R: Runner>(runner: &R, folder: &Path) -> Result<(), RunError> {
+    let file = folder.join(KEPT);
+    let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
+    let kept: serde_json::Value =
+        serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
+    let is_given = !kept["opening"]["worktree"].is_null();
+
+    match kept["worktree"].as_str() {
+        Some(made) if !is_given => remove_made(runner, Path::new(made)).await,
+        _ => Ok(()),
+    }
+}
+
 /// Removes `made`, a worktree that flow made, without force, unless it is gone already.
 async fn remove_made<R: Runner>(runner: &R, made: &Path) -> Result<(), RunError> {
     if !tokio::fs::try_exists(made).await.map_err(in_file(made))? {

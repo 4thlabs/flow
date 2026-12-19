@@ -2489,3 +2489,51 @@ async fn a_run_whose_workflow_is_gone_is_there_until_it_is_cleaned() {
     assert_eq!(stage.calls(), ["remove"]);
     assert!(runs.names().is_empty());
 }
+
+#[tokio::test]
+async fn a_run_that_flow_cannot_read_is_cleaned_all_the_same() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let name = start(&runs, opening).await.expect("it starts");
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    drop(run);
+    leave(runs, &name).await;
+
+    // Its file has only what tells that it ended, and where its worktree is.
+    let worktree = place.path("worktree");
+    let kept = serde_json::json!({"status": "ended", "opening": {}, "worktree": worktree});
+
+    fs::write(place.path("runs/flow-12/run.json"), kept.to_string()).expect("it writes");
+
+    let folder = place.path("runs");
+    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let (runs, left_out) = opened.expect("the folder");
+
+    assert_eq!(left_out.len(), 1);
+    assert!(runs.names().is_empty());
+    stage.calls();
+
+    let cleaned = runs.clean(&name).await.expect("it is known");
+
+    assert_eq!(
+        cleaned.expect("it is cleaned"),
+        place.path("runs/cleaned/flow-12")
+    );
+    assert_eq!(stage.calls(), ["remove"]);
+    assert!(runs.clean(&name).await.is_none());
+    drop(runs);
+
+    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+
+    assert!(opened.expect("the folder").1.is_empty());
+}

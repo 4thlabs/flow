@@ -333,7 +333,8 @@ are no tools: the agent does not see them.
   `runs_stop` comes first. A stopped run keeps the worktree that flow made too: no other run has it until the clean.
 - **A run that is over is opened without its workflow**, when its files are gone or wrong: it needs it only to go on,
   and `runs_restart` reads it again then, and says why when it cannot. It is listed, and keeps its worktree, until the
-  clean.
+  clean. One whose own file cannot be read is left out, and told at each start of flow: `runs_clean` still removes the
+  worktree that its file names, when flow made it, and puts its folder away.
 - **A worktree that cannot be made pauses the run**, such as for a repository that Orca does not have.
 - **The maintainer is told in the last session that called `runs_join`**: a question, a pause, the end of a run. What
   waits already is told as it joins, a run that ended too, until they clean it. With no session, flow goes on and nobody is told.
