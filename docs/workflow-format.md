@@ -42,7 +42,7 @@ The workflows of `workflows/` are examples, and the maintainer's own: flow depen
 of workflows works the same.
 
 `ultra`, in `workflows/ultra/workflow.toml`, takes an issue to a green pull request, then to its merge when
-the maintainer sends the run there, in 20 transitions. The simulation of `flow-core`
+the maintainer sends the run there, in 21 transitions. The simulation of `flow-core`
 goes through random runs of each workflow, with made-up reports: each prompt is filled, and each run ends, or comes to
 the task `stuck` more than 5 times. Now and then, the maintainer sends a run to a state, even one that has ended. When
 every look finds something to fix, `ultra` does 27 tasks at most before it tells the maintainer: that is its longest
@@ -461,9 +461,10 @@ The agent that knows the case asks, when its prompt or its task needs it:
 When the issue is already done, `code` reports `nothing_to_do`, and the run ends with no question (D2).
 
 **The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether a run
-merges is the choice of each workflow: in `fast` and `ultra`, no line leads to `Merge`, so a pull request that is ready
-ends the run, and waits for the maintainer without holding a place in the queue. Whether `merge` asks again is the
-choice of its prompt.
+merges is the choice of each workflow: in `fast` and `ultra`, a pull request that is ready ends the run, and waits for
+the maintainer without holding a place in the queue. It goes to `Merge` only when the maintainer sent it there last and
+nothing is merged since, as when the pull request moved (P4): a guard reads that in the journal. Whether `merge` asks
+again is the choice of its prompt.
 
 **The prompt of `merge` must say when to ask**: `nothing_to_do` is only for a pull request that moved, and M2 then looks
 at it again. No guard counts these turns, so a merge blocked by anything else, such as a protection of the branch, would

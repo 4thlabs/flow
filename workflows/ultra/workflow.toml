@@ -1,4 +1,4 @@
-description = "Takes an issue to its merge, with 3 reviews at most, and a study of a bug that comes back: for a large or delicate change."
+description = "Takes an issue to a green pull request, and to its merge when the maintainer sends it there, with 3 reviews at most, and a study of a bug that comes back: for a large or delicate change."
 first       = "Dev"
 
 # `keep`: one conversation for all its tasks of the run. Else each task has a new one, such as a review, which must not
@@ -41,6 +41,10 @@ open_back  = "open_highs.filter(p, has(p.again))"
 said       = "journal.filter(e, e.from == 'maintainer')"  # for the review: what the maintainer settled
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "said.exists(e, reviews.all(r, r.n < e.n))"
+# The maintainer sent the run to its merge last, and it is not merged yet: the pull request moved, and goes back there once
+# it is ready again. A change that they asked for there ends the run at the pull request, for them to look at it again.
+sent       = "journal.filter(e, has(e.state))"
+to_merge   = "size(sent) > 0 && sent[size(sent) - 1].state == 'Merge' && !reports.exists(r, r.n > sent[size(sent) - 1].n && r.task == 'merge' && r.outcome == 'done')"
 
 [state.Dev]
 do   = "code"
@@ -88,11 +92,12 @@ do   = "pr"  # push, open or update the pull request, wait for the CI to end, re
 next = [
   { id = "P3", if = "size(findings) > 0 && pr_looks > 3", to = "Stuck" },  # three fixes were not enough
   { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
+  { id = "P4", if = "to_merge", to = "Merge" },  # ready again, after a merge that it moved
   { id = "P5", to = "End" },  # ready: the maintainer looks at it, and sends the run to Merge
 ]
 
 [state.Merge]
-do   = "merge"  # merge this head; its prompt says whether to ask the maintainer first
+do   = "merge"  # merge this head; its prompt says when to ask the maintainer
 next = [
   { id = "M3", if = "size(findings) > 0", to = "Fix" },  # the maintainer wants a change
   { id = "M2", if = "report.outcome == 'nothing_to_do'", to = "PR" },  # not merged: the pull request moved

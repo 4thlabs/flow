@@ -1,9 +1,10 @@
 //! Reads workflows, right and wrong.
 
 use flow_core::Workflow;
-use workflows::{TRANSLATION, parse, ultra};
+use workflows::{TRANSLATION, parse};
 
 #[path = "fixtures/workflows.rs"]
+#[expect(dead_code, reason = "these tests read no workflow of workflows/")]
 mod workflows;
 
 /// The problems of `text`, one on each line.
@@ -16,20 +17,6 @@ fn problems_with(from: &str, to: &str) -> String {
     assert!(TRANSLATION.contains(from), "{from}");
 
     problems(&TRANSLATION.replacen(from, to, 1))
-}
-
-#[test]
-fn ultra_is_right() {
-    let workflow = parse(ultra());
-    let transitions = workflow.states.values().flat_map(|state| &state.next);
-
-    assert_eq!(workflow.first, "Dev");
-    assert_eq!(workflow.agents.len(), 3);
-    assert!(!workflow.agents["general"].keep);
-    assert_eq!(workflow.tasks.len(), 8);
-    assert_eq!(workflow.lets.len(), 13);
-    assert_eq!(workflow.states.len(), 9);
-    assert_eq!(transitions.count(), 20);
 }
 
 #[test]

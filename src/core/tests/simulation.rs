@@ -34,10 +34,7 @@ const CORES: usize = 8;
 const PATIENCE: u32 = 5;
 
 /// How many times the maintainer sends a run to a state, at most.
-const RESTARTS: u32 = 3;
-/// How seldom the maintainer sends a run to a state: one in so many, while it works, and once it ended.
-const WHILE_AT_WORK: u64 = 16;
-const ONCE_ENDED: u64 = 2;
+const RESTARTS: u32 = 6;
 
 /// The folder of each workflow, or of the one in `FLOW_WORKFLOW`, by name.
 fn folders() -> BTreeMap<String, PathBuf> {
@@ -173,39 +170,28 @@ fn fixed(id: &str) -> Point {
     }
 }
 
-/// The state where the maintainer sends the run, once in `odds`: any one, as a restart can lead to each. A run that
-/// ended goes to one that only a restart reaches, when the workflow has some, as to a merge that only the maintainer
-/// starts: else they would be seldom tried.
+/// The state where the maintainer sends the run, now and then: any one, as a restart can lead to each. A run that
+/// ended, with the states it went through as `ended`, is always sent on, and to a task it has not been to when there is
+/// one, as to a merge that only the maintainer starts: else its lines would be seldom tried.
 fn random_restart(
     workflow: &Workflow,
     journal: &mut Vec<Entry>,
     restarts: &mut u32,
-    is_over: bool,
+    ended: Option<&BTreeSet<String>>,
     draw: &mut Draw,
 ) -> Option<String> {
-    let odds = if is_over { ONCE_ENDED } else { WHILE_AT_WORK };
-
-    if *restarts >= RESTARTS || draw.under(odds) != 0 {
+    if *restarts >= RESTARTS || (ended.is_none() && draw.under(16) != 0) {
         return None;
     }
 
-    let reached: BTreeSet<&String> = workflow
-        .states
-        .values()
-        .flat_map(|state| &state.next)
-        .map(|transition| &transition.to)
-        .chain([&workflow.first])
-        .collect();
     let all: Vec<&String> = workflow.states.keys().collect();
-    let only_sent: Vec<&String> = all
+    let new: Vec<&String> = all
         .iter()
         .copied()
-        .filter(|state| !reached.contains(state))
+        .filter(|state| workflow.states[*state].task.is_some())
+        .filter(|state| ended.is_some_and(|been| !been.contains(*state)))
         .collect();
-    let states = match only_sent.is_empty() || !is_over {
-        true => all,
-        false => only_sent,
-    };
+    let states = if new.is_empty() { all } else { new };
     let state = states[draw.under(states.len() as u64) as usize].clone();
     let sent = What::Restart {
         state: state.clone(),
@@ -238,16 +224,18 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
     let (mut stuck, mut quiet, mut restarts) = (0, 0, 0);
     // Draws of their own: the reports of a run are the same until the maintainer sends it somewhere.
     let mut sends = Draw(!seed);
-    let mut restart = |journal: &mut Vec<Entry>, is_over| {
+    let mut been = BTreeSet::new();
+    let mut restart = |journal: &mut Vec<Entry>, ended: Option<&BTreeSet<String>>| {
         if is_hard {
             return None;
         }
 
-        random_restart(workflow, journal, &mut restarts, is_over, &mut sends)
+        random_restart(workflow, journal, &mut restarts, ended, &mut sends)
     };
 
     'run: loop {
         while let Some(task) = &workflow.states[&state].task {
+            been.insert(state.clone());
             prompts[task]
                 .fill(workflow, &journal, &run())
                 .unwrap_or_else(|error| {
@@ -255,7 +243,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
                 });
 
             // While its agent works, even before the first report.
-            if let Some(to) = restart(&mut journal, false) {
+            if let Some(to) = restart(&mut journal, None) {
                 (state, quiet) = (to, 0);
                 continue;
             }
@@ -299,7 +287,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
             push(&mut journal, what);
 
             // The run leaves its task, and the report of it is not acted on.
-            if let Some(to) = restart(&mut journal, false) {
+            if let Some(to) = restart(&mut journal, None) {
                 (state, quiet) = (to, 0);
                 continue;
             }
@@ -310,7 +298,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
             state = to;
         }
 
-        match restart(&mut journal, true) {
+        match restart(&mut journal, Some(&been)) {
             Some(to) => state = to,
             None => break,
         }
