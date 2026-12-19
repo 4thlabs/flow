@@ -18,8 +18,9 @@ state, task or guard.
 4. **`[let]` names an expression**, to use it again. It is flow's, not CEL's: see "The let expressions".
 5. **`again` names the earlier finding that came back**: see "A bug that comes back".
 6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
-   and the agent mends it. Beyond its form, flow checks what only it knows, such as `head`, the worktree's `HEAD`. The
-   rest is the workflow's, in its `[check]`: see "The checks of a report".
+   and the agent mends it. Beyond its form, flow checks what only it knows, such as `head`, the worktree's `HEAD`, and
+   its points against the kinds that the workflow declares: see "The kinds of points". The rest is the workflow's, in
+   its `[check]`: see "The checks of a report".
 7. **The forge is an agent's, a Sonnet of its own**: it pushes, opens the pull request, waits for the CI, and merges. The
    developer never merges its own code.
 8. **Only an agent asks a question**, with a `needs_decision` report. flow writes none: it passes the question to the
@@ -80,6 +81,7 @@ agent reads, nor the form of a report, which the tool that takes it gives.
 | `[tasks]` | for each one, `prompt`, its file, and `agent` |
 | `[let]` | a name for each expression. It can be left out |
 | `[check]` | a name for each check of a report that comes: see "The checks of a report". It can be left out |
+| `[points.X]` | a kind of point of its reports: `about`, what it is, and `keys`. See "The kinds of points". It can be left out, for a workflow whose reports have none but `question` |
 | `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run |
 | a line of `next` | `id`, `if`, the guard, and `to`, a state |
 
@@ -89,7 +91,9 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a state with only one of `do` and `next`, and an `id` used twice;
 - a last line of `next` with an `if`, and another line without one;
 - a `let` that uses itself, or has the name of something else, such as `report`;
-- a name, a function or a key of a report that does not exist, in a guard, a `let` or a prompt;
+- a name, a function or a key of a report that does not exist, in a guard, a `let` or a prompt. A point has the keys
+  of every kind, and `kind`;
+- a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard that cannot give true or false.
 
 A state that no line reaches is valid, as the maintainer can send a run there: see "A run sent to a state". A run that
@@ -159,26 +163,16 @@ The outcomes. `reports` and `report` have the first two only: flow handles the o
 | `needs_decision` | the agent cannot go on without the maintainer | asks its `question` points, gives the answer to the same agent, and waits for its next report |
 | `failed` | the task cannot be done, `summary` says why | pauses the run: see "An agent that stops" |
 
-A point has `kind` and `text`, and only those of the other keys that its kind names:
-
-| `kind` | What it is | Its other keys |
-| --- | --- | --- |
-| `question` | what only the maintainer can settle | `options`, the recommended first; `detail` |
-| `finding` | something to fix | `id`, `severity` (`high` or `low`), `where`; `detail`; `root`, the fix that would have prevented it; `again`, the `id` of an earlier finding of the same type |
-| `fixed` | a finding that the task was sent, and fixed | `id`; `detail`, its test |
-| `departure` | what the issue or a finding says, what was done instead, and why | `id`, when it is about a finding; `detail` |
-| `follow_up` | something seen outside the task, and left alone | `where`; `detail` |
-| `answer` | the answer to a review thread | `where`, the thread's id; `detail` |
-
-`detail`, `root`, `again`, and the `id` of a `departure` can be left out: a guard reads them with `has`. The others are required.
-`where` is a file and its line, or what keeps a pull request from its merge: see "The findings of a pull request".
+A point has `kind`, and the keys of its kind: see "The kinds of points".
 
 What flow refuses, beyond a wrong form:
 
-- an unknown key, and a key that the point's kind does not have;
+- an unknown key of the envelope;
+- a kind, a key or a value of a point that the workflow does not declare, a key that is not of its form, and a required
+  key left out;
 - a `task` that is not the one sent;
 - a `question` in a report that is not `needs_decision`, and a `needs_decision` with no `question`;
-- two findings with one `id`;
+- two points of one kind with one `id`, when the `id` of the kind is required, as a guard names a point by it;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and F0 would see no
   change of the code;
 - what a check of the workflow finds.
@@ -186,7 +180,42 @@ What flow refuses, beyond a wrong form:
 It does not check that a `fix` answers each finding. What the last review found and no report says `fixed`, `high` or
 `low`, is in `{{left}}`: the pull request lists it.
 
-A wrong form gives its first problem only, as serde does. The rest is given all at once.
+A wrong form gives its first problem only, as serde does: an envelope with a key left out, a point with no `kind`, or
+a key that is neither a text nor a list of texts. The rest is given all at once, each point by its place, from 1.
+
+### The kinds of points
+
+The kinds of points are the workflow's, in `[points]`: each has `about`, what it is, and `keys`, each with its form and
+what it means. The agent reads them in its system prompt, after the files of its own, and the tool `task_report` is the
+same for every workflow.
+
+```toml
+[points.finding]
+about = "Something to fix."
+keys.id       = "text: Its name, unique in the report, and kept when the same one is found again."
+keys.severity = "high | low: How much it weighs."
+keys.again    = "text?: The `id` of the earlier finding of the same type."
+```
+
+- **A form is `text`, `texts`**, a list of texts, **or the values that the key takes**, two or more, as `high | low`.
+  Then `:`, and what the key means, for the agent.
+- **A form that ends with `?` can be left out**: a guard reads it with `has`. The others are required.
+- **`question` is flow's own**: it asks the maintainer with it. Its keys are `text`; `options`, a list of texts, the
+  recommended first; and `detail`, which can be left out. A workflow does not declare it.
+- **An `id` is unique in a kind of a report, when it is required**: a guard names a point by it.
+
+The kinds of `ultra` and `fast`:
+
+| `kind` | What it is | Its keys |
+| --- | --- | --- |
+| `finding` | something to fix | `text`, `id`, `severity` (`high` or `low`), `where`; `detail`. In `ultra`, `root`, the fix that would have prevented it, and `again`, the `id` of an earlier finding of the same type |
+| `fixed` | a finding that the task was sent, and fixed | `text`, `id`; `detail`, its test |
+| `departure` | what the issue or a finding says, what was done instead, and why | `text`; `id`, when it is about a finding; `detail` |
+| `follow_up` | something seen outside the task, and left alone | `text`, `where`; `detail` |
+| `answer` | the answer to a review thread | `text`, `where`, the thread's id; `detail` |
+
+The keys after `;` can be left out. `where` is a file and its line, or what keeps a pull request from its merge: see
+"The findings of a pull request".
 
 ### The checks of a report
 
@@ -426,7 +455,7 @@ it, and no test of the engine reads a workflow of `workflows/`: a change of a wo
 | `[[value]]` | `of`, an expression, `journal`, then `has` and `lacks`, the texts that it gives and those that it does not |
 | `[[report]]` | `journal`, `report`, a report that comes after it, and `refused`, every problem that the checks find in it, in their order: none when it is taken |
 | an entry of `journal` | a report, `{ task = "review" }`, with `outcome` (`done` when left out), `head` (1) and `points`; or `{ sent = "Merge" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
-| a point | `{ high = "F1" }` or `{ low = "F1" }`, a finding, with `again`, the `id` of one that it finds again, and `root`; or `{ fixed = "F1" }` |
+| a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1", severity = "high" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong |
 
 ```toml
 stuck = "stuck"
@@ -440,7 +469,7 @@ expect  = "P4"
 
 `cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
 its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
-reports, each checked as a real one, and drawn again when the checks of the workflow refuse it, as an agent mends it:
+reports, whose points it draws from the kinds of the workflow, each checked as a real one, and drawn again when the checks of the workflow refuse it, as an agent mends it:
 each prompt is filled, and each run ends, or comes to `stuck` more than 5 times, within `most` tasks when each
 look finds something. Now and then, the maintainer sends a run to a state, even one that has ended, and each line of
 `next` is taken at least once. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one

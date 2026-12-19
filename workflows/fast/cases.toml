@@ -17,18 +17,18 @@ expect = "D2"
 # The pull request lists the lows.
 [[case]]
 state = "Review"
-journal = [{ task = "review", points = [{ low = "F9" }] }]
+journal = [{ task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] }]
 expect = "R1"
 
 [[case]]
 state = "Review"
-journal = [{ task = "review", points = [{ low = "F9" }, { high = "F1" }] }]
+journal = [{ task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }, { kind = "finding", id = "F1", severity = "high" }] }]
 expect = "R2"
 
 # Never a second review.
 [[case]]
 state = "Fix"
-journal = [{ task = "review", points = [{ high = "F1" }] }, { task = "fix", head = 2 }]
+journal = [{ task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] }, { task = "fix", head = 2 }]
 expect = "F1"
 
 [[case]]
@@ -38,50 +38,50 @@ expect = "P2"
 
 [[case]]
 state = "PR"
-journal = [{ task = "pr", points = [{ low = "F9" }] }]
+journal = [{ task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] }]
 expect = "P1"
 
 [[case]]
 state = "PR"
 journal = [
-  { task = "pr", points = [{ high = "F1" }] },
-  { task = "pr", points = [{ low = "F9" }] },
-  { task = "pr", points = [{ high = "F1" }] },
-  { task = "pr", points = [{ low = "F9" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
 ]
 expect = "P3"
 
 # Those with no finding do not count, nor those before the maintainer was told.
 [[case]]
 state = "PR"
-journal = [{ task = "pr" }, { task = "pr" }, { task = "pr" }, { task = "pr", points = [{ high = "F1" }] }]
+journal = [{ task = "pr" }, { task = "pr" }, { task = "pr" }, { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
 expect = "P1"
 
 [[case]]
 state = "PR"
 journal = [
-  { task = "pr", points = [{ high = "F1" }] },
-  { task = "pr", points = [{ low = "F9" }] },
-  { task = "pr", points = [{ high = "F1" }] },
-  { task = "pr", points = [{ low = "F9" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
   { task = "stuck", head = 2 },
   { task = "fix", head = 2 },
-  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
 ]
 expect = "P1"
 
 [[case]]
 state = "PR"
 journal = [
-  { task = "pr", points = [{ high = "F1" }] },
-  { task = "pr", points = [{ low = "F9" }] },
-  { task = "pr", points = [{ high = "F1" }] },
-  { task = "pr", points = [{ low = "F9" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
   { task = "stuck", head = 2 },
-  { task = "pr", points = [{ high = "F1" }] },
-  { task = "pr", points = [{ low = "F9" }] },
-  { task = "pr", points = [{ high = "F1" }] },
-  { task = "pr", points = [{ low = "F9" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
 ]
 expect = "P3"
 
@@ -97,7 +97,7 @@ state = "PR"
 journal = [
   { task = "pr" },
   { sent = "Merge" },
-  { task = "merge", points = [{ high = "F1" }] },
+  { task = "merge", points = [{ kind = "finding", id = "F1", severity = "high" }] },
   { task = "fix", head = 2 },
   { task = "pr", head = 2 },
 ]
@@ -115,15 +115,15 @@ expect = "M2"
 
 [[case]]
 state = "Merge"
-journal = [{ task = "merge", points = [{ high = "F1" }] }]
+journal = [{ task = "merge", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
 expect = "M3"
 
 # What the review found and nobody fixed, high too, as no other review follows.
 [[value]]
 of = "left"
 journal = [
-  { task = "review", points = [{ high = "F1" }, { high = "F2" }] },
-  { task = "fix", head = 2, points = [{ fixed = "F1" }] },
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }, { kind = "finding", id = "F2", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F1" }] },
 ]
 has = ["F2"]
 lacks = ["F1"]

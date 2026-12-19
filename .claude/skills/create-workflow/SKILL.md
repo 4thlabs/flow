@@ -51,6 +51,10 @@ In `workflow.toml`:
   it in `reports`.
 - **A guard reads facts of a report**: its `outcome`, the `kind` and the `severity` of its points. Never the words of a
   text. The prompt tells the agent which fact to give in which case.
+- **`[points]` declares each kind of point** that a guard or a prompt reads, with its keys: `text`, `texts` or the
+  values, as `high | low`, with `?` when it can be left out, then what it means. The agent reads them as they are
+  written: say what it would get wrong. flow refuses any other kind, key or value. `question` is flow's own. Take
+  those of `workflows/ultra` when they fit.
 - **A rule of a report that a guard counts on is a `[check]`**: it gives the problems it finds, and flow refuses the
   report with them, for the agent to mend it. It reads the report that comes as `report`, and those before it in
   `reports`. Write its texts for the agent, with the `id` of the point.
@@ -85,7 +89,7 @@ an issue that ends in a pull request, need some names in `[let]`, and some read 
 Write `cases.toml` next to `workflow.toml`: its form is in "The cases" of `docs/workflow-format.md`, and those of
 `workflows/ultra` and `workflows/fast` are examples.
 
-- **A case for each line of `next`**, with the shortest journal that takes it: `{ task = "check", points = [{ high = "F1" }] }`
+- **A case for each line of `next`**, with the shortest journal that takes it: `{ task = "check", points = [{ kind = "finding", id = "F1", severity = "high" }] }`
   is a report, `{ sent = "Merge" }` the user sending the run to a state, `{ says = "x" }` their words.
 - **A case at each limit**: the last turn that goes round, and the first that stops, such as 3 checks and 4. And one
   where the count starts again, after `stuck` or after the user spoke.

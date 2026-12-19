@@ -1,20 +1,25 @@
 //! The reports that the tests make up, and the steps of a run.
 
-use flow_api::{Outcome, Point, Report, Severity};
+use flow_api::{Outcome, Point, Report, Said};
 use flow_core::Workflow;
 use flow_core::journal::{Entry, MAINTAINER, What};
 use flow_core::workflow::Facts;
 
-pub fn finding(id: &str, severity: Severity, again: Option<&str>) -> Point {
-    Point::Finding {
-        text: "x".to_owned(),
-        id: id.to_owned(),
-        severity,
-        r#where: "a.rs:1".to_owned(),
-        detail: None,
-        root: None,
-        again: again.map(str::to_owned),
+/// A finding of `POINTS`, whose `severity` is `high` or `low`.
+pub fn finding(id: &str, severity: &str, again: Option<&str>) -> Point {
+    let keys = [
+        ("text", Said::from("x")),
+        ("id", id.into()),
+        ("severity", severity.into()),
+        ("where", "a.rs:1".into()),
+    ];
+    let mut point = Point::new("finding", keys);
+
+    if let Some(again) = again {
+        point.keys.insert("again".to_owned(), again.into());
     }
+
+    point
 }
 
 pub fn report(task: &str, outcome: Outcome, head: u64, points: Vec<Point>) -> What {

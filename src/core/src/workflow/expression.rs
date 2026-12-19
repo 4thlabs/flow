@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use cel::common::ast::{CallExpr, ComprehensionExpr, EntryExpr, Expr, LiteralValue, operators};
 use cel::{Env, IdedExpr, Program};
 
+use super::points::{Form, Points};
 use crate::problems::Finder;
 
 /// The names that flow gives to an expression. A `let` cannot take one. `run` is for the prompts only.
@@ -101,9 +102,33 @@ enum Object {
     Run,
 }
 
+/// What each key of a point holds, by its name: those that the kinds of the workflow declare, and `kind`.
+type PointKeys = BTreeMap<String, Shape>;
+
+/// The keys of the points of `points`. A key of two forms, in two kinds, can be anything.
+fn point_keys(points: &Points) -> PointKeys {
+    let mut keys = PointKeys::from([("kind".to_owned(), Shape::Value)]);
+    let declared = points.kinds().values().flat_map(|kind| &kind.keys);
+
+    for (name, key) in declared {
+        let shape = match key.form {
+            Form::Texts => Shape::List(Box::new(Shape::Value)),
+            Form::Text | Form::OneOf(_) => Shape::Value,
+        };
+        let shape = match keys.remove(name) {
+            Some(known) if known != shape => Shape::Any,
+            _ => shape,
+        };
+
+        keys.insert(name.clone(), shape);
+    }
+
+    keys
+}
+
 impl Object {
-    /// What `key` holds, or `None` when the object has no such key.
-    fn key(self, key: &str) -> Option<Shape> {
+    /// What `key` holds, or `None` when the object has no such key. A point has the keys `points`.
+    fn key(self, key: &str, points: &PointKeys) -> Option<Shape> {
         match (self, key) {
             (Self::Entry, "report") => Some(Shape::Object(Self::Given)),
             (Self::Entry, "n" | "from" | "to" | "answers" | "state" | "words") => {
@@ -114,11 +139,7 @@ impl Object {
             (Self::Given | Self::Report, "task" | "outcome" | "head" | "summary") => {
                 Some(Shape::Value)
             }
-            (Self::Point, "options") => Some(Shape::List(Box::new(Shape::Value))),
-            (
-                Self::Point,
-                "kind" | "text" | "id" | "severity" | "where" | "detail" | "root" | "again",
-            ) => Some(Shape::Value),
+            (Self::Point, key) => points.get(key).cloned(),
             (
                 Self::Run,
                 "repo" | "subject" | "worktree" | "branch" | "head" | "scratch" | "language",
@@ -173,28 +194,31 @@ pub(super) struct Checker<'a> {
     shapes: BTreeMap<&'a str, Option<Shape>>,
     /// Whether `run` can be read.
     is_prompt: bool,
+    /// What the keys of a point hold.
+    points: PointKeys,
 }
 
 impl<'a> Checker<'a> {
     /// For the expressions of a workflow.
-    pub(super) fn new(lets: Lets<'a>) -> Self {
+    pub(super) fn new(lets: Lets<'a>, points: &Points) -> Self {
         Self {
             cel: Env::stdlib(),
             lets,
             shapes: BTreeMap::new(),
             is_prompt: false,
+            points: point_keys(points),
         }
     }
 
     /// For the expressions of a prompt, with the `let` of its workflow, which are checked already.
-    pub(super) fn for_prompt(lets: &'a BTreeMap<String, Expression>) -> Self {
+    pub(super) fn for_prompt(lets: &'a BTreeMap<String, Expression>, points: &Points) -> Self {
         let lets = lets
             .iter()
             .map(|(name, expression)| (name.as_str(), (0, Some(expression))));
 
         Self {
             is_prompt: true,
-            ..Self::new(lets.collect())
+            ..Self::new(lets.collect(), points)
         }
     }
 
@@ -433,7 +457,7 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
     /// What `key` holds in a value of the shape `of`.
     fn key(&mut self, of: Shape, key: &str) -> Shape {
         match of {
-            Shape::Object(object) => object.key(key).unwrap_or_else(|| {
+            Shape::Object(object) => object.key(key, &self.checker.points).unwrap_or_else(|| {
                 self.add(format!("{} has no key {key:?}", object.name()));
                 Shape::Any
             }),
@@ -562,17 +586,20 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
 mod tests {
     use serde_json::Value;
 
-    use super::{Object, Shape};
+    use super::{Object, PointKeys, Shape, point_keys};
     use crate::journal::{Entry, What};
+    use crate::workflow::Workflow;
 
     /// Refuses a key of `value` that a guard could not read.
-    fn check_keys(object: Object, value: &Value) {
+    fn check_keys(object: Object, value: &Value, points: &PointKeys) {
         for (key, value) in value.as_object().expect("an object") {
-            match (object.key(key), value) {
-                (Some(Shape::Object(object)), value) => check_keys(object, value),
+            match (object.key(key, points), value) {
+                (Some(Shape::Object(object)), value) => check_keys(object, value, points),
                 (Some(Shape::List(element)), Value::Array(values)) => {
                     if let Shape::Object(object) = *element {
-                        values.iter().for_each(|value| check_keys(object, value));
+                        values
+                            .iter()
+                            .for_each(|value| check_keys(object, value, points));
                     }
                 }
                 (Some(_), _) => {}
@@ -581,12 +608,21 @@ mod tests {
         }
     }
 
-    /// The form of the journal is written twice: in its types, and in `Object::key`.
+    /// The form of the journal is written twice: in its types, and in `Object::key`. A point has the keys of its kind.
     #[test]
     fn a_guard_can_read_every_key_of_the_journal() {
+        let workflow = r#"description = "d"
+first = "A"
+agents = {}
+tasks = {}
+state.A = {}
+points.finding = { about = "a", keys = { text = "text: t", severity = "high | low: s" } }
+"#;
+        let workflow = Workflow::parse(workflow).expect("a workflow");
+        let keys = point_keys(&workflow.points);
         let points = r#"[
             {"kind": "question", "text": "x", "options": ["a"], "detail": "d"},
-            {"kind": "finding", "text": "x", "id": "F1", "severity": "high", "where": "a", "detail": "d", "root": "r", "again": "F0"}
+            {"kind": "finding", "text": "x", "severity": "high"}
         ]"#;
         let report = format!(
             r#"{{"task": "t", "outcome": "done", "head": "abc", "summary": "s", "points": {points}}}"#
@@ -616,7 +652,7 @@ mod tests {
             };
             let entry = serde_json::to_value(entry).expect("JSON");
 
-            check_keys(Object::Entry, &entry);
+            check_keys(Object::Entry, &entry, &keys);
         }
     }
 }

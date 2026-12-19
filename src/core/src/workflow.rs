@@ -3,6 +3,7 @@
 mod agent;
 mod expression;
 mod loaded;
+mod points;
 mod prompt;
 mod values;
 
@@ -15,11 +16,13 @@ use toml::Spanned;
 use crate::journal::Entry;
 use crate::problems::{Finder, Problems};
 use expression::{Checker, Lets};
+use points::KindFile;
 use values::Values;
 
 pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
 pub use loaded::{LoadError, Loaded, find, list};
+pub use points::{Form, Key, Kind, Points, QUESTION};
 pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
 
@@ -38,6 +41,8 @@ pub struct Workflow {
     pub lets: BTreeMap<String, Expression>,
     /// The checks of a report that comes, by name: each gives the problems that it finds.
     pub checks: BTreeMap<String, Expression>,
+    /// The kinds of points that its reports tell.
+    pub points: Points,
     /// The states, by name.
     pub states: BTreeMap<String, State>,
 }
@@ -75,6 +80,8 @@ struct WorkflowFile {
     lets: BTreeMap<String, Spanned<String>>,
     #[serde(default, rename = "check")]
     checks: BTreeMap<String, Spanned<String>>,
+    #[serde(default)]
+    points: BTreeMap<String, Spanned<KindFile>>,
     #[serde(rename = "state")]
     states: BTreeMap<String, Spanned<StateFile>>,
 }
@@ -130,12 +137,13 @@ impl Workflow {
 
     /// The workflow of `file`, whose problems go to `finder`.
     fn check(file: WorkflowFile, finder: &mut Finder<'_>) -> Self {
+        let points = Points::read(file.points, finder);
         let lets = compile_lets(file.lets, finder);
         let named: Lets<'_> = lets
             .iter()
             .map(|(name, (at, expression))| (name.as_str(), (*at, expression.as_ref())))
             .collect();
-        let mut checker = Checker::new(named);
+        let mut checker = Checker::new(named, &points);
 
         checker.check_lets(finder);
 
@@ -180,6 +188,7 @@ impl Workflow {
                 .filter_map(|(name, (_, expression))| Some((name, expression?)))
                 .collect(),
             checks,
+            points,
             states,
             tasks,
         }

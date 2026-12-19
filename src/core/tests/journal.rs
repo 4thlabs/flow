@@ -90,6 +90,24 @@ fn an_entry_has_the_form_of_the_note() {
     );
 }
 
+/// The points of a journal written when flow had its own kinds are read as those that a workflow declares.
+#[test]
+fn a_journal_written_before_the_kinds_of_points_reads_the_same() {
+    let (_folder, path) = folder();
+    let line = r#"{"n":1,"from":"general","report":{"task":"review","outcome":"done","head":"abc","summary":"s","points":[{"kind":"finding","text":"x","id":"F1","severity":"high","where":"a.rs:1","again":"F0"},{"kind":"question","text":"q","options":["a","b"]}]}}"#;
+
+    fs::write(&path, format!("{line}\n")).expect("it writes");
+
+    let journal = Journal::open(&path).expect("the journal");
+    let (_, report) = reports(journal.entries()).next().expect("a report");
+    let finding = &report.points[0];
+
+    assert_eq!(finding.kind, "finding");
+    assert_eq!(finding.text("severity"), Some("high"));
+    assert_eq!(finding.text("again"), Some("F0"));
+    assert_eq!(report.points[1].texts("options"), ["a", "b"]);
+}
+
 #[test]
 fn a_guard_sees_only_the_tasks_that_are_over() {
     let (_folder, path) = folder();

@@ -33,6 +33,24 @@ translate = { prompt = "translate.md", agent = "writer" }
 proofread = { prompt = "proofread.md", agent = "writer" }
 "#;
 
+/// The kinds of points of the tests, to add to a workflow: `finding` and `follow_up`.
+pub const POINTS: &str = r#"
+[points.finding]
+about = "Something to fix."
+keys.text = "text: What is wrong."
+keys.id = "text: Its name, unique in the report."
+keys.severity = "high | low: How much it weighs."
+keys.where = "text: A file and its line."
+keys.detail = "text?: What shows it."
+keys.root = "text?: The fix that would have prevented it."
+keys.again = "text?: The id of an earlier finding of the same type."
+
+[points.follow_up]
+about = "Something seen outside the task."
+keys.text = "text: What was seen."
+keys.where = "text: A file and its line."
+"#;
+
 pub fn parse(text: &str) -> Workflow {
     Workflow::parse(text).unwrap_or_else(|problems| panic!("{problems}"))
 }

@@ -1,9 +1,9 @@
 //! Checks the reports that end a task: the rules of flow, then the checks of the workflow.
 
-use flow_api::{Outcome, Point, Report, Severity};
+use flow_api::{Outcome, Point, Report, Said};
 use flow_core::journal::{Entry, What};
 use flow_core::{CheckError, Workflow, check};
-use workflows::{TRANSLATION, parse};
+use workflows::{POINTS, TRANSLATION, parse};
 
 #[path = "fixtures/workflows.rs"]
 mod workflows;
@@ -27,24 +27,37 @@ fn report(outcome: Outcome, points: Vec<Point>) -> Report {
     }
 }
 
-fn finding(id: &str, severity: Severity, again: Option<&str>) -> Point {
-    Point::Finding {
-        text: "x".to_owned(),
-        id: id.to_owned(),
-        severity,
-        r#where: "a.rs:1".to_owned(),
-        detail: None,
-        root: None,
-        again: again.map(str::to_owned),
-    }
+/// A finding of `POINTS`, with `more` keys.
+fn finding_with<'a>(
+    id: &'a str,
+    severity: &'a str,
+    more: impl IntoIterator<Item = (&'a str, &'a str)>,
+) -> Point {
+    let keys = [
+        ("text", "x"),
+        ("id", id),
+        ("severity", severity),
+        ("where", "a.rs:1"),
+    ];
+    let keys = keys
+        .into_iter()
+        .chain(more)
+        .map(|(key, text)| (key, Said::from(text)));
+
+    Point::new("finding", keys)
+}
+
+fn finding(id: &str, severity: &str, again: Option<&str>) -> Point {
+    finding_with(id, severity, again.map(|again| ("again", again)))
 }
 
 fn question() -> Point {
-    Point::Question {
-        text: "x".to_owned(),
-        options: vec!["a".to_owned()],
-        detail: None,
-    }
+    let keys = [
+        ("text", Said::from("x")),
+        ("options", Said::Texts(vec!["a".to_owned()])),
+    ];
+
+    Point::new("question", keys)
 }
 
 /// The journal: the high `H1` and the low `L1`, then the high `H2` in a report that failed.
@@ -54,12 +67,9 @@ fn journal() -> Vec<Entry> {
     for (outcome, points) in [
         (
             Outcome::Done,
-            vec![
-                finding("H1", Severity::High, None),
-                finding("L1", Severity::Low, None),
-            ],
+            vec![finding("H1", "high", None), finding("L1", "low", None)],
         ),
-        (Outcome::Failed, vec![finding("H2", Severity::High, None)]),
+        (Outcome::Failed, vec![finding("H2", "high", None)]),
     ] {
         let report = self::report(outcome, points);
 
@@ -82,9 +92,9 @@ fn problems_in(workflow: &Workflow, report: &Report) -> String {
     }
 }
 
-/// The problems of `report` for `TRANSLATION`, which has no check.
+/// The problems of `report` for `TRANSLATION` with `POINTS`, which has no check.
 fn problems(report: &Report) -> String {
-    problems_in(&parse(TRANSLATION), report)
+    problems_in(&parse(&format!("{TRANSLATION}{POINTS}")), report)
 }
 
 #[test]
@@ -101,20 +111,12 @@ fn a_right_report_is_taken() {
 /// `again`, `root` and the ids of earlier findings are the matter of the workflow.
 #[test]
 fn a_workflow_with_no_check_takes_any_finding() {
-    let rooted = Point::Finding {
-        text: "x".to_owned(),
-        id: "L2".to_owned(),
-        severity: Severity::Low,
-        r#where: "a.rs:1".to_owned(),
-        detail: None,
-        root: Some("r".to_owned()),
-        again: Some("nope".to_owned()),
-    };
+    let rooted = finding_with("L2", "low", [("root", "r"), ("again", "nope")]);
 
     for points in [
-        vec![finding("H1", Severity::High, None)],
-        vec![finding("F1", Severity::Low, Some("H1"))],
-        vec![finding("F1", Severity::High, Some("nope"))],
+        vec![finding("H1", "high", None)],
+        vec![finding("F1", "low", Some("H1"))],
+        vec![finding("F1", "high", Some("nope"))],
         vec![rooted],
     ] {
         assert_eq!(
@@ -140,11 +142,34 @@ fn a_wrong_report_is_refused() {
         ),
         (
             Outcome::Done,
+            vec![finding("F1", "low", None), finding("F1", "high", None)],
+            "two points \"finding\" have the id \"F1\"",
+        ),
+        (
+            Outcome::Done,
+            vec![Point::new("fnding", [("text", Said::from("x"))])],
+            "point 1: no kind \"fnding\", as the kinds are finding, follow_up, question",
+        ),
+        (
+            Outcome::Done,
             vec![
-                finding("F1", Severity::Low, None),
-                finding("F1", Severity::High, None),
+                finding_with("F1", "medium", [("family", "f")]),
+                Point::new("finding", [("id", Said::Texts(Vec::new()))]),
             ],
-            "two findings have the id \"F1\"",
+            "point 1, a finding: no key \"family\"\n\
+             point 1, a finding: \"severity\" is one of high | low\n\
+             point 2, a finding: \"id\" is a text, not a list\n\
+             point 2, a finding: \"severity\" is left out\n\
+             point 2, a finding: \"text\" is left out\n\
+             point 2, a finding: \"where\" is left out",
+        ),
+        (
+            Outcome::NeedsDecision,
+            vec![Point::new(
+                "question",
+                [("text", Said::from("x")), ("options", Said::from("a"))],
+            )],
+            "point 1, a question: \"options\" is a list of texts",
         ),
     ] {
         assert_eq!(
@@ -176,46 +201,34 @@ fn every_problem_is_given() {
 /// `report` is the one that comes, and `reports` those before it: `H2` failed, and is in none.
 #[test]
 fn the_checks_of_the_workflow_refuse_a_report() {
-    let workflow = parse(&format!("{TRANSLATION}{WITH_CHECKS}"));
-    let detailed = Point::Finding {
-        text: "x".to_owned(),
-        id: "H3".to_owned(),
-        severity: Severity::High,
-        r#where: "a.rs:1".to_owned(),
-        detail: Some("x".to_owned()),
-        root: None,
-        again: None,
-    };
+    let workflow = parse(&format!("{TRANSLATION}{POINTS}{WITH_CHECKS}"));
+    let detailed = finding_with("H3", "high", [("detail", "x")]);
 
     for (outcome, points, expected) in [
         (Outcome::Done, vec![detailed.clone()], ""),
-        (Outcome::Done, vec![finding("L2", Severity::Low, None)], ""),
-        (Outcome::Done, vec![finding("H2", Severity::Low, None)], ""),
+        (Outcome::Done, vec![finding("L2", "low", None)], ""),
+        (Outcome::Done, vec![finding("H2", "low", None)], ""),
         (
             Outcome::NothingToDo,
-            vec![finding("H3", Severity::High, None)],
+            vec![finding("H3", "high", None)],
             "H3 has no detail",
         ),
         // No guard reads a report that asks or fails: it is not checked, and the agent can always ask.
         (
             Outcome::NeedsDecision,
-            vec![question(), finding("H3", Severity::High, None)],
+            vec![question(), finding("H3", "high", None)],
             "",
         ),
-        (
-            Outcome::Failed,
-            vec![finding("H3", Severity::High, None)],
-            "",
-        ),
+        (Outcome::Failed, vec![finding("H3", "high", None)], ""),
         (
             Outcome::Done,
-            vec![finding("L1", Severity::Low, None)],
+            vec![finding("L1", "low", None)],
             "L1 is taken",
         ),
         // With those of flow, in the order of the names of the checks.
         (
             Outcome::Done,
-            vec![question(), finding("H1", Severity::High, None)],
+            vec![question(), finding("H1", "high", None)],
             "a `question` point needs the outcome \"needs_decision\"\n\
              H1 has no detail\n\
              H1 is taken",
@@ -232,9 +245,9 @@ fn the_checks_of_the_workflow_refuse_a_report() {
 #[test]
 fn a_check_with_no_value_is_told() {
     let workflow = parse(&format!(
-        "{TRANSLATION}\n[check]\nnumber = \"report.points.map(p, size(p.text))\"\n"
+        "{TRANSLATION}{POINTS}\n[check]\nnumber = \"report.points.map(p, size(p.text))\"\n"
     ));
-    let report = report(Outcome::Done, vec![finding("F1", Severity::Low, None)]);
+    let report = report(Outcome::Done, vec![finding("F1", "low", None)]);
     let checked = check(&report, "proofread", HEAD, &journal(), &workflow);
 
     let Err(CheckError::Value(error)) = checked else {
@@ -248,10 +261,10 @@ fn a_check_with_no_value_is_told() {
 
     // What another check finds comes first, for the agent to mend it.
     let both = parse(&format!(
-        "{TRANSLATION}\n[check]\na_bad = \"report.points.map(p, size(p.text))\"\n\
+        "{TRANSLATION}{POINTS}\n[check]\na_bad = \"report.points.map(p, size(p.text))\"\n\
          detailed = \"report.points.filter(p, p.severity == 'high' && !has(p.detail)).map(p, p.id + ' has no detail')\"\n"
     ));
-    let high = self::report(Outcome::Done, vec![finding("H3", Severity::High, None)]);
+    let high = self::report(Outcome::Done, vec![finding("H3", "high", None)]);
 
     assert_eq!(problems_in(&both, &high), "H3 has no detail");
 

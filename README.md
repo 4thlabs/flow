@@ -171,11 +171,20 @@ next = [
 ]
 
 [state.End]
+
+# What a report may tell, besides a `question`: the agents read it.
+[points.finding]
+about = "Something to fix."
+keys.text   = "text: What is wrong."
+keys.id     = "text: Its name, unique in the report."
+keys.detail = "text?: What shows it."
 ```
 
 - **A state does a task, then takes the first line of `next` whose `if` holds.** The last line has none.
 - **An `if` is a [CEL](https://cel.dev) expression on the journal: the reports of the agents and your messages.** Every task ends with the same form of
   report: an outcome, a summary, and points such as a `finding` or a `question`.
+- **`[points]` declares the kinds of points**, with their keys and what they mean: flow tells the agents, and refuses
+  any other. `question` is flow's own.
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{findings}}`.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 - **A `[check]` refuses a report that breaks a rule of the workflow**: a CEL expression that gives the problems it
@@ -188,12 +197,12 @@ most = 6   # the most tasks before you are told, when each check finds something
 
 [[case]]
 state   = "Check"
-journal = [{ task = "write" }, { task = "check", points = [{ high = "F1" }] }]
+journal = [{ task = "write" }, { task = "check", points = [{ kind = "finding", id = "F1" }] }]
 expect  = "C2"
 
 [[case]]
 state   = "Check"
-journal = [{ task = "check", points = [{ high = "F1" }] }, { task = "check", points = [{ high = "F1" }] }, { task = "check", points = [{ high = "F1" }] }]
+journal = [{ task = "check", points = [{ kind = "finding", id = "F1" }] }, { task = "check", points = [{ kind = "finding", id = "F1" }] }, { task = "check", points = [{ kind = "finding", id = "F1" }] }]
 expect  = "C1"
 ```
 
