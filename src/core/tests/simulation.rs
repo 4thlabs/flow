@@ -251,7 +251,7 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
             let what = random_report(task, head, &journal, is_hard, &mut draw);
 
             if let What::Report { report } = &what {
-                let checked = check(report, task, &head.to_string(), &journal);
+                let checked = check(report, task, &head.to_string(), &journal, workflow);
 
                 checked.unwrap_or_else(|refused| panic!("{name}, seed {seed}: {refused}"));
             }

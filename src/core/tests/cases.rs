@@ -91,12 +91,18 @@ lacks = ["F1"]
 of = "wrong"
 journal = [{ sent = "Write", says = "F3" }]
 has = ["F3"]
+
+# The workflow has no check.
+[[report]]
+journal = []
+report = { task = "write", points = [{ high = "F1", again = "F0" }] }
+refused = ["F1 has again"]
 "#;
     let workflow = Workflow::parse(WRITE).unwrap_or_else(|problems| panic!("{problems}"));
     let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
     let wrong = cases.wrong("small", &workflow);
 
-    assert_eq!(wrong.len(), 6, "{}", wrong.join("\n"));
+    assert_eq!(wrong.len(), 7, "{}", wrong.join("\n"));
     assert_eq!(wrong[0], "small, case 2 at Write: takes W2, not W1");
     assert_eq!(wrong[1], "small, case 3 at Draft: no such state");
     assert!(
@@ -115,6 +121,10 @@ has = ["F3"]
         wrong[4]
     );
     assert_eq!(wrong[5], "small, value 2 of wrong: no F3 in []");
+    assert_eq!(
+        wrong[6],
+        "small, report 1: refused with [], not [\"F1 has again\"]"
+    );
 }
 
 #[test]

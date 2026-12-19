@@ -284,3 +284,37 @@ lacks = ["F2", "F3", "F4"]
 of = "asked"
 journal = [{ sent = "Merge", says = "Squash it." }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
 has = ["Squash it."]
+
+# Its checks of a report that comes. Before it, the high H1 and the low L1, then the high H2 in a report that failed.
+[[report]]
+journal = [{ task = "review", points = [{ high = "H1" }, { low = "L1" }] }, { task = "review", outcome = "failed", points = [{ high = "H2" }] }]
+report = { task = "review", points = [{ high = "H3", again = "H1" }, { low = "L2" }] }
+
+# The same bug, still there.
+[[report]]
+journal = [{ task = "review", points = [{ high = "H1" }, { low = "L1" }] }, { task = "review", outcome = "failed", points = [{ high = "H2" }] }]
+report = { task = "review", points = [{ high = "H1", again = "H1", root = "r" }] }
+
+[[report]]
+journal = [{ task = "review", points = [{ high = "H1" }, { low = "L1" }] }, { task = "review", outcome = "failed", points = [{ high = "H2" }] }]
+report = { task = "review", points = [{ low = "F1", again = "H1" }] }
+refused = ['the finding "F1" has `again`, and is not `high`']
+
+[[report]]
+journal = [{ task = "review", points = [{ high = "H1" }, { low = "L1" }] }, { task = "review", outcome = "failed", points = [{ high = "H2" }] }]
+report = { task = "review", points = [{ low = "F1", root = "r" }] }
+refused = ['the finding "F1" has `root`, and is not `high`']
+
+[[report]]
+journal = [{ task = "review", points = [{ high = "H1" }, { low = "L1" }] }, { task = "review", outcome = "failed", points = [{ high = "H2" }] }]
+report = { task = "review", points = [{ high = "F1", again = "nope" }, { high = "F2", again = "L1" }, { high = "F3", again = "H2" }] }
+refused = [
+  'again is "nope", which is no `high` finding of an earlier report',
+  'again is "L1", which is no `high` finding of an earlier report',
+  'again is "H2", which is no `high` finding of an earlier report',
+]
+
+[[report]]
+journal = [{ task = "review", points = [{ high = "H1" }, { low = "L1" }] }, { task = "review", outcome = "failed", points = [{ high = "H2" }] }]
+report = { task = "review", points = [{ high = "H1" }] }
+refused = ['"H1" is an earlier `high` finding: for the same bug, set `again` to it, else give a new id']

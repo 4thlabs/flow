@@ -14,7 +14,7 @@ use flow_api::{Outcome, Report};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::check::{Refused, check};
+use crate::check::{CheckError, Refused, check};
 use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What};
 use crate::news::News;
@@ -414,7 +414,24 @@ impl<R: Runner> Run<R> {
         let (task, agent) = self.task()?;
         let head = git::head(self.desk()?).await?;
 
-        check(&report, &task, &head, self.journal().entries()).map_err(RunError::Report)?;
+        let checked = check(
+            &report,
+            &task,
+            &head,
+            self.journal().entries(),
+            &self.loaded().workflow,
+        );
+
+        match checked {
+            Ok(()) => {}
+            Err(CheckError::Refused(refused)) => return Err(RunError::Report(refused)),
+            // As for a guard: the maintainer mends the workflow, then starts the task again.
+            Err(CheckError::Value(error)) => {
+                self.pause(error.to_string()).await?;
+                return Err(RunError::Value(error));
+            }
+        }
+
         self.push(agent, What::Report { report }).await?;
         self.looks = 0;
 

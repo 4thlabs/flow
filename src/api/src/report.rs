@@ -60,11 +60,11 @@ pub enum Point {
         /// What shows it, and how to fix it.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         detail: Option<String>,
-        /// Its root: the fix that would have prevented it, beyond the line where it shows. A later review compares it
-        /// with the root of what it finds. Only on a `high`.
+        /// Its root: the fix that would have prevented it, beyond the line where it shows. A later review may compare
+        /// it with the root of what it finds.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         root: Option<String>,
-        /// The `id` of the earlier `high` finding of the same type. Only on a `high`.
+        /// The `id` of the earlier finding of the same type.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         again: Option<String>,
     },
@@ -115,8 +115,8 @@ pub enum Point {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Severity {
-    /// It must be fixed before the merge.
+    /// The heavier: the workflow says what it holds back.
     High,
-    /// It can be left.
+    /// The lighter.
     Low,
 }

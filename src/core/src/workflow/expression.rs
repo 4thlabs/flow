@@ -216,6 +216,23 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Checks `check`, which is at the byte `at` of the file.
+    pub(super) fn check_check(&mut self, at: usize, check: &Expression, finder: &mut Finder<'_>) {
+        let shape = Walk::new(self, at, finder).shape_of(check.program.expression());
+        let is_texts = match &shape {
+            Shape::Any | Shape::Nothing => true,
+            Shape::List(element) => matches!(**element, Shape::Any | Shape::Nothing | Shape::Value),
+            _ => false,
+        };
+
+        if !is_texts {
+            finder.add(
+                at,
+                "a check must give a list of texts, the problems that it finds",
+            );
+        }
+    }
+
     /// Checks `expression`, which is at the byte `at` of a prompt.
     pub(super) fn check_value(&mut self, at: usize, value: &Expression, finder: &mut Finder<'_>) {
         Walk::new(self, at, finder).shape_of(value.program.expression());

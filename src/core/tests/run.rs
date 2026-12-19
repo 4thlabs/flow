@@ -463,6 +463,33 @@ async fn a_wrong_report_is_refused_and_given_again() {
     assert_eq!(run.state(), "Read");
 }
 
+/// A check of the workflow with no value: the workflow is wrong, not the report, so the run waits for the maintainer.
+#[tokio::test]
+async fn a_check_with_no_value_pauses_the_run() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let file = place.path("workflow").join("workflow.toml");
+    let check = "\n[check]\nsizes = \"report.points.map(p, size(p.text))\"\n";
+
+    fs::write(&file, format!("{WORKFLOW}{check}")).expect("it writes");
+
+    let mut run = place.start(&stage).await.expect("it starts");
+    let point = Point::FollowUp {
+        text: "x".to_owned(),
+        r#where: "a.rs:1".to_owned(),
+        detail: None,
+    };
+    let report = place.report("write", Outcome::Done, vec![point]);
+    let error = run.report(report).await.expect_err("no value");
+
+    assert!(matches!(error, RunError::Value(_)), "{error}");
+    assert!(
+        matches!(run.status(), Status::Paused { .. }),
+        "{:?}",
+        run.status()
+    );
+    assert_eq!(run.entries().len(), 0);
+}
+
 #[tokio::test]
 async fn one_report_is_taken_for_a_task() {
     let (place, stage) = (Place::new(), Stage::default());
