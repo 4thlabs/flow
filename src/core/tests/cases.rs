@@ -19,22 +19,8 @@ mod cases;
 #[expect(dead_code, reason = "the cases make no step of a run")]
 mod made_up;
 
-#[test]
-fn each_workflow_takes_its_cases() {
-    let mut wrong = Vec::new();
-
-    for (name, folder) in folders() {
-        let loaded = Loaded::open(&folder).unwrap_or_else(|error| panic!("{error}"));
-
-        wrong.extend(Cases::open(&folder).wrong(&name, &loaded.workflow));
-    }
-
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-#[test]
-fn a_wrong_case_is_told() {
-    let workflow = r#"description = "Writes."
+/// A small workflow, for the cases that the tests write.
+const WRITE: &str = r#"description = "Writes."
 first = "Write"
 
 [let]
@@ -57,6 +43,22 @@ effort = "high"
 [tasks]
 write = { prompt = "write.md", agent = "writer" }
 "#;
+
+#[test]
+fn each_workflow_takes_its_cases() {
+    let mut wrong = Vec::new();
+
+    for (name, folder) in folders() {
+        let loaded = Loaded::open(&folder).unwrap_or_else(|error| panic!("{error}"));
+
+        wrong.extend(Cases::open(&folder).wrong(&name, &loaded.workflow));
+    }
+
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_wrong_case_is_told() {
     let cases = r#"
 [[case]]
 state = "Write"
@@ -90,7 +92,7 @@ of = "wrong"
 journal = [{ sent = "Write", says = "F3" }]
 has = ["F3"]
 "#;
-    let workflow = Workflow::parse(workflow).unwrap_or_else(|problems| panic!("{problems}"));
+    let workflow = Workflow::parse(WRITE).unwrap_or_else(|problems| panic!("{problems}"));
     let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
     let wrong = cases.wrong("small", &workflow);
 
@@ -113,4 +115,18 @@ has = ["F3"]
         wrong[4]
     );
     assert_eq!(wrong[5], "small, value 2 of wrong: no F3 in []");
+}
+
+#[test]
+fn a_workflow_with_no_cases_has_the_defaults() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let cases = Cases::open(folder.path());
+
+    assert_eq!(cases.most, 100);
+    assert_eq!(cases.stuck, None);
+    assert!(
+        cases
+            .wrong("small", &Workflow::parse(WRITE).expect("a workflow"))
+            .is_empty()
+    );
 }

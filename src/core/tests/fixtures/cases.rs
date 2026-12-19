@@ -41,7 +41,7 @@ pub fn folders() -> BTreeMap<String, PathBuf> {
 }
 
 /// What `cases.toml` gives of a workflow. With no file, it has no case, no task `stuck`, and does 100 tasks at most.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cases {
     /// The task that asks the maintainer what to do when the run goes round.
@@ -189,7 +189,8 @@ impl Cases {
 
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Self::default(),
+            // What serde gives for what is left out: `most` is 100 then, not 0.
+            Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
             Err(error) => panic!("{}: {error}", path.display()),
         };
 
