@@ -13,7 +13,8 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
 use crate::news::News;
 use crate::run::{
-    Opening, Run, RunError, Status, absolute, blocking, in_file, new_folder, replace, was_over,
+    Opening, Run, RunError, Status, absolute, blocking, in_file, new_folder, new_folder_but,
+    replace, was_over,
 };
 use crate::runner::Runner;
 use crate::turns::{Turn, Turns};
@@ -153,7 +154,10 @@ impl<R: Runner> Runs<R> {
             self.refuse_taken(worktree, None).await?;
         }
 
-        let (name, folder) = new_folder(&self.folder, &name_of(&opening)).await?;
+        // Never the name of a run that was cleaned: its branch, which is the name, may still be there.
+        let cleaned = self.folder.join(CLEANED);
+        let (name, folder) =
+            new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned)).await?;
         let created = Run::create(
             self.runner.clone(),
             &self.workflows,

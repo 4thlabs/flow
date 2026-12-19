@@ -328,7 +328,8 @@ are no tools: the agent does not see them.
   changes in no commit stays, and so does the run: `runs_clean` says why, and is called again once they are in a
   commit. Its branch goes only when it is merged. After `runs_stop`, all stays, until `runs_clean` too.
 - **A cleaned run leaves every list**: `runs_join`, `runs_list` and the page. Its folder, with its journal, goes to
-  `cleaned/`, in the folder of the runs, where flow does not look for runs. `runs_clean` refuses a run that is not over:
+  `cleaned/`, in the folder of the runs, where flow does not look for runs. A new run of its issue never takes its name,
+  which is the one of its branch: Orca keeps a branch that is not merged. `runs_clean` refuses a run that is not over:
   `runs_stop` comes first. A stopped run keeps the worktree that flow made too: no other run has it until the clean.
 - **A run that is over is opened without its workflow**, when its files are gone or wrong: it needs it only to go on,
   and `runs_restart` reads it again then, and says why when it cannot. It is listed, and keeps its worktree, until the

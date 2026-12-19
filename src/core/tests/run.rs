@@ -1757,14 +1757,15 @@ async fn a_run_is_cleaned_once_the_maintainer_is_done_with_it() {
     assert!(place.path("runs/cleaned/flow-12/journal.jsonl").exists());
     drop(runs);
 
-    // Nor is it found again. A new run of the issue can have its name, and a stopped one is cleaned too.
+    // Nor is it found again. A new run of the issue does not have its name, which is the one of its branch, and a stopped
+    // run is cleaned too.
     let runs = open(&place, &stage).await;
 
     assert!(runs.names().is_empty());
 
     let name = start(&runs, place.opening()).await.expect("it starts");
 
-    assert_eq!(name, "flow-12");
+    assert_eq!(name, "flow-12-2");
     runs.run(&name)
         .await
         .expect("it is there")

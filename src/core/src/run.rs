@@ -1150,6 +1150,15 @@ async fn load(workflows: &Path, name: &str) -> Result<Loaded, RunError> {
 
 /// Makes a folder that was never there in `parent`, named `name` or close to it, and gives its name.
 pub(crate) async fn new_folder(parent: &Path, name: &str) -> Result<(String, PathBuf), RunError> {
+    new_folder_but(parent, name, None).await
+}
+
+/// [`new_folder`], with a name that `other` has no folder of either.
+pub(crate) async fn new_folder_but(
+    parent: &Path,
+    name: &str,
+    other: Option<&Path>,
+) -> Result<(String, PathBuf), RunError> {
     let mut free = name.to_owned();
     let mut tries = 1;
 
@@ -1159,8 +1168,22 @@ pub(crate) async fn new_folder(parent: &Path, name: &str) -> Result<(String, Pat
 
     loop {
         let folder = parent.join(&free);
+        let is_other = match other {
+            Some(other) => {
+                let other = other.join(&free);
 
-        match tokio::fs::create_dir(&folder).await {
+                tokio::fs::try_exists(&other)
+                    .await
+                    .map_err(in_file(&other))?
+            }
+            None => false,
+        };
+        let made = match is_other {
+            true => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+            false => tokio::fs::create_dir(&folder).await,
+        };
+
+        match made {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 tries += 1;
                 free = format!("{name}-{tries}");
