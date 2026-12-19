@@ -1,0 +1,132 @@
+//! Goes through the cases of each workflow, given in its `cases.toml`: the transition that each takes, and what its
+//! `let` give.
+//!
+//! ```bash
+//! cargo test -p flow-core --test cases
+//! ```
+//!
+//! - `FLOW_WORKFLOWS=<folder>` reads the workflows of another folder than `workflows/`;
+//! - `FLOW_WORKFLOW=ultra` takes one workflow only.
+
+use cases::{Cases, folders};
+use flow_core::Workflow;
+use flow_core::workflow::Loaded;
+
+#[path = "fixtures/cases.rs"]
+#[expect(dead_code, reason = "the cases need not what the simulation reads")]
+mod cases;
+#[path = "fixtures/reports.rs"]
+#[expect(dead_code, reason = "the cases make no step of a run")]
+mod made_up;
+
+/// A small workflow, for the cases that the tests write.
+const WRITE: &str = r#"description = "Writes."
+first = "Write"
+
+[let]
+wrong = "report.points.filter(p, p.kind == 'finding')"
+
+[state.Write]
+do = "write"
+next = [
+  { id = "W1", if = "size(wrong) > 0", to = "Write" },
+  { id = "W2", to = "End" },
+]
+
+[state.End]
+
+[agents.writer]
+cli = "claude"
+model = "opus"
+effort = "high"
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+"#;
+
+#[test]
+fn each_workflow_takes_its_cases() {
+    let mut wrong = Vec::new();
+
+    for (name, folder) in folders() {
+        let loaded = Loaded::open(&folder).unwrap_or_else(|error| panic!("{error}"));
+
+        wrong.extend(Cases::open(&folder).wrong(&name, &loaded.workflow));
+    }
+
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_wrong_case_is_told() {
+    let cases = r#"
+[[case]]
+state = "Write"
+journal = [{ task = "write", points = [{ low = "F1" }] }]
+expect = "W1"
+
+[[case]]
+state = "Write"
+journal = [{ task = "write" }]
+expect = "W1"
+
+[[case]]
+state = "Draft"
+journal = []
+expect = "W1"
+
+[[case]]
+state = "Write"
+journal = [{ task = "write", says = "x" }]
+expect = "W2"
+
+[[value]]
+of = "wrong"
+journal = [{ task = "write", points = [{ high = "F1" }] }]
+has = ["F2"]
+lacks = ["F1"]
+
+# The words that flow adds after the prompt are not the value.
+[[value]]
+of = "wrong"
+journal = [{ sent = "Write", says = "F3" }]
+has = ["F3"]
+"#;
+    let workflow = Workflow::parse(WRITE).unwrap_or_else(|problems| panic!("{problems}"));
+    let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
+    let wrong = cases.wrong("small", &workflow);
+
+    assert_eq!(wrong.len(), 6, "{}", wrong.join("\n"));
+    assert_eq!(wrong[0], "small, case 2 at Write: takes W2, not W1");
+    assert_eq!(wrong[1], "small, case 3 at Draft: no such state");
+    assert!(
+        wrong[2].starts_with("small, case 4 at Write: an entry is a report of `task`"),
+        "{}",
+        wrong[2]
+    );
+    assert!(
+        wrong[3].starts_with("small, value 1 of wrong: no F2 in "),
+        "{}",
+        wrong[3]
+    );
+    assert!(
+        wrong[4].starts_with("small, value 1 of wrong: F1 in "),
+        "{}",
+        wrong[4]
+    );
+    assert_eq!(wrong[5], "small, value 2 of wrong: no F3 in []");
+}
+
+#[test]
+fn a_workflow_with_no_cases_has_the_defaults() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let cases = Cases::open(folder.path());
+
+    assert_eq!(cases.most, 100);
+    assert_eq!(cases.stuck, None);
+    assert!(
+        cases
+            .wrong("small", &Workflow::parse(WRITE).expect("a workflow"))
+            .is_empty()
+    );
+}

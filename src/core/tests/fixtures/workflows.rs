@@ -2,7 +2,7 @@
 
 use flow_core::Workflow;
 
-/// A workflow that shares no name with `ultra`.
+/// A small workflow of the tests: none of them reads one of `workflows/`.
 pub const TRANSLATION: &str = r#"description = "Translates."
 first = "Draft"
 
@@ -32,11 +32,6 @@ keep = true
 translate = { prompt = "translate.md", agent = "writer" }
 proofread = { prompt = "proofread.md", agent = "writer" }
 "#;
-
-/// The file of the workflow `ultra`.
-pub fn ultra() -> &'static str {
-    include_str!("../../../../workflows/ultra/workflow.toml")
-}
 
 pub fn parse(text: &str) -> Workflow {
     Workflow::parse(text).unwrap_or_else(|problems| panic!("{problems}"))

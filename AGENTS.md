@@ -17,14 +17,13 @@ examples, the report, the journal and the prompts. Read both before any change. 
 - **The engine names no workflow, state, task or guard.** What is particular to a loop goes in its TOML file or its
   prompts, never in Rust.
 - **The workflows of `workflows/` are examples, and the maintainer's own: flow does not depend on them.** A change of a
-  workflow changes its folder, never the engine nor its tests. A test of the engine writes its own small workflow, in
-  `src/core/tests/fixtures/`, as `TRANSLATION` does. The tests of `src/core/tests/engine.rs` that still read `ultra` or
-  `fast` go with #41: until then, one that a change of a workflow breaks moves to a workflow of its own, and is not
-  made to fit the new one.
+  workflow changes its folder only: its TOML, its prompts and its `cases.toml`. No test of the engine reads one: each
+  writes its own small workflow, in `src/core/tests/fixtures/`, as `TRANSLATION` does.
 - **A guard reads the journal, and nothing else**, and no model evaluates it.
 - **After a change of a workflow, test it again** before saying that it works.
+  `cargo test -p flow-core --test cases` takes the cases of its `cases.toml`, and
   `FLOW_RUNS=8000 cargo test --release -p flow-core --test simulation` goes through each one at random, with made-up
-  reports, and `FLOW_WORKFLOW=ultra` takes one only.
+  reports. `FLOW_WORKFLOW=ultra` takes one only, and `FLOW_WORKFLOWS=<folder>` those of another folder.
 
 ## Layout
 

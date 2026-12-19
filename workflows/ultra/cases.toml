@@ -1,0 +1,286 @@
+# The cases of `ultra`, which `cargo test -p flow-core --test cases` goes through, and what the simulation needs.
+
+stuck = "stuck"
+# Its longest way: each of its 3 reviews, with the study of the first two, then 3 fixes of the pull request. It is 27 with
+# real agents, as `code` finds no bug for the first review to name again.
+most = 28
+
+[[case]]
+state = "Dev"
+journal = [{ task = "code" }]
+expect = "D1"
+
+[[case]]
+state = "Dev"
+journal = [{ task = "code", outcome = "nothing_to_do" }]
+expect = "D2"
+
+[[case]]
+state = "Review"
+journal = [{ task = "review" }]
+expect = "R1"
+
+[[case]]
+state = "Review"
+journal = [{ task = "review", points = [{ low = "F9" }] }]
+expect = "R1"
+
+[[case]]
+state = "Review"
+journal = [{ task = "review", points = [{ high = "F1" }] }]
+expect = "R5"
+
+[[case]]
+state = "Review"
+journal = [{ task = "review", points = [{ low = "F9" }, { high = "F1" }] }]
+expect = "R5"
+
+# A third review with only lows.
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "fix", head = 2 },
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "fix", head = 2 },
+  { task = "review", points = [{ low = "F9" }] },
+]
+expect = "R1"
+
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "fix", head = 2 },
+  { task = "review", points = [{ high = "F2" }] },
+]
+expect = "R5"
+
+# The same type of bug came back: it is studied.
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "fix", head = 2 },
+  { task = "review", points = [{ high = "F2", again = "F1" }] },
+]
+expect = "R3"
+
+# Back after its study.
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "review", points = [{ high = "F2", again = "F1" }] },
+  { task = "study", head = 2 },
+  { task = "review", points = [{ high = "F3", again = "F1" }] },
+]
+expect = "R4"
+
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "review", points = [{ low = "F9" }] },
+  { task = "review", points = [{ high = "F3", again = "F1" }] },
+]
+expect = "R2"
+
+# No code changed.
+[[case]]
+state = "Fix"
+journal = [{ task = "review", points = [{ high = "F1" }] }, { task = "fix" }]
+expect = "F0"
+
+[[case]]
+state = "Fix"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ low = "F9" }] },
+  { says = "x" },
+  { task = "merge", points = [{ low = "F9" }] },
+  { task = "fix" },
+]
+expect = "F0"
+
+[[case]]
+state = "Fix"
+journal = [{ task = "review" }, { task = "pr", points = [{ low = "F9" }] }, { task = "fix", head = 2 }]
+expect = "F1"
+
+[[case]]
+state = "Fix"
+journal = [{ says = "x" }, { task = "review", points = [{ low = "F9" }] }, { task = "fix", head = 2 }]
+expect = "F1"
+
+[[case]]
+state = "Fix"
+journal = [{ task = "review", points = [{ high = "F1" }] }, { task = "fix", head = 2 }]
+expect = "F2"
+
+# The maintainer spoke since the last review.
+[[case]]
+state = "Fix"
+journal = [
+  { task = "review" },
+  { says = "x" },
+  { task = "pr", points = [{ low = "F9" }] },
+  { task = "fix", head = 2 },
+]
+expect = "F2"
+
+[[case]]
+state = "Fix"
+journal = [
+  { task = "review" },
+  { task = "pr" },
+  { says = "x" },
+  { task = "merge", points = [{ low = "F9" }] },
+  { task = "fix", head = 2 },
+]
+expect = "F2"
+
+[[case]]
+state = "Fix"
+journal = [
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "review", points = [{ high = "F1" }] },
+  { task = "fix", head = 2 },
+]
+expect = "F3"
+
+[[case]]
+state = "PR"
+journal = [{ task = "review" }, { task = "pr" }]
+expect = "P5"
+
+[[case]]
+state = "PR"
+journal = [{ task = "review" }, { task = "pr", points = [{ high = "F1" }] }]
+expect = "P1"
+
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+]
+expect = "P3"
+
+# Those with no finding do not count, nor those before the maintainer was told.
+[[case]]
+state = "PR"
+journal = [{ task = "pr" }, { task = "pr" }, { task = "pr" }, { task = "pr", points = [{ high = "F1" }] }]
+expect = "P1"
+
+[[case]]
+state = "PR"
+journal = [
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "stuck", head = 2 },
+  { task = "fix", head = 2 },
+  { task = "pr", points = [{ high = "F1" }] },
+]
+expect = "P1"
+
+[[case]]
+state = "PR"
+journal = [
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "stuck", head = 2 },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "pr", points = [{ high = "F1" }] },
+]
+expect = "P3"
+
+# Sent to the merge, which the pull request moved: back there once it is ready again.
+[[case]]
+state = "PR"
+journal = [{ task = "pr" }, { sent = "Merge" }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
+expect = "P4"
+
+# Its code changed since: the maintainer looks at it again.
+[[case]]
+state = "PR"
+journal = [
+  { task = "pr" },
+  { sent = "Merge" },
+  { task = "merge", outcome = "nothing_to_do" },
+  { task = "pr", points = [{ high = "F1" }] },
+  { task = "fix", head = 2 },
+  { task = "pr", head = 2 },
+]
+expect = "P5"
+
+[[case]]
+state = "Merge"
+journal = [{ task = "merge" }]
+expect = "M1"
+
+[[case]]
+state = "Merge"
+journal = [{ task = "merge", outcome = "nothing_to_do" }]
+expect = "M2"
+
+[[case]]
+state = "Merge"
+journal = [{ says = "x" }, { task = "merge", points = [{ high = "F1" }] }]
+expect = "M3"
+
+# The pull request lists what the last review found and nobody fixed.
+[[value]]
+of = "left"
+journal = [
+  { task = "review", points = [{ high = "F1" }, { high = "F2" }] },
+  { task = "fix", head = 2, points = [{ fixed = "F1" }] },
+]
+has = ["F2"]
+lacks = ["F1"]
+
+# The next review finds it again: its fix did not work.
+[[value]]
+of = "left"
+journal = [
+  { task = "review", points = [{ high = "F1" }, { high = "F2" }] },
+  { task = "fix", head = 2, points = [{ fixed = "F1" }] },
+  { task = "review", head = 2, points = [{ high = "F1", again = "F1" }] },
+]
+has = ["F1"]
+
+# The maintainer may send the run to the study or to the issues after any task: they read the last review, without what
+# was fixed since.
+[[value]]
+of = "open_highs"
+journal = [
+  { task = "review", points = [{ high = "F1", again = "F0" }, { high = "F2", again = "F0" }, { high = "F3" }, { low = "F4" }] },
+  { task = "fix", head = 2, points = [{ fixed = "F2" }] },
+]
+has = ["F1", "F3"]
+lacks = ["F2", "F4"]
+
+[[value]]
+of = "open_back"
+journal = [
+  { task = "review", points = [{ high = "F1", again = "F0" }, { high = "F2", again = "F0" }, { high = "F3" }, { low = "F4" }] },
+  { task = "fix", head = 2, points = [{ fixed = "F2" }] },
+]
+has = ["F1"]
+lacks = ["F2", "F3", "F4"]
+
+# The merge has the words of the maintainer at each try.
+[[value]]
+of = "asked"
+journal = [{ sent = "Merge", says = "Squash it." }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
+has = ["Squash it."]

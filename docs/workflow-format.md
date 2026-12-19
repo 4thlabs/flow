@@ -41,17 +41,13 @@ state, task or guard.
 The workflows of `workflows/` are examples, and the maintainer's own: flow depends on none of them, and another folder
 of workflows works the same.
 
-`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to a green pull request, then to its merge when
-the maintainer sends the run there, in 21 transitions. The simulation of `flow-core`
-goes through random runs of each workflow, with made-up reports: each prompt is filled, and each run ends, or comes to
-the task `stuck` more than 5 times. Now and then, the maintainer sends a run to a state, even one that has ended. When
-every look finds something to fix, `ultra` does 27 tasks at most before it tells the maintainer: that is its longest
-way, worked out from its guards.
+`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to a green pull request, then to its merge when the
+maintainer sends the run there. Its `cases.toml` gives the transitions that it takes in chosen cases, and the most tasks
+that it does before it tells the maintainer: see "The cases".
 
 `fast`, in `workflows/fast/workflow.toml`, is the same loop for a small change, with one review: no second one reads the
 fix, and nothing is studied. The CI, the threads of the pull request and the maintainer, who sends it to the merge,
-still hold it. What the review found and nobody fixed is listed in the pull request, `high` too. It does 10 tasks at most
-before it tells the maintainer.
+still hold it. What the review found and nobody fixed is listed in the pull request, `high` too.
 
 `do` is the task sent when the issue enters the state. Each workflow has its folder, where the paths of `prompt` and
 `system` start, next to `shared/`, which has what several of them use:
@@ -61,6 +57,7 @@ workflows/
   shared/rules.md       the rules of every agent
   shared/prompts/       the prompts that several workflows use
   ultra/workflow.toml   the full loop of an issue
+  ultra/cases.toml      its cases, for the tests
   ultra/prompts/        its own prompts
   fast/                 the loop of a small change
 ```
@@ -388,6 +385,37 @@ evaluates it.
 `Option<String>` gives one, unless the field has `#[serde(skip_serializing_if = "Option::is_none")]`. The raw JSON has the
 same trap when an agent writes `"again": null`. So flow reads the report into its type, where such a `null` is a key
 left out, and writes that type to the journal, never the agent's JSON.
+
+## The cases
+
+`cases.toml`, next to `workflow.toml`, holds what the tests of `flow-core` check of a workflow. flow itself never reads
+it, and no test of the engine reads a workflow of `workflows/`: a change of a workflow changes its folder only.
+
+| Key | What it is |
+| --- | --- |
+| `stuck` | the task that asks the maintainer what to do when the run goes round. Left out, the workflow has none |
+| `most` | the most tasks before the maintainer is told, when each look finds something: 100 when left out |
+| `[[case]]` | `state`, `journal`, and `expect`, the `id` of the line that the run takes from that state |
+| `[[value]]` | `of`, an expression, `journal`, then `has` and `lacks`, the texts that it gives and those that it does not |
+| an entry of `journal` | a report, `{ task = "review" }`, with `outcome` (`done` when left out), `head` (1) and `points`; or `{ sent = "Merge" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
+| a point | `{ high = "F1" }` or `{ low = "F1" }`, a finding, with `again`, the `id` of one that it finds again; or `{ fixed = "F1" }` |
+
+```toml
+stuck = "stuck"
+most  = 10
+
+[[case]]
+state   = "PR"
+journal = [{ task = "pr" }, { sent = "Merge" }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
+expect  = "P4"
+```
+
+`cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
+its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
+reports: each prompt is filled, and each run ends, or comes to `stuck` more than 5 times, within `most` tasks when each
+look finds something. Now and then, the maintainer sends a run to a state, even one that has ended, and each line of
+`next` is taken at least once. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
+workflow only.
 
 ## A bug that comes back
 

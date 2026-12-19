@@ -1,31 +1,35 @@
 //! Goes through random runs of each workflow of `workflows/`, with made-up reports and no agent: each run must end, or
-//! come to the task `stuck`, which tells the maintainer. Now and then, the maintainer sends a run to a state, even one
+//! come to the task that its `cases.toml` names `stuck`, which tells the maintainer. Now and then, the maintainer sends a run to a state, even one
 //! that has ended.
 //!
 //! ```bash
 //! cargo test -p flow-core --test simulation
 //! ```
 //!
+//! - `FLOW_WORKFLOWS=<folder>` reads the workflows of another folder than `workflows/`;
 //! - `FLOW_WORKFLOW=ultra` takes one workflow only;
 //! - `FLOW_RUNS=8000` goes through more runs, best with `--release`;
 //! - `FLOW_SEED=12` goes only through the runs of one seed, such as the one of a failure.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::RangeInclusive;
-use std::path::{Path, PathBuf};
-use std::{env, fs, thread};
+use std::{env, thread};
 
+use cases::{Cases, folders};
 use flow_api::{Outcome, Point, Severity};
 use flow_core::check;
 use flow_core::journal::{Entry, What, reports};
 use flow_core::workflow::{Loaded, Workflow};
 use made_up::{finding, push, report, run, step, words};
 
+#[path = "fixtures/cases.rs"]
+#[expect(
+    dead_code,
+    reason = "the simulation reads no case, only what the workflow needs"
+)]
+mod cases;
 #[path = "fixtures/reports.rs"]
 mod made_up;
-
-/// The task that tells the maintainer that the run goes round. By its name, for the tests only: flow knows no task.
-const STUCK: &str = "stuck";
 
 /// The most cores that the runs take: the machine has other work, such as the agents of flow.
 const CORES: usize = 8;
@@ -35,38 +39,6 @@ const PATIENCE: u32 = 5;
 
 /// How many times the maintainer sends a run to a state, at most.
 const RESTARTS: u32 = 6;
-
-/// The folder of each workflow, or of the one in `FLOW_WORKFLOW`, by name.
-fn folders() -> BTreeMap<String, PathBuf> {
-    let all = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../workflows");
-    let only = env::var("FLOW_WORKFLOW").ok();
-    let folders: BTreeMap<_, _> = fs::read_dir(all)
-        .expect("the folder of the workflows")
-        .map(|entry| entry.expect("an entry"))
-        .map(|entry| {
-            (
-                entry.file_name().into_string().expect("UTF-8"),
-                entry.path(),
-            )
-        })
-        .filter(|(name, _)| name != "shared" && only.as_ref().is_none_or(|only| only == name))
-        .collect();
-
-    assert!(!folders.is_empty(), "no workflow {only:?}");
-    folders
-}
-
-/// The most tasks that the workflow `name` does with the maintainer told nothing, when each finds something.
-fn limit(name: &str) -> u32 {
-    match name {
-        // Its longest way: each of its 3 reviews, with the study of the first two, then 3 fixes of the pull request. It is
-        // 27 with real agents, as `code` finds no bug for the first review to name again.
-        "ultra" => 28,
-        // `code`, `review` and its fix, then 4 looks at the pull request with 3 fixes between them.
-        "fast" => 10,
-        _ => 100,
-    }
-}
 
 /// Numbers drawn from a seed, always the same for one seed.
 struct Draw(u64);
@@ -213,7 +185,7 @@ struct Walk {
 
 /// Goes through a run, each report checked as a real one is. Only a run that `is_hard` is never restarted: it gives the
 /// longest way of the workflow.
-fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
+fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) -> Walk {
     let Loaded {
         workflow, prompts, ..
     } = loaded;
@@ -248,7 +220,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
                 continue;
             }
 
-            if task == STUCK {
+            if cases.stuck.as_ref() == Some(task) {
                 (stuck, quiet) = (stuck + 1, 0);
 
                 if stuck > PATIENCE {
@@ -265,7 +237,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
                 quiet += 1;
                 walk.quiet = walk.quiet.max(quiet);
                 assert!(
-                    quiet <= 100,
+                    quiet <= cases.most.max(100),
                     "{name}, seed {seed}: the run goes round, with nobody told"
                 );
             }
@@ -315,17 +287,22 @@ fn number(name: &str) -> Option<u64> {
 }
 
 /// The usual run and the hard one of each seed, shared between the cores.
-fn walks(name: &str, loaded: &Loaded, seeds: &RangeInclusive<u64>) -> Vec<(Walk, Walk)> {
+fn walks(
+    name: &str,
+    loaded: &Loaded,
+    cases: &Cases,
+    seeds: &RangeInclusive<u64>,
+) -> Vec<(Walk, Walk)> {
     let cores = thread::available_parallelism().map_or(1, |cores| cores.get().min(CORES));
     let of_core = |core| {
         let seeds = seeds.clone().skip(core).step_by(cores);
 
         seeds.map(|seed| {
-            let usual = walk(name, loaded, seed, false);
-            let hard = walk(name, loaded, seed, true);
+            let usual = walk(name, loaded, cases, seed, false);
+            let hard = walk(name, loaded, cases, seed, true);
 
             assert!(
-                hard.quiet <= limit(name),
+                hard.quiet <= cases.most,
                 "{name}, seed {seed}: {} tasks with the maintainer told nothing",
                 hard.quiet
             );
@@ -356,10 +333,11 @@ fn every_run_ends_or_is_stuck() {
 
     for (name, folder) in folders() {
         let loaded = Loaded::open(&folder).unwrap_or_else(|error| panic!("{error}"));
+        let cases = Cases::open(&folder);
         let mut taken = BTreeSet::new();
         let (mut quiet, mut hard_quiet) = (0, 0);
 
-        for (usual, hard) in walks(&name, &loaded, &seeds) {
+        for (usual, hard) in walks(&name, &loaded, &cases, &seeds) {
             quiet = quiet.max(usual.quiet);
             hard_quiet = hard_quiet.max(hard.quiet);
             taken.extend(usual.taken);

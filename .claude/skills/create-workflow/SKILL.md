@@ -42,8 +42,9 @@ In `workflow.toml`:
   chooses by it.
 - **Each loop has a limit**, counted in the reports. Its guard comes before the one that goes round, as the first line that
   holds is taken. After the limit, the run goes on with what is left, or comes to a task that always asks the user what to
-  do. Call it `stuck`: the simulation knows it by this name. With no loop, there is no `stuck`.
-- **The count starts again after `stuck`**, else the run is back there at once. The simulation does not see it.
+  do. Name it in `stuck`, in `cases.toml`: the simulation answers it as the user would. With no loop, there is none.
+- **The count starts again after `stuck`**, else the run is back there at once. The simulation does not see it: write a
+  case for it.
 - **The user can send a run to any state**, with their words, even after its end: a state that no line reaches is valid.
   The journal has an entry with `state` for it, and flow adds their words to the prompt of that task. It may come before
   the first report, where `report` is empty, or after any task: a `let` that needs the report of a given task looks for
@@ -77,14 +78,30 @@ an issue that ends in a pull request, need some names in `[let]`, and some read 
 
 ## 5. Test it
 
+Write `cases.toml` next to `workflow.toml`: its form is in "The cases" of `docs/workflow-format.md`, and those of
+`workflows/ultra` and `workflows/fast` are examples.
+
+- **A case for each line of `next`**, with the shortest journal that takes it: `{ task = "check", points = [{ high = "F1" }] }`
+  is a report, `{ sent = "Merge" }` the user sending the run to a state, `{ says = "x" }` their words.
+- **A case at each limit**: the last turn that goes round, and the first that stops, such as 3 checks and 4. And one
+  where the count starts again, after `stuck` or after the user spoke.
+- **A `[[value]]` for a `let` that a prompt gives**, such as what is left to fix: `has` what it must give, `lacks` what
+  it must not.
+- **`stuck` and `most`**: the task that asks the user, and the most tasks before they are told when each check finds
+  something. Count `most` from the guards, on the longest way, and say how in a comment.
+
 ```bash
+FLOW_WORKFLOW=<name> cargo test -p flow-core --test cases
 FLOW_WORKFLOW=<name> cargo test --release -p flow-core --test simulation -- --nocapture
 ```
 
-It reads the files as flow does, then goes through random runs, which the user sends to a random state now and then. Each
-one must end or come to `stuck`, within 100 tasks, and each transition must be taken. It prints the most tasks done with the user told nothing: see that it is what you meant.
-`FLOW_RUNS=200` goes through more runs, and `FLOW_SEED=<seed>` takes again the one that a failure names. Mend the workflow,
-not the test, and change no other test of `flow-core` for it: flow does not depend on a workflow.
+The cases come first: each wrong one is given, with its number and its state. The simulation reads the files as flow
+does, then goes through random runs, which the user sends to a random state now and then. Each one must end or come to
+`stuck`, within `most` tasks when each check finds something, and each transition must be taken. It prints the most
+tasks done with the user told nothing: see that it is what you meant. `FLOW_RUNS=200` goes through more runs, and
+`FLOW_SEED=<seed>` takes again the one that a failure names. `FLOW_WORKFLOWS=<folder>` reads the workflows of another
+folder than `workflows/`. Mend the workflow or its cases, never a test of `flow-core`: no test of the engine reads a
+workflow of `workflows/`.
 
 Its reports are made up and it does not read what the prompts say, so go through one run by hand, from the first task to
 the end. For each task: does its prompt give all that it needs, and ask for each fact that the guards of its state read?
