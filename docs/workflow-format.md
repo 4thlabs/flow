@@ -203,8 +203,9 @@ again_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again)
   `reports` hold what was there before it. A `let` reads them the same.
 - **A check must give a list of texts**: flow refuses one that gives anything else when it reads the workflow, and with
   a key that does not exist, as for a guard.
-- **A check that has no value pauses the run**, as a guard does: the workflow is wrong, not the report. The agent is
-  told, and the maintainer mends the workflow, then starts the task again.
+- **A check that has no value keeps the report and pauses the run**, as a guard with no value does: the workflow is
+  wrong, not the report. Once the maintainer mended it, a restart goes on from the report. When flow refuses the report
+  already, the agent mends it first, and the check is evaluated again with it.
 - **A workflow with no check takes any finding**, such as a `low` with `again`: `again` and `root` mean what its prompts
   and its guards make of them.
 
@@ -436,7 +437,8 @@ expect  = "P4"
 
 `cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
 its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
-reports: each prompt is filled, and each run ends, or comes to `stuck` more than 5 times, within `most` tasks when each
+reports, each checked as a real one, and drawn again when the checks of the workflow refuse it, as an agent mends it:
+each prompt is filled, and each run ends, or comes to `stuck` more than 5 times, within `most` tasks when each
 look finds something. Now and then, the maintainer sends a run to a state, even one that has ended, and each line of
 `next` is taken at least once. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
 workflow only.

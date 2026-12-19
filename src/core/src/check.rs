@@ -27,7 +27,7 @@ pub enum CheckError {
 ///
 /// # Errors
 ///
-/// Every problem of the report, or the check of the workflow that has no value.
+/// Every problem of the report, or else the check of the workflow that has no value.
 pub fn check(
     report: &Report,
     task: &str,
@@ -47,11 +47,13 @@ pub fn check(
 
     check_questions(report, &mut problems);
     check_ids(report, &mut problems);
-    problems.extend(
-        workflow
-            .refusals(report, journal)
-            .map_err(CheckError::Value)?,
-    );
+
+    match workflow.refusals(report, journal) {
+        Ok(found) => problems.extend(found),
+        Err(error) if problems.is_empty() => return Err(CheckError::Value(error)),
+        // The agent mends what flow refuses first: the check is told once the report is right for flow.
+        Err(_) => {}
+    }
 
     match problems.is_empty() {
         true => Ok(()),

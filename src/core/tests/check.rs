@@ -234,4 +234,15 @@ fn a_check_with_no_value_is_told() {
         error.to_string(),
         "`report.points.map(p, size(p.text))` has no value: it gives no list of texts"
     );
+
+    // What flow refuses comes first, for the agent to mend it.
+    let wrong = Report {
+        task: "review".to_owned(),
+        ..report
+    };
+
+    assert_eq!(
+        problems_in(&workflow, &wrong),
+        "task is \"review\", not \"proofread\""
+    );
 }
