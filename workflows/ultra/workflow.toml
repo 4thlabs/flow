@@ -41,10 +41,12 @@ open_back  = "open_highs.filter(p, has(p.again))"
 said       = "journal.filter(e, e.from == 'maintainer')"  # for the review: what the maintainer settled
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "said.exists(e, reviews.all(r, r.n < e.n))"
-# The maintainer sent the run to its merge last, and it is not merged yet: the pull request moved, and goes back there once
-# it is ready again. A change that they asked for there ends the run at the pull request, for them to look at it again.
+# The maintainer sent the run to its merge last, and since then the pull request only moved: it goes back there once it
+# is ready again. A change of its code, or one that they asked for, ends the run at the pull request, for them to look
+# at it again.
 sent       = "journal.filter(e, has(e.state))"
-to_merge   = "size(sent) > 0 && sent[size(sent) - 1].state == 'Merge' && !reports.exists(r, r.n > sent[size(sent) - 1].n && r.task == 'merge' && r.outcome == 'done')"
+to_merge   = "size(sent) > 0 && sent[size(sent) - 1].state == 'Merge' && reports.filter(r, r.n > sent[size(sent) - 1].n).all(r, r.task == 'pr' || (r.task == 'merge' && r.outcome == 'nothing_to_do' && !r.points.exists(p, p.kind == 'finding')))"
+asked      = "size(sent) == 0 ? '' : sent[size(sent) - 1].words"  # for the merge, at each try
 
 [state.Dev]
 do   = "code"

@@ -462,8 +462,9 @@ When the issue is already done, `code` reports `nothing_to_do`, and the run ends
 
 **The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether a run
 merges is the choice of each workflow: in `fast` and `ultra`, a pull request that is ready ends the run, and waits for
-the maintainer without holding a place in the queue. It goes to `Merge` only when the maintainer sent it there last and
-nothing is merged since, as when the pull request moved (P4): a guard reads that in the journal. Whether `merge` asks
+the maintainer without holding a place in the queue. It goes to `Merge` again only when the maintainer sent it there last
+and the pull request only moved since, with no change of its code nor one asked for (P4): a guard reads that in the
+journal, and the prompt of `merge` gives their words at each try, as flow adds them to the first only. Whether `merge` asks
 again is the choice of its prompt.
 
 **The prompt of `merge` must say when to ask**: `nothing_to_do` is only for a pull request that moved, and M2 then looks

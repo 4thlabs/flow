@@ -101,7 +101,7 @@ flowchart LR
   You([you]) -.->|runs_restart| Merge
   Merge -->|you want a change| Fix
   Merge -->|it moved meanwhile| PR
-  PR -->|ready again| Merge
+  PR -->|ready again, same code| Merge
   Merge -->|you say yes| End
 ```
 
@@ -125,13 +125,13 @@ flowchart LR
   You([you]) -.->|runs_restart| Merge
   Merge -->|you want a change| Fix
   Merge -->|it moved meanwhile| PR
-  PR -->|ready again| Merge
+  PR -->|ready again, same code| Merge
   Merge -->|you say yes| End
 ```
 
 In both, when the fixes do not work, an agent says why and asks you what to do. A run ends at a green pull request: once
 you looked at it, `runs_restart` with the state `Merge` has it merged. When the pull request moved meanwhile, the run
-goes back to `Merge` once it is ready again. A change that you ask for there goes back to `Fix`, and the run ends at the
+goes back to `Merge` once it is ready again, with no change of its code. A change that you ask for there goes back to `Fix`, and the run ends at the
 pull request again.
 
 ## Write a workflow

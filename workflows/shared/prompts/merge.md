@@ -1,8 +1,7 @@
-The maintainer looked at the pull request of the branch {{run.branch}} of {{run.repo}}, at {{run.head}}, and sent the run
-here: merge it as the repository does, and delete its branch on the forge. Their words, after this prompt, may ask for
-more.
+The maintainer looked at the pull request of the branch {{run.branch}} of {{run.repo}}, and sent the run here: merge it
+at {{run.head}} as the repository does, and delete its branch on the forge. Their words may ask for more: {{asked}}
 
-- They ask for a change: merge nothing, and report it as a `high` `finding`.
+- They ask for a change: merge nothing, and report it as a `high` `finding`, with the outcome `done`.
 - It is merged already: delete its branch on the forge when it is still there, and report `done`.
 - Its head moved, or its CI, its threads or a conflict now keep it from the merge: merge nothing, and report
   `nothing_to_do`. It will be looked at again.
