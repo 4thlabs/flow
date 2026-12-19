@@ -1,5 +1,6 @@
 Push the branch {{run.branch}} of {{run.repo}}, from {{run.worktree}}, and open its pull request to main, or update it.
-After a rebase, push with `--force-with-lease`. Change no code.
+First take the commits that the branch has on the forge and not in the worktree, such as those of the maintainer, by
+a rebase on it: a push loses none. After a rebase, push with `--force-with-lease`. Change no code.
 
 What the developer did: {{reports.filter(r, r.task in ['code', 'fix'])}}
 
