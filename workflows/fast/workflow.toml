@@ -1,4 +1,4 @@
-description = "Takes an issue to its merge, with one review: for a small change."
+description = "Takes an issue to a green pull request, and to its merge when the maintainer sends it there, with one review: for a small change."
 first       = "Dev"
 
 [agents]
@@ -27,6 +27,12 @@ pr_looks = "size(reports.filter(r, r.task == 'pr' && r.points.exists(p, p.kind =
 # What to do, from `stuck`, since the last look: the prompt of `fix` gives it.
 advice   = "reports.filter(r, r.task == 'stuck' && looks.all(l, l.n < r.n))"
 said     = "journal.filter(e, e.from == 'maintainer')"
+# The maintainer sent the run to its merge last, and since then the pull request only moved: it goes back there once it
+# is ready again. A change of its code, or one that they asked for, ends the run at the pull request, for them to look
+# at it again.
+sent     = "journal.filter(e, has(e.state))"
+to_merge = "size(sent) > 0 && sent[size(sent) - 1].state == 'Merge' && reports.filter(r, r.n > sent[size(sent) - 1].n).all(r, r.task == 'pr' || (r.task == 'merge' && r.outcome == 'nothing_to_do' && !r.points.exists(p, p.kind == 'finding')))"
+asked    = "size(sent) == 0 ? '' : sent[size(sent) - 1].words"  # for the merge, at each try
 
 [state.Dev]
 do   = "code"
@@ -51,7 +57,8 @@ do   = "pr"  # push, open or update the pull request, wait for the CI to end, re
 next = [
   { id = "P3", if = "size(findings) > 0 && pr_looks > 3", to = "Stuck" },  # three fixes were not enough
   { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
-  { id = "P2", to = "Merge" },
+  { id = "P4", if = "to_merge", to = "Merge" },  # ready again, after a merge that it moved
+  { id = "P2", to = "End" },  # ready: the maintainer looks at it, and sends the run to Merge
 ]
 
 [state.Stuck]
@@ -59,7 +66,7 @@ do   = "stuck"  # says what does not work, and asks the maintainer
 next = [{ id = "Q1", to = "Fix" }]
 
 [state.Merge]
-do   = "merge"  # asks the maintainer, then merges
+do   = "merge"  # merge this head; its prompt says when to ask the maintainer
 next = [
   { id = "M3", if = "size(findings) > 0", to = "Fix" },  # the maintainer wants a change
   { id = "M2", if = "report.outcome == 'nothing_to_do'", to = "PR" },  # not merged: the pull request moved

@@ -41,14 +41,15 @@ state, task or guard.
 The workflows of `workflows/` are examples, and the maintainer's own: flow depends on none of them, and another folder
 of workflows works the same.
 
-`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to its merge in 20 transitions. The simulation of `flow-core`
+`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to a green pull request, then to its merge when
+the maintainer sends the run there, in 21 transitions. The simulation of `flow-core`
 goes through random runs of each workflow, with made-up reports: each prompt is filled, and each run ends, or comes to
 the task `stuck` more than 5 times. Now and then, the maintainer sends a run to a state, even one that has ended. When
 every look finds something to fix, `ultra` does 27 tasks at most before it tells the maintainer: that is its longest
 way, worked out from its guards.
 
 `fast`, in `workflows/fast/workflow.toml`, is the same loop for a small change, with one review: no second one reads the
-fix, and nothing is studied. The CI, the threads of the pull request and the maintainer, who is asked before the merge,
+fix, and nothing is studied. The CI, the threads of the pull request and the maintainer, who sends it to the merge,
 still hold it. What the review found and nobody fixed is listed in the pull request, `high` too. It does 10 tasks at most
 before it tells the maintainer.
 
@@ -186,7 +187,7 @@ What flow refuses, beyond a wrong form:
 - a `high` with the `id` of an earlier `high`, and no `again`.
 
 It does not check that a `fix` answers each finding. What the last review found and no report says `fixed`, `high` or
-`low`, is in `{{left}}`: the pull request and the question of the merge list it.
+`low`, is in `{{left}}`: the pull request lists it.
 
 A wrong form gives its first problem only, as serde does. The rest is given all at once.
 
@@ -453,22 +454,27 @@ The agent that knows the case asks, when its prompt or its task needs it:
 | --- | --- |
 | a task cannot go on | the agent of the task |
 | a type of bug is back after its study (R4), or three fixes of the pull request were not enough (P3) | a new agent, in the task `stuck`: it has the reports, says what does not work, and gives options |
-| the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
+| the merge | nobody: a run of `fast` or `ultra` ends at a green pull request, and the maintainer sends it to `Merge` with `runs_restart` |
+| before the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
 | the merge is blocked, or the pull request moved again after several tries | the agent of the forge, in its task `merge` |
 
 When the issue is already done, `code` reports `nothing_to_do`, and the run ends with no question (D2).
 
-**The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether `merge`
-asks is the choice of each workflow: no guard stands between a pull request that is ready and its merge.
+**The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether a run
+merges is the choice of each workflow: in `fast` and `ultra`, a pull request that is ready ends the run, and waits for
+the maintainer without holding a place in the queue. It goes to `Merge` again only when the maintainer sent it there last
+and the pull request only moved since, with no change of its code nor one asked for (P4): a guard reads that in the
+journal, and the prompt of `merge` gives their words at each try, as flow adds them to the first only. Whether `merge` asks
+again is the choice of its prompt.
 
 **The prompt of `merge` must say when to ask**: `nothing_to_do` is only for a pull request that moved, and M2 then looks
 at it again. No guard counts these turns, so a merge blocked by anything else, such as a protection of the branch, would
 go round with nobody told. The prompt gives the agent the earlier reports of `merge`, for it to see that it is not the
 first try.
 
-**The question of the merge holds a short report**: what changes, what the reviews found, what was fixed, and what is left
-open. The maintainer decides on it alone, so the prompt gives the agent the reports of the code, the reviews and the
-fixes. Those of the pull request stay out: the log of a red job may make the prompt too long.
+**The pull request holds what the maintainer reads before the merge**: what changes, what the reviews found, what was
+fixed, and what is left open, as the prompt of `pr` says. The maintainer decides on it, then sends the run to `Merge`:
+the prompt of `merge` gives the agent only the earlier tries of the merge.
 
 A question ends the agent's turn, not its task:
 

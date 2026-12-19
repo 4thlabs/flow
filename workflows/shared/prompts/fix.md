@@ -2,6 +2,8 @@ Fix these findings on the branch {{run.branch}} of {{run.repo}}, in {{run.worktr
 
 {{to_fix}}
 
+What you did before, as your conversation may be new: {{reports.filter(r, r.task in ['code', 'fix'])}}
+
 What to do about them, from a study or from the maintainer, if any: {{advice}}
 
 What the maintainer said: {{said}}
