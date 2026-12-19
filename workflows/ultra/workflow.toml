@@ -52,6 +52,7 @@ asked      = "size(sent) == 0 ? '' : sent[size(sent) - 1].words"  # for the merg
 # agent sends it again. `report` is the one that comes, `reports` those before it. A bug that comes back is named by
 # `again`, to the first `high` of its root: the guards R3 and R4 count on it.
 [check]
+unique_ids = '''report.points.filter(p, p.kind == 'finding' && report.points.filter(q, q.kind == 'finding' && q.id == p.id).size() > 1).map(p, 'the finding "' + p.id + '" has the id of another finding of the report')'''
 root_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.root) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `root`, and is not `high`')'''
 again_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `again`, and is not `high`')'''
 again_names_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && !reports.exists(r, r.points.exists(q, q.kind == 'finding' && q.severity == 'high' && q.id == p.again))).map(p, 'again is "' + p.again + '", which is no `high` finding of an earlier report')'''

@@ -108,7 +108,7 @@ fn a_right_report_is_taken() {
     }
 }
 
-/// `again`, `root` and the ids of earlier findings are the matter of the workflow.
+/// `again`, `root` and the ids of findings are the matter of the workflow.
 #[test]
 fn a_workflow_with_no_check_takes_any_finding() {
     let rooted = finding_with("L2", "low", [("root", "r"), ("again", "nope")]);
@@ -117,6 +117,8 @@ fn a_workflow_with_no_check_takes_any_finding() {
         vec![finding("H1", "high", None)],
         vec![finding("F1", "low", Some("H1"))],
         vec![finding("F1", "high", Some("nope"))],
+        // Two points with one id: what an id names is the matter of the workflow too.
+        vec![finding("F1", "low", None), finding("F1", "high", None)],
         vec![rooted],
     ] {
         assert_eq!(
@@ -139,11 +141,6 @@ fn a_wrong_report_is_refused() {
             Outcome::Done,
             vec![question()],
             "a `question` point needs the outcome \"needs_decision\"",
-        ),
-        (
-            Outcome::Done,
-            vec![finding("F1", "low", None), finding("F1", "high", None)],
-            "two points \"finding\" have the id \"F1\"",
         ),
         (
             Outcome::Done,

@@ -127,3 +127,13 @@ journal = [
 ]
 has = ["F2"]
 lacks = ["F1"]
+
+# Two findings with one id would be one for a guard. Two `fixed` may name the same finding.
+[[report]]
+journal = []
+report = { task = "review", points = [{ kind = "finding", id = "F1", severity = "low" }, { kind = "finding", id = "F1", severity = "high" }] }
+refused = ['the finding "F1" has the id of another finding of the report', 'the finding "F1" has the id of another finding of the report']
+
+[[report]]
+journal = []
+report = { task = "fix", points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F1" }] }

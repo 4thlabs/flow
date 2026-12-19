@@ -172,7 +172,6 @@ What flow refuses, beyond a wrong form:
   key left out;
 - a `task` that is not the one sent;
 - a `question` in a report that is not `needs_decision`, and a `needs_decision` with no `question`;
-- two points of one kind with one `id`, when the `id` of the kind is required, as a guard names a point by it;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and F0 would see no
   change of the code;
 - what a check of the workflow finds.
@@ -202,7 +201,8 @@ keys.again    = "text?: The `id` of the earlier finding of the same type."
 - **A form that ends with `?` can be left out**: a guard reads it with `has`. The others are required.
 - **`question` is flow's own**: it asks the maintainer with it. Its keys are `text`; `options`, a list of texts, the
   recommended first; and `detail`, which can be left out. A workflow does not declare it.
-- **An `id` is unique in a kind of a report, when it is required**: a guard names a point by it.
+- **What a key names is the workflow's**: flow does not know that an `id` names a finding and that the `id` of a
+  `fixed` names the one it fixes. A `[check]` holds what the guards count on, such as one finding for one `id`.
 
 The kinds of `ultra` and `fast`:
 
@@ -241,8 +241,9 @@ again_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again)
 - **A workflow with no check takes any finding**, such as a `low` with `again`: `again` and `root` mean what its prompts
   and its guards make of them.
 
-`ultra` has four, for "A bug that comes back": `root` and `again` only on a `high`, `again` names a `high` of an earlier
-report, and a `high` with the `id` of an earlier `high` names it in `again`, else takes a new id. `fast` has none.
+`ultra` and `fast` refuse two findings with one `id` in a report, as a guard names a finding by it. `ultra` has four
+more, for "A bug that comes back": `root` and `again` only on a `high`, `again` names a `high` of an earlier report, and
+a `high` with the `id` of an earlier `high` names it in `again`, else takes a new id.
 
 ### The findings of a pull request
 

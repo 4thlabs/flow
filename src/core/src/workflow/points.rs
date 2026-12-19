@@ -113,11 +113,10 @@ impl Points {
         &self.0
     }
 
-    /// Every problem of `points`, the points of a report: a kind, a key or a value that is not declared, a required key
-    /// left out, and an `id` taken twice in a kind whose `id` is required, as a guard names a point by it.
+    /// Every problem of `points`, the points of a report: a kind, a key or a value that is not declared, and a required
+    /// key left out. What a key names, such as an `id`, is the workflow's: its `[check]` says it.
     pub fn problems(&self, points: &[Point]) -> Vec<String> {
         let mut problems = Vec::new();
-        let mut ids = BTreeSet::new();
 
         for (i, point) in points.iter().enumerate() {
             let place = format!("point {}", i + 1);
@@ -151,15 +150,6 @@ impl Points {
 
             for (key, _) in left_out {
                 problems.push(format!("{place}: {key:?} is left out"));
-            }
-
-            let has_id = kind.keys.get("id").is_some_and(|id| id.is_required);
-
-            if let Some(id) = point.text("id")
-                && has_id
-                && !ids.insert((&point.kind, id))
-            {
-                problems.push(format!("two points {:?} have the id {id:?}", point.kind));
             }
         }
 

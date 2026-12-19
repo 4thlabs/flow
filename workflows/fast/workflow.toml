@@ -67,6 +67,11 @@ keys.text   = "text: The answer."
 keys.where  = "text: The id of the thread."
 keys.detail = "text?: What shows it."
 
+# The checks of a report that comes, each giving the problems that it finds: flow refuses the report with them, and the
+# agent sends it again. A guard names a finding by its `id`: two in one report would be one.
+[check]
+unique_ids = '''report.points.filter(p, p.kind == 'finding' && report.points.filter(q, q.kind == 'finding' && q.id == p.id).size() > 1).map(p, 'the finding "' + p.id + '" has the id of another finding of the report')'''
+
 [state.Dev]
 do   = "code"
 next = [

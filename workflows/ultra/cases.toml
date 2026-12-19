@@ -318,3 +318,13 @@ refused = [
 journal = [{ task = "review", points = [{ kind = "finding", id = "H1", severity = "high" }, { kind = "finding", id = "L1", severity = "low" }] }, { task = "review", outcome = "failed", points = [{ kind = "finding", id = "H2", severity = "high" }] }]
 report = { task = "review", points = [{ kind = "finding", id = "H1", severity = "high" }] }
 refused = ['"H1" is an earlier `high` finding: for the same bug, set `again` to it, else give a new id']
+
+# Two findings with one id would be one for a guard. Two `fixed` may name the same finding.
+[[report]]
+journal = []
+report = { task = "review", points = [{ kind = "finding", id = "F1", severity = "low" }, { kind = "finding", id = "F1", severity = "high" }] }
+refused = ['the finding "F1" has the id of another finding of the report', 'the finding "F1" has the id of another finding of the report']
+
+[[report]]
+journal = []
+report = { task = "fix", points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F1" }] }
