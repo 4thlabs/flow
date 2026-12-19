@@ -273,6 +273,14 @@ fn a_wrong_check_is_refused() {
             "31: a check must give a list of texts, the problems that it finds",
         ),
         (
+            "report.points.exists(p, has(p.root))",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "size(report.points) > 0 && true",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
             "report.points.map(p, p.txt)",
             "31: a point has no key \"txt\"",
         ),

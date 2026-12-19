@@ -482,7 +482,11 @@ async fn a_check_with_no_value_pauses_the_run() {
     let report = place.report("write", Outcome::Done, vec![point]);
     let error = run.report(report).await.expect_err("no value");
 
-    assert!(matches!(error, RunError::Value(_)), "{error}");
+    assert!(matches!(error, RunError::NotNow(_)), "{error}");
+    assert!(
+        error.to_string().ends_with("send no other report"),
+        "{error}"
+    );
     assert!(
         matches!(run.status(), Status::Paused { .. }),
         "{:?}",

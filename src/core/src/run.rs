@@ -426,10 +426,15 @@ impl<R: Runner> Run<R> {
             Ok(()) => {}
             Err(CheckError::Refused(refused)) => return Err(RunError::Report(refused)),
             // The workflow is wrong, not the report. It is not kept, as no guard may act on a report that the workflow
-            // has not checked: the maintainer mends the workflow, then starts the task again.
+            // has not checked: the maintainer mends the workflow, then starts the task again. The agent must not mend
+            // what is not wrong.
             Err(CheckError::Value(error)) => {
                 self.pause(error.to_string()).await?;
-                return Err(RunError::Value(error));
+
+                return Err(RunError::NotNow(format!(
+                    "the workflow cannot check this report, as {error}. The run waits for the maintainer: end your \
+                     turn, and send no other report"
+                )));
             }
         }
 

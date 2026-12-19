@@ -70,6 +70,34 @@ pub(super) fn refused_name(name: &str) -> Option<&'static str> {
     }
 }
 
+/// Whether `expression` gives true or false, as a guard: what is known of it from its last step alone.
+fn gives_true_or_false(expression: &Expr) -> bool {
+    match expression {
+        Expr::Literal(LiteralValue::Boolean(_)) => true,
+        // `has(p.root)`.
+        Expr::Select(select) => select.test,
+        Expr::Call(call) => [
+            operators::LOGICAL_AND,
+            operators::LOGICAL_OR,
+            operators::LOGICAL_NOT,
+            operators::EQUALS,
+            operators::NOT_EQUALS,
+            operators::LESS,
+            operators::LESS_EQUALS,
+            operators::GREATER,
+            operators::GREATER_EQUALS,
+            operators::IN,
+        ]
+        .contains(&call.func_name.as_str()),
+        // `exists` and `all` start from true or false.
+        Expr::Comprehension(comprehension) => matches!(
+            comprehension.accu_init.expr,
+            Expr::Literal(LiteralValue::Boolean(_))
+        ),
+        _ => false,
+    }
+}
+
 /// What an expression gives, as far as it tells which keys can be read from it.
 #[derive(Debug, Clone, PartialEq)]
 enum Shape {
@@ -218,9 +246,10 @@ impl<'a> Checker<'a> {
 
     /// Checks `check`, which is at the byte `at` of the file.
     pub(super) fn check_check(&mut self, at: usize, check: &Expression, finder: &mut Finder<'_>) {
-        let shape = Walk::new(self, at, finder).shape_of(check.program.expression());
+        let expression = check.program.expression();
+        let shape = Walk::new(self, at, finder).shape_of(expression);
         let is_texts = match &shape {
-            Shape::Any | Shape::Nothing => true,
+            Shape::Any | Shape::Nothing => !gives_true_or_false(&expression.expr),
             Shape::List(element) => matches!(**element, Shape::Any | Shape::Nothing | Shape::Value),
             _ => false,
         };
