@@ -35,6 +35,9 @@ const PATIENCE: u32 = 5;
 
 /// How many times the maintainer sends a run to a state, at most.
 const RESTARTS: u32 = 3;
+/// How seldom the maintainer sends a run to a state: one in so many, while it works, and once it ended.
+const WHILE_AT_WORK: u64 = 16;
+const ONCE_ENDED: u64 = 2;
 
 /// The folder of each workflow, or of the one in `FLOW_WORKFLOW`, by name.
 fn folders() -> BTreeMap<String, PathBuf> {
@@ -170,18 +173,39 @@ fn fixed(id: &str) -> Point {
     }
 }
 
-/// The state where the maintainer sends the run, now and then: any one, as a restart can lead to each.
+/// The state where the maintainer sends the run, once in `odds`: any one, as a restart can lead to each. A run that
+/// ended goes to one that only a restart reaches, when the workflow has some, as to a merge that only the maintainer
+/// starts: else they would be seldom tried.
 fn random_restart(
     workflow: &Workflow,
     journal: &mut Vec<Entry>,
     restarts: &mut u32,
+    is_over: bool,
     draw: &mut Draw,
 ) -> Option<String> {
-    if *restarts >= RESTARTS || draw.under(16) != 0 {
+    let odds = if is_over { ONCE_ENDED } else { WHILE_AT_WORK };
+
+    if *restarts >= RESTARTS || draw.under(odds) != 0 {
         return None;
     }
 
-    let states: Vec<&String> = workflow.states.keys().collect();
+    let reached: BTreeSet<&String> = workflow
+        .states
+        .values()
+        .flat_map(|state| &state.next)
+        .map(|transition| &transition.to)
+        .chain([&workflow.first])
+        .collect();
+    let all: Vec<&String> = workflow.states.keys().collect();
+    let only_sent: Vec<&String> = all
+        .iter()
+        .copied()
+        .filter(|state| !reached.contains(state))
+        .collect();
+    let states = match only_sent.is_empty() || !is_over {
+        true => all,
+        false => only_sent,
+    };
     let state = states[draw.under(states.len() as u64) as usize].clone();
     let sent = What::Restart {
         state: state.clone(),
@@ -214,12 +238,12 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
     let (mut stuck, mut quiet, mut restarts) = (0, 0, 0);
     // Draws of their own: the reports of a run are the same until the maintainer sends it somewhere.
     let mut sends = Draw(!seed);
-    let mut restart = |journal: &mut Vec<Entry>| {
+    let mut restart = |journal: &mut Vec<Entry>, is_over| {
         if is_hard {
             return None;
         }
 
-        random_restart(workflow, journal, &mut restarts, &mut sends)
+        random_restart(workflow, journal, &mut restarts, is_over, &mut sends)
     };
 
     'run: loop {
@@ -231,7 +255,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
                 });
 
             // While its agent works, even before the first report.
-            if let Some(to) = restart(&mut journal) {
+            if let Some(to) = restart(&mut journal, false) {
                 (state, quiet) = (to, 0);
                 continue;
             }
@@ -275,7 +299,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
             push(&mut journal, what);
 
             // The run leaves its task, and the report of it is not acted on.
-            if let Some(to) = restart(&mut journal) {
+            if let Some(to) = restart(&mut journal, false) {
                 (state, quiet) = (to, 0);
                 continue;
             }
@@ -286,7 +310,7 @@ fn walk(name: &str, loaded: &Loaded, seed: u64, is_hard: bool) -> Walk {
             state = to;
         }
 
-        match restart(&mut journal) {
+        match restart(&mut journal, true) {
             Some(to) => state = to,
             None => break,
         }

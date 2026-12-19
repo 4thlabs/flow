@@ -3,8 +3,11 @@ After a rebase, push with `--force-with-lease`. Change no code.
 
 What the developer did: {{reports.filter(r, r.task in ['code', 'fix'])}}
 
-- The title and the description are in the `summary` of `code`. Add each `departure` and `follow_up`,
-  `Closes #{{run.subject}}`, and these points left open: {{left}}
+What the reviews found, and the issues opened for what is left: {{reports.filter(r, r.task in ['review', 'follow_up_issues'])}}
+
+- The title and the description are in the `summary` of `code`. Add what each review found and what was fixed, the issues
+  opened for what is left, each `departure` and `follow_up`, `Closes #{{run.subject}}`, and these points left open: {{left}}. The maintainer reads it
+  before they send the run to its merge.
 - Post each `answer` that is not posted yet in its thread, and resolve the thread.
 - A bare `@name` notifies that person: write none by accident.
 

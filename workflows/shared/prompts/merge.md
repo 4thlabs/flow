@@ -1,16 +1,13 @@
-The pull request of the branch {{run.branch}} of {{run.repo}} is ready, at {{run.head}}. Ask the maintainer with
-`needs_decision` whether to merge it, in {{run.language}}.
+The maintainer looked at the pull request of the branch {{run.branch}} of {{run.repo}}, at {{run.head}}, and sent the run
+here: merge it as the repository does, and delete its branch on the forge. Their words, after this prompt, may ask for
+more.
 
-The `detail` of the question is a short report, all they read before they decide: the link, what changes, what each review
-found and what was fixed, then each point left open, `departure` and `follow_up`, or that there is none.
-
-- Yes: merge it as the repository does, and delete its branch on the forge.
-- A change is wanted: report it as a `high` `finding`.
+- They ask for a change: merge nothing, and report it as a `high` `finding`.
+- It is merged already: delete its branch on the forge when it is still there, and report `done`.
 - Its head moved, or its CI, its threads or a conflict now keep it from the merge: merge nothing, and report
   `nothing_to_do`. It will be looked at again.
-- Anything else blocks the merge, or it moved at each of the earlier tries: ask what to do.
+- Anything else blocks the merge, or it moved at each of the earlier tries: ask the maintainer what to do, with
+  `needs_decision`, in {{run.language}}. The `detail` of the question gives the link and what blocks it.
 
-Left open: {{left}}
-
-The reports, with the earlier tries of the merge:
-{{reports.filter(r, r.task in ['code', 'review', 'fix', 'follow_up_issues', 'merge'])}}
+The earlier tries of the merge:
+{{reports.filter(r, r.task == 'merge')}}

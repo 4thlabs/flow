@@ -26,8 +26,8 @@ reviews    = "reports.filter(r, r.task == 'review')"
 # The looks at the code. A fix works on the findings of the last one, from its head.
 looks      = "reports.filter(r, r.task in ['review', 'pr', 'merge'])"
 to_fix     = "size(looks) == 0 ? [] : looks[size(looks) - 1].points.filter(p, p.kind == 'finding')"
-# The findings of the last review that nobody fixed since, for the pull request and the question of the merge. Its highs
-# have their issues too, after three reviews.
+# The findings of the last review that nobody fixed since, for the pull request. Its highs have their issues too, after
+# three reviews.
 left       = "size(reviews) == 0 ? [] : reviews[size(reviews) - 1].points.filter(p, p.kind == 'finding' && !reports.exists(r, r.n > reviews[size(reviews) - 1].n && r.points.exists(q, q.kind == 'fixed' && q.id == p.id)))"
 # The looks at the pull request that found something, since the last review, and since the maintainer was last told that it
 # goes round.
@@ -88,7 +88,7 @@ do   = "pr"  # push, open or update the pull request, wait for the CI to end, re
 next = [
   { id = "P3", if = "size(findings) > 0 && pr_looks > 3", to = "Stuck" },  # three fixes were not enough
   { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
-  { id = "P5", to = "Merge" },
+  { id = "P5", to = "End" },  # ready: the maintainer looks at it, and sends the run to Merge
 ]
 
 [state.Merge]

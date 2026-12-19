@@ -51,7 +51,7 @@ do   = "pr"  # push, open or update the pull request, wait for the CI to end, re
 next = [
   { id = "P3", if = "size(findings) > 0 && pr_looks > 3", to = "Stuck" },  # three fixes were not enough
   { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
-  { id = "P2", to = "Merge" },
+  { id = "P2", to = "End" },  # ready: the maintainer looks at it, and sends the run to Merge
 ]
 
 [state.Stuck]
