@@ -179,11 +179,29 @@ next = [
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{findings}}`.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 
+Give it its cases in `cases.toml`, next to it: from a state, with such reports, the line that it takes.
+
+```toml
+most = 6   # the most tasks before you are told, when each check finds something: 3 writes and 3 checks
+
+[[case]]
+state   = "Check"
+journal = [{ task = "write" }, { task = "check", points = [{ high = "F1" }] }]
+expect  = "C2"
+
+[[case]]
+state   = "Check"
+journal = [{ task = "check", points = [{ high = "F1" }] }, { task = "check", points = [{ high = "F1" }] }, { task = "check", points = [{ high = "F1" }] }]
+expect  = "C1"
+```
+
 Then have it go through random reports. Now and then, the test sends a run to a state, as you can: a state that no line
-reaches is valid. Each run must end, or come to a task called `stuck`, which asks you what to do, and each line of `next`
-must be taken at least once. More than 100 tasks before one or the other is a failure too:
+reaches is valid. Each run must end, or come to the task that `stuck` names in `cases.toml`, which asks you what to do, and each line of `next` must be taken at least once.
+More than `most` tasks before one or the other is a failure too. `FLOW_WORKFLOWS` gives the folder of your workflows,
+`workflows/` when left out:
 
 ```bash
+FLOW_WORKFLOW=<its folder> cargo test -p flow-core --test cases
 FLOW_WORKFLOW=<its folder> cargo test --release -p flow-core --test simulation
 ```
 

@@ -4,7 +4,6 @@ use flow_core::Workflow;
 use workflows::{TRANSLATION, parse};
 
 #[path = "fixtures/workflows.rs"]
-#[expect(dead_code, reason = "these tests read no workflow of workflows/")]
 mod workflows;
 
 /// The problems of `text`, one on each line.
