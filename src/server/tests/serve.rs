@@ -250,6 +250,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
             "runs_list",
             "runs_start",
             "runs_show",
+            "runs_clean",
             "runs_restart",
             "runs_say",
             "runs_stop",
@@ -508,6 +509,30 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         .expect_err("it is stopped");
 
     assert!(error.contains("a stopped run does not go on"), "{error}");
+
+    // The maintainer is done with it.
+    let run = json!({"run": "flow-12"});
+    let cleaned = flow
+        .call(Caller::Maintainer, "runs_clean", run.clone())
+        .await
+        .expect("it is cleaned");
+
+    assert!(
+        cleaned
+            .as_str()
+            .is_some_and(|folder| folder.ends_with("cleaned/flow-12")),
+        "{cleaned}"
+    );
+
+    let listed = flow
+        .call(Caller::Maintainer, "runs_list", json!({}))
+        .await
+        .expect("the runs");
+
+    assert_eq!(listed, json!([]));
+    flow.call(Caller::Maintainer, "runs_clean", run)
+        .await
+        .expect_err("it is gone");
 }
 
 #[tokio::test]

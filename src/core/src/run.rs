@@ -33,7 +33,9 @@ pub struct Run<R: Runner> {
     runner: R,
     /// The folder of the workflows, to read the one of the run again.
     workflows: PathBuf,
-    loaded: Loaded,
+    /// Its workflow. A run that is over may have none, as its files are gone or wrong: it is read again before the run
+    /// goes on.
+    loaded: Option<Loaded>,
     folder: PathBuf,
     journal: Arc<Mutex<Journal>>,
     kept: Kept<R::Session>,
@@ -169,7 +171,7 @@ impl<R: Runner> Run<R> {
         let run = Self {
             runner,
             workflows,
-            loaded,
+            loaded: Some(loaded),
             journal,
             folder,
             kept,
@@ -211,16 +213,27 @@ impl<R: Runner> Run<R> {
         let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
         let mut kept: Kept<R::Session> =
             serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
-        let loaded = load(&workflows, &kept.opening.workflow).await?;
+        let is_over = matches!(kept.status, Status::Ended | Status::Stopped);
+        // One that is over needs it only to go on, and the maintainer can still clean it.
+        let loaded = match load(&workflows, &kept.opening.workflow).await {
+            Ok(loaded) => Some(loaded),
+            Err(error) if is_over => {
+                tracing::warn!("{}: {error}", folder.display());
+                None
+            }
+            Err(error) => return Err(error),
+        };
         let last = lock(&journal).entries().last().cloned();
 
         // flow stopped after it wrote that the maintainer sent the run to a state, and before it kept it there.
+        // With no workflow, it was not sent: the maintainer sends it again.
         if let Some(Entry {
             n,
             what: What::Restart { state, .. },
             ..
         }) = &last
             && *n > kept.seen
+            && let Some(loaded) = &loaded
         {
             let has_task = loaded
                 .workflow
@@ -231,10 +244,8 @@ impl<R: Runner> Run<R> {
             kept.status = match kept.status {
                 // `advance` removes its worktree.
                 _ if has_task == Some(false) => Status::Ended,
-                Status::Ended | Status::Queued => {
-                    kept.queued = SystemTime::now();
-                    Status::Queued
-                }
+                // It keeps its place in the order of the queue.
+                Status::Ended | Status::Queued => Status::Queued,
                 // Its agent may have been stopped, and nothing started.
                 _ => Status::Paused {
                     why: format!("flow stopped while it sent the run to {state}: restart its task"),
@@ -245,8 +256,11 @@ impl<R: Runner> Run<R> {
             kept.given = false;
         }
 
-        // An ended run has nothing to do at its state: the one where the maintainer sends it is checked then.
-        if kept.status != Status::Ended && !loaded.workflow.states.contains_key(&kept.state) {
+        // A run that is over has nothing to do at its state: the one where the maintainer sends it is checked then.
+        let is_over = matches!(kept.status, Status::Ended | Status::Stopped);
+        let has_state = |loaded: &Loaded| loaded.workflow.states.contains_key(&kept.state);
+
+        if !is_over && !loaded.as_ref().is_some_and(has_state) {
             let state = &kept.state;
 
             return Err(RunError::NotNow(format!(
@@ -365,7 +379,7 @@ impl<R: Runner> Run<R> {
             subject: format!("{} #{}", self.kept.opening.repo, self.kept.opening.subject),
             status: self.kept.status.clone(),
             last_report: self.last_report(),
-            worktree: self.left().map(Path::to_owned),
+            worktree: self.worktree().map(Path::to_owned),
         })
     }
 
@@ -424,11 +438,6 @@ impl<R: Runner> Run<R> {
     ///
     /// When a file of the run cannot be written.
     pub async fn advance(&mut self) -> Result<(), RunError> {
-        // flow may have stopped before it removed the worktree, or the changes there are in a commit now.
-        if self.kept.status == Status::Ended {
-            return self.clean().await;
-        }
-
         let Some((n, outcome, summary)) = self.unseen() else {
             return Ok(());
         };
@@ -614,8 +623,8 @@ impl<R: Runner> Run<R> {
 
     /// Has the run go on at `state`, with its journal, and do its task there. The journal keeps the maintainer's `words`,
     /// with the state, before the run goes on. The agent of the task is stopped first, and so are those that do not keep
-    /// their conversation, as when the run leaves a state. A run that ended goes back to the queue, and goes on in its
-    /// worktree once it has a place. One in the queue stays there.
+    /// their conversation, as when the run leaves a state. A run that ended goes back to the queue, at the place it had in
+    /// its order, and goes on in its worktree once it has a place. One in the queue stays there.
     ///
     /// # Errors
     ///
@@ -628,7 +637,9 @@ impl<R: Runner> Run<R> {
             Status::Ended => Some(load(&self.workflows, &self.kept.opening.workflow).await?),
             _ => None,
         };
-        let loaded = reread.as_ref().unwrap_or(&self.loaded);
+        let Some(loaded) = reread.as_ref().or(self.loaded.as_ref()) else {
+            return Err(self.not_now("a stopped run does not go on"));
+        };
 
         if !loaded.workflow.states.contains_key(state) {
             let workflow = &self.kept.opening.workflow;
@@ -642,7 +653,7 @@ impl<R: Runner> Run<R> {
             return Err(self.not_now("a stopped run does not go on"));
         }
 
-        // An ended run goes on in the worktree that stayed, as its branch was on the forge. One removed by hand is
+        // An ended run goes on in its worktree, which stays until the maintainer cleans the run. One removed by hand is
         // forgotten, as `clean` would.
         if self.kept.status == Status::Ended {
             self.forget_gone().await?;
@@ -654,7 +665,7 @@ impl<R: Runner> Run<R> {
 
         self.check_worktree().await?;
 
-        if let Some(reread) = reread {
+        if reread.is_some() {
             self.loaded = reread;
         }
 
@@ -693,10 +704,8 @@ impl<R: Runner> Run<R> {
         self.kept.given = false;
 
         match self.kept.status {
-            Status::Ended => {
-                self.kept.queued = SystemTime::now();
-                self.set(Status::Queued).await
-            }
+            // It goes before the runs put in the queue after it: the maintainer sends it on when they choose.
+            Status::Ended => self.set(Status::Queued).await,
             Status::Queued => self.save().await,
             _ => self.enter().await,
         }
@@ -730,7 +739,7 @@ impl<R: Runner> Run<R> {
         self.kept.given = false;
 
         let next = {
-            let workflow = &self.loaded.workflow;
+            let workflow = &self.loaded().workflow;
             let next = workflow.next(self.current(), self.journal().entries());
 
             next.map(|next| next.map(|transition| transition.to.clone()))
@@ -752,7 +761,7 @@ impl<R: Runner> Run<R> {
     /// The agents to stop before the run goes to the state `to`: all of them when it ends the run, else those that do not
     /// keep their conversation.
     fn over_at(&self, to: &str) -> Vec<String> {
-        let workflow = &self.loaded.workflow;
+        let workflow = &self.loaded().workflow;
         let is_end = workflow.states[to].task.is_none();
         let is_kept = |name: &str| workflow.agents.get(name).is_some_and(|agent| agent.keep);
         let agents = self.kept.sessions.keys();
@@ -765,10 +774,9 @@ impl<R: Runner> Run<R> {
 
     /// Starts the task of the state, or ends the run when the state has none.
     async fn enter(&mut self) -> Result<(), RunError> {
+        // It waits for the maintainer, in its worktree, until they clean it.
         if self.current().task.is_none() {
-            self.set(Status::Ended).await?;
-
-            return self.clean().await;
+            return self.set(Status::Ended).await;
         }
 
         // What the run is when flow stops before the end of the start.
@@ -813,7 +821,7 @@ impl<R: Runner> Run<R> {
             return self.send(&self.kept.sessions[&agent], &text).await;
         }
 
-        let system = &self.loaded.systems[&agent];
+        let system = &self.loaded().systems[&agent];
         let file = self.folder.join("systems").join(format!("{agent}.md"));
 
         write(&file, system).await?;
@@ -824,7 +832,7 @@ impl<R: Runner> Run<R> {
             title: &format!("{} #{} {task}", opening.repo, opening.subject),
             worktree: self.desk()?,
             conversation: &name,
-            agent: &self.loaded.workflow.agents[&agent],
+            agent: &self.loaded().workflow.agents[&agent],
             system: (!system.is_empty()).then_some(file.as_path()),
             prompt: &prompt,
         };
@@ -843,43 +851,36 @@ impl<R: Runner> Run<R> {
         sent.map_err(RunError::Runner)
     }
 
-    /// Removes the worktree, when flow made it and its branch is no longer on the forge: a restart goes on in it while its
-    /// pull request may. One that holds changes stays too, and the news of the run say so.
-    async fn clean(&mut self) -> Result<(), RunError> {
-        self.forget_gone().await?;
-
-        let Some(worktree) = self.left().map(Path::to_owned) else {
-            return Ok(());
-        };
-
-        // Kept when git cannot tell: a worktree that stays loses nothing.
-        match git::is_on_origin(&worktree).await {
-            Ok(false) => {}
-            Ok(true) => return Ok(()),
-            Err(GitError(why)) => {
-                tracing::warn!("{}: its worktree stays: {why}", self.name());
-
-                return Ok(());
-            }
+    /// The end of a run that ended or was stopped, once the maintainer is done with it: removes the worktree that flow
+    /// made, without force. A worktree of the maintainer stays. [`Runs::clean`](crate::Runs::clean) then puts its folder
+    /// away.
+    ///
+    /// # Errors
+    ///
+    /// When the run is not over, or its worktree stays, such as for changes that are in no commit: the run is then as it
+    /// was.
+    pub async fn clean(&mut self) -> Result<(), RunError> {
+        if !self.is_over() {
+            return Err(
+                self.not_now("only a run that ended or was stopped is cleaned: stop it first")
+            );
         }
 
-        if let Err(error) = self.runner.remove_worktree(&worktree).await {
-            tracing::warn!("{}: its worktree stays: {error}", self.name());
-
-            return Ok(());
+        if let Some(made) = self.left() {
+            remove_made(&self.runner, made).await?;
+            self.kept.worktree = None;
+            self.save().await?;
         }
 
-        self.kept.worktree = None;
-        self.save().await
+        Ok(())
     }
 
-    /// The worktree that no other run can have: until the end of the run, and then while it stays for a restart, or flow
-    /// is to remove it.
+    /// The worktree that no other run can have: until the end of the run, and then the one that flow made, until the
+    /// maintainer cleans the run.
     pub(crate) fn taken(&self) -> Option<&Path> {
-        match self.kept.status {
-            Status::Stopped => None,
-            Status::Ended => self.left(),
-            _ => self.worktree(),
+        match self.is_over() {
+            true => self.left(),
+            false => self.worktree(),
         }
     }
 
@@ -947,10 +948,10 @@ impl<R: Runner> Run<R> {
             scratch: scratch.display().to_string(),
             language: opening.language.clone(),
         };
-        let prompt = &self.loaded.prompts[task];
+        let prompt = &self.loaded().prompts[task];
 
         prompt
-            .fill(&self.loaded.workflow, self.journal().entries(), &facts)
+            .fill(&self.loaded().workflow, self.journal().entries(), &facts)
             .map_err(RunError::Value)
     }
 
@@ -1003,19 +1004,30 @@ impl<R: Runner> Run<R> {
             })
     }
 
+    /// The workflow of a run that goes on.
+    fn loaded(&self) -> &Loaded {
+        let loaded = self.loaded.as_ref();
+
+        loaded.expect(
+            "only a run that is over has no workflow, and it is read again before the run goes on",
+        )
+    }
+
     fn current(&self) -> &State {
-        &self.loaded.workflow.states[&self.kept.state]
+        &self.loaded().workflow.states[&self.kept.state]
     }
 
     /// The task of the state, and the name of its agent.
     fn task(&self) -> Result<(String, String), RunError> {
-        // The state of an ended run may be gone from its workflow.
-        let state = self.loaded.workflow.states.get(&self.kept.state);
-        let Some(task) = state.and_then(|state| state.task.as_ref()) else {
+        // The state of a run that is over may be gone from its workflow, or its workflow with it.
+        let workflow = self.loaded.as_ref().map(|loaded| &loaded.workflow);
+        let state = workflow.and_then(|workflow| workflow.states.get(&self.kept.state));
+        let (Some(workflow), Some(task)) = (workflow, state.and_then(|state| state.task.as_ref()))
+        else {
             return Err(self.not_now("it is over"));
         };
 
-        Ok((task.clone(), self.loaded.workflow.tasks[task].agent.clone()))
+        Ok((task.clone(), workflow.tasks[task].agent.clone()))
     }
 
     /// Whether an agent is at work, or waits for an answer.
@@ -1096,6 +1108,38 @@ fn reminder(task: &str) -> String {
     )
 }
 
+/// The end of the run kept in `folder`, which was over and that flow could not read: removes the worktree that flow made
+/// for it, as its file tells, without force. Nothing else of the run is read.
+///
+/// # Errors
+///
+/// When its file does not tell its worktree, or the worktree stays.
+pub(crate) async fn clean_unread<R: Runner>(runner: &R, folder: &Path) -> Result<(), RunError> {
+    let file = folder.join(KEPT);
+    let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
+    let kept: serde_json::Value =
+        serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
+    let is_given = !kept["opening"]["worktree"].is_null();
+
+    match kept["worktree"].as_str() {
+        Some(made) if !is_given => remove_made(runner, Path::new(made)).await,
+        _ => Ok(()),
+    }
+}
+
+/// Removes `made`, a worktree that flow made, without force, unless it is gone already.
+async fn remove_made<R: Runner>(runner: &R, made: &Path) -> Result<(), RunError> {
+    if !tokio::fs::try_exists(made).await.map_err(in_file(made))? {
+        return Ok(());
+    }
+
+    let removed = runner.remove_worktree(made).await;
+
+    removed.map_err(|error| {
+        RunError::NotNow(format!("its worktree {} stays: {error}", made.display()))
+    })
+}
+
 /// Whether the run kept in `folder` was over, when its file still tells it.
 pub(crate) async fn was_over(folder: &Path) -> bool {
     #[derive(Deserialize)]
@@ -1125,6 +1169,15 @@ async fn load(workflows: &Path, name: &str) -> Result<Loaded, RunError> {
 
 /// Makes a folder that was never there in `parent`, named `name` or close to it, and gives its name.
 pub(crate) async fn new_folder(parent: &Path, name: &str) -> Result<(String, PathBuf), RunError> {
+    new_folder_but(parent, name, None).await
+}
+
+/// [`new_folder`], with a name that `other` has no folder of either.
+pub(crate) async fn new_folder_but(
+    parent: &Path,
+    name: &str,
+    other: Option<&Path>,
+) -> Result<(String, PathBuf), RunError> {
     let mut free = name.to_owned();
     let mut tries = 1;
 
@@ -1134,8 +1187,22 @@ pub(crate) async fn new_folder(parent: &Path, name: &str) -> Result<(String, Pat
 
     loop {
         let folder = parent.join(&free);
+        let is_other = match other {
+            Some(other) => {
+                let other = other.join(&free);
 
-        match tokio::fs::create_dir(&folder).await {
+                tokio::fs::try_exists(&other)
+                    .await
+                    .map_err(in_file(&other))?
+            }
+            None => false,
+        };
+        let made = match is_other {
+            true => Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+            false => tokio::fs::create_dir(&folder).await,
+        };
+
+        match made {
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
                 tries += 1;
                 free = format!("{name}-{tries}");

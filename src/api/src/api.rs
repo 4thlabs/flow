@@ -21,7 +21,8 @@ quoll::api! {
 
     /// What the maintainer does.
     pub group Runs {
-        /// Has flow write to your session from now on, when a run asks, is paused or ends: do not poll. Call it before
+        /// Has flow write to your session from now on, when a run asks, is paused or ends: do not poll. A run that ended
+        /// waits for the maintainer until `runs_clean`. Call it before
         /// you start a run, and again when `ORCA_TERMINAL_HANDLE` has changed, such as after a restart of Orca. Gives the
         /// runs that wait for the maintainer, the user of your session. Their questions come to you: show each one in
         /// full, and never answer in their place. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
@@ -45,14 +46,20 @@ quoll::api! {
         /// Starts the task of a paused run again, or goes on from its report when the task was done. The agent has a new
         /// conversation: while the one of the task is still there, `runs_say` keeps what it knows. With a `state` of its
         /// workflow, the run goes on at that state instead, with its journal, and does its task there: its agent is
-        /// stopped first, when one is at work, asks or is paused, and a run that ended goes back to the queue, and goes
-        /// on in its worktree, which stays while its branch is on the forge. `body` is then the maintainer's words, as they are, for the agents: why
+        /// stopped first, when one is at work, asks or is paused, and a run that ended goes back to the queue, at the place
+        /// it had in its order, and goes on in its worktree, so in its pull request. `body` is then the maintainer's words, as they are, for the agents: why
         /// the run goes there. Only a stopped run is refused.
         POST "/runs/{run}/restart?state={state}"
             => restart(run: String, state: Option<String>, words: Option<String>) -> Run;
         /// Stops a run and its agents for good, so only when the maintainer says to. Its branch, its worktree and its
         /// pull request stay.
         POST "/runs/{run}/stop" => stop(run: String) -> Run;
+        /// The end of a run that ended or was stopped, once the maintainer is done with it: flow removes the worktree that
+        /// it made, without force, and the run leaves every list. Its folder, with its journal, is kept in `cleaned/`, in
+        /// the folder of the runs. A worktree with changes in no commit stays, and the run with it; a worktree of the
+        /// maintainer is never removed. A run that flow could not read is cleaned too, from the worktree that its file
+        /// names. Gives the folder where its journal is kept.
+        POST "/runs/{run}/clean" => clean(run: String) -> String;
     }
 }
 

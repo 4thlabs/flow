@@ -1,6 +1,6 @@
 //! Every run that flow knows, each in its folder.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +13,8 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
 use crate::news::News;
 use crate::run::{
-    Opening, Run, RunError, Status, absolute, blocking, in_file, new_folder, replace, was_over,
+    Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file, new_folder,
+    new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
 use crate::turns::{Turn, Turns};
@@ -37,6 +38,8 @@ pub struct Runs<R: Runner> {
     closes: AtomicBool,
     news: UnboundedSender<News>,
     turns: Mutex<BTreeMap<String, Turns>>,
+    /// The runs that were over and that flow could not read: the maintainer can still clean them.
+    unread: Mutex<BTreeSet<String>>,
 }
 
 type Shared<R> = Arc<AsyncMutex<Run<R>>>;
@@ -63,6 +66,9 @@ impl Places {
 
 /// The file of [`Places::wanted`], in the folder of the runs.
 const WANTED: &str = "parallel";
+
+/// The folder of the runs that the maintainer cleaned, in the folder of the runs. It holds no run of flow.
+const CLEANED: &str = "cleaned";
 
 /// A run that went wrong, by its name, and why.
 pub type Failure = (String, RunError);
@@ -121,6 +127,7 @@ impl<R: Runner> Runs<R> {
             closes: AtomicBool::new(false),
             news,
             turns: Mutex::default(),
+            unread: Mutex::new(left_out.iter().map(|(name, _)| name.clone()).collect()),
         };
 
         for (name, run) in opened {
@@ -150,7 +157,10 @@ impl<R: Runner> Runs<R> {
             self.refuse_taken(worktree, None).await?;
         }
 
-        let (name, folder) = new_folder(&self.folder, &name_of(&opening)).await?;
+        // Never the name of a run that was cleaned: its branch, which is the name, may still be there.
+        let cleaned = self.folder.join(CLEANED);
+        let (name, folder) =
+            new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned)).await?;
         let created = Run::create(
             self.runner.clone(),
             &self.workflows,
@@ -398,19 +408,60 @@ impl<R: Runner> Runs<R> {
         Some(run.turn_ended(conversation, turn).await)
     }
 
-    /// The news of each run that waits for the maintainer.
+    /// The news of each run that waits for the maintainer: one that ended waits until they clean it.
     pub async fn waiting(&self) -> Vec<News> {
         let mut waiting = Vec::new();
 
         for (name, run) in self.all() {
-            let run = run.lock().await;
-
-            if !run.is_over() {
-                waiting.extend(run.news(&name));
-            }
+            waiting.extend(run.lock().await.news(&name));
         }
 
         waiting
+    }
+
+    /// The end of the run `name`, once the maintainer is done with it: [`Run::clean`] removes the worktree that flow made,
+    /// and its folder, with its journal, goes to `cleaned/` in the folder of the runs. It leaves every list. A run that was
+    /// over and that flow could not read is cleaned as its file tells its worktree. Gives where its folder went, or `None`
+    /// when there is no such run.
+    ///
+    /// # Errors
+    ///
+    /// When the run is not over, its worktree stays, or its folder cannot be put away: it stays a run of flow.
+    pub async fn clean(&self, name: &str) -> Option<Result<PathBuf, RunError>> {
+        // First, as `queue` and `restart`: no run takes its name, nor goes on in it, while it goes.
+        let _queuing = self.queuing.lock().await;
+        let run = self.run(name).await;
+
+        if run.is_none() && !self.set_unread().contains(name) {
+            return None;
+        }
+
+        let cleaned = async {
+            let folder = match run {
+                Some(mut run) => {
+                    run.clean().await?;
+                    run.folder().to_owned()
+                }
+                None => {
+                    let folder = self.folder.join(name);
+
+                    clean_unread(&self.runner, &folder).await?;
+                    folder
+                }
+            };
+            // Its folder may have the name of a run cleaned before.
+            let (_, put_away) = new_folder(&self.folder.join(CLEANED), name).await?;
+
+            tokio::fs::rename(&folder, &put_away)
+                .await
+                .map_err(in_file(&put_away))?;
+            self.map().remove(name);
+            self.map_turns().remove(name);
+            self.set_unread().remove(name);
+            Ok(put_away)
+        };
+
+        Some(cleaned.await)
     }
 
     /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, asks an agent
@@ -485,6 +536,10 @@ impl<R: Runner> Runs<R> {
         runs.iter()
             .map(|(name, run)| (name.clone(), Arc::clone(run)))
             .collect()
+    }
+
+    fn set_unread(&self) -> MutexGuard<'_, BTreeSet<String>> {
+        self.unread.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn map_turns(&self) -> MutexGuard<'_, BTreeMap<String, Turns>> {

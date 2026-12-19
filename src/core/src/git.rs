@@ -27,31 +27,6 @@ pub(crate) async fn fetch(path: &Path) -> Result<(), GitError> {
     git(path, &["fetch", "--quiet", "origin"]).await.map(drop)
 }
 
-/// Whether `origin` has the branch of `worktree`: its pull request may go on. A worktree on no branch has none there.
-/// Asked of `origin` itself, as what the repository knows of it may be old.
-pub(crate) async fn is_on_origin(worktree: &Path) -> Result<bool, GitError> {
-    let branch = git(worktree, &["branch", "--show-current"]).await?;
-
-    if branch.is_empty() {
-        return Ok(false);
-    }
-
-    let reference = format!("refs/heads/{branch}");
-    let args = ["ls-remote", "--quiet", "--exit-code", "origin", &reference];
-    let output = run(worktree, &args).await?;
-
-    // Git says that `origin` has no such reference with 2, and any other failure with another code.
-    match output.status.code() {
-        Some(0) => Ok(true),
-        Some(2) => Ok(false),
-        _ => Err(failed(
-            worktree,
-            &args,
-            String::from_utf8_lossy(&output.stderr).trim(),
-        )),
-    }
-}
-
 /// The branch of `worktree`.
 pub(crate) async fn branch(worktree: &Path) -> Result<String, GitError> {
     let branch = git(worktree, &["branch", "--show-current"]).await?;
