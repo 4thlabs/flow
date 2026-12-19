@@ -429,7 +429,11 @@ impl<R: Runner> Run<R> {
             // has not checked: the maintainer mends the workflow, then starts the task again. The agent must not mend
             // what is not wrong.
             Err(CheckError::Value(error)) => {
-                self.pause(error.to_string()).await?;
+                let why = format!(
+                    "{error}: mend the workflow, start flow again for it to read it, then restart the task"
+                );
+
+                self.pause(why).await?;
 
                 return Err(RunError::NotNow(format!(
                     "the workflow cannot check this report, as {error}. The run waits for the maintainer: end your \

@@ -70,34 +70,6 @@ pub(super) fn refused_name(name: &str) -> Option<&'static str> {
     }
 }
 
-/// Whether `expression` gives true or false, as a guard: what is known of it from its last step alone.
-fn gives_true_or_false(expression: &Expr) -> bool {
-    match expression {
-        Expr::Literal(LiteralValue::Boolean(_)) => true,
-        // `has(p.root)`.
-        Expr::Select(select) => select.test,
-        Expr::Call(call) => [
-            operators::LOGICAL_AND,
-            operators::LOGICAL_OR,
-            operators::LOGICAL_NOT,
-            operators::EQUALS,
-            operators::NOT_EQUALS,
-            operators::LESS,
-            operators::LESS_EQUALS,
-            operators::GREATER,
-            operators::GREATER_EQUALS,
-            operators::IN,
-        ]
-        .contains(&call.func_name.as_str()),
-        // `exists` and `all` start from true or false.
-        Expr::Comprehension(comprehension) => matches!(
-            comprehension.accu_init.expr,
-            Expr::Literal(LiteralValue::Boolean(_))
-        ),
-        _ => false,
-    }
-}
-
 /// What an expression gives, as far as it tells which keys can be read from it.
 #[derive(Debug, Clone, PartialEq)]
 enum Shape {
@@ -249,7 +221,7 @@ impl<'a> Checker<'a> {
         let expression = check.program.expression();
         let shape = Walk::new(self, at, finder).shape_of(expression);
         let is_texts = match &shape {
-            Shape::Any | Shape::Nothing => !gives_true_or_false(&expression.expr),
+            Shape::Any | Shape::Nothing => !self.gives_true_or_false(&expression.expr, 0),
             Shape::List(element) => matches!(**element, Shape::Any | Shape::Nothing | Shape::Value),
             _ => false,
         };
@@ -259,6 +231,58 @@ impl<'a> Checker<'a> {
                 at,
                 "a check must give a list of texts, the problems that it finds",
             );
+        }
+    }
+
+    /// Whether `expression` gives true or false, as a guard: what is known of it from its last step, through the `let`
+    /// that it names. `depth` stops at a `let` that uses itself, which is told already.
+    fn gives_true_or_false(&self, expression: &Expr, depth: usize) -> bool {
+        const BOOLEAN: [&str; 14] = [
+            operators::LOGICAL_AND,
+            operators::LOGICAL_OR,
+            operators::LOGICAL_NOT,
+            operators::EQUALS,
+            operators::NOT_EQUALS,
+            operators::LESS,
+            operators::LESS_EQUALS,
+            operators::GREATER,
+            operators::GREATER_EQUALS,
+            operators::IN,
+            "contains",
+            "startsWith",
+            "endsWith",
+            "matches",
+        ];
+
+        if depth > self.lets.len() {
+            return false;
+        }
+
+        match expression {
+            Expr::Literal(LiteralValue::Boolean(_)) => true,
+            // `has(p.root)`.
+            Expr::Select(select) => select.test,
+            Expr::Call(call) if call.func_name == operators::CONDITIONAL => call.args[1..]
+                .iter()
+                .any(|branch| self.gives_true_or_false(&branch.expr, depth)),
+            Expr::Call(call) => BOOLEAN.contains(&call.func_name.as_str()),
+            // `exists` and `all` give what starts as true or false, `exists_one` a comparison.
+            Expr::Comprehension(comprehension) => match &comprehension.result.expr {
+                Expr::Ident(name) if *name == comprehension.accu_var => matches!(
+                    comprehension.accu_init.expr,
+                    Expr::Literal(LiteralValue::Boolean(_))
+                ),
+                result => self.gives_true_or_false(result, depth),
+            },
+            Expr::Ident(name) => {
+                let name = name.strip_prefix('.').unwrap_or(name);
+                let named = self.lets.get(name).and_then(|(_, expression)| *expression);
+
+                named.is_some_and(|named| {
+                    self.gives_true_or_false(&named.program.expression().expr, depth + 1)
+                })
+            }
+            _ => false,
         }
     }
 

@@ -281,6 +281,18 @@ fn a_wrong_check_is_refused() {
             "31: a check must give a list of texts, the problems that it finds",
         ),
         (
+            "report.points.exists_one(p, has(p.text))",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.summary.contains('x')",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "size(wrong) > 0 ? true : []",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
             "report.points.map(p, p.txt)",
             "31: a point has no key \"txt\"",
         ),
@@ -294,6 +306,16 @@ fn a_wrong_check_is_refused() {
 
         assert_eq!(problems(&text), expected, "{check}");
     }
+
+    // Through a `let`.
+    let named = TRANSLATION.replace("[let]\n", "[let]\nclean = \"size(wrong) == 0\"\n");
+    let problems_of_named = problems(&format!("{named}\n[check]\nc = \"clean\"\n"));
+
+    assert!(
+        problems_of_named
+            .ends_with(": a check must give a list of texts, the problems that it finds"),
+        "{problems_of_named}"
+    );
 
     let right = "report.points.map(p, p.text + ' is wrong')";
 

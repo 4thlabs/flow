@@ -22,7 +22,8 @@ pub enum CheckError {
     Value(EvalError),
 }
 
-/// Checks what the form of `report` does not say: the rules of flow, then the checks of `workflow`. It ends the task
+/// Checks what the form of `report` does not say: the rules of flow, then the checks of `workflow` on a report that a
+/// guard reads, `done` or `nothing_to_do`. It ends the task
 /// `task`, `head` is the `HEAD` of the worktree now, and `journal` has the entries before it.
 ///
 /// # Errors
@@ -48,7 +49,12 @@ pub fn check(
     check_questions(report, &mut problems);
     check_ids(report, &mut problems);
 
-    let (found, no_value) = workflow.refusals(report, journal);
+    // Only a report that a guard reads: one that asks or fails reaches the maintainer as it is.
+    let is_read = matches!(report.outcome, Outcome::Done | Outcome::NothingToDo);
+    let (found, no_value) = match is_read {
+        true => workflow.refusals(report, journal),
+        false => (Vec::new(), None),
+    };
 
     problems.extend(found);
 

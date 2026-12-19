@@ -60,8 +60,7 @@ impl<'a> Values<'a> {
         Self::of(lets, journal, &numbered, report)
     }
 
-    /// For the checks of `report`, which comes after `journal`: `journal` and `reports` hold what was there before it,
-    /// whatever its outcome.
+    /// For the checks of `report`, which comes after `journal`: `journal` and `reports` hold what was there before it.
     pub(super) fn before(
         lets: &'a BTreeMap<String, Expression>,
         journal: &[Entry],

@@ -173,7 +173,7 @@ fn every_problem_is_given() {
     );
 }
 
-/// `report` is the one that comes, whatever its outcome, and `reports` those before it: `H2` failed, and is in none.
+/// `report` is the one that comes, and `reports` those before it: `H2` failed, and is in none.
 #[test]
 fn the_checks_of_the_workflow_refuse_a_report() {
     let workflow = parse(&format!("{TRANSLATION}{WITH_CHECKS}"));
@@ -192,9 +192,20 @@ fn the_checks_of_the_workflow_refuse_a_report() {
         (Outcome::Done, vec![finding("L2", Severity::Low, None)], ""),
         (Outcome::Done, vec![finding("H2", Severity::Low, None)], ""),
         (
+            Outcome::NothingToDo,
+            vec![finding("H3", Severity::High, None)],
+            "H3 has no detail",
+        ),
+        // No guard reads a report that asks or fails: it is not checked, and the agent can always ask.
+        (
             Outcome::NeedsDecision,
             vec![question(), finding("H3", Severity::High, None)],
-            "H3 has no detail",
+            "",
+        ),
+        (
+            Outcome::Failed,
+            vec![finding("H3", Severity::High, None)],
+            "",
         ),
         (
             Outcome::Done,
