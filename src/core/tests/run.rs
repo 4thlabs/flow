@@ -7,7 +7,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use flow_api::{Outcome, Point, Report, Severity};
+use flow_api::{Outcome, Point, Report, Said};
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
@@ -52,6 +52,14 @@ do = "mend"
 next = [{ id = "M", to = "Read" }]
 
 [state.End]
+
+[points.finding]
+about = "Something to fix."
+keys = { text = "text: What is wrong.", id = "text: Its name." }
+
+[points.follow_up]
+about = "Something seen outside the task."
+keys = { text = "text: What was seen." }
 "#;
 
 /// A runner whose agents do nothing. An agent is its number, from 1.
@@ -156,7 +164,19 @@ impl Runner for Stage {
         let prompt = fs::read_to_string(start.prompt).expect("the prompt");
         let system = start
             .system
-            .map(|file| fs::read_to_string(file).expect("the system"));
+            .expect("a system prompt, with the points at least");
+        let system = fs::read_to_string(system).expect("the system");
+        // Every agent reads the kinds of points of its workflow, after the files of its own.
+        let (own, points) = system
+            .split_once("# The points of your report")
+            .expect("the points");
+
+        assert!(
+            points.contains("- `finding`: Something to fix."),
+            "{points}"
+        );
+
+        let system = Some(own.trim_end()).filter(|own| !own.is_empty());
         let is_slow = self.scene.lock().expect("the scene").is_slow;
 
         if is_slow {
@@ -357,23 +377,16 @@ fn commit(worktree: &Path) {
 }
 
 fn finding() -> Point {
-    Point::Finding {
-        text: "x".to_owned(),
-        id: "F1".to_owned(),
-        severity: Severity::High,
-        r#where: "a.rs:1".to_owned(),
-        detail: None,
-        root: None,
-        again: None,
-    }
+    Point::new("finding", [("text", Said::from("x")), ("id", "F1".into())])
 }
 
 fn question() -> Point {
-    Point::Question {
-        text: "Which one?".to_owned(),
-        options: vec!["a".to_owned(), "b".to_owned()],
-        detail: None,
-    }
+    let options = Said::Texts(vec!["a".to_owned(), "b".to_owned()]);
+
+    Point::new(
+        "question",
+        [("text", "Which one?".into()), ("options", options)],
+    )
 }
 
 /// Gives the report of the task `task`, and lets the run act on it.
@@ -474,11 +487,7 @@ async fn a_check_with_no_value_pauses_the_run() {
     fs::write(&file, format!("{WORKFLOW}{check}")).expect("it writes");
 
     let mut run = place.start(&stage).await.expect("it starts");
-    let point = Point::FollowUp {
-        text: "x".to_owned(),
-        r#where: "a.rs:1".to_owned(),
-        detail: None,
-    };
+    let point = Point::new("follow_up", [("text", Said::from("x"))]);
     let report = place.report("write", Outcome::Done, vec![point]);
     let error = run.report(report).await.expect_err("no value");
 

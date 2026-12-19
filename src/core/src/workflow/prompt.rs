@@ -50,7 +50,7 @@ impl Prompt {
     /// Every wrong expression of the text, and a `{{` with no `}}`.
     pub fn parse(text: &str, workflow: &Workflow) -> Result<Self, Problems> {
         let mut finder = Finder::new(text);
-        let mut checker = Checker::for_prompt(&workflow.lets);
+        let mut checker = Checker::for_prompt(&workflow.lets, &workflow.points);
         let mut pieces = Vec::new();
         let mut rest = text;
 

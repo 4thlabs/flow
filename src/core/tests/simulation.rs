@@ -16,9 +16,9 @@ use std::ops::RangeInclusive;
 use std::{env, thread};
 
 use cases::{Cases, folders};
-use flow_api::{Outcome, Point, Severity};
+use flow_api::{Outcome, Point, Said};
 use flow_core::journal::{Entry, What, reports};
-use flow_core::workflow::{Loaded, Workflow};
+use flow_core::workflow::{Form, Kind, Loaded, Points, QUESTION, Workflow};
 use flow_core::{CheckError, check};
 use made_up::{push, report, run, step, words};
 
@@ -70,7 +70,7 @@ fn mended(
     let mut tries = 0;
 
     loop {
-        let what = random_report(task, head, journal, is_hard, draw);
+        let what = random_report(task, head, journal, is_hard, draw, &workflow.points);
 
         let What::Report { report } = &what else {
             return Ok(what);
@@ -84,104 +84,103 @@ fn mended(
     }
 }
 
-/// The report of a made-up agent, which may say anything, whatever its task. When `is_hard`, it always finds something.
-fn random_report(task: &str, head: u64, journal: &[Entry], is_hard: bool, draw: &mut Draw) -> What {
+/// The report of a made-up agent, which may give any point of the kinds of `points`, whatever its task. When
+/// `is_hard`, it always finds something: a point of each kind at least.
+fn random_report(
+    task: &str,
+    head: u64,
+    journal: &[Entry],
+    is_hard: bool,
+    draw: &mut Draw,
+    points: &Points,
+) -> What {
     // An agent that had nothing to do finds nothing.
     let outcome = match !is_hard && draw.under(8) == 0 {
         true => Outcome::NothingToDo,
         false => Outcome::Done,
     };
-    let count = match (is_hard, outcome) {
-        (true, _) => 1,
-        (false, Outcome::NothingToDo) => 0,
-        (false, _) => draw.under(3),
-    };
-    let mut points: Vec<Point> = (0..count)
-        .map(|i| random_finding(&format!("F{}-{i}", journal.len()), journal, draw))
-        .collect();
+    let earlier = named(journal, points);
+    let mut made = Vec::new();
 
-    // Some of the last findings, as one that was fixed long ago is not fixed again.
-    for id in findings(journal, None).into_iter().rev().take(3) {
-        if draw.under(3) > 0 {
-            points.push(fixed(id));
+    // A guard may read any kind of point. There is no `question`: flow handles it before the guards.
+    let kinds = points.kinds().iter().filter(|(name, _)| *name != QUESTION);
+
+    for (name, kind) in kinds {
+        let count = match (is_hard, outcome) {
+            (true, _) => 1,
+            (false, Outcome::NothingToDo) => 0,
+            // Each kind now and then, as a real report has few points.
+            (false, _) if draw.under(3) > 0 => 0,
+            (false, _) => 1 + draw.under(2),
+        };
+
+        for i in 0..count {
+            let fresh = format!("P{}-{i}", journal.len());
+
+            made.push(random_point(name, kind, &fresh, &earlier, draw));
         }
     }
 
-    // A guard may read any kind of point. There is no `question`: flow handles it before the guards.
-    let declined = findings(journal, None).pop().filter(|_| draw.under(2) == 0);
-
-    points.extend(others(declined).into_iter().filter(|_| draw.under(4) == 0));
-    report(task, outcome, head, points)
+    report(task, outcome, head, made)
 }
 
-/// A finding called `id`, often of the type of an earlier one when it is high. Its keys that can be left out are drawn
-/// too, as a check of the workflow may ask for them.
-fn random_finding(id: &str, journal: &[Entry], draw: &mut Draw) -> Point {
-    let severity = match draw.under(2) {
-        0 => Severity::Low,
-        _ => Severity::High,
-    };
-    let earlier = findings(journal, Some(Severity::High));
-    let again = match severity == Severity::High && !earlier.is_empty() && draw.under(10) < 7 {
-        true => Some(earlier[draw.under(earlier.len() as u64) as usize].to_owned()),
-        false => None,
-    };
-    let mut maybe = || (draw.under(2) == 0).then(|| "x".to_owned());
+/// A point of `kind`, with each of its keys that can be left out a third of the time, as a check of the workflow may ask
+/// for one: more often, the checks refuse most reports, and the runs are slow. A text names an earlier one, as `again` or
+/// a `fixed` does, and an `id` is `fresh` 3 times out of 4.
+fn random_point(name: &str, kind: &Kind, fresh: &str, earlier: &[&str], draw: &mut Draw) -> Point {
+    let mut point = Point::new(name, []);
 
-    Point::Finding {
-        text: "x".to_owned(),
-        id: id.to_owned(),
-        severity,
-        r#where: "a.rs:1".to_owned(),
-        detail: maybe(),
-        root: maybe(),
-        again,
+    for (key, declared) in &kind.keys {
+        if !declared.is_required && draw.under(3) > 0 {
+            continue;
+        }
+
+        // An `id` names a new point 3 times out of 4, and another text always names an earlier one, as `again` does:
+        // `text` or `where` are read by no guard.
+        let odds = if key == "id" { 4 } else { 1 };
+        let mut named = || match earlier.is_empty() || draw.under(odds) > 0 {
+            true => None,
+            false => Some(earlier[draw.under(earlier.len() as u64) as usize]),
+        };
+        let said = match &declared.form {
+            Form::OneOf(values) => {
+                Said::Text(values[draw.under(values.len() as u64) as usize].clone())
+            }
+            Form::Texts => Said::Texts(vec!["x".to_owned()]),
+            Form::Text if key == "id" => Said::from(named().unwrap_or(fresh)),
+            Form::Text => Said::from(named().unwrap_or("x")),
+        };
+
+        point.keys.insert(key.clone(), said);
     }
+
+    point
 }
 
-/// The ids of the findings of `journal`, or of those of `severity`.
-fn findings(journal: &[Entry], severity: Option<Severity>) -> Vec<&str> {
+/// The last texts that the points of `journal` named, such as their `id` and their `again`, which a made-up agent may
+/// name again. Its other texts are `x`.
+fn named<'a>(journal: &'a [Entry], kinds: &Points) -> Vec<&'a str> {
     let points = reports(journal).flat_map(|(_, report)| &report.points);
+    let mut named: Vec<&str> = Vec::new();
 
-    points
-        .filter_map(|point| match point {
-            Point::Finding {
-                id, severity: its, ..
-            } if severity.is_none_or(|severity| severity == *its) => Some(id.as_str()),
-            _ => None,
-        })
-        .collect()
-}
+    for point in points {
+        let kind = &kinds.kinds()[&point.kind];
+        let texts =
+            point
+                .keys
+                .iter()
+                .filter_map(|(key, said)| match (said, &kind.keys[key].form) {
+                    (Said::Text(text), Form::Text) if text != "x" => Some(text.as_str()),
+                    _ => None,
+                });
 
-/// One point of each other kind. The departure is about the finding `declined`, if any.
-fn others(declined: Option<&str>) -> [Point; 3] {
-    let text = || "x".to_owned();
-
-    [
-        Point::Departure {
-            text: text(),
-            id: declined.map(str::to_owned),
-            detail: None,
-        },
-        Point::FollowUp {
-            text: text(),
-            r#where: text(),
-            detail: None,
-        },
-        Point::Answer {
-            text: text(),
-            r#where: text(),
-            detail: None,
-        },
-    ]
-}
-
-fn fixed(id: &str) -> Point {
-    Point::Fixed {
-        text: "x".to_owned(),
-        id: id.to_owned(),
-        detail: None,
+        for text in texts {
+            named.retain(|known| *known != text);
+            named.push(text);
+        }
     }
+
+    named[named.len().saturating_sub(6)..].to_vec()
 }
 
 /// The state where the maintainer sends the run, now and then: any one, as a restart can lead to each. A run that

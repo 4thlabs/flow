@@ -34,6 +34,44 @@ sent     = "journal.filter(e, has(e.state))"
 to_merge = "size(sent) > 0 && sent[size(sent) - 1].state == 'Merge' && reports.filter(r, r.n > sent[size(sent) - 1].n).all(r, r.task == 'pr' || (r.task == 'merge' && r.outcome == 'nothing_to_do' && !r.points.exists(p, p.kind == 'finding')))"
 asked    = "size(sent) == 0 ? '' : sent[size(sent) - 1].words"  # for the merge, at each try
 
+# The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
+[points.finding]
+about = "Something to fix."
+keys.text     = "text: What is wrong."
+keys.id       = "text: Its name, unique in the report, and kept when the same one is found again."
+keys.severity = "high | low: How much it weighs."
+keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
+keys.detail   = "text?: What shows it, and how to fix it."
+
+[points.fixed]
+about = "A finding that the task was sent, and fixed."
+keys.text   = "text: What was done."
+keys.id     = "text: The `id` of the finding."
+keys.detail = "text?: Its test."
+
+[points.departure]
+about = "What the issue or a finding says, what was done instead, and why."
+keys.text   = "text: What was done instead."
+keys.id     = "text?: The `id` of the finding, when it is about one."
+keys.detail = "text?: Why."
+
+[points.follow_up]
+about = "Something seen outside the task, and left alone."
+keys.text   = "text: What was seen."
+keys.where  = "text: A file and its line."
+keys.detail = "text?: What shows it."
+
+[points.answer]
+about = "The answer to a review thread."
+keys.text   = "text: The answer."
+keys.where  = "text: The id of the thread."
+keys.detail = "text?: What shows it."
+
+# The checks of a report that comes, each giving the problems that it finds: flow refuses the report with them, and the
+# agent sends it again. A guard names a finding by its `id`: two in one report would be one.
+[check]
+unique_ids = '''report.points.filter(p, p.kind == 'finding' && report.points.filter(q, q.kind == 'finding' && q.id == p.id).size() > 1).map(p, 'the finding "' + p.id + '" has the id of another finding of the report')'''
+
 [state.Dev]
 do   = "code"
 next = [

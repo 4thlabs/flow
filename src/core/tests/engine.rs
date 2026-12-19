@@ -1,13 +1,12 @@
 //! Takes the transitions of a workflow in chosen cases, and fills its prompts.
 
 use Outcome::Done;
-use Severity::Low;
-use flow_api::{Outcome, Point, Severity};
+use flow_api::{Outcome, Point, Said};
 
 use flow_core::journal::{Entry, What};
 use flow_core::{Prompt, Workflow};
 use made_up::{finding, push, report, run, step, words};
-use workflows::{TRANSLATION, parse};
+use workflows::{POINTS, TRANSLATION, parse};
 
 #[path = "fixtures/reports.rs"]
 mod made_up;
@@ -33,7 +32,7 @@ fn another_workflow_takes_its_own_transitions() {
 
     push(
         &mut journal,
-        report("proofread", Done, 1, vec![finding("F1", Low, None)]),
+        report("proofread", Done, 1, vec![finding("F1", "low", None)]),
     );
     assert_eq!(step(&workflow, "Proofread", &journal).1, "Draft");
 
@@ -61,12 +60,9 @@ fn a_guard_with_no_value_is_told() {
             "`dyn(1)` has no value: it gives neither true nor false",
         ),
     ] {
-        let workflow = parse(&TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard));
-        let point = Point::FollowUp {
-            text: "x".to_owned(),
-            r#where: "a.rs:1".to_owned(),
-            detail: None,
-        };
+        let guarded = TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard);
+        let workflow = parse(&format!("{guarded}{POINTS}"));
+        let point = Point::new("follow_up", [("text", Said::from("x"))]);
         let mut journal = Vec::new();
 
         push(&mut journal, report("proofread", Done, 1, vec![point]));
@@ -83,16 +79,18 @@ fn a_guard_with_no_value_is_told() {
 fn a_prompt_is_filled() {
     let workflow = parse(TRANSLATION);
     let mut journal = Vec::new();
-    let trap = Point::FollowUp {
-        text: "a {{run.branch}} trap".to_owned(),
-        r#where: "a.rs:1".to_owned(),
-        detail: None,
-    };
+    let trap = Point::new(
+        "follow_up",
+        [
+            ("text", "a {{run.branch}} trap".into()),
+            ("where", "a.rs:1".into()),
+        ],
+    );
 
     push(&mut journal, report("code", Done, 1, vec![]));
     push(
         &mut journal,
-        report("review", Done, 1, vec![finding("F1", Low, None), trap]),
+        report("review", Done, 1, vec![finding("F1", "low", None), trap]),
     );
 
     for (prompt, expected) in [

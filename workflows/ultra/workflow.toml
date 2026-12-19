@@ -52,10 +52,47 @@ asked      = "size(sent) == 0 ? '' : sent[size(sent) - 1].words"  # for the merg
 # agent sends it again. `report` is the one that comes, `reports` those before it. A bug that comes back is named by
 # `again`, to the first `high` of its root: the guards R3 and R4 count on it.
 [check]
+unique_ids = '''report.points.filter(p, p.kind == 'finding' && report.points.filter(q, q.kind == 'finding' && q.id == p.id).size() > 1).map(p, 'the finding "' + p.id + '" has the id of another finding of the report')'''
 root_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.root) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `root`, and is not `high`')'''
 again_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `again`, and is not `high`')'''
 again_names_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && !reports.exists(r, r.points.exists(q, q.kind == 'finding' && q.severity == 'high' && q.id == p.again))).map(p, 'again is "' + p.again + '", which is no `high` finding of an earlier report')'''
 a_new_id_for_a_new_high = '''report.points.filter(p, p.kind == 'finding' && p.severity == 'high' && !has(p.again) && reports.exists(r, r.points.exists(q, q.kind == 'finding' && q.severity == 'high' && q.id == p.id))).map(p, '"' + p.id + '" is an earlier `high` finding: for the same bug, set `again` to it, else give a new id')'''
+
+# The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
+[points.finding]
+about = "Something to fix."
+keys.text     = "text: What is wrong."
+keys.id       = "text: Its name, unique in the report, and kept when the same one is found again."
+keys.severity = "high | low: How much it weighs."
+keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
+keys.detail   = "text?: What shows it, and how to fix it."
+keys.root     = """text?: Its root: the fix that would have prevented it, beyond the line where it shows. A later \
+review may compare it with the root of what it finds."""
+keys.again    = "text?: The `id` of the earlier finding of the same type."
+
+[points.fixed]
+about = "A finding that the task was sent, and fixed."
+keys.text   = "text: What was done."
+keys.id     = "text: The `id` of the finding."
+keys.detail = "text?: Its test."
+
+[points.departure]
+about = "What the issue or a finding says, what was done instead, and why."
+keys.text   = "text: What was done instead."
+keys.id     = "text?: The `id` of the finding, when it is about one."
+keys.detail = "text?: Why."
+
+[points.follow_up]
+about = "Something seen outside the task, and left alone."
+keys.text   = "text: What was seen."
+keys.where  = "text: A file and its line."
+keys.detail = "text?: What shows it."
+
+[points.answer]
+about = "The answer to a review thread."
+keys.text   = "text: The answer."
+keys.where  = "text: The id of the thread."
+keys.detail = "text?: What shows it."
 
 [state.Dev]
 do   = "code"

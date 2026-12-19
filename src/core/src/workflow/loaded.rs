@@ -21,7 +21,8 @@ pub struct Loaded {
     pub workflow: Workflow,
     /// The prompt of each task, by the name of the task.
     pub prompts: BTreeMap<String, Prompt>,
-    /// What is added to the system prompt of each agent, by the name of the agent. Empty when there is nothing.
+    /// What is added to the system prompt of each agent, by the name of the agent: its files, then the kinds of points of
+    /// the workflow.
     pub systems: BTreeMap<String, String>,
 }
 
@@ -131,7 +132,14 @@ impl Loaded {
                 }
             }
 
-            systems.insert(name.clone(), texts.join("\n"));
+            // Its report is the same for every workflow: its points are not.
+            let files = texts.join("\n");
+            let system = match files.trim_end() {
+                "" => workflow.points.prompt(),
+                files => format!("{files}\n\n{}", workflow.points.prompt()),
+            };
+
+            systems.insert(name.clone(), system);
         }
 
         if !wrong.is_empty() {

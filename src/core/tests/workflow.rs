@@ -1,7 +1,7 @@
 //! Reads workflows, right and wrong.
 
 use flow_core::Workflow;
-use workflows::{TRANSLATION, parse};
+use workflows::{POINTS, TRANSLATION, parse};
 
 #[path = "fixtures/workflows.rs"]
 mod workflows;
@@ -43,7 +43,7 @@ fn a_wrong_form_is_refused() {
         (
             "first",
             "frist",
-            "2: unknown field `frist`, expected one of `description`, `first`, `agents`, `tasks`, `let`, `check`, `state`",
+            "2: unknown field `frist`, expected one of `description`, `first`, `agents`, `tasks`, `let`, `check`, `points`, `state`",
         ),
         (
             "\"Draft\"",
@@ -273,7 +273,7 @@ fn a_wrong_check_is_refused() {
             "31: a check must give a list of texts, the problems that it finds",
         ),
         (
-            "report.points.exists(p, has(p.root))",
+            "report.points.exists(p, has(p.detail))",
             "31: a check must give a list of texts, the problems that it finds",
         ),
         (
@@ -285,11 +285,11 @@ fn a_wrong_check_is_refused() {
             "31: a check must give a list of texts, the problems that it finds",
         ),
         (
-            "report.points.map(p, has(p.root))",
+            "report.points.map(p, has(p.detail))",
             "31: a check must give a list of texts, the problems that it finds",
         ),
         (
-            "report.points.filter(p, p.kind == 'finding').map(p, p.severity == 'high')",
+            "report.points.filter(p, p.kind == 'question').map(p, p.text == 'x')",
             "31: a check must give a list of texts, the problems that it finds",
         ),
         (
@@ -330,6 +330,79 @@ fn a_wrong_check_is_refused() {
     parse(&format!("{TRANSLATION}\n[check]\nright = {right:?}\n"));
 }
 
+/// A guard reads the keys that the workflow declares, and those of `question`.
+#[test]
+fn a_guard_reads_the_keys_of_the_kinds_of_points() {
+    let guard = "size(wrong) > 0 && size(reports) < 10";
+
+    for right in [
+        "wrong.exists(p, p.severity == 'high' && has(p.again))",
+        "report.points.exists(p, size(p.options) > 1)",
+    ] {
+        let text = format!("{}{POINTS}", TRANSLATION.replace(guard, right));
+
+        Workflow::parse(&text).unwrap_or_else(|problems| panic!("{right}: {problems}"));
+    }
+
+    let wrong = format!(
+        "{}{POINTS}",
+        TRANSLATION.replace(guard, "wrong.exists(p, p.family == 'x')")
+    );
+
+    assert_eq!(problems(&wrong), "14: a point has no key \"family\"");
+}
+
+#[test]
+fn a_wrong_kind_of_point_is_refused() {
+    let first = TRANSLATION.lines().count();
+
+    for (kind, line, expected) in [
+        (
+            "[points.question]\nabout = \"x\"\n",
+            1,
+            "`question` is flow's own kind of point: a workflow does not declare it",
+        ),
+        (
+            "[points.finding]\nabout = \"x\"\nkeys.kind = \"text: x\"\n",
+            3,
+            "`kind` is flow's own key of a point",
+        ),
+        (
+            "[points.finding]\nkeys.id = \"text: x\"\n",
+            1,
+            "missing field `about`",
+        ),
+    ] {
+        assert_eq!(
+            problems(&format!("{TRANSLATION}{kind}")),
+            format!("{}: {expected}", first + line),
+            "{kind}"
+        );
+    }
+
+    for spec in [
+        "txt: x",
+        "text",
+        "text:",
+        "high: x",
+        "high | : x",
+        "high | high: x",
+        "high | low | ?: x",
+    ] {
+        let kind = format!("[points.finding]\nabout = \"x\"\nkeys.id = {spec:?}\n");
+
+        assert_eq!(
+            problems(&format!("{TRANSLATION}{kind}")),
+            format!(
+                "{}: \"id\": the form of a key is `text`, `texts`, or its values, as `high | low`, with `?` when it \
+                 can be left out, then `:` and what it means",
+                first + 3
+            ),
+            "{spec}"
+        );
+    }
+}
+
 #[test]
 fn the_variable_of_a_loop_hides_a_let() {
     let text = TRANSLATION.replace(
@@ -367,7 +440,9 @@ fn an_expression_can_use_all_of_cel() {
         "wrong.all(p, !has(p.again) || p.again.startsWith('F'))",
         "{'a': true}['a'] && {'a': true}.a",
     ] {
-        parse(&TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard));
+        let guarded = TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard);
+
+        parse(&format!("{guarded}{POINTS}"));
     }
 }
 

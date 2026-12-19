@@ -1,7 +1,11 @@
 //! The report that ends every task, the same for every workflow. Its docs go to the agents, with its JSON Schema.
 
+use std::collections::BTreeMap;
+use std::fmt;
+
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::de::{self, SeqAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// What an agent reports at the end of its task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -33,90 +37,101 @@ pub enum Outcome {
     Failed,
 }
 
-/// One thing that a report tells.
+/// One thing that a report tells: `question`, flow's own, or a kind that the workflow declares, with its keys. The
+/// system prompt of the agent says each kind and what its keys mean.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Point {
-    /// What only the maintainer can settle. Only in a report whose outcome is `needs_decision`.
-    Question {
-        /// The question, which stands on its own.
-        text: String,
-        /// The choices, the recommended one first.
-        options: Vec<String>,
-        /// Why it arises, and what each choice gives and costs.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-    },
-    /// Something to fix.
-    Finding {
-        /// What is wrong.
-        text: String,
-        /// Its name, unique in the report, and kept when the same one is found again.
-        id: String,
-        /// How much it weighs.
-        severity: Severity,
-        /// A file and its line, or what keeps a pull request from its merge.
-        r#where: String,
-        /// What shows it, and how to fix it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-        /// Its root: the fix that would have prevented it, beyond the line where it shows. A later review may compare
-        /// it with the root of what it finds.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        root: Option<String>,
-        /// The `id` of the earlier finding of the same type.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        again: Option<String>,
-    },
-    /// A finding that the task was sent, and fixed.
-    Fixed {
-        /// What was done.
-        text: String,
-        /// The `id` of the finding.
-        id: String,
-        /// Its test.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-    },
-    /// What the issue or a finding says, what was done instead, and why.
-    Departure {
-        /// What was done instead.
-        text: String,
-        /// The `id` of the finding, when it is about one.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        id: Option<String>,
-        /// Why.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-    },
-    /// Something seen outside the task, and left alone.
-    FollowUp {
-        /// What was seen.
-        text: String,
-        /// A file and its line.
-        r#where: String,
-        /// What shows it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-    },
-    /// The answer to a review thread.
-    Answer {
-        /// The answer.
-        text: String,
-        /// The id of the thread.
-        r#where: String,
-        /// What shows it.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        detail: Option<String>,
-    },
+pub struct Point {
+    /// Its kind, such as `question`.
+    pub kind: String,
+    /// Its keys, as its kind declares them: a text or a list of texts each.
+    #[serde(flatten, deserialize_with = "keys_given")]
+    pub keys: BTreeMap<String, Said>,
 }
 
-/// How much a finding weighs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-pub enum Severity {
-    /// The heavier: the workflow says what it holds back.
-    High,
-    /// The lighter.
-    Low,
+/// What a key of a point holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum Said {
+    /// A text.
+    Text(String),
+    /// A list of texts, such as the options of a question.
+    Texts(Vec<String>),
+}
+
+impl Point {
+    /// A point of `kind` with `keys`.
+    pub fn new<'a>(kind: &str, keys: impl IntoIterator<Item = (&'a str, Said)>) -> Self {
+        let keys = keys.into_iter().map(|(key, said)| (key.to_owned(), said));
+
+        Self {
+            kind: kind.to_owned(),
+            keys: keys.collect(),
+        }
+    }
+
+    /// The text of `key`, or `None` when it has none.
+    pub fn text(&self, key: &str) -> Option<&str> {
+        match self.keys.get(key) {
+            Some(Said::Text(text)) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// The texts of `key`: none when it has no list.
+    pub fn texts(&self, key: &str) -> &[String] {
+        match self.keys.get(key) {
+            Some(Said::Texts(texts)) => texts,
+            _ => &[],
+        }
+    }
+}
+
+impl From<&str> for Said {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+
+/// The keys of a point. A `null` is a key left out: `has(p.again)` is true for one in CEL, so none reaches the journal.
+fn keys_given<'de, D: Deserializer<'de>>(given: D) -> Result<BTreeMap<String, Said>, D::Error> {
+    let keys = BTreeMap::<String, Option<Said>>::deserialize(given)?;
+
+    Ok(keys
+        .into_iter()
+        .filter_map(|(key, said)| Some((key, said?)))
+        .collect())
+}
+
+impl<'de> Deserialize<'de> for Said {
+    fn deserialize<D: Deserializer<'de>>(given: D) -> Result<Self, D::Error> {
+        given.deserialize_any(SaidVisitor)
+    }
+}
+
+struct SaidVisitor;
+
+impl<'de> Visitor<'de> for SaidVisitor {
+    type Value = Said;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("a text or a list of texts")
+    }
+
+    fn visit_str<E: de::Error>(self, text: &str) -> Result<Said, E> {
+        Ok(Said::Text(text.to_owned()))
+    }
+
+    fn visit_string<E: de::Error>(self, text: String) -> Result<Said, E> {
+        Ok(Said::Text(text))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut texts: A) -> Result<Said, A::Error> {
+        let mut all = Vec::new();
+
+        while let Some(text) = texts.next_element()? {
+            all.push(text);
+        }
+
+        Ok(Said::Texts(all))
+    }
 }

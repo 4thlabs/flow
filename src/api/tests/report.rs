@@ -1,6 +1,6 @@
 //! Reads reports as the agents write them.
 
-use flow_api::{Outcome, Point, Report, Severity};
+use flow_api::{Outcome, Report};
 
 const NOTE: &str = include_str!("../../../docs/workflow-format.md");
 
@@ -27,31 +27,31 @@ fn the_example_of_the_note_is_read() {
     let report: Report = serde_json::from_str(example()).expect("a report");
 
     assert_eq!(report.outcome, Outcome::Done);
-    assert!(matches!(
-        &report.points[0],
-        Point::Finding { id, severity: Severity::High, again: Some(again), .. }
-            if id == "F3" && again == "F1"
-    ));
-    assert!(matches!(&report.points[1], Point::FollowUp { .. }));
+    assert_eq!(report.points[0].kind, "finding");
+    assert_eq!(report.points[0].text("again"), Some("F1"));
+    assert_eq!(report.points[1].kind, "follow_up");
 }
 
+/// The keys of a point are the workflow's: the contract takes any, a text or a list of texts each.
 #[test]
-fn every_kind_of_point_is_written_as_it_is_read() {
+fn a_point_is_written_as_it_is_read() {
     for point in [
-        r#"{"kind":"question","text":"x","options":["a","b"],"detail":"d"}"#,
-        r#"{"kind":"question","text":"x","options":[]}"#,
-        r#"{"kind":"finding","text":"x","id":"F1","severity":"low","where":"a.rs:1"}"#,
-        r#"{"kind":"fixed","text":"x","id":"F1"}"#,
-        r#"{"kind":"departure","text":"x"}"#,
-        r#"{"kind":"departure","text":"x","id":"F1","detail":"d"}"#,
-        r#"{"kind":"follow_up","text":"x","where":"a.rs:1"}"#,
-        r#"{"kind":"answer","text":"x","where":"thread 1"}"#,
+        r#"{"kind":"question","detail":"d","options":["a","b"],"text":"x"}"#,
+        r#"{"kind":"question","options":[],"text":"x"}"#,
+        r#"{"kind":"finding","id":"F1","severity":"low","text":"x","where":"a.rs:1"}"#,
+        r#"{"kind":"anything"}"#,
     ] {
         let report = with(point).expect(point);
         let written = serde_json::to_string(&report.points[0]).expect(point);
 
         assert_eq!(written, point);
     }
+
+    let question =
+        with(r#"{"kind":"question","text":"x","options":["a","b"]}"#).expect("a question");
+
+    assert_eq!(question.points[0].texts("options"), ["a", "b"]);
+    assert_eq!(question.points[0].text("options"), None);
 }
 
 /// `has(p.again)` is true for a `null` in CEL: one must never reach the journal.
@@ -70,21 +70,16 @@ fn a_wrong_form_is_refused() {
     for (point, expected) in [
         (r#"{"text":"x"}"#, "missing field `kind`"),
         (
-            r#"{"kind":"fnding","text":"x"}"#,
-            "unknown variant `fnding`",
-        ),
-        (r#"{"kind":"fixed","text":"x"}"#, "missing field `id`"),
-        (
-            r#"{"kind":"fixed","text":"x","id":"F1","severity":"low"}"#,
-            "unknown field `severity`",
+            r#"{"kind":"finding","id":3}"#,
+            "expected a text or a list of texts",
         ),
         (
-            r#"{"kind":"finding","text":"x","id":"F1","severity":"medium","where":"a"}"#,
-            "unknown variant `medium`",
+            r#"{"kind":"finding","ids":["a",3]}"#,
+            "invalid type: integer `3`, expected a string",
         ),
         (
-            r#"{"kind":"finding","text":"x","id":"F1","severity":"high","where":"a","family":"f"}"#,
-            "unknown field `family`",
+            r#"{"kind":"finding","about":{"a":"b"}}"#,
+            "expected a text or a list of texts",
         ),
     ] {
         let error = with(point).expect_err(point).to_string();
@@ -127,5 +122,18 @@ fn the_schema_says_what_is_required() {
         Some(&serde_json::json!([
             "task", "outcome", "head", "summary", "points"
         ]))
+    );
+}
+
+/// The tool is the same for every workflow: a point has `kind`, and any key of the workflow's.
+#[test]
+fn the_schema_of_a_point_takes_the_keys_of_any_workflow() {
+    let schema = serde_json::to_value(schemars::schema_for!(Report)).expect("JSON");
+    let point = &schema["$defs"]["Point"];
+
+    assert_eq!(point["required"], serde_json::json!(["kind"]));
+    assert_eq!(
+        point["additionalProperties"],
+        serde_json::json!({"$ref": "#/$defs/Said"})
     );
 }

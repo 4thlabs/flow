@@ -5,8 +5,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-use flow_api::{Outcome, Point, Severity};
+use flow_api::{Outcome, Point, Said};
 use flow_core::journal::{Entry, What};
+use flow_core::workflow::{Form, Points};
 use flow_core::{Prompt, Workflow};
 use serde::Deserialize;
 
@@ -104,66 +105,53 @@ struct Made {
     outcome: Option<Outcome>,
     head: Option<u64>,
     #[serde(default)]
-    points: Vec<MadePoint>,
+    points: Vec<Point>,
     sent: Option<String>,
     says: Option<String>,
 }
 
-/// A point: a `high` or a `low` finding with its id, which may name the one it finds `again` and give its `root`, or the
-/// id of one `fixed`.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct MadePoint {
-    high: Option<String>,
-    low: Option<String>,
-    again: Option<String>,
-    root: Option<String>,
-    fixed: Option<String>,
-}
+/// A point of a kind of the workflow, such as `{ kind = "finding", id = "F1", severity = "high" }`. A required key
+/// left out takes `x`, `[]`, or the first of its values: a case gives only what it tests.
+fn point(made: &Point, points: &Points) -> Point {
+    let mut point = made.clone();
+    let Some(kind) = points.kinds().get(&point.kind) else {
+        return point;
+    };
 
-impl MadePoint {
-    /// The point, or why it mixes kinds.
-    fn point(&self) -> Result<Point, String> {
-        let finding = |id: &String, severity| Point::Finding {
-            text: "x".to_owned(),
-            id: id.clone(),
-            severity,
-            r#where: "a.rs:1".to_owned(),
-            detail: None,
-            root: self.root.clone(),
-            again: self.again.clone(),
+    for (key, declared) in &kind.keys {
+        let said = match &declared.form {
+            _ if !declared.is_required || point.keys.contains_key(key) => continue,
+            Form::Text => Said::from("x"),
+            Form::Texts => Said::Texts(Vec::new()),
+            Form::OneOf(values) => Said::Text(values[0].clone()),
         };
-        let is_finding_only = self.again.is_some() || self.root.is_some();
 
-        match (&self.high, &self.low, &self.fixed) {
-            (Some(id), None, None) => Ok(finding(id, Severity::High)),
-            (None, Some(id), None) => Ok(finding(id, Severity::Low)),
-            (None, None, Some(id)) if !is_finding_only => Ok(Point::Fixed {
-                text: "x".to_owned(),
-                id: id.clone(),
-                detail: None,
-            }),
-            _ => Err(format!(
-                "a point is one of `high`, `low` and `fixed`, and only a finding has `again` and `root`: {self:?}"
-            )),
-        }
+        point.keys.insert(key.clone(), said);
     }
+
+    point
 }
 
 impl Made {
-    /// The entry, or why it mixes kinds: a case that says more than it makes would test something else.
-    fn what(&self) -> Result<What, String> {
+    /// The entry, or why it mixes kinds: a case that says more than it makes would test something else. Its points
+    /// are of the kinds of `points`.
+    fn what(&self, points: &Points) -> Result<What, String> {
         let is_report = self.outcome.is_some() || self.head.is_some() || !self.points.is_empty();
 
         match (&self.task, &self.sent, &self.says) {
             (Some(task), None, None) => {
-                let points = self.points.iter().map(MadePoint::point);
+                let made: Vec<Point> = self.points.iter().map(|made| point(made, points)).collect();
+                let problems = points.problems(&made);
+
+                if !problems.is_empty() {
+                    return Err(problems.join("; "));
+                }
 
                 Ok(report(
                     task,
                     self.outcome.unwrap_or(Outcome::Done),
                     self.head.unwrap_or(1),
-                    points.collect::<Result<_, _>>()?,
+                    made,
                 ))
             }
             (None, Some(state), says) if !is_report => Ok(What::Restart {
@@ -182,12 +170,12 @@ impl Made {
     }
 }
 
-/// The journal of `made`, or why an entry of it mixes kinds.
-fn journal(made: &[Made]) -> Result<Vec<Entry>, String> {
+/// The journal of `made`, with the points of `workflow`, or why an entry of it is wrong.
+fn journal(made: &[Made], workflow: &Workflow) -> Result<Vec<Entry>, String> {
     let mut journal = Vec::new();
 
     for made in made {
-        push(&mut journal, made.what()?);
+        push(&mut journal, made.what(&workflow.points)?);
     }
 
     Ok(journal)
@@ -239,7 +227,7 @@ impl Cases {
         for (i, case) in self.cases.iter().enumerate() {
             let place = format!("{name}, case {} at {}", i + 1, case.state);
 
-            let journal = match journal(&case.journal) {
+            let journal = match journal(&case.journal, workflow) {
                 Ok(journal) => journal,
                 Err(error) => {
                     wrong.push(format!("{place}: {error}"));
@@ -264,8 +252,8 @@ impl Cases {
 
         for (i, value) in self.values.iter().enumerate() {
             let place = format!("{name}, value {} of {}", i + 1, value.of);
-            let text =
-                journal(&value.journal).and_then(|journal| value_of(&value.of, workflow, &journal));
+            let text = journal(&value.journal, workflow)
+                .and_then(|journal| value_of(&value.of, workflow, &journal));
 
             let text = match text {
                 Ok(text) => text,
@@ -290,8 +278,8 @@ impl Cases {
 
         for (i, checked) in self.reports.iter().enumerate() {
             let place = format!("{name}, report {}", i + 1);
-            let problems = journal(&checked.journal).and_then(|journal| {
-                let What::Report { report } = checked.report.what()? else {
+            let problems = journal(&checked.journal, workflow).and_then(|journal| {
+                let What::Report { report } = checked.report.what(&workflow.points)? else {
                     return Err("`report` is a report of `task`".to_owned());
                 };
 

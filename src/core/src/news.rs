@@ -3,7 +3,9 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use flow_api::{Point, Report, Status};
+use flow_api::{Report, Status};
+
+use crate::workflow::QUESTION;
 
 /// A run that asks, is paused, or has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,19 +49,14 @@ impl fmt::Display for News {
                 writeln!(f, "{run} ({subject}) asks:\n")?;
 
                 for point in report.iter().flat_map(|report| &report.points) {
-                    if let Point::Question {
-                        text,
-                        options,
-                        detail,
-                    } = point
-                    {
-                        writeln!(f, "{text}")?;
+                    if point.kind == QUESTION {
+                        writeln!(f, "{}", point.text("text").unwrap_or_default())?;
 
-                        for option in options {
+                        for option in point.texts("options") {
                             writeln!(f, "- {option}")?;
                         }
 
-                        writeln!(f, "{}", detail.as_deref().unwrap_or_default())?;
+                        writeln!(f, "{}", point.text("detail").unwrap_or_default())?;
                     }
                 }
             }

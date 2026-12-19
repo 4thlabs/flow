@@ -1,13 +1,12 @@
 //! The check of the report that ends a task.
 
-use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 
-use flow_api::{Outcome, Point, Report};
+use flow_api::{Outcome, Report};
 
 use crate::journal::Entry;
-use crate::workflow::{EvalError, Workflow};
+use crate::workflow::{EvalError, QUESTION, Workflow};
 
 /// Why a report is refused: every problem, one or more, for the agent to mend.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,8 +21,8 @@ pub enum CheckError {
     Value(EvalError),
 }
 
-/// Checks what the form of `report` does not say: the rules of flow, then the checks of `workflow` on a report that a
-/// guard reads, `done` or `nothing_to_do`. It ends the task
+/// Checks what the form of `report` does not say: the rules of flow, its points against the kinds of `workflow`, then
+/// the checks of `workflow` on a report that a guard reads, `done` or `nothing_to_do`. It ends the task
 /// `task`, `head` is the `HEAD` of the worktree now, and `journal` has the entries before it.
 ///
 /// # Errors
@@ -47,7 +46,7 @@ pub fn check(
     }
 
     check_questions(report, &mut problems);
-    check_ids(report, &mut problems);
+    problems.extend(workflow.points.problems(&report.points));
 
     // Only a report that a guard reads: one that asks or fails reaches the maintainer as it is.
     let is_read = matches!(report.outcome, Outcome::Done | Outcome::NothingToDo);
@@ -75,10 +74,7 @@ pub fn check(
 /// A question reaches the maintainer only by a report that waits for the answer.
 fn check_questions(report: &Report, problems: &mut Vec<String>) {
     let asks = report.outcome == Outcome::NeedsDecision;
-    let has_question = report
-        .points
-        .iter()
-        .any(|point| matches!(point, Point::Question { .. }));
+    let has_question = report.points.iter().any(|point| point.kind == QUESTION);
 
     if asks && !has_question {
         problems.push("outcome is \"needs_decision\", with no `question` point".to_owned());
@@ -86,19 +82,6 @@ fn check_questions(report: &Report, problems: &mut Vec<String>) {
 
     if has_question && !asks {
         problems.push("a `question` point needs the outcome \"needs_decision\"".to_owned());
-    }
-}
-
-/// A guard names a finding by its `id`: two in one report would be one.
-fn check_ids(report: &Report, problems: &mut Vec<String>) {
-    let mut ids = BTreeSet::new();
-
-    for point in &report.points {
-        if let Point::Finding { id, .. } = point
-            && !ids.insert(id)
-        {
-            problems.push(format!("two findings have the id {id:?}"));
-        }
     }
 }
 
