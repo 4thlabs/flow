@@ -249,20 +249,22 @@ impl Workflow {
         Ok(None)
     }
 
-    /// The problems that the checks of the workflow find in `report`, which comes after `journal`.
-    ///
-    /// # Errors
-    ///
-    /// When a check cannot be evaluated, or gives no list of texts.
-    pub fn refusals(&self, report: &Report, journal: &[Entry]) -> Result<Vec<String>, EvalError> {
+    /// The problems that the checks of the workflow find in `report`, which comes after `journal`, from each check
+    /// that has a value, and the first check that has none: one that cannot be evaluated, or gives no list of texts.
+    pub fn refusals(&self, report: &Report, journal: &[Entry]) -> (Vec<String>, Option<EvalError>) {
         let mut values = Values::before(&self.lets, journal, report);
-        let mut problems = Vec::new();
+        let (mut problems, mut no_value) = (Vec::new(), None);
 
         for check in self.checks.values() {
-            problems.extend(values.texts(check)?);
+            match values.texts(check) {
+                Ok(found) => problems.extend(found),
+                Err(error) => {
+                    no_value.get_or_insert(error);
+                }
+            }
         }
 
-        Ok(problems)
+        (problems, no_value)
     }
 }
 

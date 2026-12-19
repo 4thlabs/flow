@@ -295,9 +295,10 @@ impl Cases {
                     return Err("`report` is a report of `task`".to_owned());
                 };
 
-                workflow
-                    .refusals(&report, &journal)
-                    .map_err(|error| error.to_string())
+                match workflow.refusals(&report, &journal) {
+                    (problems, None) => Ok(problems),
+                    (_, Some(error)) => Err(error.to_string()),
+                }
             });
 
             match problems {

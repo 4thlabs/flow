@@ -203,9 +203,10 @@ again_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again)
   `reports` hold what was there before it. A `let` reads them the same.
 - **A check must give a list of texts**: flow refuses one that gives anything else when it reads the workflow, and with
   a key that does not exist, as for a guard.
-- **A check that has no value keeps the report and pauses the run**, as a guard with no value does: the workflow is
-  wrong, not the report. Once the maintainer mended it, a restart goes on from the report. When flow refuses the report
-  already, the agent mends it first, and the check is evaluated again with it.
+- **A check that has no value pauses the run**, and the report is not kept: no guard acts on a report that the workflow
+  has not checked. The workflow is wrong, not the report: the maintainer mends it, flow reads it as it starts, and a
+  restart sends the task again. When flow or another check refuses the report all the same, the agent mends it first,
+  and the check is told once nothing else is wrong.
 - **A workflow with no check takes any finding**, such as a `low` with `again`: `again` and `root` mean what its prompts
   and its guards make of them.
 

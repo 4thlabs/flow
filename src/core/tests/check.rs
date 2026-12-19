@@ -235,7 +235,16 @@ fn a_check_with_no_value_is_told() {
         "`report.points.map(p, size(p.text))` has no value: it gives no list of texts"
     );
 
-    // What flow refuses comes first, for the agent to mend it.
+    // What another check finds comes first, for the agent to mend it.
+    let both = parse(&format!(
+        "{TRANSLATION}\n[check]\na_bad = \"report.points.map(p, size(p.text))\"\n\
+         detailed = \"report.points.filter(p, p.severity == 'high' && !has(p.detail)).map(p, p.id + ' has no detail')\"\n"
+    ));
+    let high = self::report(Outcome::Done, vec![finding("H3", Severity::High, None)]);
+
+    assert_eq!(problems_in(&both, &high), "H3 has no detail");
+
+    // So does what flow refuses.
     let wrong = Report {
         task: "review".to_owned(),
         ..report

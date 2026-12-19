@@ -422,23 +422,22 @@ impl<R: Runner> Run<R> {
             &self.loaded().workflow,
         );
 
-        let unchecked = match checked {
-            Ok(()) => None,
+        match checked {
+            Ok(()) => {}
             Err(CheckError::Refused(refused)) => return Err(RunError::Report(refused)),
-            Err(CheckError::Value(error)) => Some(error),
-        };
+            // The workflow is wrong, not the report. It is not kept, as no guard may act on a report that the workflow
+            // has not checked: the maintainer mends the workflow, then starts the task again.
+            Err(CheckError::Value(error)) => {
+                self.pause(error.to_string()).await?;
+                return Err(RunError::Value(error));
+            }
+        }
 
         self.push(agent, What::Report { report }).await?;
         self.looks = 0;
 
         if let Some(conversation) = self.conversation() {
             self.turns.reported(conversation);
-        }
-
-        // The workflow is wrong, not the report: it is kept, and the run waits for the maintainer, as for a guard with no
-        // value. A restart goes on from it.
-        if let Some(error) = unchecked {
-            return self.pause(error.to_string()).await;
         }
 
         // Not saved here: the report is kept, so it must not be refused any more. `advance` saves what comes of it.

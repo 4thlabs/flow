@@ -48,11 +48,16 @@ pub fn check(
     check_questions(report, &mut problems);
     check_ids(report, &mut problems);
 
-    match workflow.refusals(report, journal) {
-        Ok(found) => problems.extend(found),
-        Err(error) if problems.is_empty() => return Err(CheckError::Value(error)),
-        // The agent mends what flow refuses first: the check is told once the report is right for flow.
-        Err(_) => {}
+    let (found, no_value) = workflow.refusals(report, journal);
+
+    problems.extend(found);
+
+    // A report that is wrong all the same is refused, for the agent to mend it: the check with no value is told once
+    // nothing else is wrong.
+    if let Some(error) = no_value
+        && problems.is_empty()
+    {
+        return Err(CheckError::Value(error));
     }
 
     match problems.is_empty() {
