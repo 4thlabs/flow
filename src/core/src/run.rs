@@ -14,7 +14,7 @@ use flow_api::{Outcome, Report};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::check::{Refused, check};
+use crate::check::{CheckError, Refused, check};
 use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What};
 use crate::news::News;
@@ -414,7 +414,34 @@ impl<R: Runner> Run<R> {
         let (task, agent) = self.task()?;
         let head = git::head(self.desk()?).await?;
 
-        check(&report, &task, &head, self.journal().entries()).map_err(RunError::Report)?;
+        let checked = check(
+            &report,
+            &task,
+            &head,
+            self.journal().entries(),
+            &self.loaded().workflow,
+        );
+
+        match checked {
+            Ok(()) => {}
+            Err(CheckError::Refused(refused)) => return Err(RunError::Report(refused)),
+            // The workflow is wrong, not the report. It is not kept, as no guard may act on a report that the workflow
+            // has not checked: the maintainer mends the workflow, then starts the task again. The agent must not mend
+            // what is not wrong.
+            Err(CheckError::Value(error)) => {
+                let why = format!(
+                    "{error}: mend the workflow, start flow again for it to read it, then restart the task"
+                );
+
+                self.pause(why).await?;
+
+                return Err(RunError::NotNow(format!(
+                    "the workflow cannot check this report, as {error}. The run waits for the maintainer: end your \
+                     turn, and send no other report"
+                )));
+            }
+        }
+
         self.push(agent, What::Report { report }).await?;
         self.looks = 0;
 

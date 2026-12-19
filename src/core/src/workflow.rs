@@ -8,7 +8,7 @@ mod values;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flow_api::{WorkflowDetail, WorkflowLet, WorkflowState, WorkflowTransition};
+use flow_api::{Report, WorkflowDetail, WorkflowLet, WorkflowState, WorkflowTransition};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -36,6 +36,8 @@ pub struct Workflow {
     pub tasks: BTreeMap<String, Task>,
     /// The expressions that the guards and the prompts use by their name.
     pub lets: BTreeMap<String, Expression>,
+    /// The checks of a report that comes, by name: each gives the problems that it finds.
+    pub checks: BTreeMap<String, Expression>,
     /// The states, by name.
     pub states: BTreeMap<String, State>,
 }
@@ -71,6 +73,8 @@ struct WorkflowFile {
     tasks: BTreeMap<String, TaskFile>,
     #[serde(default, rename = "let")]
     lets: BTreeMap<String, Spanned<String>>,
+    #[serde(default, rename = "check")]
+    checks: BTreeMap<String, Spanned<String>>,
     #[serde(rename = "state")]
     states: BTreeMap<String, Spanned<StateFile>>,
 }
@@ -135,6 +139,14 @@ impl Workflow {
 
         checker.check_lets(finder);
 
+        let checks = file.checks.into_iter().filter_map(|(name, source)| {
+            let at = source.span().start;
+            let check = compile(source, finder)?;
+
+            checker.check_check(at, &check, finder);
+            Some((name, check))
+        });
+        let checks = checks.collect();
         let tasks = tasks(file.tasks, &file.agents, finder);
         let mut states = States {
             names: file.states.keys().cloned().collect(),
@@ -167,6 +179,7 @@ impl Workflow {
             lets: lets
                 .filter_map(|(name, (_, expression))| Some((name, expression?)))
                 .collect(),
+            checks,
             states,
             tasks,
         }
@@ -234,6 +247,24 @@ impl Workflow {
         }
 
         Ok(None)
+    }
+
+    /// The problems that the checks of the workflow find in `report`, which comes after `journal`, from each check
+    /// that has a value, and the first check that has none: one that cannot be evaluated, or gives no list of texts.
+    pub fn refusals(&self, report: &Report, journal: &[Entry]) -> (Vec<String>, Option<EvalError>) {
+        let mut values = Values::before(&self.lets, journal, report);
+        let (mut problems, mut no_value) = (Vec::new(), None);
+
+        for check in self.checks.values() {
+            match values.texts(check) {
+                Ok(found) => problems.extend(found),
+                Err(error) => {
+                    no_value.get_or_insert(error);
+                }
+            }
+        }
+
+        (problems, no_value)
     }
 }
 

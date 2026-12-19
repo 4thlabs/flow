@@ -14,7 +14,7 @@ pub mod turns;
 pub mod workflow;
 
 pub use channel::Channel;
-pub use check::{Refused, check};
+pub use check::{CheckError, Refused, check};
 pub use journal::Journal;
 pub use news::News;
 pub use problems::{Problem, Problems};

@@ -17,10 +17,10 @@ use std::{env, thread};
 
 use cases::{Cases, folders};
 use flow_api::{Outcome, Point, Severity};
-use flow_core::check;
 use flow_core::journal::{Entry, What, reports};
 use flow_core::workflow::{Loaded, Workflow};
-use made_up::{finding, push, report, run, step, words};
+use flow_core::{CheckError, check};
+use made_up::{push, report, run, step, words};
 
 #[path = "fixtures/cases.rs"]
 #[expect(
@@ -29,6 +29,7 @@ use made_up::{finding, push, report, run, step, words};
 )]
 mod cases;
 #[path = "fixtures/reports.rs"]
+#[expect(dead_code, reason = "the simulation draws each key of its findings")]
 mod made_up;
 
 /// The most cores that the runs take: the machine has other work, such as the agents of flow.
@@ -36,6 +37,9 @@ const CORES: usize = 8;
 
 /// How many times a run comes to `stuck` before the maintainer stops it.
 const PATIENCE: u32 = 5;
+
+/// How many times a made-up agent mends a report that the workflow refuses, at most.
+const MENDS: u32 = 100;
 
 /// How many times the maintainer sends a run to a state, at most.
 const RESTARTS: u32 = 6;
@@ -53,9 +57,45 @@ impl Draw {
     }
 }
 
+/// A made-up report that `workflow` takes: as an agent mends the one that its checks refuse, another one is drawn, up to
+/// `MENDS` times.
+fn mended(
+    task: &str,
+    head: u64,
+    journal: &[Entry],
+    is_hard: bool,
+    draw: &mut Draw,
+    workflow: &Workflow,
+) -> Result<What, CheckError> {
+    let mut tries = 0;
+
+    loop {
+        let what = random_report(task, head, journal, is_hard, draw);
+
+        let What::Report { report } = &what else {
+            return Ok(what);
+        };
+
+        match check(report, task, &head.to_string(), journal, workflow) {
+            Ok(()) => return Ok(what),
+            Err(CheckError::Refused(_)) if tries < MENDS => tries += 1,
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 /// The report of a made-up agent, which may say anything, whatever its task. When `is_hard`, it always finds something.
 fn random_report(task: &str, head: u64, journal: &[Entry], is_hard: bool, draw: &mut Draw) -> What {
-    let count = if is_hard { 1 } else { draw.under(3) };
+    // An agent that had nothing to do finds nothing.
+    let outcome = match !is_hard && draw.under(8) == 0 {
+        true => Outcome::NothingToDo,
+        false => Outcome::Done,
+    };
+    let count = match (is_hard, outcome) {
+        (true, _) => 1,
+        (false, Outcome::NothingToDo) => 0,
+        (false, _) => draw.under(3),
+    };
     let mut points: Vec<Point> = (0..count)
         .map(|i| random_finding(&format!("F{}-{i}", journal.len()), journal, draw))
         .collect();
@@ -71,30 +111,32 @@ fn random_report(task: &str, head: u64, journal: &[Entry], is_hard: bool, draw: 
     let declined = findings(journal, None).pop().filter(|_| draw.under(2) == 0);
 
     points.extend(others(declined).into_iter().filter(|_| draw.under(4) == 0));
-
-    let outcome = match !is_hard && draw.under(8) == 0 {
-        true => Outcome::NothingToDo,
-        false => Outcome::Done,
-    };
-
     report(task, outcome, head, points)
 }
 
-/// A finding called `id`, often of the type of an earlier one when it is high.
+/// A finding called `id`, often of the type of an earlier one when it is high. Its keys that can be left out are drawn
+/// too, as a check of the workflow may ask for them.
 fn random_finding(id: &str, journal: &[Entry], draw: &mut Draw) -> Point {
-    if draw.under(2) == 0 {
-        return finding(id, Severity::Low, None);
-    }
-
+    let severity = match draw.under(2) {
+        0 => Severity::Low,
+        _ => Severity::High,
+    };
     let earlier = findings(journal, Some(Severity::High));
+    let again = match severity == Severity::High && !earlier.is_empty() && draw.under(10) < 7 {
+        true => Some(earlier[draw.under(earlier.len() as u64) as usize].to_owned()),
+        false => None,
+    };
+    let mut maybe = || (draw.under(2) == 0).then(|| "x".to_owned());
 
-    if earlier.is_empty() || draw.under(10) >= 7 {
-        return finding(id, Severity::High, None);
+    Point::Finding {
+        text: "x".to_owned(),
+        id: id.to_owned(),
+        severity,
+        r#where: "a.rs:1".to_owned(),
+        detail: maybe(),
+        root: maybe(),
+        again,
     }
-
-    let again = earlier[draw.under(earlier.len() as u64) as usize];
-
-    finding(id, Severity::High, Some(again))
 }
 
 /// The ids of the findings of `journal`, or of those of `severity`.
@@ -248,13 +290,8 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
 
             head += u64::from(draw.under(10) < 8);
 
-            let what = random_report(task, head, &journal, is_hard, &mut draw);
-
-            if let What::Report { report } = &what {
-                let checked = check(report, task, &head.to_string(), &journal);
-
-                checked.unwrap_or_else(|refused| panic!("{name}, seed {seed}: {refused}"));
-            }
+            let what = mended(task, head, &journal, is_hard, &mut draw, workflow)
+                .unwrap_or_else(|refused| panic!("{name}, seed {seed}: {refused}"));
 
             push(&mut journal, what);
 

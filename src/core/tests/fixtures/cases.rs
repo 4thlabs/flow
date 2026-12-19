@@ -10,7 +10,7 @@ use flow_core::journal::{Entry, What};
 use flow_core::{Prompt, Workflow};
 use serde::Deserialize;
 
-use crate::made_up::{finding, push, report, run};
+use crate::made_up::{push, report, run};
 
 /// The folder of each workflow, by name: those of `FLOW_WORKFLOWS`, else of `workflows/`, or only the one of
 /// `FLOW_WORKFLOW`. A workflow is a folder with a `workflow.toml`.
@@ -55,6 +55,9 @@ pub struct Cases {
     /// What a `let` or an expression gives in chosen cases.
     #[serde(default, rename = "value")]
     values: Vec<Value>,
+    /// What the checks of the workflow say of a report that comes, in chosen cases.
+    #[serde(default, rename = "report")]
+    reports: Vec<Checked>,
 }
 
 fn most() -> u32 {
@@ -82,6 +85,17 @@ struct Value {
     lacks: Vec<String>,
 }
 
+/// The journal, a report that comes after it, and every problem that the checks of the workflow find in it, in their
+/// order: none when it is taken.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Checked {
+    journal: Vec<Made>,
+    report: Made,
+    #[serde(default)]
+    refused: Vec<String>,
+}
+
 /// An entry of the journal: a report of `task`, the maintainer sending the run to the state `sent`, or their words alone.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -95,31 +109,42 @@ struct Made {
     says: Option<String>,
 }
 
-/// A point: a `high` or a `low` finding with its id, which may name the one it finds `again`, or the id of one `fixed`.
+/// A point: a `high` or a `low` finding with its id, which may name the one it finds `again` and give its `root`, or the
+/// id of one `fixed`.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct MadePoint {
     high: Option<String>,
     low: Option<String>,
     again: Option<String>,
+    root: Option<String>,
     fixed: Option<String>,
 }
 
 impl MadePoint {
     /// The point, or why it mixes kinds.
     fn point(&self) -> Result<Point, String> {
-        let again = self.again.as_deref();
+        let finding = |id: &String, severity| Point::Finding {
+            text: "x".to_owned(),
+            id: id.clone(),
+            severity,
+            r#where: "a.rs:1".to_owned(),
+            detail: None,
+            root: self.root.clone(),
+            again: self.again.clone(),
+        };
+        let is_finding_only = self.again.is_some() || self.root.is_some();
 
-        match (&self.high, &self.low, &self.fixed, again) {
-            (Some(id), None, None, _) => Ok(finding(id, Severity::High, again)),
-            (None, Some(id), None, _) => Ok(finding(id, Severity::Low, again)),
-            (None, None, Some(id), None) => Ok(Point::Fixed {
+        match (&self.high, &self.low, &self.fixed) {
+            (Some(id), None, None) => Ok(finding(id, Severity::High)),
+            (None, Some(id), None) => Ok(finding(id, Severity::Low)),
+            (None, None, Some(id)) if !is_finding_only => Ok(Point::Fixed {
                 text: "x".to_owned(),
                 id: id.clone(),
                 detail: None,
             }),
             _ => Err(format!(
-                "a point is one of `high`, `low` and `fixed`, and only a finding has `again`: {self:?}"
+                "a point is one of `high`, `low` and `fixed`, and only a finding has `again` and `root`: {self:?}"
             )),
         }
     }
@@ -260,6 +285,29 @@ impl Cases {
                 .filter(|lacks| text.contains(lacks.as_str()))
             {
                 wrong.push(format!("{place}: {lacks} in {text}"));
+            }
+        }
+
+        for (i, checked) in self.reports.iter().enumerate() {
+            let place = format!("{name}, report {}", i + 1);
+            let problems = journal(&checked.journal).and_then(|journal| {
+                let What::Report { report } = checked.report.what()? else {
+                    return Err("`report` is a report of `task`".to_owned());
+                };
+
+                match workflow.refusals(&report, &journal) {
+                    (problems, None) => Ok(problems),
+                    (_, Some(error)) => Err(error.to_string()),
+                }
+            });
+
+            match problems {
+                Ok(problems) if problems == checked.refused => {}
+                Ok(problems) => wrong.push(format!(
+                    "{place}: refused with {problems:?}, not {:?}",
+                    checked.refused
+                )),
+                Err(error) => wrong.push(format!("{place}: {error}")),
             }
         }
 

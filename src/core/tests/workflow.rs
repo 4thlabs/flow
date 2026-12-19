@@ -43,7 +43,7 @@ fn a_wrong_form_is_refused() {
         (
             "first",
             "frist",
-            "2: unknown field `frist`, expected one of `description`, `first`, `agents`, `tasks`, `let`, `state`",
+            "2: unknown field `frist`, expected one of `description`, `first`, `agents`, `tasks`, `let`, `check`, `state`",
         ),
         (
             "\"Draft\"",
@@ -259,6 +259,75 @@ fn a_wrong_let_is_refused() {
 
         assert_eq!(problems_with(from, to), expected, "{to}");
     }
+}
+
+#[test]
+fn a_wrong_check_is_refused() {
+    for (check, expected) in [
+        (
+            "size(report.points)",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.points",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.points.exists(p, has(p.root))",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "size(report.points) > 0 && true",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.points.exists_one(p, has(p.text))",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.points.map(p, has(p.root))",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.points.filter(p, p.kind == 'finding').map(p, p.severity == 'high')",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.summary.contains('x')",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "size(wrong) > 0 ? true : []",
+            "31: a check must give a list of texts, the problems that it finds",
+        ),
+        (
+            "report.points.map(p, p.txt)",
+            "31: a point has no key \"txt\"",
+        ),
+        ("run.branch", "31: \"run\" is for the prompts only"),
+        (
+            "[1",
+            "31: not a CEL expression: Syntax error: mismatched input '<EOF>' expecting {']', ','}",
+        ),
+    ] {
+        let text = format!("{TRANSLATION}\n[check]\nwrong = {check:?}\n");
+
+        assert_eq!(problems(&text), expected, "{check}");
+    }
+
+    // Through a `let`.
+    let named = TRANSLATION.replace("[let]\n", "[let]\nclean = \"size(wrong) == 0\"\n");
+    let problems_of_named = problems(&format!("{named}\n[check]\nc = \"clean\"\n"));
+
+    assert!(
+        problems_of_named
+            .ends_with(": a check must give a list of texts, the problems that it finds"),
+        "{problems_of_named}"
+    );
+
+    let right = "report.points.map(p, p.text + ' is wrong')";
+
+    parse(&format!("{TRANSLATION}\n[check]\nright = {right:?}\n"));
 }
 
 #[test]

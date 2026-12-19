@@ -48,6 +48,15 @@ sent       = "journal.filter(e, has(e.state))"
 to_merge   = "size(sent) > 0 && sent[size(sent) - 1].state == 'Merge' && reports.filter(r, r.n > sent[size(sent) - 1].n).all(r, r.task == 'pr' || (r.task == 'merge' && r.outcome == 'nothing_to_do' && !r.points.exists(p, p.kind == 'finding')))"
 asked      = "size(sent) == 0 ? '' : sent[size(sent) - 1].words"  # for the merge, at each try
 
+# The checks of a report that comes, each giving the problems that it finds: flow refuses the report with them, and the
+# agent sends it again. `report` is the one that comes, `reports` those before it. A bug that comes back is named by
+# `again`, to the first `high` of its root: the guards R3 and R4 count on it.
+[check]
+root_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.root) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `root`, and is not `high`')'''
+again_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `again`, and is not `high`')'''
+again_names_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && !reports.exists(r, r.points.exists(q, q.kind == 'finding' && q.severity == 'high' && q.id == p.again))).map(p, 'again is "' + p.again + '", which is no `high` finding of an earlier report')'''
+a_new_id_for_a_new_high = '''report.points.filter(p, p.kind == 'finding' && p.severity == 'high' && !has(p.again) && reports.exists(r, r.points.exists(q, q.kind == 'finding' && q.severity == 'high' && q.id == p.id))).map(p, '"' + p.id + '" is an earlier `high` finding: for the same bug, set `again` to it, else give a new id')'''
+
 [state.Dev]
 do   = "code"
 next = [

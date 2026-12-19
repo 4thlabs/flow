@@ -50,17 +50,41 @@ struct Empty {
 
 impl<'a> Values<'a> {
     pub(super) fn new(lets: &'a BTreeMap<String, Expression>, journal: &[Entry]) -> Self {
-        let numbered: Vec<Numbered<'_>> = reports(journal)
-            .map(|(n, report)| Numbered { n, report })
-            .collect();
+        let numbered = numbered(journal);
         // Before the first report, as when the maintainer sends the run to a state then, `report` has no point.
         let report = match numbered.last() {
             Some(last) => value_of(last),
             None => value_of(Empty::default()),
         };
+
+        Self::of(lets, journal, &numbered, report)
+    }
+
+    /// For the checks of `report`, which comes after `journal`: `journal` and `reports` hold what was there before it.
+    pub(super) fn before(
+        lets: &'a BTreeMap<String, Expression>,
+        journal: &[Entry],
+        report: &Report,
+    ) -> Self {
+        let n = journal.last().map_or(1, |entry| entry.n + 1);
+
+        Self::of(
+            lets,
+            journal,
+            &numbered(journal),
+            value_of(Numbered { n, report }),
+        )
+    }
+
+    fn of(
+        lets: &'a BTreeMap<String, Expression>,
+        journal: &[Entry],
+        numbered: &[Numbered<'_>],
+        report: Value,
+    ) -> Self {
         let known = HashMap::from([
             (JOURNAL, value_of(journal)),
-            (REPORTS, value_of(&numbered)),
+            (REPORTS, value_of(numbered)),
             (REPORT, report),
         ]);
 
@@ -82,6 +106,25 @@ impl<'a> Values<'a> {
                 why: "it gives neither true nor false".to_owned(),
             }),
         }
+    }
+
+    /// The texts that `check` gives: each problem that it finds.
+    pub(super) fn texts(&mut self, check: &Expression) -> Result<Vec<String>, EvalError> {
+        let no_texts = || EvalError {
+            source: check.source().to_owned(),
+            why: "it gives no list of texts".to_owned(),
+        };
+
+        let Value::List(items) = self.get(check)? else {
+            return Err(no_texts());
+        };
+
+        let texts = items.iter().map(|item| match item {
+            Value::String(text) => Ok(text.to_string()),
+            _ => Err(no_texts()),
+        });
+
+        texts.collect()
     }
 
     /// The value of `expression`. Those of the `let` that it uses come first: to CEL, a `let` is a variable.
@@ -115,6 +158,13 @@ impl<'a> Values<'a> {
         self.known.insert(name, value.clone());
         Ok(Some(value))
     }
+}
+
+/// The reports of `journal` that a guard sees, each with the `n` of its entry.
+fn numbered(journal: &[Entry]) -> Vec<Numbered<'_>> {
+    let numbered = reports(journal).map(|(n, report)| Numbered { n, report });
+
+    numbered.collect()
 }
 
 /// `data` as CEL reads it.

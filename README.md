@@ -178,6 +178,8 @@ next = [
   report: an outcome, a summary, and points such as a `finding` or a `question`.
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{findings}}`.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
+- **A `[check]` refuses a report that breaks a rule of the workflow**: a CEL expression that gives the problems it
+  finds, which the agent mends. `ultra` holds `again` to an earlier `high` finding with four of them.
 
 Give it its cases in `cases.toml`, next to it: from a state, with such reports, the line that it takes.
 

@@ -18,8 +18,8 @@ state, task or guard.
 4. **`[let]` names an expression**, to use it again. It is flow's, not CEL's: see "The let expressions".
 5. **`again` names the earlier finding that came back**: see "A bug that comes back".
 6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
-   and the agent mends it. Beyond its form, it checks what only flow knows: `again` names a finding of an earlier report,
-   and `head` is the worktree's `HEAD`.
+   and the agent mends it. Beyond its form, flow checks what only it knows, such as `head`, the worktree's `HEAD`. The
+   rest is the workflow's, in its `[check]`: see "The checks of a report".
 7. **The forge is an agent's, a Sonnet of its own**: it pushes, opens the pull request, waits for the CI, and merges. The
    developer never merges its own code.
 8. **Only an agent asks a question**, with a `needs_decision` report. flow writes none: it passes the question to the
@@ -79,6 +79,7 @@ agent reads, nor the form of a report, which the tool that takes it gives.
 | `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `keep` is false when left out. `system`, the files added to its system prompt, can be left out |
 | `[tasks]` | for each one, `prompt`, its file, and `agent` |
 | `[let]` | a name for each expression. It can be left out |
+| `[check]` | a name for each check of a report that comes: see "The checks of a report". It can be left out |
 | `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run |
 | a line of `next` | `id`, `if`, the guard, and `to`, a state |
 
@@ -163,7 +164,7 @@ A point has `kind` and `text`, and only those of the other keys that its kind na
 | `kind` | What it is | Its other keys |
 | --- | --- | --- |
 | `question` | what only the maintainer can settle | `options`, the recommended first; `detail` |
-| `finding` | something to fix | `id`, `severity` (`high` or `low`), `where`; `detail`; `root` and `again`, only on a `high` |
+| `finding` | something to fix | `id`, `severity` (`high` or `low`), `where`; `detail`; `root`, the fix that would have prevented it; `again`, the `id` of an earlier finding of the same type |
 | `fixed` | a finding that the task was sent, and fixed | `id`; `detail`, its test |
 | `departure` | what the issue or a finding says, what was done instead, and why | `id`, when it is about a finding; `detail` |
 | `follow_up` | something seen outside the task, and left alone | `where`; `detail` |
@@ -177,16 +178,42 @@ What flow refuses, beyond a wrong form:
 - an unknown key, and a key that the point's kind does not have;
 - a `task` that is not the one sent;
 - a `question` in a report that is not `needs_decision`, and a `needs_decision` with no `question`;
-- two findings with one `id`, and an `again` that names no `high` finding of an earlier report,
-  or is on a `low`, and a `root` on a `low`;
+- two findings with one `id`;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and F0 would see no
   change of the code;
-- a `high` with the `id` of an earlier `high`, and no `again`.
+- what a check of the workflow finds.
 
 It does not check that a `fix` answers each finding. What the last review found and no report says `fixed`, `high` or
 `low`, is in `{{left}}`: the pull request lists it.
 
 A wrong form gives its first problem only, as serde does. The rest is given all at once.
+
+### The checks of a report
+
+What a workflow wants of a report beyond its form is in its `[check]`: each check is a CEL expression that gives the
+list of the problems it finds, as texts, and none for a report that keeps it. flow refuses a report with every problem
+of every check, after its own, in the order of their names, and the agent mends it.
+
+```toml
+[check]
+again_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `again`, and is not `high`')'''
+```
+
+- **They check a report that a guard reads**, `done` or `nothing_to_do`: one that asks or fails reaches the maintainer
+  as it is, so that an agent can always ask. `report` is the report that comes, with the `n` that its entry will have,
+  and `journal` and `reports` hold what was there before it. A `let` reads them the same.
+- **A check must give a list of texts**: flow refuses, when it reads the workflow, one that gives true or false as a
+  guard does, a point or a report, and one that reads a key that does not exist. What it cannot see there, such as a
+  list of numbers, gives the check no value when a report comes.
+- **A check that has no value pauses the run**, and the report is not kept: no guard acts on a report that the workflow
+  has not checked. The agent is told to end its turn, not to mend its report. The workflow is wrong, not the report: the maintainer mends it, starts flow again for it to read
+  it, then restarts the task, as the pause says. When flow or another check refuses the report all the same, the agent mends it first,
+  and the check is told once nothing else is wrong.
+- **A workflow with no check takes any finding**, such as a `low` with `again`: `again` and `root` mean what its prompts
+  and its guards make of them.
+
+`ultra` has four, for "A bug that comes back": `root` and `again` only on a `high`, `again` names a `high` of an earlier
+report, and a `high` with the `id` of an earlier `high` names it in `again`, else takes a new id. `fast` has none.
 
 ### The findings of a pull request
 
@@ -397,8 +424,9 @@ it, and no test of the engine reads a workflow of `workflows/`: a change of a wo
 | `most` | the most tasks before the maintainer is told, when each look finds something: 100 when left out |
 | `[[case]]` | `state`, `journal`, and `expect`, the `id` of the line that the run takes from that state |
 | `[[value]]` | `of`, an expression, `journal`, then `has` and `lacks`, the texts that it gives and those that it does not |
+| `[[report]]` | `journal`, `report`, a report that comes after it, and `refused`, every problem that the checks find in it, in their order: none when it is taken |
 | an entry of `journal` | a report, `{ task = "review" }`, with `outcome` (`done` when left out), `head` (1) and `points`; or `{ sent = "Merge" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
-| a point | `{ high = "F1" }` or `{ low = "F1" }`, a finding, with `again`, the `id` of one that it finds again; or `{ fixed = "F1" }` |
+| a point | `{ high = "F1" }` or `{ low = "F1" }`, a finding, with `again`, the `id` of one that it finds again, and `root`; or `{ fixed = "F1" }` |
 
 ```toml
 stuck = "stuck"
@@ -412,7 +440,8 @@ expect  = "P4"
 
 `cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
 its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
-reports: each prompt is filled, and each run ends, or comes to `stuck` more than 5 times, within `most` tasks when each
+reports, each checked as a real one, and drawn again when the checks of the workflow refuse it, as an agent mends it:
+each prompt is filled, and each run ends, or comes to `stuck` more than 5 times, within `most` tasks when each
 look finds something. Now and then, the maintainer sends a run to a state, even one that has ended, and each line of
 `next` is taken at least once. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
 workflow only.
@@ -429,7 +458,8 @@ from that comparison. Two examples:
   restart. Both come from a branch that flow reads from the worktree and from Orca, rather than keeping it itself;
 - not the same root: two missing tests, of two behaviours.
 
-A bug that comes back is studied before its next fix (R3). One that is back after its study goes to `stuck` (R4).
+A bug that comes back is studied before its next fix (R3). One that is back after its study goes to `stuck` (R4). The
+checks of `ultra` hold `again` to an earlier `high`, so that these guards count right.
 
 ## The maintainer
 

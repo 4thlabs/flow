@@ -51,6 +51,9 @@ In `workflow.toml`:
   it in `reports`.
 - **A guard reads facts of a report**: its `outcome`, the `kind` and the `severity` of its points. Never the words of a
   text. The prompt tells the agent which fact to give in which case.
+- **A rule of a report that a guard counts on is a `[check]`**: it gives the problems it finds, and flow refuses the
+  report with them, for the agent to mend it. It reads the report that comes as `report`, and those before it in
+  `reports`. Write its texts for the agent, with the `id` of the point.
 - **A `let` must have a value each time it is used**, with no item taken from an empty list:
   `size(looks) == 0 ? [] : looks[size(looks) - 1].points`.
 
@@ -62,8 +65,9 @@ In the prompts:
   form of a report, nor the rules of the repository: it has both.
 - **Say what `high` and `low` mean here.** The agent only knows that a `high` must be fixed before the merge.
 - **An agent that can find again what an earlier one found** gets the earlier findings, and is told to write the `root`
-  of each `high` and to compare roots, then to name the earlier `high` of the same root in `again`. flow refuses a `high`
-  with the `id` of an earlier one and no `again`.
+  of each `high` and to compare roots, then to name the earlier `high` of the same root in `again`. The `[check]` of the
+  workflow refuses a report that breaks the rules its guards count on, such as a `high` with the `id` of an earlier one
+  and no `again`: take those of `workflows/ultra`.
 - **Say where the result goes.** At the end, flow keeps the worktree until the user cleans the run with `runs_clean`,
   then removes it, and the branch stays on this machine: a task must commit and push, or publish, what the run is for. With nothing to
   keep, the worktree stays clean, else flow leaves it.
@@ -85,6 +89,7 @@ Write `cases.toml` next to `workflow.toml`: its form is in "The cases" of `docs/
   is a report, `{ sent = "Merge" }` the user sending the run to a state, `{ says = "x" }` their words.
 - **A case at each limit**: the last turn that goes round, and the first that stops, such as 3 checks and 4. And one
   where the count starts again, after `stuck` or after the user spoke.
+- **A `[[report]]` for each check**: a report that breaks it, with the texts `refused`, and one that keeps it, with none.
 - **A `[[value]]` for a `let` that a prompt gives**, such as what is left to fix: `has` what it must give, `lacks` what
   it must not.
 - **`stuck` and `most`**: the task that asks the user, and the most tasks before they are told when each check finds
