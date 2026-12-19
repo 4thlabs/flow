@@ -99,7 +99,7 @@ fn random_report(
         true => Outcome::NothingToDo,
         false => Outcome::Done,
     };
-    let earlier = ids(journal);
+    let earlier = named(journal, points);
     let mut made = Vec::new();
 
     // A guard may read any kind of point. There is no `question`: flow handles it before the guards.
@@ -107,9 +107,11 @@ fn random_report(
 
     for (name, kind) in kinds {
         let count = match (is_hard, outcome) {
-            (true, _) => 1 + draw.under(2),
+            (true, _) => 1,
             (false, Outcome::NothingToDo) => 0,
-            (false, _) => draw.under(3),
+            // Each kind now and then, as a real report has few points.
+            (false, _) if draw.under(3) > 0 => 0,
+            (false, _) => 1 + draw.under(2),
         };
 
         for i in 0..count {
@@ -122,17 +124,21 @@ fn random_report(
     report(task, outcome, head, made)
 }
 
-/// A point of `kind`, with each of its keys that can be left out half of the time, as a check of the workflow may ask
-/// for one. A text names an earlier point now and then, as `again` or a `fixed` does: its `id` is `fresh` else.
+/// A point of `kind`, with each of its keys that can be left out a third of the time, as a check of the workflow may ask
+/// for one: more often, the checks refuse most reports, and the runs are slow. A text names an earlier one, as `again` or
+/// a `fixed` does, and an `id` is `fresh` 3 times out of 4.
 fn random_point(name: &str, kind: &Kind, fresh: &str, earlier: &[&str], draw: &mut Draw) -> Point {
     let mut point = Point::new(name, []);
 
     for (key, declared) in &kind.keys {
-        if !declared.is_required && draw.under(2) == 0 {
+        if !declared.is_required && draw.under(3) > 0 {
             continue;
         }
 
-        let mut named = || match earlier.is_empty() || draw.under(2) == 0 {
+        // An `id` names a new point 3 times out of 4, and another text always names an earlier one, as `again` does:
+        // `text` or `where` are read by no guard.
+        let odds = if key == "id" { 4 } else { 1 };
+        let mut named = || match earlier.is_empty() || draw.under(odds) > 0 {
             true => None,
             false => Some(earlier[draw.under(earlier.len() as u64) as usize]),
         };
@@ -151,12 +157,30 @@ fn random_point(name: &str, kind: &Kind, fresh: &str, earlier: &[&str], draw: &m
     point
 }
 
-/// The ids of the last points of `journal`, which a made-up agent may name again.
-fn ids(journal: &[Entry]) -> Vec<&str> {
+/// The last texts that the points of `journal` named, such as their `id` and their `again`, which a made-up agent may
+/// name again. Its other texts are `x`.
+fn named<'a>(journal: &'a [Entry], kinds: &Points) -> Vec<&'a str> {
     let points = reports(journal).flat_map(|(_, report)| &report.points);
-    let ids: Vec<&str> = points.filter_map(|point| point.text("id")).collect();
+    let mut named: Vec<&str> = Vec::new();
 
-    ids[ids.len().saturating_sub(4)..].to_vec()
+    for point in points {
+        let kind = &kinds.kinds()[&point.kind];
+        let texts =
+            point
+                .keys
+                .iter()
+                .filter_map(|(key, said)| match (said, &kind.keys[key].form) {
+                    (Said::Text(text), Form::Text) if text != "x" => Some(text.as_str()),
+                    _ => None,
+                });
+
+        for text in texts {
+            named.retain(|known| *known != text);
+            named.push(text);
+        }
+    }
+
+    named[named.len().saturating_sub(6)..].to_vec()
 }
 
 /// The state where the maintainer sends the run, now and then: any one, as a restart can lead to each. A run that
