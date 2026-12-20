@@ -262,7 +262,7 @@ impl<'a> Checker<'a> {
         let names: Vec<&str> = self.lets.keys().copied().collect();
 
         for name in names {
-            self.shape_of_let(name, finder);
+            self.shape_of_let(name, 0, finder);
         }
     }
 
@@ -294,9 +294,11 @@ impl<'a> Checker<'a> {
         Walk::new(self, at, finder).shape_of(value.program.expression());
     }
 
-    /// What the `let` called `name` gives, or `None` when there is no such `let`. Checks it the first time.
-    fn shape_of_let(&mut self, name: &str, finder: &mut Finder<'_>) -> Option<Shape> {
+    /// What the `let` called `name` gives, or `None` when there is no such `let`. Checks it the first time: in a prompt,
+    /// whose `let` are in another file, at `used`, where the prompt uses it.
+    fn shape_of_let(&mut self, name: &str, used: usize, finder: &mut Finder<'_>) -> Option<Shape> {
         let (&name, &(at, expression)) = self.lets.get_key_value(name)?;
+        let at = if self.is_prompt { used } else { at };
 
         match self.shapes.get(name) {
             Some(Some(shape)) => return Some(shape.clone()),
@@ -385,6 +387,13 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         let name = name.strip_prefix('.').unwrap_or(name);
 
         match name {
+            // The report of the task of a prompt has not come.
+            REPORT if self.checker.is_prompt => {
+                self.add(format!(
+                    "{REPORT:?} is for the guards and the rules: a prompt reads {PREVIOUS:?}, the report before its task"
+                ));
+                return Shape::Object(Object::Report);
+            }
             REPORT | PREVIOUS => return Shape::Object(Object::Report),
             LAST => return Shape::Object(Object::Last),
             ALL => return Shape::Object(Object::All),
@@ -399,7 +408,7 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         }
 
         self.checker
-            .shape_of_let(name, self.finder)
+            .shape_of_let(name, self.at, self.finder)
             .unwrap_or_else(|| {
                 self.add(format!("{name:?} is not a let, nor a name that flow gives"));
                 Shape::Any

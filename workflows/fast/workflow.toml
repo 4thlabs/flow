@@ -25,8 +25,9 @@ to_fix     = "previous.task == 'stuck' ? last.pr.of('finding') : previous.of('fi
 advice     = "previous.task == 'stuck' ? [previous] : []"  # what to do, for the fix
 # What the review found and no fix fixed, high too, as no other review follows: the pull request lists it.
 left       = "last.review.of('finding').filter(p, !all.fix.exists(f, f.of('fixed').exists(q, q.id == p.id)))"
-# The pull request goes round: `stuck` tells the maintainer every three looks at it.
-goes_round = "size(all.pr) > 3 * (size(all.stuck) + 1)"
+# The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
+# maintainer.
+goes_round = "size(all.pr.filter(r, r.n > last.stuck.n && size(r.of('finding')) > 0)) > 3"
 reviewed   = "all.review"  # for the pull request
 asked      = "all.maintainer.filter(m, has(m.state) && m.state == 'Merge').map(m, m.words)"  # for the merge, at each try
 

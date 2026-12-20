@@ -187,7 +187,8 @@ keys.detail = "text?: What shows it."
   summary, and points such as a `finding` or a `question`.
 - **`[points]` declares the kinds of points**, with their keys and what they mean: flow tells the agents, and refuses
   any other. `question` is flow's own.
-- **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{findings}}`.
+- **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{previous.of('finding')}}`, as the report before the task is in
+  `previous`.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 - **A kind of point has its rules**, under `[points.<kind>.check]`: each is a CEL expression on `point` that must
   hold, and its key tells the agent what it broke, for it to mend its report. `ultra` holds `again` to an earlier

@@ -37,8 +37,9 @@ open_highs = "left.filter(p, p.severity == 'high')"
 open_back  = "open_highs.filter(p, has(p.again))"
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "last.maintainer.n > last.review.n"
-# The pull request goes round: `stuck` tells the maintainer every three looks at it.
-goes_round = "size(all.pr) > 3 * (size(all.stuck) + 1)"
+# The pull request goes round: more than three looks at it found something, since the last review and the last `stuck`,
+# which tells the maintainer.
+goes_round = "size(all.pr.filter(r, r.n > last.review.n && r.n > last.stuck.n && size(r.of('finding')) > 0)) > 3"
 reviewed   = "all.review + all.follow_up_issues"  # for the pull request
 asked      = "all.maintainer.filter(m, has(m.state) && m.state == 'Merge').map(m, m.words)"  # for the merge, at each try
 

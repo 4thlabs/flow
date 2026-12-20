@@ -128,7 +128,7 @@ case of `cases.toml`. A workflow writes none. Expressions read it under these na
 
 | Name | What it is |
 | --- | --- |
-| `report` | the report of the task of the state: the one that comes, for a guard or a rule; an empty one in a prompt, as it has not come |
+| `report` | the report of the task of the state: the one that comes, for a guard or a rule. A prompt does not read it, as it has not come |
 | `previous` | the report before it: the one that led the run to the state |
 | `last.<task>` | the last report of a task of the workflow, or an empty one when there is none |
 | `all.<task>` | every report of a task, in order |
@@ -297,8 +297,9 @@ What the maintainer said: {{all.maintainer}}
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
-- `report` is empty, as the report of the task has not come: `previous` is the one that led the run to the state, empty
-  before the first report, such as in the prompt of `code`.
+- `report` is not in a prompt, nor in a `let` that it uses, as the report of the task has not come: flow refuses it
+  there. `previous` is the one that led the run to the state, empty before the first report, such as in the prompt of
+  `code`.
 - When the maintainer sent the run to the state with words, flow adds them after the prompt: see "A run sent to a state".
 
 ## The agents
@@ -564,7 +565,7 @@ The agent that knows the case asks, when its prompt or its task needs it:
 | The case | Who asks |
 | --- | --- |
 | a task cannot go on | the agent of the task |
-| the pull request goes round: every three looks at it (P3) | a new agent, in the task `stuck`: it has the reports, says what does not work, and gives options |
+| three fixes of the pull request were not enough (P3) | a new agent, in the task `stuck`: it has the reports, says what does not work, and gives options |
 | the merge | nobody: a run of `fast` or `ultra` ends at a green pull request, and the maintainer sends it to `Merge` with `runs_restart` |
 | before the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
 | the merge is blocked, or the pull request moved again after several tries | the agent of the forge, in its task `merge` |

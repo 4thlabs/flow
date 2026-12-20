@@ -44,7 +44,7 @@ In `workflow.toml`:
   holds is taken. After the limit, the run goes on with what is left, or comes to a task that always asks the user what to
   do. Name it in `stuck`, in `cases.toml`: the simulation answers it as the user would. With no loop, there is none.
 - **The count starts again after `stuck`**, else the run is back there at once, such as
-  `size(all.pr) > 3 * (size(all.stuck) + 1)`. The simulation does not see it: write a case for it.
+  `size(all.pr.filter(r, r.n > last.stuck.n)) > 3`. The simulation does not see it: write a case for it.
 - **The user can send a run to any state**, with their words, even after its end: a state that no line reaches is valid.
   The journal has an entry with `state` for it, and flow adds their words to the prompt of that task. It may come before
   the first report, where `previous` is empty, or after any task: a `let` that needs the report of a given task reads

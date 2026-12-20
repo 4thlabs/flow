@@ -51,7 +51,12 @@ journal = [
 ]
 expect = "P3"
 
-# Those before the maintainer was told do not count.
+# Those with no finding do not count, nor those before the maintainer was told.
+[[case]]
+state = "PR"
+journal = [{ task = "pr" }, { task = "pr" }, { task = "pr" }, { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
+expect = "P1"
+
 [[case]]
 state = "PR"
 journal = [

@@ -100,7 +100,6 @@ fn a_prompt_is_filled() {
             "Fix #12 on issue-12.",
         ),
         // The report of the task has not come: `previous` is the one that led to it.
-        ("{{size(wrong)}}{{report.task}}", "0"),
         ("{{size(previous.points)}}{{previous.task}}", "2proofread"),
         (
             "{{previous.points.filter(p, p.kind == 'finding')}}",
@@ -127,8 +126,14 @@ fn a_wrong_prompt_is_refused() {
             "2: \"nobody\" is not a let, nor a name that flow gives",
         ),
         (
-            "{{run.brnch}}\n{{report.hed}}",
+            "{{run.brnch}}\n{{previous.hed}}",
             "1: run has no key \"brnch\"\n2: a report has no key \"hed\"",
+        ),
+        // The report of the task has not come, nor in a `let`.
+        (
+            "{{report.task}}\n{{size(wrong)}}",
+            "1: \"report\" is for the guards and the rules: a prompt reads \"previous\", the report before its task\n\
+             2: \"report\" is for the guards and the rules: a prompt reads \"previous\", the report before its task",
         ),
         ("a\n\n{{run.branch", "3: `{{` with no `}}`"),
     ] {
@@ -167,7 +172,7 @@ fn each_prompt_gives_the_words_of_the_maintainer() {
     assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
 }
 
-/// A prompt can be sent before the first report: `previous` is then empty, as `report` always is in a prompt.
+/// A prompt can be sent before the first report: `previous` is then empty.
 #[test]
 fn a_prompt_with_no_report_yet_is_told() {
     let workflow = parse(TRANSLATION);
@@ -175,15 +180,7 @@ fn a_prompt_with_no_report_yet_is_told() {
     assert_eq!(
         fill(
             &workflow,
-            "{{wrong}} {{all.maintainer}} {{previous.points}}",
-            &[]
-        ),
-        "[] [] []"
-    );
-    assert_eq!(
-        fill(
-            &workflow,
-            "{{wrong}} {{report.points}} {{report.task}}.",
+            "{{all.maintainer}} {{previous.points}} {{previous.task}}.",
             &[]
         ),
         "[] [] ."
