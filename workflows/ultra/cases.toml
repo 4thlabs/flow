@@ -1,9 +1,9 @@
 # The cases of `ultra`, which `cargo test -p flow-core --test cases` goes through, and what the simulation needs.
 
 stuck = "stuck"
-# Its longest way: each of its 3 reviews, with the study of the first two, then 3 fixes of the pull request. It is 27 with
-# real agents, as `code` finds no bug for the first review to name again.
-most = 28
+# Its longest way: `code`, 3 reviews with a fix after the first and a study and a fix after the second, as `again`
+# names an earlier review, the issues of what is left, then 4 looks at the pull request with 3 fixes between them.
+most = 15
 
 [[case]]
 state = "Dev"
