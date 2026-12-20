@@ -18,18 +18,18 @@ merge  = { prompt = "../shared/prompts/merge.md", agent = "forge" }
 # `last.<task>` and `all.<task>` the last report of a task and all of them, `last.maintainer` and `all.maintainer` the
 # messages of the maintainer. Each report has the `n` of its entry: "since" compares them.
 [let]
-findings   = "report.of('finding')"
+findings   = "report.points('finding')"
 highs      = "findings.filter(p, p.severity == 'high')"
 # The last look at the code. A fix works on its findings, from its head, after `stuck` too, and wherever the
 # maintainer sends the run.
 look       = "last.review.n > last.pr.n && last.review.n > last.merge.n ? last.review : last.pr.n > last.merge.n ? last.pr : last.merge"
-to_fix     = "look.of('finding')"
+to_fix     = "look.points('finding')"
 advice     = "previous.task == 'stuck' ? [previous] : []"  # what to do, for the fix
 # What the review found and no fix fixed, high too, as no other review follows: the pull request lists it.
-left       = "last.review.of('finding').filter(p, !all.fix.exists(f, f.of('fixed').exists(q, q.id == p.id)))"
+left       = "last.review.points('finding').filter(p, !all.fix.exists(f, f.points('fixed').exists(q, q.id == p.id)))"
 # The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
 # maintainer.
-goes_round = "size(all.pr.filter(r, r.n > last.stuck.n && size(r.of('finding')) > 0)) > 3"
+goes_round = "size(all.pr.filter(r, r.n > last.stuck.n && size(r.points('finding')) > 0)) > 3"
 reviewed   = "all.review"  # for the pull request
 asked      = "all.maintainer.filter(m, has(m.state) && !all.maintainer.exists(o, has(o.state) && o.n > m.n)).map(m, m.words)"  # the words of the last send, for the merge at each try
 

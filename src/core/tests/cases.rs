@@ -24,7 +24,7 @@ const WRITE: &str = r#"description = "Writes."
 first = "Write"
 
 [let]
-wrong = "report.of('finding')"
+wrong = "report.points('finding')"
 
 [state.Write]
 do = "write"
@@ -90,14 +90,14 @@ journal = [{ task = "write", points = [{ kind = "finding", id = "F1", sevrity = 
 expect = "W1"
 
 [[value]]
-of = "last.write.of('finding')"
+of = "last.write.points('finding')"
 journal = [{ task = "write", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
 has = ["F2"]
 lacks = ["F1"]
 
 # The words that flow adds after the prompt are not the value.
 [[value]]
-of = "last.write.of('finding')"
+of = "last.write.points('finding')"
 journal = [{ sent = "Write", says = "F3" }]
 has = ["F3"]
 
@@ -124,18 +124,18 @@ refused = ["F1 has again"]
         "small, case 5 at Write: point 1, a finding: no key \"sevrity\""
     );
     assert!(
-        wrong[4].starts_with("small, value 1 of last.write.of('finding'): no F2 in "),
+        wrong[4].starts_with("small, value 1 of last.write.points('finding'): no F2 in "),
         "{}",
         wrong[4]
     );
     assert!(
-        wrong[5].starts_with("small, value 1 of last.write.of('finding'): F1 in "),
+        wrong[5].starts_with("small, value 1 of last.write.points('finding'): F1 in "),
         "{}",
         wrong[5]
     );
     assert_eq!(
         wrong[6],
-        "small, value 2 of last.write.of('finding'): no F3 in []"
+        "small, value 2 of last.write.points('finding'): no F3 in []"
     );
     assert_eq!(
         wrong[7],

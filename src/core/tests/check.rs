@@ -15,7 +15,7 @@ const HEAD: &str = "3e03c9e42718473aa607252aab95aa4533f4c428";
 const WITH_CHECKS: &str = r#"
 [points.finding.check]
 "a `high` has a `detail`" = "point.severity != 'high' || has(point.detail)"
-"its id is new" = "!all.proofread.exists(r, r.of('finding').exists(q, q.id == point.id))"
+"its id is new" = "!all.proofread.exists(r, r.points('finding').exists(q, q.id == point.id))"
 "#;
 
 fn report(outcome: Outcome, points: Vec<Point>) -> Report {

@@ -299,7 +299,7 @@ impl Place {
             ("workflow.toml", WORKFLOW),
             ("rules.md", "Be brief."),
             ("write.md", "Write {{run.subject}} on {{run.branch}}."),
-            ("mend.md", "Mend {{size(previous.of('finding'))}}."),
+            ("mend.md", "Mend {{size(previous.points('finding'))}}."),
             ("read.md", "Read."),
         ] {
             fs::write(workflow.join(file), text).expect("it writes");

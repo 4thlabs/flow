@@ -12,7 +12,7 @@ use flow_api::{Point, Report};
 use serde::Serialize;
 
 use super::Workflow;
-use super::expression::{ALL, LAST, OF, POINT, PREVIOUS, REPORT, RUN};
+use super::expression::{ALL, LAST, POINT, POINTS_OF, PREVIOUS, REPORT, RUN};
 use super::prompt::Facts;
 use crate::journal::{Entry, MAINTAINER, What, is_finished};
 
@@ -141,8 +141,8 @@ impl<'a> Values<'a> {
         let mut context = Context::default();
 
         context
-            .add_function(OF, of)
-            .expect("`of` is no function of CEL");
+            .add_function(POINTS_OF, points_of)
+            .expect("`points` is no function of CEL");
 
         for name in program.references().variables() {
             if let Some(value) = self.named(name)? {
@@ -250,9 +250,9 @@ fn map_of(entries: impl Iterator<Item = (String, Value)>) -> Value {
     Value::Map(Map { map: Arc::new(map) })
 }
 
-/// `r.of(kind)`: the points of the report `r` whose kind is `kind`.
-fn of(This(report): This<Value>, kind: Arc<String>) -> ResolveResult {
-    let not_a_report = || ExecutionError::function_error(OF, "it is not a report");
+/// `r.points(kind)`: the points of the report `r` whose kind is `kind`.
+fn points_of(This(report): This<Value>, kind: Arc<String>) -> ResolveResult {
+    let not_a_report = || ExecutionError::function_error(POINTS_OF, "it is not a report");
     let Value::Map(report) = report else {
         return Err(not_a_report());
     };

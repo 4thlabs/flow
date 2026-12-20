@@ -56,7 +56,7 @@ In `workflow.toml`:
   text. The prompt tells the agent which fact to give in which case.
 - **`[points]` declares each kind of point** that a guard or a prompt reads, with its keys: `text`, `id`, `texts` or
   the values, as `high | low`, with `?` when it can be left out, then what it means. A guard names a point by a key of
-  the form `id`, which flow keeps unique among the points of its kind in a report. `r.of('finding')` gives the points
+  the form `id`, which flow keeps unique among the points of its kind in a report. `r.points('finding')` gives the points
   of a kind. The agent reads them as they are
   written: say what it would get wrong. flow refuses any other kind, key or value. `question` is flow's own. Take
   those of `workflows/ultra` when they fit.

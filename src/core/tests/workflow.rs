@@ -188,20 +188,20 @@ fn a_wrong_name_in_an_expression_is_refused() {
             "\"point\" is not a let, nor a name that flow gives",
         ),
         (
-            "size(report.of('finding')) > 0",
+            "size(report.points('finding')) > 0",
             "no kind of point \"finding\"",
         ),
         (
-            "size(report.of(report.task)) > 0",
-            "\"of\" takes the name of a kind, as a text",
+            "size(report.points(report.task)) > 0",
+            "\"points\" takes the name of a kind, as a text",
         ),
         (
-            "size(report.head.of('question')) > 0",
-            "\"of\" gives the points of a report",
+            "size(report.head.points('question')) > 0",
+            "\"points\" gives the points of a report",
         ),
         (
-            "size(of(report, 'question')) > 0",
-            "\"of\" is written `report.of('kind')`",
+            "size(points(report, 'question')) > 0",
+            "\"points\" is written `report.points('kind')`",
         ),
         (
             "report.points.kind == 'finding'",
@@ -330,7 +330,7 @@ fn a_wrong_rule_is_refused() {
     );
 
     parse(&rule(
-        "!has(point.again) || all.proofread.exists(r, r.of('finding').exists(q, q.id == point.again))",
+        "!has(point.again) || all.proofread.exists(r, r.points('finding').exists(q, q.id == point.again))",
     ));
 }
 

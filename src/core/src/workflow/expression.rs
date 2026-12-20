@@ -19,8 +19,8 @@ pub(super) const ALL: &str = "all";
 pub(super) const RUN: &str = "run";
 pub(super) const POINT: &str = "point";
 
-/// The function that gives the points of a kind of a report, as `report.of('finding')`.
-pub(super) const OF: &str = "of";
+/// The function that gives the points of a kind of a report, as `report.points('finding')`.
+pub(super) const POINTS_OF: &str = "points";
 
 /// A CEL expression that compiles.
 #[derive(Debug)]
@@ -443,8 +443,8 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
             .map(|value| self.shape_of(value))
             .collect();
 
-        if call.func_name == OF {
-            return self.of(call, &values);
+        if call.func_name == POINTS_OF {
+            return self.points_of(call, &values);
         }
 
         self.check_function(call);
@@ -470,16 +470,16 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         }
     }
 
-    /// What `r.of(kind)` gives: the points of a kind that the workflow declares, of a report.
-    fn of(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
+    /// What `r.points(kind)` gives: the points of a kind that the workflow declares, of a report.
+    fn points_of(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
         let points = Shape::list(Object::Point);
         let (Some(_), [kind]) = (&call.target, call.args.as_slice()) else {
-            self.add(format!("{OF:?} is written `report.of('kind')`"));
+            self.add(format!("{POINTS_OF:?} is written `report.points('kind')`"));
             return points;
         };
 
         if !matches!(values[0], Shape::Object(Object::Report) | Shape::Any) {
-            self.add(format!("{OF:?} gives the points of a report"));
+            self.add(format!("{POINTS_OF:?} gives the points of a report"));
         }
 
         match &kind.expr {
@@ -489,7 +489,7 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
                 self.add(format!("no kind of point {:?}", kind.inner()));
             }
             Expr::Literal(LiteralValue::String(_)) => {}
-            _ => self.add(format!("{OF:?} takes the name of a kind, as a text")),
+            _ => self.add(format!("{POINTS_OF:?} takes the name of a kind, as a text")),
         }
 
         points

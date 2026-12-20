@@ -22,17 +22,17 @@ merge            = { prompt = "../shared/prompts/merge.md", agent = "forge" }
 # `last.<task>` and `all.<task>` the last report of a task and all of them, `last.maintainer` and `all.maintainer` the
 # messages of the maintainer. Each report has the `n` of its entry: "since" compares them.
 [let]
-findings   = "report.of('finding')"
+findings   = "report.points('finding')"
 highs      = "findings.filter(p, p.severity == 'high')"
 back       = "highs.filter(p, has(p.again))"  # the same type of bug came back
 # The last look at the code. A fix works on its findings, from its head, after a study or `stuck` too, and wherever the
 # maintainer sends the run.
 look       = "last.review.n > last.pr.n && last.review.n > last.merge.n ? last.review : last.pr.n > last.merge.n ? last.pr : last.merge"
-to_fix     = "look.of('finding')"
+to_fix     = "look.points('finding')"
 advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to do, for the fix
 # The findings of the last review that no fix since fixed, for the pull request. Its highs have their issues too, after
 # three reviews.
-left       = "last.review.of('finding').filter(p, !all.fix.exists(f, f.n > last.review.n && f.of('fixed').exists(q, q.id == p.id)))"
+left       = "last.review.points('finding').filter(p, !all.fix.exists(f, f.n > last.review.n && f.points('fixed').exists(q, q.id == p.id)))"
 # The highs that nobody fixed, and those that came back: for the study and the issues, whatever task came before, as the
 # maintainer may send the run there.
 open_highs = "left.filter(p, p.severity == 'high')"
@@ -41,7 +41,7 @@ open_back  = "open_highs.filter(p, has(p.again))"
 spoke      = "last.maintainer.n > last.review.n"
 # The pull request goes round: more than three looks at it found something, since the last review and the last `stuck`,
 # which tells the maintainer.
-goes_round = "size(all.pr.filter(r, r.n > last.review.n && r.n > last.stuck.n && size(r.of('finding')) > 0)) > 3"
+goes_round = "size(all.pr.filter(r, r.n > last.review.n && r.n > last.stuck.n && size(r.points('finding')) > 0)) > 3"
 reviewed   = "all.review + all.follow_up_issues"  # for the pull request
 asked      = "all.maintainer.filter(m, has(m.state) && !all.maintainer.exists(o, has(o.state) && o.n > m.n)).map(m, m.words)"  # the words of the last send, for the merge at each try
 
@@ -62,8 +62,8 @@ keys.again    = "text?: The `id` of the earlier finding of the same type."
 [points.finding.check]
 "`root` is only on a `high`" = "!has(point.root) || point.severity == 'high'"
 "`again` is only on a `high`" = "!has(point.again) || point.severity == 'high'"
-"`again` names a `high` finding of an earlier review" = "!has(point.again) || all.review.exists(r, r.of('finding').exists(q, q.severity == 'high' && q.id == point.again))"
-"an earlier `high` has its id: for the same bug, set `again` to it, else give a new id" = "point.severity != 'high' || has(point.again) || !all.review.exists(r, r.of('finding').exists(q, q.severity == 'high' && q.id == point.id))"
+"`again` names a `high` finding of an earlier review" = "!has(point.again) || all.review.exists(r, r.points('finding').exists(q, q.severity == 'high' && q.id == point.again))"
+"an earlier `high` has its id: for the same bug, set `again` to it, else give a new id" = "point.severity != 'high' || has(point.again) || !all.review.exists(r, r.points('finding').exists(q, q.severity == 'high' && q.id == point.id))"
 
 [points.fixed]
 about = "A finding that the task was sent, and fixed."

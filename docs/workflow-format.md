@@ -94,7 +94,7 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a task called `maintainer`: `last.maintainer` is theirs;
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
-- a kind of `r.of(kind)` that the workflow does not declare;
+- a kind of `r.points(kind)` that the workflow does not declare;
 - a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard or a rule that cannot give true or false.
 
@@ -135,7 +135,7 @@ which take far less time to read than a task. Expressions read it under these na
 | `last.<task>` | the last report of a task of the workflow, or an empty one when there is none |
 | `all.<task>` | every report of a task, in order |
 | `last.maintainer`, `all.maintainer` | the last message of the maintainer and all of them, each with `n`, `words`, and `to`, `answers` or `state`; the last is `n` 0 when there is none |
-| `r.of(kind)` | the points of a kind of the report `r`, as `report.of('finding')` |
+| `r.points(kind)` | the points of a kind of the report `r`, as `report.points('finding')`: `r.points` gives them all |
 
 - **A report has the `n` of its entry**, and an empty one has `n` 0, no task and no point. "Since" compares them: the
   maintainer spoke since the last review when `last.maintainer.n > last.review.n`.
