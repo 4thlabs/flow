@@ -5,11 +5,11 @@ Change nothing in the worktree: try things in {{run.scratch}}. Check each point 
 false.
 
 - `high`: it must be fixed before the merge, such as a bug. `low`: the rest.
-- What the maintainer settled is not a finding: {{said}}
+- What the maintainer settled is not a finding: {{all.maintainer}}
 
-The earlier reviews: {{reviews}}
+The earlier reviews: {{all.review}}
 
-What the fixes since did, and the advice they followed: {{reports.filter(r, r.task in ['fix', 'study', 'stuck'])}}
+What the fixes since did, and the advice they followed: {{all.fix + all.study + all.stuck}}
 
 A finding that is still there keeps its `id`, and a new one takes a new `id`.
 

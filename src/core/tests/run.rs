@@ -299,7 +299,7 @@ impl Place {
             ("workflow.toml", WORKFLOW),
             ("rules.md", "Be brief."),
             ("write.md", "Write {{run.subject}} on {{run.branch}}."),
-            ("mend.md", "Mend {{size(wrong)}}."),
+            ("mend.md", "Mend {{size(previous.points('finding'))}}."),
             ("read.md", "Read."),
         ] {
             fs::write(workflow.join(file), text).expect("it writes");
@@ -476,13 +476,14 @@ async fn a_wrong_report_is_refused_and_given_again() {
     assert_eq!(run.state(), "Read");
 }
 
-/// A check of the workflow with no value: the workflow is wrong, not the report. No guard acts on a report that the
+/// A rule of the workflow with no value: the workflow is wrong, not the report. No guard acts on a report that the
 /// workflow has not checked, so it is not kept, and the run waits for the maintainer.
 #[tokio::test]
 async fn a_check_with_no_value_pauses_the_run() {
     let (place, stage) = (Place::new(), Stage::default());
     let file = place.path("workflow").join("workflow.toml");
-    let check = "\n[check]\nsizes = \"report.points.map(p, size(p.text))\"\n";
+    // A follow-up has no `id`, which a finding has.
+    let check = "\n[points.follow_up.check]\n\"an id\" = \"point.id != ''\"\n";
 
     fs::write(&file, format!("{WORKFLOW}{check}")).expect("it writes");
 

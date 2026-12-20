@@ -10,11 +10,12 @@ mod workflows;
 
 const HEAD: &str = "3e03c9e42718473aa607252aab95aa4533f4c428";
 
-/// A check of `TRANSLATION`: a `high` finding has a `detail`. It reads the report that comes, and those before it.
+/// The rules of a finding of `POINTS`: a `high` has a `detail`, and an id is new. They read the point, and the reports
+/// before it.
 const WITH_CHECKS: &str = r#"
-[check]
-detailed = "report.points.filter(p, p.kind == 'finding' && p.severity == 'high' && !has(p.detail)).map(p, p.id + ' has no detail')"
-new_id = "report.points.filter(p, p.kind == 'finding' && reports.exists(r, r.points.exists(q, q.id == p.id))).map(p, p.id + ' is taken')"
+[points.finding.check]
+"a `high` has a `detail`" = "point.severity != 'high' || has(point.detail)"
+"its id is new" = "!all.proofread.exists(r, r.points('finding').exists(q, q.id == point.id))"
 "#;
 
 fn report(outcome: Outcome, points: Vec<Point>) -> Report {
@@ -117,7 +118,7 @@ fn a_workflow_with_no_check_takes_any_finding() {
         vec![finding("H1", "high", None)],
         vec![finding("F1", "low", Some("H1"))],
         vec![finding("F1", "high", Some("nope"))],
-        // Two points with one id: what an id names is the matter of the workflow too.
+        // Two points with one id: it is a text here, not of the form `id`.
         vec![finding("F1", "low", None), finding("F1", "high", None)],
         vec![rooted],
     ] {
@@ -195,7 +196,8 @@ fn every_problem_is_given() {
     );
 }
 
-/// `report` is the one that comes, and `reports` those before it: `H2` failed, and is in none.
+/// `point` is a point of the report that comes, and `all.proofread` has the reports before it: `H2` failed, and is in
+/// none.
 #[test]
 fn the_checks_of_the_workflow_refuse_a_report() {
     let workflow = parse(&format!("{TRANSLATION}{POINTS}{WITH_CHECKS}"));
@@ -208,7 +210,7 @@ fn the_checks_of_the_workflow_refuse_a_report() {
         (
             Outcome::NothingToDo,
             vec![finding("H3", "high", None)],
-            "H3 has no detail",
+            "point 1, a finding: a `high` has a `detail`",
         ),
         // No guard reads a report that asks or fails: it is not checked, and the agent can always ask.
         (
@@ -220,15 +222,19 @@ fn the_checks_of_the_workflow_refuse_a_report() {
         (
             Outcome::Done,
             vec![finding("L1", "low", None)],
-            "L1 is taken",
+            "point 1, a finding: its id is new",
         ),
-        // With those of flow, in the order of the names of the checks.
+        // With those of flow, in the order of the points, then of the messages.
         (
             Outcome::Done,
-            vec![question(), finding("H1", "high", None)],
+            vec![
+                question(),
+                finding("H1", "high", None),
+                finding("L3", "low", None),
+            ],
             "a `question` point needs the outcome \"needs_decision\"\n\
-             H1 has no detail\n\
-             H1 is taken",
+             point 2, a finding: a `high` has a `detail`\n\
+             point 2, a finding: its id is new",
         ),
     ] {
         assert_eq!(
@@ -241,29 +247,31 @@ fn the_checks_of_the_workflow_refuse_a_report() {
 
 #[test]
 fn a_check_with_no_value_is_told() {
-    let workflow = parse(&format!(
-        "{TRANSLATION}{POINTS}\n[check]\nnumber = \"report.points.map(p, size(p.text))\"\n"
-    ));
+    let rule = "\n[points.finding.check]\n\"a `detail` is said\" = \"point.detail != ''\"\n";
+    let workflow = parse(&format!("{TRANSLATION}{POINTS}{rule}"));
     let report = report(Outcome::Done, vec![finding("F1", "low", None)]);
     let checked = check(&report, "proofread", HEAD, &journal(), &workflow);
 
     let Err(CheckError::Value(error)) = checked else {
         panic!("{checked:?}");
     };
+    let error = error.to_string();
 
-    assert_eq!(
-        error.to_string(),
-        "`report.points.map(p, size(p.text))` has no value: it gives no list of texts"
+    assert!(
+        error.starts_with("`point.detail != ''` has no value: "),
+        "{error}"
     );
 
-    // What another check finds comes first, for the agent to mend it.
+    // What another rule finds comes first, for the agent to mend it.
     let both = parse(&format!(
-        "{TRANSLATION}{POINTS}\n[check]\na_bad = \"report.points.map(p, size(p.text))\"\n\
-         detailed = \"report.points.filter(p, p.severity == 'high' && !has(p.detail)).map(p, p.id + ' has no detail')\"\n"
+        "{TRANSLATION}{POINTS}{rule}\"a `high` has a `detail`\" = \"point.severity != 'high' || has(point.detail)\"\n"
     ));
     let high = self::report(Outcome::Done, vec![finding("H3", "high", None)]);
 
-    assert_eq!(problems_in(&both, &high), "H3 has no detail");
+    assert_eq!(
+        problems_in(&both, &high),
+        "point 1, a finding: a `high` has a `detail`"
+    );
 
     // So does what flow refuses.
     let wrong = Report {
@@ -275,4 +283,36 @@ fn a_check_with_no_value_is_told() {
         problems_in(&workflow, &wrong),
         "task is \"review\", not \"proofread\""
     );
+}
+
+/// A key of the form `id` names one point of its kind in a report.
+#[test]
+fn two_points_of_a_kind_have_two_ids() {
+    let points = POINTS.replace("keys.id = \"text:", "keys.id = \"id:");
+    let workflow = parse(&format!("{TRANSLATION}{points}"));
+    let twice = report(
+        Outcome::Done,
+        vec![
+            finding("F1", "low", None),
+            finding("F2", "low", None),
+            finding("F1", "high", None),
+        ],
+    );
+
+    assert_eq!(
+        problems_in(&workflow, &twice),
+        "point 3, a finding \"F1\": \"id\" is the id of another finding"
+    );
+
+    // A report that asks reaches the maintainer as it is.
+    let asks = report(
+        Outcome::NeedsDecision,
+        vec![
+            question(),
+            finding("F1", "low", None),
+            finding("F1", "high", None),
+        ],
+    );
+
+    assert_eq!(problems_in(&workflow, &asks), "");
 }

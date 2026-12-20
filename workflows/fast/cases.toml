@@ -87,9 +87,19 @@ expect = "P3"
 
 # Sent to the merge, which the pull request moved: back there once it is ready again.
 [[case]]
-state = "PR"
+state = "Repush"
 journal = [{ task = "pr" }, { sent = "Merge" }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
-expect = "P4"
+expect = "B2"
+
+[[case]]
+state = "Repush"
+journal = [
+  { task = "pr" },
+  { sent = "Merge" },
+  { task = "merge", outcome = "nothing_to_do" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "B1"
 
 # A change that the maintainer asked for: they look at it again.
 [[case]]
@@ -128,12 +138,7 @@ journal = [
 has = ["F2"]
 lacks = ["F1"]
 
-# Two findings with one id would be one for a guard. Two `fixed` may name the same finding.
-[[report]]
-journal = []
-report = { task = "review", points = [{ kind = "finding", id = "F1", severity = "low" }, { kind = "finding", id = "F1", severity = "high" }] }
-refused = ['the finding "F1" has the id of another finding of the report', 'the finding "F1" has the id of another finding of the report']
-
+# Two `fixed` may name the same finding.
 [[report]]
 journal = []
 report = { task = "fix", points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F1" }] }

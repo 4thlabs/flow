@@ -18,57 +18,52 @@ follow_up_issues = { prompt = "prompts/follow_up_issues.md", agent = "forge" }
 pr               = { prompt = "../shared/prompts/pr.md", agent = "forge" }
 merge            = { prompt = "../shared/prompts/merge.md", agent = "forge" }
 
+# flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one before it,
+# `last.<task>` and `all.<task>` the last report of a task and all of them, `last.maintainer` and `all.maintainer` the
+# messages of the maintainer. Each report has the `n` of its entry: "since" compares them.
 [let]
-findings   = "report.points.filter(p, p.kind == 'finding')"
+findings   = "report.points('finding')"
 highs      = "findings.filter(p, p.severity == 'high')"
 back       = "highs.filter(p, has(p.again))"  # the same type of bug came back
-reviews    = "reports.filter(r, r.task == 'review')"
-# The looks at the code. A fix works on the findings of the last one, from its head.
-looks      = "reports.filter(r, r.task in ['review', 'pr', 'merge'])"
-to_fix     = "size(looks) == 0 ? [] : looks[size(looks) - 1].points.filter(p, p.kind == 'finding')"
-# The findings of the last review that nobody fixed since, for the pull request. Its highs have their issues too, after
+# The last look at the code. A fix works on its findings, from its head, after a study or `stuck` too, and wherever the
+# maintainer sends the run.
+look       = "last.review.n > last.pr.n && last.review.n > last.merge.n ? last.review : last.pr.n > last.merge.n ? last.pr : last.merge"
+to_fix     = "look.points('finding')"
+advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to do, for the fix
+# The findings of the last review that no fix since fixed, for the pull request. Its highs have their issues too, after
 # three reviews.
-left       = "size(reviews) == 0 ? [] : reviews[size(reviews) - 1].points.filter(p, p.kind == 'finding' && !reports.exists(r, r.n > reviews[size(reviews) - 1].n && r.points.exists(q, q.kind == 'fixed' && q.id == p.id)))"
-# The looks at the pull request that found something, since the last review, and since the maintainer was last told that it
-# goes round.
-pr_looks   = "size(reports.filter(r, r.task == 'pr' && r.points.exists(p, p.kind == 'finding') && !reports.exists(s, s.task in ['review', 'stuck'] && s.n > r.n)))"
-# What to do, from a study or from `stuck`, since the last look: the prompt of `fix` gives it.
-advice     = "reports.filter(r, r.task in ['study', 'stuck'] && looks.all(l, l.n < r.n))"
-# The highs of the last review that nobody fixed since, and those that came back: for the study and the issues, whatever
-# task came before, as the maintainer may send the run there.
+left       = "last.review.points('finding').filter(p, !all.fix.exists(f, f.n > last.review.n && f.points('fixed').exists(q, q.id == p.id)))"
+# The highs that nobody fixed, and those that came back: for the study and the issues, whatever task came before, as the
+# maintainer may send the run there.
 open_highs = "left.filter(p, p.severity == 'high')"
 open_back  = "open_highs.filter(p, has(p.again))"
-said       = "journal.filter(e, e.from == 'maintainer')"  # for the review: what the maintainer settled
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
-spoke      = "said.exists(e, reviews.all(r, r.n < e.n))"
-# The maintainer sent the run to its merge last, and since then the pull request only moved: it goes back there once it
-# is ready again. A change of its code, or one that they asked for, ends the run at the pull request, for them to look
-# at it again.
-sent       = "journal.filter(e, has(e.state))"
-to_merge   = "size(sent) > 0 && sent[size(sent) - 1].state == 'Merge' && reports.filter(r, r.n > sent[size(sent) - 1].n).all(r, r.task == 'pr' || (r.task == 'merge' && r.outcome == 'nothing_to_do' && !r.points.exists(p, p.kind == 'finding')))"
-asked      = "size(sent) == 0 ? '' : sent[size(sent) - 1].words"  # for the merge, at each try
-
-# The checks of a report that comes, each giving the problems that it finds: flow refuses the report with them, and the
-# agent sends it again. `report` is the one that comes, `reports` those before it. A bug that comes back is named by
-# `again`, to the first `high` of its root: the guards R3 and R4 count on it.
-[check]
-unique_ids = '''report.points.filter(p, p.kind == 'finding' && report.points.filter(q, q.kind == 'finding' && q.id == p.id).size() > 1).map(p, 'the finding "' + p.id + '" has the id of another finding of the report')'''
-root_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.root) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `root`, and is not `high`')'''
-again_on_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && p.severity != 'high').map(p, 'the finding "' + p.id + '" has `again`, and is not `high`')'''
-again_names_a_high = '''report.points.filter(p, p.kind == 'finding' && has(p.again) && !reports.exists(r, r.points.exists(q, q.kind == 'finding' && q.severity == 'high' && q.id == p.again))).map(p, 'again is "' + p.again + '", which is no `high` finding of an earlier report')'''
-a_new_id_for_a_new_high = '''report.points.filter(p, p.kind == 'finding' && p.severity == 'high' && !has(p.again) && reports.exists(r, r.points.exists(q, q.kind == 'finding' && q.severity == 'high' && q.id == p.id))).map(p, '"' + p.id + '" is an earlier `high` finding: for the same bug, set `again` to it, else give a new id')'''
+spoke      = "last.maintainer.n > last.review.n"
+# The pull request goes round: more than three looks at it found something, since the last review and the last `stuck`,
+# which tells the maintainer.
+goes_round = "size(all.pr.filter(r, r.n > last.review.n && r.n > last.stuck.n && size(r.points('finding')) > 0)) > 3"
+reviewed   = "all.review + all.follow_up_issues"  # for the pull request
+asked      = "all.maintainer.filter(m, has(m.state) && !all.maintainer.exists(o, has(o.state) && o.n > m.n)).map(m, m.words)"  # the words of the last send, for the merge at each try
 
 # The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
 [points.finding]
 about = "Something to fix."
 keys.text     = "text: What is wrong."
-keys.id       = "text: Its name, unique in the report, and kept when the same one is found again."
+keys.id       = "id: Its name, kept when the same one is found again."
 keys.severity = "high | low: How much it weighs."
 keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
 keys.detail   = "text?: What shows it, and how to fix it."
 keys.root     = """text?: Its root: the fix that would have prevented it, beyond the line where it shows. A later \
 review may compare it with the root of what it finds."""
 keys.again    = "text?: The `id` of the earlier finding of the same type."
+
+# The rules of a finding, each with what tells one that breaks it. A bug that comes back is named by `again`, to the
+# first `high` of its root: R3 counts on it.
+[points.finding.check]
+"`root` is only on a `high`" = "!has(point.root) || point.severity == 'high'"
+"`again` is only on a `high`" = "!has(point.again) || point.severity == 'high'"
+"`again` names a `high` finding of an earlier review" = "!has(point.again) || all.review.exists(r, r.points('finding').exists(q, q.severity == 'high' && q.id == point.again))"
+"an earlier `high` has its id: for the same bug, set `again` to it, else give a new id" = "point.severity != 'high' || has(point.again) || !all.review.exists(r, r.points('finding').exists(q, q.severity == 'high' && q.id == point.id))"
 
 [points.fixed]
 about = "A finding that the task was sent, and fixed."
@@ -105,9 +100,8 @@ next = [
 do   = "review"
 next = [
   { id = "R1", if = "size(highs) == 0", to = "PR" },  # a review nearly always finds something: lows do not hold it
-  { id = "R4", if = "back.exists(p, reviews.exists(r, r.n < report.n && r.points.exists(q, has(q.again) && q.again == p.again)))", to = "Stuck" },  # back after its study
-  { id = "R2", if = "size(reviews) >= 3", to = "FollowUp" },  # no endless loop of reviews
-  { id = "R3", if = "size(back) > 0", to = "Study" },
+  { id = "R2", if = "size(all.review) >= 3", to = "FollowUp" },  # no endless loop of reviews
+  { id = "R3", if = "size(back) > 0", to = "Study" },  # fix the family of the bug, rather than pile up fixes
   { id = "R5", to = "Fix" },
 ]
 
@@ -128,19 +122,18 @@ next = [{ id = "Q1", to = "Fix" }]
 [state.Fix]
 do   = "fix"
 next = [
-  { id = "F0", if = "size(looks) > 0 && looks[size(looks) - 1].head == report.head", to = "PR" },  # no code changed
+  { id = "F0", if = "report.head == look.head", to = "PR" },  # no code changed
   # Only lows to fix, and the maintainer said nothing since the last review.
   { id = "F1", if = "size(to_fix) > 0 && to_fix.all(p, p.severity == 'low') && !spoke", to = "PR" },
-  { id = "F3", if = "size(reviews) >= 3", to = "PR" },
+  { id = "F3", if = "size(all.review) >= 3", to = "PR" },
   { id = "F2", to = "Review" },
 ]
 
 [state.PR]
 do   = "pr"  # push, open or update the pull request, wait for the CI to end, report
 next = [
-  { id = "P3", if = "size(findings) > 0 && pr_looks > 3", to = "Stuck" },  # three fixes were not enough
+  { id = "P3", if = "size(findings) > 0 && goes_round", to = "Stuck" },
   { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
-  { id = "P4", if = "to_merge", to = "Merge" },  # ready again, after a merge that it moved
   { id = "P5", to = "End" },  # ready: the maintainer looks at it, and sends the run to Merge
 ]
 
@@ -148,8 +141,17 @@ next = [
 do   = "merge"  # merge this head; its prompt says when to ask the maintainer
 next = [
   { id = "M3", if = "size(findings) > 0", to = "Fix" },  # the maintainer wants a change
-  { id = "M2", if = "report.outcome == 'nothing_to_do'", to = "PR" },  # not merged: the pull request moved
+  { id = "M2", if = "report.outcome == 'nothing_to_do'", to = "Repush" },  # not merged: the pull request moved
   { id = "M1", to = "End" },
+]
+
+# The pull request moved after the maintainer sent it to its merge: it goes back there once it is ready again. A change
+# of its code ends the run at `PR`, for the maintainer to look at it again: P3 tells them there when it goes round.
+[state.Repush]
+do   = "pr"
+next = [
+  { id = "B1", if = "size(findings) > 0", to = "Fix" },
+  { id = "B2", to = "Merge" },
 ]
 
 [state.End]

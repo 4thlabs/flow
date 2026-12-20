@@ -5,6 +5,6 @@ Change nothing in the worktree: try things in {{run.scratch}}. Check each point 
 false. It is the only review.
 
 - `high`: it must be fixed before the merge, such as a bug. `low`: the rest.
-- What the maintainer settled is not a finding: {{said}}
+- What the maintainer settled is not a finding: {{all.maintainer}}
 
 Questions: in {{run.language}}.

@@ -14,31 +14,30 @@ stuck  = { prompt = "../shared/prompts/stuck.md", agent = "general" }
 pr     = { prompt = "../shared/prompts/pr.md", agent = "forge" }
 merge  = { prompt = "../shared/prompts/merge.md", agent = "forge" }
 
+# flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one before it,
+# `last.<task>` and `all.<task>` the last report of a task and all of them, `last.maintainer` and `all.maintainer` the
+# messages of the maintainer. Each report has the `n` of its entry: "since" compares them.
 [let]
-findings = "report.points.filter(p, p.kind == 'finding')"
-highs    = "findings.filter(p, p.severity == 'high')"
-# The looks at the code. A fix works on the findings of the last one.
-looks    = "reports.filter(r, r.task in ['review', 'pr', 'merge'])"
-to_fix   = "size(looks) == 0 ? [] : looks[size(looks) - 1].points.filter(p, p.kind == 'finding')"
-# What the review found and nobody fixed, high too, as no other review follows: the pull request lists it.
-left     = "reports.filter(r, r.task == 'review').map(r, r.points.filter(p, p.kind == 'finding' && !reports.exists(f, f.points.exists(q, q.kind == 'fixed' && q.id == p.id))))"
-# The looks at the pull request that found something, since the maintainer was last told that it goes round.
-pr_looks = "size(reports.filter(r, r.task == 'pr' && r.points.exists(p, p.kind == 'finding') && !reports.exists(s, s.task == 'stuck' && s.n > r.n)))"
-# What to do, from `stuck`, since the last look: the prompt of `fix` gives it.
-advice   = "reports.filter(r, r.task == 'stuck' && looks.all(l, l.n < r.n))"
-said     = "journal.filter(e, e.from == 'maintainer')"
-# The maintainer sent the run to its merge last, and since then the pull request only moved: it goes back there once it
-# is ready again. A change of its code, or one that they asked for, ends the run at the pull request, for them to look
-# at it again.
-sent     = "journal.filter(e, has(e.state))"
-to_merge = "size(sent) > 0 && sent[size(sent) - 1].state == 'Merge' && reports.filter(r, r.n > sent[size(sent) - 1].n).all(r, r.task == 'pr' || (r.task == 'merge' && r.outcome == 'nothing_to_do' && !r.points.exists(p, p.kind == 'finding')))"
-asked    = "size(sent) == 0 ? '' : sent[size(sent) - 1].words"  # for the merge, at each try
+findings   = "report.points('finding')"
+highs      = "findings.filter(p, p.severity == 'high')"
+# The last look at the code. A fix works on its findings, from its head, after `stuck` too, and wherever the
+# maintainer sends the run.
+look       = "last.review.n > last.pr.n && last.review.n > last.merge.n ? last.review : last.pr.n > last.merge.n ? last.pr : last.merge"
+to_fix     = "look.points('finding')"
+advice     = "previous.task == 'stuck' ? [previous] : []"  # what to do, for the fix
+# What the review found and no fix fixed, high too, as no other review follows: the pull request lists it.
+left       = "last.review.points('finding').filter(p, !all.fix.exists(f, f.points('fixed').exists(q, q.id == p.id)))"
+# The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
+# maintainer.
+goes_round = "size(all.pr.filter(r, r.n > last.stuck.n && size(r.points('finding')) > 0)) > 3"
+reviewed   = "all.review"  # for the pull request
+asked      = "all.maintainer.filter(m, has(m.state) && !all.maintainer.exists(o, has(o.state) && o.n > m.n)).map(m, m.words)"  # the words of the last send, for the merge at each try
 
 # The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
 [points.finding]
 about = "Something to fix."
 keys.text     = "text: What is wrong."
-keys.id       = "text: Its name, unique in the report, and kept when the same one is found again."
+keys.id       = "id: Its name, kept when the same one is found again."
 keys.severity = "high | low: How much it weighs."
 keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
 keys.detail   = "text?: What shows it, and how to fix it."
@@ -67,11 +66,6 @@ keys.text   = "text: The answer."
 keys.where  = "text: The id of the thread."
 keys.detail = "text?: What shows it."
 
-# The checks of a report that comes, each giving the problems that it finds: flow refuses the report with them, and the
-# agent sends it again. A guard names a finding by its `id`: two in one report would be one.
-[check]
-unique_ids = '''report.points.filter(p, p.kind == 'finding' && report.points.filter(q, q.kind == 'finding' && q.id == p.id).size() > 1).map(p, 'the finding "' + p.id + '" has the id of another finding of the report')'''
-
 [state.Dev]
 do   = "code"
 next = [
@@ -93,9 +87,8 @@ next = [{ id = "F1", to = "PR" }]  # never a second review
 [state.PR]
 do   = "pr"  # push, open or update the pull request, wait for the CI to end, report
 next = [
-  { id = "P3", if = "size(findings) > 0 && pr_looks > 3", to = "Stuck" },  # three fixes were not enough
+  { id = "P3", if = "size(findings) > 0 && goes_round", to = "Stuck" },
   { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
-  { id = "P4", if = "to_merge", to = "Merge" },  # ready again, after a merge that it moved
   { id = "P2", to = "End" },  # ready: the maintainer looks at it, and sends the run to Merge
 ]
 
@@ -107,8 +100,17 @@ next = [{ id = "Q1", to = "Fix" }]
 do   = "merge"  # merge this head; its prompt says when to ask the maintainer
 next = [
   { id = "M3", if = "size(findings) > 0", to = "Fix" },  # the maintainer wants a change
-  { id = "M2", if = "report.outcome == 'nothing_to_do'", to = "PR" },  # not merged: the pull request moved
+  { id = "M2", if = "report.outcome == 'nothing_to_do'", to = "Repush" },  # not merged: the pull request moved
   { id = "M1", to = "End" },
+]
+
+# The pull request moved after the maintainer sent it to its merge: it goes back there once it is ready again. A change
+# of its code ends the run at `PR`, for the maintainer to look at it again: P3 tells them there when it goes round.
+[state.Repush]
+do   = "pr"
+next = [
+  { id = "B1", if = "size(findings) > 0", to = "Fix" },
+  { id = "B2", to = "Merge" },
 ]
 
 [state.End]

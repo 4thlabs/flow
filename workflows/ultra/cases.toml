@@ -1,9 +1,9 @@
 # The cases of `ultra`, which `cargo test -p flow-core --test cases` goes through, and what the simulation needs.
 
 stuck = "stuck"
-# Its longest way: each of its 3 reviews, with the study of the first two, then 3 fixes of the pull request. It is 27 with
-# real agents, as `code` finds no bug for the first review to name again.
-most = 28
+# Its longest way, as the simulation finds it: a fix of what the pull request found sends the run to a review again, up
+# to 3 reviews with their fixes and studies, and the looks at the pull request count again after each review.
+most = 25
 
 [[case]]
 state = "Dev"
@@ -65,17 +65,6 @@ journal = [
   { task = "review", points = [{ kind = "finding", id = "F2", severity = "high", again = "F1" }] },
 ]
 expect = "R3"
-
-# Back after its study.
-[[case]]
-state = "Review"
-journal = [
-  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
-  { task = "review", points = [{ kind = "finding", id = "F2", severity = "high", again = "F1" }] },
-  { task = "study", head = 2 },
-  { task = "review", points = [{ kind = "finding", id = "F3", severity = "high", again = "F1" }] },
-]
-expect = "R4"
 
 [[case]]
 state = "Review"
@@ -207,9 +196,19 @@ expect = "P3"
 
 # Sent to the merge, which the pull request moved: back there once it is ready again.
 [[case]]
-state = "PR"
+state = "Repush"
 journal = [{ task = "pr" }, { sent = "Merge" }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
-expect = "P4"
+expect = "B2"
+
+[[case]]
+state = "Repush"
+journal = [
+  { task = "pr" },
+  { sent = "Merge" },
+  { task = "merge", outcome = "nothing_to_do" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "B1"
 
 # Its code changed since: the maintainer looks at it again.
 [[case]]
@@ -279,11 +278,22 @@ journal = [
 has = ["F1"]
 lacks = ["F2", "F3", "F4"]
 
+# The fix works on the last look at the code, wherever the maintainer sends the run.
+[[value]]
+of = "to_fix"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F1" }] },
+  { sent = "Fix", says = "Fix it again." },
+]
+has = ["F1"]
+
 # The merge has the words of the maintainer at each try.
 [[value]]
 of = "asked"
-journal = [{ sent = "Merge", says = "Squash it." }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
+journal = [{ sent = "Merge", says = "Rebase it." }, { sent = "Merge", says = "Squash it." }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
 has = ["Squash it."]
+lacks = ["Rebase it."]
 
 # Its checks of a report that comes. Before it, the high H1 and the low L1, then the high H2 in a report that failed.
 [[report]]
@@ -298,33 +308,28 @@ report = { task = "review", points = [{ kind = "finding", id = "H1", severity = 
 [[report]]
 journal = [{ task = "review", points = [{ kind = "finding", id = "H1", severity = "high" }, { kind = "finding", id = "L1", severity = "low" }] }, { task = "review", outcome = "failed", points = [{ kind = "finding", id = "H2", severity = "high" }] }]
 report = { task = "review", points = [{ kind = "finding", id = "F1", severity = "low", again = "H1" }] }
-refused = ['the finding "F1" has `again`, and is not `high`']
+refused = ['point 1, a finding "F1": `again` is only on a `high`']
 
 [[report]]
 journal = [{ task = "review", points = [{ kind = "finding", id = "H1", severity = "high" }, { kind = "finding", id = "L1", severity = "low" }] }, { task = "review", outcome = "failed", points = [{ kind = "finding", id = "H2", severity = "high" }] }]
 report = { task = "review", points = [{ kind = "finding", id = "F1", severity = "low", root = "r" }] }
-refused = ['the finding "F1" has `root`, and is not `high`']
+refused = ['point 1, a finding "F1": `root` is only on a `high`']
 
 [[report]]
 journal = [{ task = "review", points = [{ kind = "finding", id = "H1", severity = "high" }, { kind = "finding", id = "L1", severity = "low" }] }, { task = "review", outcome = "failed", points = [{ kind = "finding", id = "H2", severity = "high" }] }]
 report = { task = "review", points = [{ kind = "finding", id = "F1", severity = "high", again = "nope" }, { kind = "finding", id = "F2", severity = "high", again = "L1" }, { kind = "finding", id = "F3", severity = "high", again = "H2" }] }
 refused = [
-  'again is "nope", which is no `high` finding of an earlier report',
-  'again is "L1", which is no `high` finding of an earlier report',
-  'again is "H2", which is no `high` finding of an earlier report',
+  'point 1, a finding "F1": `again` names a `high` finding of an earlier review',
+  'point 2, a finding "F2": `again` names a `high` finding of an earlier review',
+  'point 3, a finding "F3": `again` names a `high` finding of an earlier review',
 ]
 
 [[report]]
 journal = [{ task = "review", points = [{ kind = "finding", id = "H1", severity = "high" }, { kind = "finding", id = "L1", severity = "low" }] }, { task = "review", outcome = "failed", points = [{ kind = "finding", id = "H2", severity = "high" }] }]
 report = { task = "review", points = [{ kind = "finding", id = "H1", severity = "high" }] }
-refused = ['"H1" is an earlier `high` finding: for the same bug, set `again` to it, else give a new id']
+refused = ['point 1, a finding "H1": an earlier `high` has its id: for the same bug, set `again` to it, else give a new id']
 
-# Two findings with one id would be one for a guard. Two `fixed` may name the same finding.
-[[report]]
-journal = []
-report = { task = "review", points = [{ kind = "finding", id = "F1", severity = "low" }, { kind = "finding", id = "F1", severity = "high" }] }
-refused = ['the finding "F1" has the id of another finding of the report', 'the finding "F1" has the id of another finding of the report']
-
+# Two `fixed` may name the same finding.
 [[report]]
 journal = []
 report = { task = "fix", points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F1" }] }

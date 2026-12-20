@@ -42,6 +42,8 @@ pub struct Key {
 pub enum Form {
     /// A text.
     Text,
+    /// A text that no other point of its kind has in the report.
+    Id,
     /// A list of texts.
     Texts,
     /// One of these texts, two or more.
@@ -55,16 +57,26 @@ pub(super) struct KindFile {
     about: String,
     #[serde(default)]
     keys: BTreeMap<String, Spanned<String>>,
+    /// The rules that each point of the kind must hold, by the message that tells one that does not.
+    #[serde(default)]
+    check: BTreeMap<String, Spanned<String>>,
 }
 
+/// A rule of a kind of point, as the file writes it: its kind, its message and its expression.
+pub(super) type CheckFile = (String, String, Spanned<String>);
+
 /// What a form must be, for the workflow to mend it.
-const FORM: &str = "the form of a key is `text`, `texts`, or its values, as `high | low`, with `?` when it can be left \
-                    out, then `:` and what it means";
+const FORM: &str = "the form of a key is `text`, `id`, `texts`, or its values, as `high | low`, with `?` when it can \
+                    be left out, then `:` and what it means";
 
 impl Points {
-    /// The kinds of `file`, whose problems go to `finder`, and `question`.
-    pub(super) fn read(file: BTreeMap<String, Spanned<KindFile>>, finder: &mut Finder<'_>) -> Self {
+    /// The kinds of `file`, whose problems go to `finder`, and `question`, then the rules of their points.
+    pub(super) fn read(
+        file: BTreeMap<String, Spanned<KindFile>>,
+        finder: &mut Finder<'_>,
+    ) -> (Self, Vec<CheckFile>) {
         let mut kinds = BTreeMap::from([(QUESTION.to_owned(), question())]);
+        let mut checks = Vec::new();
 
         for (name, kind) in file {
             let at = kind.span().start;
@@ -96,6 +108,10 @@ impl Points {
             });
             let keys = keys.collect();
 
+            for (message, rule) in kind.check {
+                checks.push((name.clone(), message, rule));
+            }
+
             kinds.insert(
                 name,
                 Kind {
@@ -105,7 +121,7 @@ impl Points {
             );
         }
 
-        Self(kinds)
+        (Self(kinds), checks)
     }
 
     /// The kinds, by name.
@@ -114,23 +130,23 @@ impl Points {
     }
 
     /// Every problem of `points`, the points of a report: a kind, a key or a value that is not declared, and a required
-    /// key left out. What a key names, such as an `id`, is the workflow's: its `[check]` says it.
+    /// key left out.
     pub fn problems(&self, points: &[Point]) -> Vec<String> {
         let mut problems = Vec::new();
 
         for (i, point) in points.iter().enumerate() {
-            let place = format!("point {}", i + 1);
+            let place = self.place(i, point);
             let Some(kind) = self.0.get(&point.kind) else {
                 let kinds: Vec<&str> = self.0.keys().map(String::as_str).collect();
 
                 problems.push(format!(
-                    "{place}: no kind {:?}, as the kinds are {}",
+                    "point {}: no kind {:?}, as the kinds are {}",
+                    i + 1,
                     point.kind,
                     kinds.join(", ")
                 ));
                 continue;
             };
-            let place = format!("{place}, a {}", point.kind);
 
             for (key, said) in &point.keys {
                 let Some(declared) = kind.keys.get(key) else {
@@ -156,6 +172,44 @@ impl Points {
         problems
     }
 
+    /// What tells that the point `i` of `points`, from 0, has a key of the form `id` that a point of its kind before it
+    /// has.
+    pub(super) fn taken(&self, i: usize, points: &[Point]) -> Vec<String> {
+        let point = &points[i];
+        let Some(kind) = self.0.get(&point.kind) else {
+            return Vec::new();
+        };
+        let ids = kind.keys.iter().filter(|(_, key)| key.form == Form::Id);
+        let taken = ids.filter(|(key, _)| {
+            let said = point.keys.get(*key);
+
+            said.is_some()
+                && points[..i]
+                    .iter()
+                    .any(|other| other.kind == point.kind && other.keys.get(*key) == said)
+        });
+        let place = self.place(i, point);
+
+        taken
+            .map(|(key, _)| format!("{place}: {key:?} is the {key} of another {}", point.kind))
+            .collect()
+    }
+
+    /// Where `point`, the point `i` of a report from 0, is, for a problem of it: with its `id` when its kind has one.
+    pub(super) fn place(&self, i: usize, point: &Point) -> String {
+        let place = format!("point {}, a {}", i + 1, point.kind);
+        let id = self.0.get(&point.kind).and_then(|kind| {
+            let (key, _) = kind.keys.iter().find(|(_, key)| key.form == Form::Id)?;
+
+            point.text(key)
+        });
+
+        match id {
+            Some(id) => format!("{place} {id:?}"),
+            None => place,
+        }
+    }
+
     /// What the agent reads of them, after its own system prompt.
     pub fn prompt(&self) -> String {
         let mut text = "# The points of your report\n\nEach point of your report has a `kind`, and the keys of \
@@ -168,6 +222,7 @@ impl Points {
             for (key, declared) in &kind.keys {
                 let form = match &declared.form {
                     Form::Text => "a text".to_owned(),
+                    Form::Id => format!("a text that no other `{name}` of the report has"),
                     Form::Texts => "a list of texts".to_owned(),
                     Form::OneOf(values) => {
                         let values: Vec<String> =
@@ -201,6 +256,7 @@ impl Key {
         };
         let form = match form {
             "text" => Form::Text,
+            "id" => Form::Id,
             "texts" => Form::Texts,
             values => {
                 let values: Vec<String> = values
@@ -233,8 +289,8 @@ impl Form {
     /// What is wrong with `said` for a key of this form, or `None`.
     fn problem(&self, said: &Said) -> Option<String> {
         match (self, said) {
-            (Self::Text, Said::Text(_)) | (Self::Texts, Said::Texts(_)) => None,
-            (Self::Text, Said::Texts(_)) => Some("is a text, not a list".to_owned()),
+            (Self::Text | Self::Id, Said::Text(_)) | (Self::Texts, Said::Texts(_)) => None,
+            (Self::Text | Self::Id, Said::Texts(_)) => Some("is a text, not a list".to_owned()),
             (Self::Texts, Said::Text(_)) => Some("is a list of texts".to_owned()),
             (Self::OneOf(values), Said::Text(text)) if values.contains(text) => None,
             (Self::OneOf(values), _) => Some(format!("is one of {}", values.join(" | "))),

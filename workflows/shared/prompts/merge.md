@@ -9,4 +9,4 @@ at {{run.head}} as the repository does, and delete its branch on the forge. Thei
   `needs_decision`, in {{run.language}}. The `detail` of the question gives the link and what blocks it.
 
 The earlier tries of the merge:
-{{reports.filter(r, r.task == 'merge')}}
+{{all.merge}}

@@ -2,9 +2,9 @@ Push the branch {{run.branch}} of {{run.repo}}, from {{run.worktree}}, and open 
 First take the commits that the branch has on the forge and not in the worktree, such as those of the maintainer, by
 a rebase on it: a push loses none. After a rebase, push with `--force-with-lease`. Change no code.
 
-What the developer did: {{reports.filter(r, r.task in ['code', 'fix'])}}
+What the developer did: {{all.code + all.fix}}
 
-What the reviews found, and the issues opened for what is left: {{reports.filter(r, r.task in ['review', 'follow_up_issues'])}}
+What the reviews found, and the issues opened for what is left: {{reviewed}}
 
 - The title and the description are in the `summary` of `code`. Add what each review found and what was fixed, the issues
   opened for what is left, each `departure` and `follow_up`, `Closes #{{run.subject}}`, and these points left open: {{left}}. The maintainer reads it

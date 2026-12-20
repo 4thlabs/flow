@@ -16,7 +16,7 @@ next = [{ id = "T1", to = "Proofread" }]
 [state.Proofread]
 do = "proofread"
 next = [
-  { id = "T2", if = "size(wrong) > 0 && size(reports) < 10", to = "Draft" },
+  { id = "T2", if = "size(wrong) > 0 && size(all.proofread) < 10", to = "Draft" },
   { id = "T3", to = "Published" },
 ]
 
@@ -38,7 +38,7 @@ pub const POINTS: &str = r#"
 [points.finding]
 about = "Something to fix."
 keys.text = "text: What is wrong."
-keys.id = "text: Its name, unique in the report."
+keys.id = "text: Its name."
 keys.severity = "high | low: How much it weighs."
 keys.where = "text: A file and its line."
 keys.detail = "text?: What shows it."

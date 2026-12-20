@@ -1,16 +1,20 @@
-//! The evaluation of the expressions on a journal.
+//! The memory of a run, rebuilt from its journal, and the evaluation of the expressions on it.
 
 use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
 use std::fmt;
+use std::sync::Arc;
 
-use cel::{Context, Value};
+use cel::extractors::This;
+use cel::objects::{Key, Map};
+use cel::{Context, ExecutionError, ResolveResult, Value};
 use flow_api::{Point, Report};
 use serde::Serialize;
 
-use super::expression::{Expression, JOURNAL, REPORT, REPORTS, RUN};
+use super::Workflow;
+use super::expression::{ALL, LAST, POINT, POINTS_OF, PREVIOUS, REPORT, RUN};
 use super::prompt::Facts;
-use crate::journal::{Entry, reports};
+use crate::journal::{Entry, MAINTAINER, What, is_finished};
 
 /// Why an expression has no value. The workflow is wrong in a way that its reading does not see, such as a key that is
 /// not there, read with no `has`.
@@ -24,12 +28,12 @@ pub struct EvalError {
 
 /// The values that the expressions read, at one point of a run.
 pub(super) struct Values<'a> {
-    lets: &'a BTreeMap<String, Expression>,
+    lets: &'a BTreeMap<String, super::Expression>,
     /// The values by name: those that flow gives, then each `let` once it is used.
     known: HashMap<&'a str, Value>,
 }
 
-/// A report as a guard sees it.
+/// A report as an expression sees it, with the `n` of its entry.
 #[derive(Serialize)]
 struct Numbered<'a> {
     n: i64,
@@ -37,7 +41,7 @@ struct Numbered<'a> {
     report: &'a Report,
 }
 
-/// `report` before the first one: the keys of a report, with no task, no outcome and no point.
+/// A report that has not come, or a task that has none yet: the keys of a report, with `n` 0 and no point.
 #[derive(Debug, Default, Serialize)]
 struct Empty {
     n: i64,
@@ -48,47 +52,59 @@ struct Empty {
     points: [Point; 0],
 }
 
+/// A message of the maintainer before the first: `n` 0, and no words.
+#[derive(Debug, Serialize)]
+struct Silence {
+    n: i64,
+    from: &'static str,
+    words: &'static str,
+}
+
+/// What an entry of the journal is to the memory.
+enum Remembered<'a> {
+    Report(Numbered<'a>),
+    Message(&'a Entry),
+}
+
+/// Where in a run the expressions are read.
+pub(super) enum At<'r> {
+    /// A guard, once the report of the task has come: it is the last of the journal.
+    Guard,
+    /// The prompt of a task, whose report has not come.
+    Prompt,
+    /// A check of `report`, which comes after the journal.
+    Check(&'r Report),
+}
+
 impl<'a> Values<'a> {
-    pub(super) fn new(lets: &'a BTreeMap<String, Expression>, journal: &[Entry]) -> Self {
-        let numbered = numbered(journal);
-        // Before the first report, as when the maintainer sends the run to a state then, `report` has no point.
-        let report = match numbered.last() {
-            Some(last) => value_of(last),
-            None => value_of(Empty::default()),
+    /// The values of a run of `workflow` whose journal is `journal`, for an expression read at `at`.
+    pub(super) fn new(workflow: &'a Workflow, journal: &[Entry], at: At<'_>) -> Self {
+        let remembered = remembered(journal);
+        let mut reports = remembered.iter().filter_map(|entry| match entry {
+            Remembered::Report(report) => Some(report),
+            Remembered::Message(_) => None,
+        });
+        let (report, previous) = match at {
+            At::Guard => (reports.next_back().map(value_of), reports.next_back()),
+            At::Prompt => (None, reports.next_back()),
+            At::Check(report) => {
+                let n = journal.last().map_or(1, |entry| entry.n + 1);
+
+                (Some(value_of(Numbered { n, report })), reports.next_back())
+            }
         };
-
-        Self::of(lets, journal, &numbered, report)
-    }
-
-    /// For the checks of `report`, which comes after `journal`: `journal` and `reports` hold what was there before it.
-    pub(super) fn before(
-        lets: &'a BTreeMap<String, Expression>,
-        journal: &[Entry],
-        report: &Report,
-    ) -> Self {
-        let n = journal.last().map_or(1, |entry| entry.n + 1);
-
-        Self::of(
-            lets,
-            journal,
-            &numbered(journal),
-            value_of(Numbered { n, report }),
-        )
-    }
-
-    fn of(
-        lets: &'a BTreeMap<String, Expression>,
-        journal: &[Entry],
-        numbered: &[Numbered<'_>],
-        report: Value,
-    ) -> Self {
+        let empty = || value_of(Empty::default());
         let known = HashMap::from([
-            (JOURNAL, value_of(journal)),
-            (REPORTS, value_of(numbered)),
-            (REPORT, report),
+            (REPORT, report.unwrap_or_else(empty)),
+            (PREVIOUS, previous.map_or_else(empty, value_of)),
+            (LAST, last(workflow, &remembered)),
+            (ALL, all(workflow, &remembered)),
         ]);
 
-        Self { lets, known }
+        Self {
+            lets: &workflow.lets,
+            known,
+        }
     }
 
     /// Adds `run`, for a prompt.
@@ -98,7 +114,7 @@ impl<'a> Values<'a> {
     }
 
     /// Whether `guard` holds.
-    pub(super) fn holds(&mut self, guard: &Expression) -> Result<bool, EvalError> {
+    pub(super) fn holds(&mut self, guard: &super::Expression) -> Result<bool, EvalError> {
         match self.get(guard)? {
             Value::Bool(holds) => Ok(holds),
             _ => Err(EvalError {
@@ -108,29 +124,25 @@ impl<'a> Values<'a> {
         }
     }
 
-    /// The texts that `check` gives: each problem that it finds.
-    pub(super) fn texts(&mut self, check: &Expression) -> Result<Vec<String>, EvalError> {
-        let no_texts = || EvalError {
-            source: check.source().to_owned(),
-            why: "it gives no list of texts".to_owned(),
-        };
-
-        let Value::List(items) = self.get(check)? else {
-            return Err(no_texts());
-        };
-
-        let texts = items.iter().map(|item| match item {
-            Value::String(text) => Ok(text.to_string()),
-            _ => Err(no_texts()),
-        });
-
-        texts.collect()
+    /// Whether `rule` holds for `point`.
+    pub(super) fn holds_for(
+        &mut self,
+        rule: &super::Expression,
+        point: &Point,
+    ) -> Result<bool, EvalError> {
+        // No `let` reads `point`: the one of an earlier rule cannot stay in a value that is kept.
+        self.known.insert(POINT, value_of(point));
+        self.holds(rule)
     }
 
     /// The value of `expression`. Those of the `let` that it uses come first: to CEL, a `let` is a variable.
-    pub(super) fn get(&mut self, expression: &Expression) -> Result<Value, EvalError> {
+    pub(super) fn get(&mut self, expression: &super::Expression) -> Result<Value, EvalError> {
         let program = expression.program();
         let mut context = Context::default();
+
+        context
+            .add_function(POINTS_OF, points_of)
+            .expect("`points` is no function of CEL");
 
         for name in program.references().variables() {
             if let Some(value) = self.named(name)? {
@@ -160,11 +172,100 @@ impl<'a> Values<'a> {
     }
 }
 
-/// The reports of `journal` that a guard sees, each with the `n` of its entry.
-fn numbered(journal: &[Entry]) -> Vec<Numbered<'_>> {
-    let numbered = reports(journal).map(|(n, report)| Numbered { n, report });
+/// What the memory takes of `journal`: the reports that a guard sees, those of a task that is done or had nothing to
+/// do, and the messages of the maintainer.
+fn remembered(journal: &[Entry]) -> Vec<Remembered<'_>> {
+    let remembered = journal.iter().filter_map(|entry| match &entry.what {
+        What::Report { report } if is_finished(report.outcome) => {
+            Some(Remembered::Report(Numbered { n: entry.n, report }))
+        }
+        What::Report { .. } => None,
+        What::Message { .. } | What::Answer { .. } | What::Restart { .. } => {
+            Some(Remembered::Message(entry))
+        }
+    });
 
-    numbered.collect()
+    remembered.collect()
+}
+
+/// Whether `entry` is of `name`, a task of the workflow or the maintainer.
+fn is_of(entry: &Remembered<'_>, name: &str) -> bool {
+    match entry {
+        Remembered::Report(numbered) => numbered.report.task == name,
+        Remembered::Message(_) => name == MAINTAINER,
+    }
+}
+
+fn value_of_remembered(entry: &Remembered<'_>) -> Value {
+    match entry {
+        Remembered::Report(numbered) => value_of(numbered),
+        Remembered::Message(entry) => value_of(entry),
+    }
+}
+
+/// `last`: for each task of `workflow`, and the maintainer, its last entry, or an empty one.
+fn last(workflow: &Workflow, remembered: &[Remembered<'_>]) -> Value {
+    let by_name = names(workflow).map(|name| {
+        let found = remembered.iter().rev().find(|entry| is_of(entry, name));
+        let value = match found {
+            Some(entry) => value_of_remembered(entry),
+            None if name == MAINTAINER => value_of(Silence {
+                n: 0,
+                from: MAINTAINER,
+                words: "",
+            }),
+            None => value_of(Empty::default()),
+        };
+
+        (name.to_owned(), value)
+    });
+
+    map_of(by_name)
+}
+
+/// `all`: for each task of `workflow`, and the maintainer, its entries in order.
+fn all(workflow: &Workflow, remembered: &[Remembered<'_>]) -> Value {
+    let by_name = names(workflow).map(|name| {
+        let entries = remembered.iter().filter(|entry| is_of(entry, name));
+        let entries: Vec<Value> = entries.map(value_of_remembered).collect();
+
+        (name.to_owned(), Value::List(Arc::new(entries)))
+    });
+
+    map_of(by_name)
+}
+
+/// The tasks of `workflow`, then the maintainer.
+fn names(workflow: &Workflow) -> impl Iterator<Item = &str> {
+    let tasks = workflow.tasks.keys().map(String::as_str);
+
+    tasks.chain([MAINTAINER])
+}
+
+fn map_of(entries: impl Iterator<Item = (String, Value)>) -> Value {
+    let map: HashMap<Key, Value> = entries
+        .map(|(name, value)| (Key::String(Arc::new(name)), value))
+        .collect();
+
+    Value::Map(Map { map: Arc::new(map) })
+}
+
+/// `r.points(kind)`: the points of the report `r` whose kind is `kind`.
+fn points_of(This(report): This<Value>, kind: Arc<String>) -> ResolveResult {
+    let not_a_report = || ExecutionError::function_error(POINTS_OF, "it is not a report");
+    let Value::Map(report) = report else {
+        return Err(not_a_report());
+    };
+    let Some(Value::List(points)) = report.get(&Key::String(Arc::new("points".to_owned()))) else {
+        return Err(not_a_report());
+    };
+    let key = Key::String(Arc::new("kind".to_owned()));
+    let of_kind = points.iter().filter(|point| match point {
+        Value::Map(point) => point.get(&key) == Some(&Value::String(kind.clone())),
+        _ => false,
+    });
+
+    Ok(Value::List(Arc::new(of_kind.cloned().collect())))
 }
 
 /// `data` as CEL reads it.

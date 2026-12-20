@@ -121,7 +121,7 @@ fn point(made: &Point, points: &Points) -> Point {
     for (key, declared) in &kind.keys {
         let said = match &declared.form {
             _ if !declared.is_required || point.keys.contains_key(key) => continue,
-            Form::Text => Said::from("x"),
+            Form::Text | Form::Id => Said::from("x"),
             Form::Texts => Said::Texts(Vec::new()),
             Form::OneOf(values) => Said::Text(values[0].clone()),
         };
