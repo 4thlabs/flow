@@ -12,14 +12,15 @@ The maintainer writes in French: answer in French. Code, comments, docs and comm
 ## Read first
 
 `README.md` says what flow does and how to use it. `docs/workflow-format.md` is the design: the decisions, the
-examples, the report, the journal and the prompts. Read both before any change. When a decision changes, change them in the same commit.
+examples, the report, the journal, the memory and the prompts. Read both before any change. When a decision changes, change them in the same commit.
 
 - **The engine names no workflow, state, task or guard.** What is particular to a loop goes in its TOML file or its
   prompts, never in Rust.
 - **The workflows of `workflows/` are examples, and the maintainer's own: flow does not depend on them.** A change of a
   workflow changes its folder only: its TOML, its prompts and its `cases.toml`. No test of the engine reads one: each
   writes its own small workflow, in `src/core/tests/fixtures/`, as `TRANSLATION` does.
-- **A guard reads the journal, and nothing else**, and no model evaluates it.
+- **A guard reads the memory that flow keeps of a run, and nothing else**, and no model evaluates it. flow rebuilds
+  it from the journal, which stays the only truth: a workflow writes none.
 - **After a change of a workflow, test it again** before saying that it works.
   `cargo test -p flow-core --test cases` takes the cases of its `cases.toml`, and
   `FLOW_RUNS=8000 cargo test --release -p flow-core --test simulation` goes through each one at random, with made-up
