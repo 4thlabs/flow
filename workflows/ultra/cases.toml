@@ -278,6 +278,16 @@ journal = [
 has = ["F1"]
 lacks = ["F2", "F3", "F4"]
 
+# The fix works on the last look at the code, wherever the maintainer sends the run.
+[[value]]
+of = "to_fix"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F1" }] },
+  { sent = "Fix", says = "Fix it again." },
+]
+has = ["F1"]
+
 # The merge has the words of the maintainer at each try.
 [[value]]
 of = "asked"

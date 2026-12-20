@@ -20,8 +20,10 @@ merge  = { prompt = "../shared/prompts/merge.md", agent = "forge" }
 [let]
 findings   = "report.of('finding')"
 highs      = "findings.filter(p, p.severity == 'high')"
-# What a fix is sent: the findings of the report that led to it, or after `stuck`, of the look at the pull request.
-to_fix     = "previous.task == 'stuck' ? last.pr.of('finding') : previous.of('finding')"
+# The last look at the code. A fix works on its findings, from its head, after `stuck` too, and wherever the
+# maintainer sends the run.
+look       = "last.review.n > last.pr.n && last.review.n > last.merge.n ? last.review : last.pr.n > last.merge.n ? last.pr : last.merge"
+to_fix     = "look.of('finding')"
 advice     = "previous.task == 'stuck' ? [previous] : []"  # what to do, for the fix
 # What the review found and no fix fixed, high too, as no other review follows: the pull request lists it.
 left       = "last.review.of('finding').filter(p, !all.fix.exists(f, f.of('fixed').exists(q, q.id == p.id)))"

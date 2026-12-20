@@ -25,8 +25,10 @@ merge            = { prompt = "../shared/prompts/merge.md", agent = "forge" }
 findings   = "report.of('finding')"
 highs      = "findings.filter(p, p.severity == 'high')"
 back       = "highs.filter(p, has(p.again))"  # the same type of bug came back
-# What a fix is sent: the findings of the report that led to it, or after a study or `stuck`, of the look before them.
-to_fix     = "previous.task == 'study' ? last.review.of('finding') : previous.task == 'stuck' ? last.pr.of('finding') : previous.of('finding')"
+# The last look at the code. A fix works on its findings, from its head, after a study or `stuck` too, and wherever the
+# maintainer sends the run.
+look       = "last.review.n > last.pr.n && last.review.n > last.merge.n ? last.review : last.pr.n > last.merge.n ? last.pr : last.merge"
+to_fix     = "look.of('finding')"
 advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to do, for the fix
 # The findings of the last review that no fix since fixed, for the pull request. Its highs have their issues too, after
 # three reviews.
@@ -120,7 +122,7 @@ next = [{ id = "Q1", to = "Fix" }]
 [state.Fix]
 do   = "fix"
 next = [
-  { id = "F0", if = "report.head == previous.head", to = "PR" },  # no code changed
+  { id = "F0", if = "report.head == look.head", to = "PR" },  # no code changed
   # Only lows to fix, and the maintainer said nothing since the last review.
   { id = "F1", if = "size(to_fix) > 0 && to_fix.all(p, p.severity == 'low') && !spoke", to = "PR" },
   { id = "F3", if = "size(all.review) >= 3", to = "PR" },
