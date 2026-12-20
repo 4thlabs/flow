@@ -123,8 +123,10 @@ What flow needs to go on after a stop, such as the task under way and its termin
 
 ## The memory
 
-flow keeps the memory of a run, and rebuilds it from the journal: when it starts, when the workflow changes, and in each
-case of `cases.toml`. A workflow writes none. Expressions read it under these names:
+flow keeps the memory of a run, and a workflow writes none. flow rebuilds it from the whole journal each time that it
+reads an expression: for a guard, a prompt or a report that comes. So it keeps nothing that the journal does not say,
+and a change of the workflow, a stop or a case of `cases.toml` reads it the same. A journal has some tens of entries,
+which take far less time to read than a task. Expressions read it under these names:
 
 | Name | What it is |
 | --- | --- |
