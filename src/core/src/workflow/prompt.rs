@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use super::Workflow;
 use super::expression::{Checker, Expression};
-use super::values::{EvalError, Values};
+use super::values::{At, EvalError, Values};
 use crate::journal::{Entry, words_of_restart};
 use crate::problems::{Finder, Problems};
 
@@ -50,7 +50,7 @@ impl Prompt {
     /// Every wrong expression of the text, and a `{{` with no `}}`.
     pub fn parse(text: &str, workflow: &Workflow) -> Result<Self, Problems> {
         let mut finder = Finder::new(text);
-        let mut checker = Checker::for_prompt(&workflow.lets, &workflow.points);
+        let mut checker = Checker::for_prompt(workflow);
         let mut pieces = Vec::new();
         let mut rest = text;
 
@@ -89,7 +89,7 @@ impl Prompt {
         journal: &[Entry],
         facts: &Facts,
     ) -> Result<String, EvalError> {
-        let mut values = Values::new(&workflow.lets, journal).with_run(facts);
+        let mut values = Values::new(workflow, journal, At::Prompt).with_run(facts);
         let mut filled = String::new();
 
         for piece in &self.pieces {

@@ -25,7 +25,7 @@ fn another_workflow_is_right() {
     let guard = proofread.next[0].guard.as_ref().map(|guard| guard.source());
 
     assert_eq!(proofread.task.as_deref(), Some("proofread"));
-    assert_eq!(guard, Some("size(wrong) > 0 && size(reports) < 10"));
+    assert_eq!(guard, Some("size(wrong) > 0 && size(all.proofread) < 10"));
     assert_eq!(proofread.next[1].to, "Published");
     assert!(workflow.states["Published"].task.is_none());
     assert!(workflow.agents["writer"].keep);
@@ -43,7 +43,7 @@ fn a_wrong_form_is_refused() {
         (
             "first",
             "frist",
-            "2: unknown field `frist`, expected one of `description`, `first`, `agents`, `tasks`, `let`, `check`, `points`, `state`",
+            "2: unknown field `frist`, expected one of `description`, `first`, `agents`, `tasks`, `let`, `points`, `state`",
         ),
         (
             "\"Draft\"",
@@ -130,7 +130,7 @@ fn a_wrong_name_of_a_task_or_an_agent_is_refused() {
 
 #[test]
 fn a_wrong_name_in_an_expression_is_refused() {
-    let guard = "size(wrong) > 0 && size(reports) < 10";
+    let guard = "size(wrong) > 0 && size(all.proofread) < 10";
 
     for (expression, expected) in [
         (
@@ -143,7 +143,7 @@ fn a_wrong_name_in_an_expression_is_refused() {
             "\"siz\" is not a function that flow gives",
         ),
         (
-            "reports.any(r, true)",
+            "all.proofread.any(r, true)",
             "\"any\" is not a function that flow gives\n14: \"r\" is not a let, nor a name that flow gives",
         ),
         ("report.outcom == 'done'", "a report has no key \"outcom\""),
@@ -152,7 +152,7 @@ fn a_wrong_name_in_an_expression_is_refused() {
             "a point has no key \"agian\"",
         ),
         (
-            "reports[0].points[0].knid == ''",
+            "all.proofread[0].points[0].knid == ''",
             "a point has no key \"knid\"",
         ),
         (
@@ -160,16 +160,48 @@ fn a_wrong_name_in_an_expression_is_refused() {
             "a point has no key \"sev\"",
         ),
         (
-            "reports.map(r, r.points).exists(ps, ps.exists(p, p.idd == ''))",
+            "all.proofread.map(r, r.points).exists(ps, ps.exists(p, p.idd == ''))",
             "a point has no key \"idd\"",
         ),
         (
-            "journal.exists(e, e.form == 'maintainer')",
-            "an entry of the journal has no key \"form\"",
+            "last.maintainer.form == 'x'",
+            "a message of the maintainer has no key \"form\"",
         ),
         (
-            "journal.exists(e, has(e.report) && e.report.n > 1)",
-            "a report has no key \"n\"",
+            "all.maintainer.exists(m, m.report.n > 1)",
+            "a message of the maintainer has no key \"report\"",
+        ),
+        (
+            "last.reveiw.n > 0",
+            "`last`, by task, has no key \"reveiw\"",
+        ),
+        (
+            "size(all.review) > 0",
+            "`all`, by task, has no key \"review\"",
+        ),
+        (
+            "size(journal) > 0",
+            "\"journal\" is not a let, nor a name that flow gives",
+        ),
+        (
+            "point.id == ''",
+            "\"point\" is not a let, nor a name that flow gives",
+        ),
+        (
+            "size(report.of('finding')) > 0",
+            "no kind of point \"finding\"",
+        ),
+        (
+            "size(report.of(report.task)) > 0",
+            "\"of\" takes the name of a kind, as a text",
+        ),
+        (
+            "size(report.head.of('question')) > 0",
+            "\"of\" gives the points of a report",
+        ),
+        (
+            "size(of(report, 'question')) > 0",
+            "\"of\" is written `report.of('kind')`",
         ),
         (
             "report.points.kind == 'finding'",
@@ -261,79 +293,63 @@ fn a_wrong_let_is_refused() {
     }
 }
 
+/// A rule of a kind of point gives true or false, and reads `point`, with what a guard reads.
 #[test]
-fn a_wrong_check_is_refused() {
-    for (check, expected) in [
+fn a_wrong_rule_is_refused() {
+    let line = TRANSLATION.lines().count() + POINTS.lines().count() + 3;
+    let rule =
+        |rule: &str| format!("{TRANSLATION}{POINTS}\n[points.finding.check]\n\"x\" = {rule:?}\n");
+
+    for (wrong, expected) in [
         (
-            "size(report.points)",
-            "31: a check must give a list of texts, the problems that it finds",
+            "size(point.text)",
+            "a rule of a point must give true or false",
         ),
-        (
-            "report.points",
-            "31: a check must give a list of texts, the problems that it finds",
-        ),
-        (
-            "report.points.exists(p, has(p.detail))",
-            "31: a check must give a list of texts, the problems that it finds",
-        ),
-        (
-            "size(report.points) > 0 && true",
-            "31: a check must give a list of texts, the problems that it finds",
-        ),
-        (
-            "report.points.exists_one(p, has(p.text))",
-            "31: a check must give a list of texts, the problems that it finds",
-        ),
-        (
-            "report.points.map(p, has(p.detail))",
-            "31: a check must give a list of texts, the problems that it finds",
-        ),
-        (
-            "report.points.filter(p, p.kind == 'question').map(p, p.text == 'x')",
-            "31: a check must give a list of texts, the problems that it finds",
-        ),
-        (
-            "report.summary.contains('x')",
-            "31: a check must give a list of texts, the problems that it finds",
-        ),
-        (
-            "size(wrong) > 0 ? true : []",
-            "31: a check must give a list of texts, the problems that it finds",
-        ),
-        (
-            "report.points.map(p, p.txt)",
-            "31: a point has no key \"txt\"",
-        ),
-        ("run.branch", "31: \"run\" is for the prompts only"),
+        ("point", "a rule of a point must give true or false"),
+        ("point.txt == ''", "a point has no key \"txt\""),
+        ("run.branch == ''", "\"run\" is for the prompts only"),
         (
             "[1",
-            "31: not a CEL expression: Syntax error: mismatched input '<EOF>' expecting {']', ','}",
+            "not a CEL expression: Syntax error: mismatched input '<EOF>' expecting {']', ','}",
         ),
     ] {
-        let text = format!("{TRANSLATION}\n[check]\nwrong = {check:?}\n");
-
-        assert_eq!(problems(&text), expected, "{check}");
+        assert_eq!(
+            problems(&rule(wrong)),
+            format!("{line}: {expected}"),
+            "{wrong}"
+        );
     }
 
-    // Through a `let`.
-    let named = TRANSLATION.replace("[let]\n", "[let]\nclean = \"size(wrong) == 0\"\n");
-    let problems_of_named = problems(&format!("{named}\n[check]\nc = \"clean\"\n"));
+    // A `let` does not read `point`: it is the same for each.
+    let named = TRANSLATION.replace("[let]\n", "[let]\nhigh = \"point.severity == 'high'\"\n");
+    let problems_of_named = problems(&format!("{named}{POINTS}"));
 
     assert!(
-        problems_of_named
-            .ends_with(": a check must give a list of texts, the problems that it finds"),
+        problems_of_named.ends_with("\"point\" is not a let, nor a name that flow gives"),
         "{problems_of_named}"
     );
 
-    let right = "report.points.map(p, p.text + ' is wrong')";
+    parse(&rule(
+        "!has(point.again) || all.proofread.exists(r, r.of('finding').exists(q, q.id == point.again))",
+    ));
+}
 
-    parse(&format!("{TRANSLATION}\n[check]\nright = {right:?}\n"));
+/// `maintainer` is not a task: `last.maintainer` is theirs.
+#[test]
+fn a_task_cannot_be_called_maintainer() {
+    let text = TRANSLATION.replace("proofread = {", "maintainer = {");
+
+    assert!(
+        problems(&text).contains("a task cannot be called \"maintainer\""),
+        "{}",
+        problems(&text)
+    );
 }
 
 /// A guard reads the keys that the workflow declares, and those of `question`.
 #[test]
 fn a_guard_reads_the_keys_of_the_kinds_of_points() {
-    let guard = "size(wrong) > 0 && size(reports) < 10";
+    let guard = "size(wrong) > 0 && size(all.proofread) < 10";
 
     for right in [
         "wrong.exists(p, p.severity == 'high' && has(p.again))",
@@ -394,8 +410,8 @@ fn a_wrong_kind_of_point_is_refused() {
         assert_eq!(
             problems(&format!("{TRANSLATION}{kind}")),
             format!(
-                "{}: \"id\": the form of a key is `text`, `texts`, or its values, as `high | low`, with `?` when it \
-                 can be left out, then `:` and what it means",
+                "{}: \"id\": the form of a key is `text`, `id`, `texts`, or its values, as `high | low`, with `?` \
+                 when it can be left out, then `:` and what it means",
                 first + 3
             ),
             "{spec}"
@@ -407,7 +423,7 @@ fn a_wrong_kind_of_point_is_refused() {
 fn the_variable_of_a_loop_hides_a_let() {
     let text = TRANSLATION.replace(
         "size(wrong) > 0",
-        "reports.exists(wrong, wrong.task == 'x')",
+        "all.proofread.exists(wrong, wrong.task == 'x')",
     );
 
     parse(&text);
@@ -418,7 +434,7 @@ fn every_problem_is_given_in_the_order_of_the_lines() {
     let text = TRANSLATION
         .replace("p.kind", "p.knid")
         .replace("to = \"Proofread\"", "to = \"Proof\"")
-        .replace("size(reports)", "size(report.head) + siz(1)");
+        .replace("size(all.proofread)", "size(report.head) + siz(1)");
 
     assert_eq!(
         problems(&text),
@@ -440,7 +456,7 @@ fn an_expression_can_use_all_of_cel() {
         "wrong.all(p, !has(p.again) || p.again.startsWith('F'))",
         "{'a': true}['a'] && {'a': true}.a",
     ] {
-        let guarded = TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard);
+        let guarded = TRANSLATION.replace("size(wrong) > 0 && size(all.proofread) < 10", guard);
 
         parse(&format!("{guarded}{POINTS}"));
     }

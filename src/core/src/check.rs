@@ -17,17 +17,17 @@ pub struct Refused(Vec<String>);
 pub enum CheckError {
     /// The report is wrong, and the agent must mend it.
     Refused(Refused),
-    /// A check of the workflow has no value: the workflow is wrong, not the report.
+    /// A rule of the workflow has no value: the workflow is wrong, not the report.
     Value(EvalError),
 }
 
 /// Checks what the form of `report` does not say: the rules of flow, its points against the kinds of `workflow`, then
-/// the checks of `workflow` on a report that a guard reads, `done` or `nothing_to_do`. It ends the task
-/// `task`, `head` is the `HEAD` of the worktree now, and `journal` has the entries before it.
+/// the rules of those kinds, on a report that a guard reads, `done` or `nothing_to_do`. It ends the task `task`, `head`
+/// is the `HEAD` of the worktree now, and `journal` has the entries before it.
 ///
 /// # Errors
 ///
-/// Every problem of the report, or else the check of the workflow that has no value.
+/// Every problem of the report, or else the rule of the workflow that has no value.
 pub fn check(
     report: &Report,
     task: &str,

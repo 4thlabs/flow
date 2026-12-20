@@ -124,9 +124,9 @@ fn random_report(
     report(task, outcome, head, made)
 }
 
-/// A point of `kind`, with each of its keys that can be left out a third of the time, as a check of the workflow may ask
-/// for one: more often, the checks refuse most reports, and the runs are slow. A text names an earlier one, as `again` or
-/// a `fixed` does, and an `id` is `fresh` 3 times out of 4.
+/// A point of `kind`, with each of its keys that can be left out a third of the time, as a rule of the workflow may ask
+/// for one: more often, the rules refuse most reports, and the runs are slow. A text names an earlier one, as `again` or
+/// a `fixed` does, and a key of the form `id` is `fresh` 3 times out of 4.
 fn random_point(name: &str, kind: &Kind, fresh: &str, earlier: &[&str], draw: &mut Draw) -> Point {
     let mut point = Point::new(name, []);
 
@@ -137,7 +137,7 @@ fn random_point(name: &str, kind: &Kind, fresh: &str, earlier: &[&str], draw: &m
 
         // An `id` names a new point 3 times out of 4, and another text always names an earlier one, as `again` does:
         // `text` or `where` are read by no guard.
-        let odds = if key == "id" { 4 } else { 1 };
+        let odds = if declared.form == Form::Id { 4 } else { 1 };
         let mut named = || match earlier.is_empty() || draw.under(odds) > 0 {
             true => None,
             false => Some(earlier[draw.under(earlier.len() as u64) as usize]),
@@ -147,7 +147,7 @@ fn random_point(name: &str, kind: &Kind, fresh: &str, earlier: &[&str], draw: &m
                 Said::Text(values[draw.under(values.len() as u64) as usize].clone())
             }
             Form::Texts => Said::Texts(vec!["x".to_owned()]),
-            Form::Text if key == "id" => Said::from(named().unwrap_or(fresh)),
+            Form::Id => Said::from(named().unwrap_or(fresh)),
             Form::Text => Said::from(named().unwrap_or("x")),
         };
 
@@ -170,7 +170,7 @@ fn named<'a>(journal: &'a [Entry], kinds: &Points) -> Vec<&'a str> {
                 .keys
                 .iter()
                 .filter_map(|(key, said)| match (said, &kind.keys[key].form) {
-                    (Said::Text(text), Form::Text) if text != "x" => Some(text.as_str()),
+                    (Said::Text(text), Form::Text | Form::Id) if text != "x" => Some(text.as_str()),
                     _ => None,
                 });
 

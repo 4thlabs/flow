@@ -1,18 +1,26 @@
 //! The CEL expressions of a workflow, and the check of the names and the keys they read.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cel::common::ast::{CallExpr, ComprehensionExpr, EntryExpr, Expr, LiteralValue, operators};
 use cel::{Env, IdedExpr, Program};
 
+use super::Workflow;
 use super::points::{Form, Points};
+use crate::journal::MAINTAINER;
 use crate::problems::Finder;
 
-/// The names that flow gives to an expression. A `let` cannot take one. `run` is for the prompts only.
-pub(super) const JOURNAL: &str = "journal";
-pub(super) const REPORTS: &str = "reports";
+/// The names that flow gives to an expression. A `let` cannot take one. `run` is for the prompts only, `point` for the
+/// rules of a kind of point only.
 pub(super) const REPORT: &str = "report";
+pub(super) const PREVIOUS: &str = "previous";
+pub(super) const LAST: &str = "last";
+pub(super) const ALL: &str = "all";
 pub(super) const RUN: &str = "run";
+pub(super) const POINT: &str = "point";
+
+/// The function that gives the points of a kind of a report, as `report.of('finding')`.
+pub(super) const OF: &str = "of";
 
 /// A CEL expression that compiles.
 #[derive(Debug)]
@@ -51,7 +59,7 @@ impl Expression {
 
 /// Why a `let` cannot be called `name`, or `None` when it can.
 pub(super) fn refused_name(name: &str) -> Option<&'static str> {
-    if [JOURNAL, REPORTS, REPORT, RUN].contains(&name) {
+    if [REPORT, PREVIOUS, LAST, ALL, RUN, POINT].contains(&name) {
         return Some("has a name that flow gives");
     }
 
@@ -87,23 +95,36 @@ enum Shape {
     Object(Object),
 }
 
-/// The objects of the journal.
+/// The objects of the memory of a run.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Object {
-    /// An entry of `journal`.
-    Entry,
-    /// The report of an entry of `journal`, as the agent gave it.
-    Given,
-    /// An element of `reports`: a report, with the `n` of its entry.
+    /// A report, with the `n` of its entry.
     Report,
+    /// A message of the maintainer.
+    Message,
     /// A point of a report.
     Point,
+    /// `last`: the last report of each task, and the last message of the maintainer.
+    Last,
+    /// `all`: the reports of each task, and the messages of the maintainer.
+    All,
     /// `run`, what only flow knows.
     Run,
 }
 
 /// What each key of a point holds, by its name: those that the kinds of the workflow declare, and `kind`.
 type PointKeys = BTreeMap<String, Shape>;
+
+/// What the checker knows of a workflow.
+#[derive(Debug)]
+struct Known {
+    /// What the keys of a point hold.
+    points: PointKeys,
+    /// The kinds of points.
+    kinds: BTreeSet<String>,
+    /// The tasks.
+    tasks: BTreeSet<String>,
+}
 
 /// The keys of the points of `points`. A key of two forms, in two kinds, can be anything.
 fn point_keys(points: &Points) -> PointKeys {
@@ -113,7 +134,7 @@ fn point_keys(points: &Points) -> PointKeys {
     for (name, key) in declared {
         let shape = match key.form {
             Form::Texts => Shape::List(Box::new(Shape::Value)),
-            Form::Text | Form::OneOf(_) => Shape::Value,
+            Form::Text | Form::Id | Form::OneOf(_) => Shape::Value,
         };
         let shape = match keys.remove(name) {
             Some(known) if known != shape => Shape::Any,
@@ -127,19 +148,21 @@ fn point_keys(points: &Points) -> PointKeys {
 }
 
 impl Object {
-    /// What `key` holds, or `None` when the object has no such key. A point has the keys `points`.
-    fn key(self, key: &str, points: &PointKeys) -> Option<Shape> {
+    /// What `key` holds, or `None` when the object has no such key.
+    fn key(self, key: &str, known: &Known) -> Option<Shape> {
+        let is_task = known.tasks.contains(key);
+
         match (self, key) {
-            (Self::Entry, "report") => Some(Shape::Object(Self::Given)),
-            (Self::Entry, "n" | "from" | "to" | "answers" | "state" | "words") => {
+            (Self::Message, "n" | "from" | "to" | "answers" | "state" | "words") => {
                 Some(Shape::Value)
             }
-            (Self::Report, "n") => Some(Shape::Value),
-            (Self::Given | Self::Report, "points") => Some(Shape::list(Self::Point)),
-            (Self::Given | Self::Report, "task" | "outcome" | "head" | "summary") => {
-                Some(Shape::Value)
-            }
-            (Self::Point, key) => points.get(key).cloned(),
+            (Self::Report, "points") => Some(Shape::list(Self::Point)),
+            (Self::Report, "n" | "task" | "outcome" | "head" | "summary") => Some(Shape::Value),
+            (Self::Point, key) => known.points.get(key).cloned(),
+            (Self::Last, MAINTAINER) => Some(Shape::Object(Self::Message)),
+            (Self::All, MAINTAINER) => Some(Shape::list(Self::Message)),
+            (Self::Last, _) if is_task => Some(Shape::Object(Self::Report)),
+            (Self::All, _) if is_task => Some(Shape::list(Self::Report)),
             (
                 Self::Run,
                 "repo" | "subject" | "worktree" | "branch" | "head" | "scratch" | "language",
@@ -150,9 +173,11 @@ impl Object {
 
     fn name(self) -> &'static str {
         match self {
-            Self::Entry => "an entry of the journal",
-            Self::Given | Self::Report => "a report",
+            Self::Report => "a report",
+            Self::Message => "a message of the maintainer",
             Self::Point => "a point",
+            Self::Last => "`last`, by task,",
+            Self::All => "`all`, by task,",
             Self::Run => "run",
         }
     }
@@ -194,31 +219,41 @@ pub(super) struct Checker<'a> {
     shapes: BTreeMap<&'a str, Option<Shape>>,
     /// Whether `run` can be read.
     is_prompt: bool,
-    /// What the keys of a point hold.
-    points: PointKeys,
+    known: Known,
 }
 
 impl<'a> Checker<'a> {
-    /// For the expressions of a workflow.
-    pub(super) fn new(lets: Lets<'a>, points: &Points) -> Self {
+    /// For the expressions of a workflow whose kinds of points are `points` and whose tasks are `tasks`.
+    pub(super) fn new<'t>(
+        lets: Lets<'a>,
+        points: &Points,
+        tasks: impl IntoIterator<Item = &'t String>,
+    ) -> Self {
+        let known = Known {
+            points: point_keys(points),
+            kinds: points.kinds().keys().cloned().collect(),
+            tasks: tasks.into_iter().cloned().collect(),
+        };
+
         Self {
             cel: Env::stdlib(),
             lets,
             shapes: BTreeMap::new(),
             is_prompt: false,
-            points: point_keys(points),
+            known,
         }
     }
 
-    /// For the expressions of a prompt, with the `let` of its workflow, which are checked already.
-    pub(super) fn for_prompt(lets: &'a BTreeMap<String, Expression>, points: &Points) -> Self {
-        let lets = lets
+    /// For the expressions of a prompt of `workflow`, whose `let` are checked already.
+    pub(super) fn for_prompt(workflow: &'a Workflow) -> Self {
+        let lets = workflow
+            .lets
             .iter()
             .map(|(name, expression)| (name.as_str(), (0, Some(expression))));
 
         Self {
             is_prompt: true,
-            ..Self::new(lets.collect(), points)
+            ..Self::new(lets.collect(), &workflow.points, workflow.tasks.keys())
         }
     }
 
@@ -240,101 +275,18 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Checks `check`, which is at the byte `at` of the file.
-    pub(super) fn check_check(&mut self, at: usize, check: &Expression, finder: &mut Finder<'_>) {
-        let expression = check.program.expression();
-        let shape = Walk::new(self, at, finder).shape_of(expression);
-        let is_texts = match &shape {
-            Shape::Any | Shape::Nothing => !self.gives_true_or_false(&expression.expr, 0),
-            Shape::List(element) => {
-                matches!(**element, Shape::Any | Shape::Nothing | Shape::Value)
-                    && !self.gives_list_of_true_or_false(&expression.expr)
-            }
-            _ => false,
-        };
+    /// Checks `rule`, a rule of a kind of point, which is at the byte `at` of the file: it reads `point`.
+    pub(super) fn check_rule(&mut self, at: usize, rule: &Expression, finder: &mut Finder<'_>) {
+        let mut walk = Walk::new(self, at, finder);
 
-        if !is_texts {
-            finder.add(
-                at,
-                "a check must give a list of texts, the problems that it finds",
-            );
+        walk.scope
+            .push((POINT.to_owned(), Shape::Object(Object::Point)));
+
+        let shape = walk.shape_of(rule.program.expression());
+
+        if !matches!(shape, Shape::Any | Shape::Nothing) {
+            finder.add(at, "a rule of a point must give true or false");
         }
-    }
-
-    /// Whether `expression` gives true or false, as a guard: what is known of it from its last step, through the `let`
-    /// that it names. `depth` stops at a `let` that uses itself, which is told already.
-    fn gives_true_or_false(&self, expression: &Expr, depth: usize) -> bool {
-        const BOOLEAN: [&str; 14] = [
-            operators::LOGICAL_AND,
-            operators::LOGICAL_OR,
-            operators::LOGICAL_NOT,
-            operators::EQUALS,
-            operators::NOT_EQUALS,
-            operators::LESS,
-            operators::LESS_EQUALS,
-            operators::GREATER,
-            operators::GREATER_EQUALS,
-            operators::IN,
-            "contains",
-            "startsWith",
-            "endsWith",
-            "matches",
-        ];
-
-        if depth > self.lets.len() {
-            return false;
-        }
-
-        match expression {
-            Expr::Literal(LiteralValue::Boolean(_)) => true,
-            // `has(p.root)`.
-            Expr::Select(select) => select.test,
-            Expr::Call(call) if call.func_name == operators::CONDITIONAL => call.args[1..]
-                .iter()
-                .any(|branch| self.gives_true_or_false(&branch.expr, depth)),
-            Expr::Call(call) => BOOLEAN.contains(&call.func_name.as_str()),
-            // `exists` and `all` give what starts as true or false, `exists_one` a comparison.
-            Expr::Comprehension(comprehension) => match &comprehension.result.expr {
-                Expr::Ident(name) if *name == comprehension.accu_var => matches!(
-                    comprehension.accu_init.expr,
-                    Expr::Literal(LiteralValue::Boolean(_))
-                ),
-                result => self.gives_true_or_false(result, depth),
-            },
-            Expr::Ident(name) => {
-                let name = name.strip_prefix('.').unwrap_or(name);
-                let named = self.lets.get(name).and_then(|(_, expression)| *expression);
-
-                named.is_some_and(|named| {
-                    self.gives_true_or_false(&named.program.expression().expr, depth + 1)
-                })
-            }
-            _ => false,
-        }
-    }
-
-    /// Whether `expression` is a `map` whose elements are true or false, as `report.points.map(p, has(p.root))`.
-    fn gives_list_of_true_or_false(&self, expression: &Expr) -> bool {
-        let Expr::Comprehension(comprehension) = expression else {
-            return false;
-        };
-        // `map` adds `[element]` to its list at each step, when the element is kept.
-        let step = match &comprehension.loop_step.expr {
-            Expr::Call(call) if call.func_name == operators::CONDITIONAL => &call.args[1].expr,
-            step => step,
-        };
-        let Expr::Call(add) = step else {
-            return false;
-        };
-        let Some(Expr::List(added)) = add.args.last().map(|added| &added.expr) else {
-            return false;
-        };
-
-        add.func_name == operators::ADD
-            && added
-                .elements
-                .iter()
-                .any(|element| self.gives_true_or_false(&element.expr, 0))
     }
 
     /// Checks `expression`, which is at the byte `at` of a prompt.
@@ -433,9 +385,9 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         let name = name.strip_prefix('.').unwrap_or(name);
 
         match name {
-            JOURNAL => return Shape::list(Object::Entry),
-            REPORTS => return Shape::list(Object::Report),
-            REPORT => return Shape::Object(Object::Report),
+            REPORT | PREVIOUS => return Shape::Object(Object::Report),
+            LAST => return Shape::Object(Object::Last),
+            ALL => return Shape::Object(Object::All),
             RUN if self.checker.is_prompt => return Shape::Object(Object::Run),
             RUN => {
                 self.add(format!("{RUN:?} is for the prompts only"));
@@ -457,7 +409,7 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
     /// What `key` holds in a value of the shape `of`.
     fn key(&mut self, of: Shape, key: &str) -> Shape {
         match of {
-            Shape::Object(object) => object.key(key, &self.checker.points).unwrap_or_else(|| {
+            Shape::Object(object) => object.key(key, &self.checker.known).unwrap_or_else(|| {
                 self.add(format!("{} has no key {key:?}", object.name()));
                 Shape::Any
             }),
@@ -482,6 +434,10 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
             .map(|value| self.shape_of(value))
             .collect();
 
+        if call.func_name == OF {
+            return self.of(call, &values);
+        }
+
         self.check_function(call);
 
         match (call.func_name.as_str(), values.as_slice()) {
@@ -503,6 +459,31 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
             ) => Shape::Value,
             _ => Shape::Any,
         }
+    }
+
+    /// What `r.of(kind)` gives: the points of a kind that the workflow declares, of a report.
+    fn of(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
+        let points = Shape::list(Object::Point);
+        let (Some(_), [kind]) = (&call.target, call.args.as_slice()) else {
+            self.add(format!("{OF:?} is written `report.of('kind')`"));
+            return points;
+        };
+
+        if !matches!(values[0], Shape::Object(Object::Report) | Shape::Any) {
+            self.add(format!("{OF:?} gives the points of a report"));
+        }
+
+        match &kind.expr {
+            Expr::Literal(LiteralValue::String(kind))
+                if !self.checker.known.kinds.contains(kind.inner()) =>
+            {
+                self.add(format!("no kind of point {:?}", kind.inner()));
+            }
+            Expr::Literal(LiteralValue::String(_)) => {}
+            _ => self.add(format!("{OF:?} takes the name of a kind, as a text")),
+        }
+
+        points
     }
 
     /// Refuses a function that CEL does not have, or not with these arguments.
@@ -584,22 +565,22 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
-    use super::{Object, PointKeys, Shape, point_keys};
+    use super::{Known, Object, Shape, point_keys};
     use crate::journal::{Entry, What};
     use crate::workflow::Workflow;
 
     /// Refuses a key of `value` that a guard could not read.
-    fn check_keys(object: Object, value: &Value, points: &PointKeys) {
+    fn check_keys(object: Object, value: &Value, known: &Known) {
         for (key, value) in value.as_object().expect("an object") {
-            match (object.key(key, points), value) {
-                (Some(Shape::Object(object)), value) => check_keys(object, value, points),
+            match (object.key(key, known), value) {
+                (Some(Shape::Object(object)), value) => check_keys(object, value, known),
                 (Some(Shape::List(element)), Value::Array(values)) => {
                     if let Shape::Object(object) = *element {
                         values
                             .iter()
-                            .for_each(|value| check_keys(object, value, points));
+                            .for_each(|value| check_keys(object, value, known));
                     }
                 }
                 (Some(_), _) => {}
@@ -608,9 +589,10 @@ mod tests {
         }
     }
 
-    /// The form of the journal is written twice: in its types, and in `Object::key`. A point has the keys of its kind.
+    /// The form of a report and of a message is written twice: in their types, and in `Object::key`. A point has the
+    /// keys of its kind.
     #[test]
-    fn a_guard_can_read_every_key_of_the_journal() {
+    fn a_guard_can_read_every_key_of_the_memory() {
         let workflow = r#"description = "d"
 first = "A"
 agents = {}
@@ -619,7 +601,11 @@ state.A = {}
 points.finding = { about = "a", keys = { text = "text: t", severity = "high | low: s" } }
 "#;
         let workflow = Workflow::parse(workflow).expect("a workflow");
-        let keys = point_keys(&workflow.points);
+        let known = Known {
+            points: point_keys(&workflow.points),
+            kinds: workflow.points.kinds().keys().cloned().collect(),
+            tasks: ["t".to_owned()].into(),
+        };
         let points = r#"[
             {"kind": "question", "text": "x", "options": ["a"], "detail": "d"},
             {"kind": "finding", "text": "x", "severity": "high"}
@@ -627,11 +613,20 @@ points.finding = { about = "a", keys = { text = "text: t", severity = "high | lo
         let report = format!(
             r#"{{"task": "t", "outcome": "done", "head": "abc", "summary": "s", "points": {points}}}"#
         );
-        let report = serde_json::from_str(&report).expect("a report");
+        let report: Value = serde_json::from_str(&report).expect("a report");
+        let mut numbered = report.clone();
+
+        numbered["n"] = json!(1);
+        check_keys(Object::Report, &numbered, &known);
+        check_keys(
+            Object::Last,
+            &json!({ "t": numbered, "maintainer": {} }),
+            &known,
+        );
+
         let words = || "x".to_owned();
 
         for what in [
-            What::Report { report },
             What::Message {
                 to: words(),
                 words: words(),
@@ -652,7 +647,7 @@ points.finding = { about = "a", keys = { text = "text: t", severity = "high | lo
             };
             let entry = serde_json::to_value(entry).expect("JSON");
 
-            check_keys(Object::Entry, &entry, &keys);
+            check_keys(Object::Message, &entry, &known);
         }
     }
 }

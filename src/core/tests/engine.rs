@@ -60,7 +60,7 @@ fn a_guard_with_no_value_is_told() {
             "`dyn(1)` has no value: it gives neither true nor false",
         ),
     ] {
-        let guarded = TRANSLATION.replace("size(wrong) > 0 && size(reports) < 10", guard);
+        let guarded = TRANSLATION.replace("size(wrong) > 0 && size(all.proofread) < 10", guard);
         let workflow = parse(&format!("{guarded}{POINTS}"));
         let point = Point::new("follow_up", [("text", Said::from("x"))]);
         let mut journal = Vec::new();
@@ -87,10 +87,10 @@ fn a_prompt_is_filled() {
         ],
     );
 
-    push(&mut journal, report("code", Done, 1, vec![]));
+    push(&mut journal, report("translate", Done, 1, vec![]));
     push(
         &mut journal,
-        report("review", Done, 1, vec![finding("F1", "low", None), trap]),
+        report("proofread", Done, 1, vec![finding("F1", "low", None), trap]),
     );
 
     for (prompt, expected) in [
@@ -99,12 +99,18 @@ fn a_prompt_is_filled() {
             "Fix #{{run.subject}} on {{ run.branch }}.",
             "Fix #12 on issue-12.",
         ),
-        ("{{size(wrong)}}{{report.task}}", "1review"),
+        // The report of the task has not come: `previous` is the one that led to it.
+        ("{{size(wrong)}}{{report.task}}", "0"),
+        ("{{size(previous.points)}}{{previous.task}}", "2proofread"),
         (
-            "{{wrong}}",
+            "{{previous.points.filter(p, p.kind == 'finding')}}",
             r#"[{"id":"F1","kind":"finding","severity":"low","text":"x","where":"a.rs:1"}]"#,
         ),
-        ("{{report.points[1].text}}", "a {{run.branch}} trap"),
+        ("{{previous.points[1].text}}", "a {{run.branch}} trap"),
+        (
+            "{{size(all.translate)}}{{last.translate.n}}{{last.maintainer.n}}",
+            "110",
+        ),
         ("{{'{{'}} }}", "{{ }}"),
     ] {
         assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
@@ -161,7 +167,7 @@ fn each_prompt_gives_the_words_of_the_maintainer() {
     assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
 }
 
-/// A prompt can be sent before the first report: `report` is then empty.
+/// A prompt can be sent before the first report: `previous` is then empty, as `report` always is in a prompt.
 #[test]
 fn a_prompt_with_no_report_yet_is_told() {
     let workflow = parse(TRANSLATION);
@@ -169,10 +175,10 @@ fn a_prompt_with_no_report_yet_is_told() {
     assert_eq!(
         fill(
             &workflow,
-            "{{wrong}} {{journal.filter(e, e.from == 'maintainer')}}",
+            "{{wrong}} {{all.maintainer}} {{previous.points}}",
             &[]
         ),
-        "[] []"
+        "[] [] []"
     );
     assert_eq!(
         fill(

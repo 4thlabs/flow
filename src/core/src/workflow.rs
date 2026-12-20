@@ -13,11 +13,11 @@ use flow_api::{Report, WorkflowDetail, WorkflowLet, WorkflowState, WorkflowTrans
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::journal::Entry;
+use crate::journal::{Entry, MAINTAINER};
 use crate::problems::{Finder, Problems};
 use expression::{Checker, Lets};
-use points::KindFile;
-use values::Values;
+use points::{CheckFile, KindFile};
+use values::{At, Values};
 
 pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
@@ -39,12 +39,23 @@ pub struct Workflow {
     pub tasks: BTreeMap<String, Task>,
     /// The expressions that the guards and the prompts use by their name.
     pub lets: BTreeMap<String, Expression>,
-    /// The checks of a report that comes, by name: each gives the problems that it finds.
-    pub checks: BTreeMap<String, Expression>,
+    /// The rules of the points of a report that comes, in the order of their kinds.
+    pub checks: Vec<Check>,
     /// The kinds of points that its reports tell.
     pub points: Points,
     /// The states, by name.
     pub states: BTreeMap<String, State>,
+}
+
+/// A rule that each point of a kind must hold.
+#[derive(Debug)]
+pub struct Check {
+    /// The kind of point.
+    pub kind: String,
+    /// What tells a point that does not hold it.
+    pub message: String,
+    /// The rule, which reads `point`.
+    pub rule: Expression,
 }
 
 /// A state of a workflow.
@@ -78,8 +89,6 @@ struct WorkflowFile {
     tasks: BTreeMap<String, TaskFile>,
     #[serde(default, rename = "let")]
     lets: BTreeMap<String, Spanned<String>>,
-    #[serde(default, rename = "check")]
-    checks: BTreeMap<String, Spanned<String>>,
     #[serde(default)]
     points: BTreeMap<String, Spanned<KindFile>>,
     #[serde(rename = "state")]
@@ -137,25 +146,21 @@ impl Workflow {
 
     /// The workflow of `file`, whose problems go to `finder`.
     fn check(file: WorkflowFile, finder: &mut Finder<'_>) -> Self {
-        let points = Points::read(file.points, finder);
+        let (points, checks) = Points::read(file.points, finder);
         let lets = compile_lets(file.lets, finder);
         let named: Lets<'_> = lets
             .iter()
             .map(|(name, (at, expression))| (name.as_str(), (*at, expression.as_ref())))
             .collect();
-        let mut checker = Checker::new(named, &points);
+        let tasks = tasks(file.tasks, &file.agents, finder);
+        let mut checker = Checker::new(named, &points, tasks.keys());
 
         checker.check_lets(finder);
 
-        let checks = file.checks.into_iter().filter_map(|(name, source)| {
-            let at = source.span().start;
-            let check = compile(source, finder)?;
-
-            checker.check_check(at, &check, finder);
-            Some((name, check))
-        });
-        let checks = checks.collect();
-        let tasks = tasks(file.tasks, &file.agents, finder);
+        let checks = checks
+            .into_iter()
+            .filter_map(|check| compile_check(check, &mut checker, finder))
+            .collect();
         let mut states = States {
             names: file.states.keys().cloned().collect(),
             tasks: &tasks,
@@ -242,7 +247,7 @@ impl Workflow {
         state: &'a State,
         journal: &[Entry],
     ) -> Result<Option<&'a Transition>, EvalError> {
-        let mut values = Values::new(&self.lets, journal);
+        let mut values = Values::new(self, journal, At::Guard);
 
         for transition in &state.next {
             let holds = match &transition.guard {
@@ -258,17 +263,28 @@ impl Workflow {
         Ok(None)
     }
 
-    /// The problems that the checks of the workflow find in `report`, which comes after `journal`, from each check
-    /// that has a value, and the first check that has none: one that cannot be evaluated, or gives no list of texts.
+    /// The points of `report`, which comes after `journal`, that do not hold a rule of their kind, each with its
+    /// message, and the first rule that has no value: one that cannot be evaluated, or gives neither true nor false.
     pub fn refusals(&self, report: &Report, journal: &[Entry]) -> (Vec<String>, Option<EvalError>) {
-        let mut values = Values::before(&self.lets, journal, report);
+        let mut values = Values::new(self, journal, At::Check(report));
         let (mut problems, mut no_value) = (Vec::new(), None);
 
-        for check in self.checks.values() {
-            match values.texts(check) {
-                Ok(found) => problems.extend(found),
-                Err(error) => {
-                    no_value.get_or_insert(error);
+        for (i, point) in report.points.iter().enumerate() {
+            let checks = self.checks.iter().filter(|check| check.kind == point.kind);
+
+            for check in checks {
+                match values.holds_for(&check.rule, point) {
+                    Ok(true) => {}
+                    Ok(false) => {
+                        problems.push(format!(
+                            "{}: {}",
+                            self.points.place(i, point),
+                            check.message
+                        ));
+                    }
+                    Err(error) => {
+                        no_value.get_or_insert(error);
+                    }
                 }
             }
         }
@@ -365,6 +381,24 @@ impl States<'_> {
     }
 }
 
+/// The rule of `file`, checked by `checker`, or `None` when it does not compile.
+fn compile_check(
+    file: CheckFile,
+    checker: &mut Checker<'_>,
+    finder: &mut Finder<'_>,
+) -> Option<Check> {
+    let (kind, message, source) = file;
+    let at = source.span().start;
+    let rule = compile(source, finder)?;
+
+    checker.check_rule(at, &rule, finder);
+    Some(Check {
+        kind,
+        message,
+        rule,
+    })
+}
+
 /// The tasks of `files`, each done by one of `agents`.
 fn tasks(
     files: BTreeMap<String, TaskFile>,
@@ -379,6 +413,13 @@ fn tasks(
 
         if !agents.contains_key(&agent) {
             finder.add(at, format!("the agent {agent:?} does not exist"));
+        }
+
+        if name == MAINTAINER {
+            finder.add(
+                at,
+                format!("a task cannot be called {MAINTAINER:?}: `last.{MAINTAINER}` is theirs"),
+            );
         }
 
         tasks.insert(name, Task { prompt, agent });

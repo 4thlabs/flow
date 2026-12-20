@@ -156,8 +156,8 @@ check = { prompt = "prompts/check.md", agent = "reader" }
 
 # Names for the guards and the prompts.
 [let]
-findings = "report.points.filter(p, p.kind == 'finding')"
-checks   = "size(reports.filter(r, r.task == 'check'))"
+findings = "report.of('finding')"
+checks   = "size(all.check)"
 
 [state.Write]
 do   = "write"
@@ -176,19 +176,22 @@ next = [
 [points.finding]
 about = "Something to fix."
 keys.text   = "text: What is wrong."
-keys.id     = "text: Its name, unique in the report."
+keys.id     = "id: Its name."
 keys.detail = "text?: What shows it."
 ```
 
 - **A state does a task, then takes the first line of `next` whose `if` holds.** The last line has none.
-- **An `if` is a [CEL](https://cel.dev) expression on the journal: the reports of the agents and your messages.** Every task ends with the same form of
-  report: an outcome, a summary, and points such as a `finding` or a `question`.
+- **An `if` is a [CEL](https://cel.dev) expression on the memory that flow keeps of the run**: `report`, the one that
+  comes, `previous`, the one before it, `last.<task>` and `all.<task>`, and your messages in `last.maintainer` and
+  `all.maintainer`. flow rebuilds it from the journal. Every task ends with the same form of report: an outcome, a
+  summary, and points such as a `finding` or a `question`.
 - **`[points]` declares the kinds of points**, with their keys and what they mean: flow tells the agents, and refuses
   any other. `question` is flow's own.
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{findings}}`.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
-- **A `[check]` refuses a report that breaks a rule of the workflow**: a CEL expression that gives the problems it
-  finds, which the agent mends. `ultra` holds `again` to an earlier `high` finding with four of them.
+- **A kind of point has its rules**, under `[points.<kind>.check]`: each is a CEL expression on `point` that must
+  hold, and its key tells the agent what it broke, for it to mend its report. `ultra` holds `again` to an earlier
+  `high` finding with four of them.
 
 Give it its cases in `cases.toml`, next to it: from a state, with such reports, the line that it takes.
 
