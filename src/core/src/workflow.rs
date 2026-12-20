@@ -263,14 +263,16 @@ impl Workflow {
         Ok(None)
     }
 
-    /// The points of `report`, which comes after `journal`, that do not hold a rule of their kind, each with its
-    /// message, and the first rule that has no value: one that cannot be evaluated, or gives neither true nor false.
+    /// The points of `report`, which comes after `journal`, that have the `id` of another point of their kind or do not
+    /// hold a rule of their kind, each with its message, and the first rule that has no value: one that cannot be evaluated, or gives neither true nor false.
     pub fn refusals(&self, report: &Report, journal: &[Entry]) -> (Vec<String>, Option<EvalError>) {
         let mut values = Values::new(self, journal, At::Check(report));
         let (mut problems, mut no_value) = (Vec::new(), None);
 
         for (i, point) in report.points.iter().enumerate() {
             let checks = self.checks.iter().filter(|check| check.kind == point.kind);
+
+            problems.extend(self.points.taken(i, &report.points));
 
             for check in checks {
                 match values.holds_for(&check.rule, point) {

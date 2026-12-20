@@ -281,8 +281,9 @@ lacks = ["F2", "F3", "F4"]
 # The merge has the words of the maintainer at each try.
 [[value]]
 of = "asked"
-journal = [{ sent = "Merge", says = "Squash it." }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
+journal = [{ sent = "Merge", says = "Rebase it." }, { sent = "Merge", says = "Squash it." }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
 has = ["Squash it."]
+lacks = ["Rebase it."]
 
 # Its checks of a report that comes. Before it, the high H1 and the low L1, then the high H2 in a report that failed.
 [[report]]

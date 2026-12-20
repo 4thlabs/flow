@@ -41,7 +41,7 @@ spoke      = "last.maintainer.n > last.review.n"
 # which tells the maintainer.
 goes_round = "size(all.pr.filter(r, r.n > last.review.n && r.n > last.stuck.n && size(r.of('finding')) > 0)) > 3"
 reviewed   = "all.review + all.follow_up_issues"  # for the pull request
-asked      = "all.maintainer.filter(m, has(m.state) && m.state == 'Merge').map(m, m.words)"  # for the merge, at each try
+asked      = "all.maintainer.filter(m, has(m.state) && !all.maintainer.exists(o, has(o.state) && o.n > m.n)).map(m, m.words)"  # the words of the last send, for the merge at each try
 
 # The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
 [points.finding]

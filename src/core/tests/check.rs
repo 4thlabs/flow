@@ -303,4 +303,16 @@ fn two_points_of_a_kind_have_two_ids() {
         problems_in(&workflow, &twice),
         "point 3, a finding \"F1\": \"id\" is the id of another finding"
     );
+
+    // A report that asks reaches the maintainer as it is.
+    let asks = report(
+        Outcome::NeedsDecision,
+        vec![
+            question(),
+            finding("F1", "low", None),
+            finding("F1", "high", None),
+        ],
+    );
+
+    assert_eq!(problems_in(&workflow, &asks), "");
 }

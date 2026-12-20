@@ -129,8 +129,8 @@ impl Points {
         &self.0
     }
 
-    /// Every problem of `points`, the points of a report: a kind, a key or a value that is not declared, a required key
-    /// left out, and an `id` that another point of its kind has.
+    /// Every problem of `points`, the points of a report: a kind, a key or a value that is not declared, and a required
+    /// key left out.
     pub fn problems(&self, points: &[Point]) -> Vec<String> {
         let mut problems = Vec::new();
 
@@ -157,18 +157,6 @@ impl Points {
                 if let Some(problem) = declared.form.problem(said) {
                     problems.push(format!("{place}: {key:?} {problem}"));
                 }
-
-                let is_taken = declared.form == Form::Id
-                    && points[..i]
-                        .iter()
-                        .any(|other| other.kind == point.kind && other.keys.get(key) == Some(said));
-
-                if is_taken {
-                    problems.push(format!(
-                        "{place}: {key:?} is the {key} of another {}",
-                        point.kind
-                    ));
-                }
             }
 
             let left_out = kind
@@ -182,6 +170,29 @@ impl Points {
         }
 
         problems
+    }
+
+    /// What tells that the point `i` of `points`, from 0, has a key of the form `id` that a point of its kind before it
+    /// has.
+    pub(super) fn taken(&self, i: usize, points: &[Point]) -> Vec<String> {
+        let point = &points[i];
+        let Some(kind) = self.0.get(&point.kind) else {
+            return Vec::new();
+        };
+        let ids = kind.keys.iter().filter(|(_, key)| key.form == Form::Id);
+        let taken = ids.filter(|(key, _)| {
+            let said = point.keys.get(*key);
+
+            said.is_some()
+                && points[..i]
+                    .iter()
+                    .any(|other| other.kind == point.kind && other.keys.get(*key) == said)
+        });
+        let place = self.place(i, point);
+
+        taken
+            .map(|(key, _)| format!("{place}: {key:?} is the {key} of another {}", point.kind))
+            .collect()
     }
 
     /// Where `point`, the point `i` of a report from 0, is, for a problem of it: with its `id` when its kind has one.

@@ -214,7 +214,8 @@ keys.again    = "text?: The `id` of the earlier finding of the same type."
 
 - **A form is `text`, `id`, `texts`**, a list of texts, **or the values that the key takes**, two or more, as
   `high | low`. Then `:`, and what the key means, for the agent.
-- **An `id` is a text that no other point of its kind has in the report**: a guard names a point by it. flow gives it
+- **An `id` is a text that no other point of its kind has in the report**, as a rule checks it: in a report that a guard
+  reads. A guard names a point by it. flow gives it
   with the place of a problem of the point, as `point 2, a finding "F1"`.
 - **A form that ends with `?` can be left out**: a guard reads it with `has`. The others are required.
 - **`question` is flow's own**: it asks the maintainer with it. Its keys are `text`; `options`, a list of texts, the
