@@ -44,3 +44,83 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - run: npm test
+      # The page of the binaries of `edge`.
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: page
+          path: web/dist
+
+  # The binaries of a commit of main whose checks pass: for each machine, an archive of the program, its page and the
+  # workflows of `workflows/`.
+  binaries:
+    name: the binary for ${{ matrix.target }}
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [rust, web]
+    strategy:
+      matrix:
+        include:
+          # musl: one binary for any Linux, whatever its glibc.
+          - { target: x86_64-unknown-linux-musl, runner: ubuntu-latest }
+          - { target: aarch64-apple-darwin, runner: macos-latest }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add ${{ matrix.target }}
+      # For zstd, in C, which quoll takes to compress its answers.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      # The dependencies, built once, until Cargo.lock changes.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+      - run: cargo build --release --locked -p flow-server --target ${{ matrix.target }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: flow/page
+      - run: |
+          cp target/${{ matrix.target }}/release/flow flow/
+          cp -R workflows flow/
+          tar -czf flow-${{ matrix.target }}.tar.gz flow
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flow-${{ matrix.target }}
+          path: flow-${{ matrix.target }}.tar.gz
+
+  # The prerelease `edge`, moved to the commit, with its binaries.
+  edge:
+    name: the edge release
+    needs: binaries
+    runs-on: ubuntu-latest
+    # One publication at a time, which ends: each publishes only a commit after the one of `edge`.
+    concurrency:
+      group: edge
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: flow-*
+          merge-multiple: true
+      - run: |
+          # A later commit, whose binaries were built first, may have published them already.
+          if gh api "repos/$GH_REPO/git/ref/tags/edge" > /dev/null 2>&1; then
+            status=$(gh api "repos/$GH_REPO/compare/edge...$GITHUB_SHA" --jq .status)
+
+            if [ "$status" != ahead ]; then
+              echo "$GITHUB_SHA is not after edge, it is $status: its binaries are not published"
+              exit 0
+            fi
+          else
+            gh release create edge --prerelease --title edge --target "$GITHUB_SHA" --notes ""
+          fi
+
+          # The binaries first: if they fail, edge stays whole, on the commit before.
+          gh release upload edge flow-*.tar.gz --clobber
+          gh api -X PATCH "repos/$GH_REPO/git/refs/tags/edge" -f sha="$GITHUB_SHA" -F force=true > /dev/null
+          gh release edit edge --notes "The binaries of $GITHUB_SHA, the last commit of main whose checks pass."

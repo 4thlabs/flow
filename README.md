@@ -7,16 +7,25 @@ What the agents do, and in which order, is in a TOML file. A new workflow is a n
 
 ## Start it
 
-You need Orca, Claude Code, and the latest stable Rust to build flow. For each repository:
+You need Orca and Claude Code. For each repository:
 
 - add it to Orca, which makes the worktrees;
 - open it once in Claude Code, and say that you trust it. Else its agents do not start: skipping the permissions, as flow
   does, does not skip this question;
 - have the program of its forge logged in, such as `gh` for GitHub: the agents open the pull requests with it.
 
-1. Build it: `cargo build --release -p flow-server`. Its page, which draws the workflows, needs Node 24 and
-   [`cargo quoll`](docs/web.md): `npm ci --prefix web && cargo quoll build`.
-2. Write its settings, `flow.toml`:
+1. Get it. The last commit of `main` whose checks pass is the prerelease
+   [`edge`](https://github.com/4thlabs/flow/releases/tag/edge), for macOS on Apple silicon and for Linux on x86_64:
+
+   ```bash
+   # macOS
+   curl -fsSL https://github.com/4thlabs/flow/releases/download/edge/flow-aarch64-apple-darwin.tar.gz | tar xz
+   # Linux
+   curl -fsSL https://github.com/4thlabs/flow/releases/download/edge/flow-x86_64-unknown-linux-musl.tar.gz | tar xz
+   ```
+
+   Its folder, `flow`, holds the program, its page and the workflows of `workflows/`. Or [build it](#build-it).
+2. Write its settings, `flow/flow.toml`:
 
    ```toml
    listen    = "127.0.0.1:4170"
@@ -25,19 +34,30 @@ You need Orca, Claude Code, and the latest stable Rust to build flow. For each r
    parallel  = 2            # how many runs work at once
    language  = "English"    # the one of the questions
    orca      = "orca"       # the program of Orca
-   page      = "web/dist"   # the page it serves, once built: leave it out for none
+   page      = "page"       # the page it serves: leave it out for none
    ```
 
-3. Start it: `target/release/flow serve flow.toml`.
+3. Start it: `flow/flow serve flow/flow.toml`.
 4. Tell Claude Code, once: `claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp`.
 
-To update it, build it again, stop it with Ctrl-C, and start it: it finds its runs again. A run reads its whole workflow when
-you put it in the queue, and again each time flow starts. flow does not start when a run that is not over no longer fits
-its workflow, such as one whose state is gone.
+To update it, stop it with Ctrl-C, get it again in the same place, and start it: its settings and its runs stay, and it
+finds its runs again. A run reads its whole workflow when you put it in the queue, and again each time flow starts. flow
+does not start when a run that is not over no longer fits its workflow, such as one whose state is gone.
 
 > [!WARNING]
 > The agents ask for no permission: they can run any command that you can. flow has no password either, so it listens on
 > your machine only.
+
+### Build it
+
+You need the latest stable Rust, and for its page, which draws the workflows, Node 24 and [`cargo quoll`](docs/web.md).
+
+1. Build the program: `cargo build --release -p flow-server`.
+2. Build its page: `npm ci --prefix web && cargo quoll build`, which writes it in `web/dist`.
+3. Write its settings, `flow.toml`, at the root of the repository, as above, with `page = "web/dist"`.
+4. Start it: `target/release/flow serve flow.toml`.
+
+To update it, pull `main`, build it again, stop it with Ctrl-C, and start it.
 
 ## Use it
 
