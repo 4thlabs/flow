@@ -5,14 +5,14 @@ use std::error::Error;
 use std::fmt;
 use std::sync::Arc;
 
-use cel::extractors::This;
+use cel::extractors::{Arguments, This};
 use cel::objects::{Key, Map};
 use cel::{Context, ExecutionError, ResolveResult, Value};
 use flow_api::{Point, Report};
 use serde::Serialize;
 
 use super::Workflow;
-use super::expression::{ALL, LAST, POINT, POINTS_OF, PREVIOUS, REPORT, RUN};
+use super::expression::{ALL, LAST, LATEST, POINT, POINTS_OF, PREVIOUS, REPORT, RUN, SINCE};
 use super::prompt::Facts;
 use crate::journal::{Entry, MAINTAINER, What, is_finished};
 
@@ -140,9 +140,7 @@ impl<'a> Values<'a> {
         let program = expression.program();
         let mut context = Context::default();
 
-        context
-            .add_function(POINTS_OF, points_of)
-            .expect("`points` is no function of CEL");
+        add_functions(&mut context);
 
         for name in program.references().variables() {
             if let Some(value) = self.named(name)? {
@@ -250,22 +248,94 @@ fn map_of(entries: impl Iterator<Item = (String, Value)>) -> Value {
     Value::Map(Map { map: Arc::new(map) })
 }
 
-/// `r.points(kind)`: the points of the report `r` whose kind is `kind`.
-fn points_of(This(report): This<Value>, kind: Arc<String>) -> ResolveResult {
-    let not_a_report = || ExecutionError::function_error(POINTS_OF, "it is not a report");
-    let Value::Map(report) = report else {
-        return Err(not_a_report());
-    };
-    let Some(Value::List(points)) = report.get(&Key::String(Arc::new("points".to_owned()))) else {
-        return Err(not_a_report());
-    };
-    let key = Key::String(Arc::new("kind".to_owned()));
-    let of_kind = points.iter().filter(|point| match point {
-        Value::Map(point) => point.get(&key) == Some(&Value::String(kind.clone())),
-        _ => false,
-    });
+/// Gives `context` the functions of the memory, which CEL does not have.
+fn add_functions(context: &mut Context<'_, '_>) {
+    let no_such = "CEL has no function of this name";
 
-    Ok(Value::List(Arc::new(of_kind.cloned().collect())))
+    context.add_function(POINTS_OF, points_of).expect(no_such);
+    context.add_function(SINCE, since).expect(no_such);
+    context.add_function(LATEST, latest).expect(no_such);
+}
+
+/// `r.points(kind)`: the points of the report `r` whose kind is `kind`, or those of each report of the list `r`, in
+/// order.
+fn points_of(This(reports): This<Value>, kind: Arc<String>) -> ResolveResult {
+    let not_a_report = || ExecutionError::function_error(POINTS_OF, "it is not a report");
+    let reports = match &reports {
+        Value::List(reports) => reports.as_slice(),
+        report => std::slice::from_ref(report),
+    };
+    let points_key = Key::String(Arc::new("points".to_owned()));
+    let kind_key = Key::String(Arc::new("kind".to_owned()));
+    let mut of_kind = Vec::new();
+
+    for report in reports {
+        let Value::Map(report) = report else {
+            return Err(not_a_report());
+        };
+        let Some(Value::List(points)) = report.get(&points_key) else {
+            return Err(not_a_report());
+        };
+        let points = points.iter().filter(|point| match point {
+            Value::Map(point) => point.get(&kind_key) == Some(&Value::String(kind.clone())),
+            _ => false,
+        });
+
+        of_kind.extend(points.cloned());
+    }
+
+    Ok(Value::List(Arc::new(of_kind)))
+}
+
+/// `xs.since(r)`: those of the reports or messages `xs` that came after `r`, a report or a message.
+fn since(This(entries): This<Value>, after: Value) -> ResolveResult {
+    let Value::List(entries) = entries else {
+        return Err(not_an_entry(SINCE));
+    };
+    let after = n_of(&after, SINCE)?;
+    let mut later = Vec::new();
+
+    for entry in entries.iter() {
+        if n_of(entry, SINCE)? > after {
+            later.push(entry.clone());
+        }
+    }
+
+    Ok(Value::List(Arc::new(later)))
+}
+
+/// `latest(a, b)`: the one of these reports or messages that came last, and the first of them when two have the same
+/// `n`, as two empty ones do.
+fn latest(Arguments(entries): Arguments) -> ResolveResult {
+    let mut latest: Option<(i64, &Value)> = None;
+
+    for entry in entries.iter() {
+        let n = n_of(entry, LATEST)?;
+
+        if latest.is_none_or(|(most, _)| n > most) {
+            latest = Some((n, entry));
+        }
+    }
+
+    let (_, entry) = latest.ok_or_else(|| not_an_entry(LATEST))?;
+
+    Ok(entry.clone())
+}
+
+/// The `n` of `entry`, a report or a message that `function` reads.
+fn n_of(entry: &Value, function: &str) -> Result<i64, ExecutionError> {
+    let Value::Map(map) = entry else {
+        return Err(not_an_entry(function));
+    };
+
+    match map.get(&Key::String(Arc::new("n".to_owned()))) {
+        Some(Value::Int(n)) => Ok(*n),
+        _ => Err(not_an_entry(function)),
+    }
+}
+
+fn not_an_entry(function: &str) -> ExecutionError {
+    ExecutionError::function_error(function, "it reads reports or messages")
 }
 
 /// `data` as CEL reads it.

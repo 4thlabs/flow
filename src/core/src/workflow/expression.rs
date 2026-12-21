@@ -22,6 +22,13 @@ pub(super) const POINT: &str = "point";
 /// The function that gives the points of a kind of a report, as `report.points('finding')`.
 pub(super) const POINTS_OF: &str = "points";
 
+/// The function that gives those of a list of reports or of messages that came after one, as
+/// `all.check.since(last.write)`.
+pub(super) const SINCE: &str = "since";
+
+/// The function that gives the one of some reports or messages that came last, as `latest(last.check, last.write)`.
+pub(super) const LATEST: &str = "latest";
+
 /// A CEL expression that compiles.
 #[derive(Debug)]
 pub struct Expression {
@@ -102,6 +109,8 @@ enum Object {
     Report,
     /// A message of the maintainer.
     Message,
+    /// A report or a message, as `latest` gives of one of each: only their `n` can be read.
+    Entry,
     /// A point of a report.
     Point,
     /// `last`: the last report of each task, and the last message of the maintainer.
@@ -156,6 +165,7 @@ impl Object {
             (Self::Message, "n" | "from" | "to" | "answers" | "state" | "words") => {
                 Some(Shape::Value)
             }
+            (Self::Entry, "n") => Some(Shape::Value),
             (Self::Report, "points") => Some(Shape::list(Self::Point)),
             (Self::Report, "n" | "task" | "outcome" | "head" | "summary") => Some(Shape::Value),
             (Self::Point, key) => known.points.get(key).cloned(),
@@ -175,6 +185,7 @@ impl Object {
         match self {
             Self::Report => "a report",
             Self::Message => "a message of the maintainer",
+            Self::Entry => "a report or a message",
             Self::Point => "a point",
             Self::Last => "`last`, by task,",
             Self::All => "`all`, by task,",
@@ -194,7 +205,42 @@ impl Shape {
             (Self::Nothing, shape) | (shape, Self::Nothing) => shape,
             (Self::List(one), Self::List(other)) => Self::List(Box::new(one.or(*other))),
             (one, other) if one == other => one,
+            // A report and a message share their `n`, and nothing else.
+            (one, other) if one.is_known_entry() && other.is_known_entry() => {
+                Self::Object(Object::Entry)
+            }
             _ => Self::Any,
+        }
+    }
+
+    /// Whether it is a report or a message, which have an `n`.
+    fn is_known_entry(&self) -> bool {
+        matches!(
+            self,
+            Self::Object(Object::Report | Object::Message | Object::Entry)
+        )
+    }
+
+    /// Whether it can be a report or a message: what `since` and `latest` read.
+    fn is_entry(&self) -> bool {
+        self.is_known_entry() || *self == Self::Any
+    }
+
+    /// Whether it can be a list of reports or of messages.
+    fn is_entries(&self) -> bool {
+        match self {
+            Self::List(element) => element.is_entry() || **element == Self::Nothing,
+            shape => *shape == Self::Any,
+        }
+    }
+
+    /// Whether it can be a report, or a list of reports.
+    fn has_points(&self) -> bool {
+        let is_report = |shape: &Self| matches!(shape, Self::Object(Object::Report) | Self::Any);
+
+        match self {
+            Self::List(element) => is_report(element) || **element == Self::Nothing,
+            shape => is_report(shape),
         }
     }
 
@@ -443,8 +489,11 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
             .map(|value| self.shape_of(value))
             .collect();
 
-        if call.func_name == POINTS_OF {
-            return self.points_of(call, &values);
+        match call.func_name.as_str() {
+            POINTS_OF => return self.points_of(call, &values),
+            SINCE => return self.since(call, &values),
+            LATEST => return self.latest(call, &values),
+            _ => {}
         }
 
         self.check_function(call);
@@ -470,7 +519,8 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         }
     }
 
-    /// What `r.points(kind)` gives: the points of a kind that the workflow declares, of a report.
+    /// What `r.points(kind)` gives: the points of a kind that the workflow declares, of a report or of each report of a
+    /// list.
     fn points_of(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
         let points = Shape::list(Object::Point);
         let (Some(_), [kind]) = (&call.target, call.args.as_slice()) else {
@@ -478,8 +528,10 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
             return points;
         };
 
-        if !matches!(values[0], Shape::Object(Object::Report) | Shape::Any) {
-            self.add(format!("{POINTS_OF:?} gives the points of a report"));
+        if !values[0].has_points() {
+            self.add(format!(
+                "{POINTS_OF:?} gives the points of a report, or of a list of reports"
+            ));
         }
 
         match &kind.expr {
@@ -493,6 +545,42 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         }
 
         points
+    }
+
+    /// What `xs.since(r)` gives: those of `xs`, a list of reports or of messages, that came after `r`.
+    fn since(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
+        let (Some(_), [entries, after]) = (&call.target, values) else {
+            self.add(format!("{SINCE:?} is written `all.task.since(report)`"));
+            return Shape::Any;
+        };
+
+        if !entries.is_entries() {
+            self.add(format!("{SINCE:?} reads a list of reports or of messages"));
+            return Shape::Any;
+        }
+
+        if !after.is_entry() {
+            self.add(format!("{SINCE:?} takes a report or a message"));
+        }
+
+        entries.clone()
+    }
+
+    /// What `latest(a, b)` gives: the one of these reports or messages that came last.
+    fn latest(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
+        if call.target.is_some() || values.is_empty() {
+            self.add(format!("{LATEST:?} is written `latest(report, report)`"));
+            return Shape::Any;
+        }
+
+        if !values.iter().all(Shape::is_entry) {
+            self.add(format!("{LATEST:?} takes reports or messages"));
+            return Shape::Any;
+        }
+
+        let entries = values.iter().cloned();
+
+        entries.reduce(Shape::or).unwrap_or(Shape::Any)
     }
 
     /// Refuses a function that CEL does not have, or not with these arguments.

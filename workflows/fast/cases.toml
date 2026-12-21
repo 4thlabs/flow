@@ -85,49 +85,6 @@ journal = [
 ]
 expect = "P3"
 
-# Sent to the merge, which the pull request moved: back there once it is ready again.
-[[case]]
-state = "Repush"
-journal = [{ task = "pr" }, { sent = "Merge" }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
-expect = "B2"
-
-[[case]]
-state = "Repush"
-journal = [
-  { task = "pr" },
-  { sent = "Merge" },
-  { task = "merge", outcome = "nothing_to_do" },
-  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
-]
-expect = "B1"
-
-# A change that the maintainer asked for: they look at it again.
-[[case]]
-state = "PR"
-journal = [
-  { task = "pr" },
-  { sent = "Merge" },
-  { task = "merge", points = [{ kind = "finding", id = "F1", severity = "high" }] },
-  { task = "fix", head = 2 },
-  { task = "pr", head = 2 },
-]
-expect = "P2"
-
-[[case]]
-state = "Merge"
-journal = [{ task = "merge" }]
-expect = "M1"
-
-[[case]]
-state = "Merge"
-journal = [{ task = "merge", outcome = "nothing_to_do" }]
-expect = "M2"
-
-[[case]]
-state = "Merge"
-journal = [{ task = "merge", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
-expect = "M3"
-
 # What the review found and nobody fixed, high too, as no other review follows.
 [[value]]
 of = "left"

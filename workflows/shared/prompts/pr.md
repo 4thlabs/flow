@@ -8,7 +8,7 @@ What the reviews found, and the issues opened for what is left: {{reviewed}}
 
 - The title and the description are in the `summary` of `code`. Add what each review found and what was fixed, the issues
   opened for what is left, each `departure` and `follow_up`, `Closes #{{run.subject}}`, and these points left open: {{left}}. The maintainer reads it
-  before they send the run to its merge.
+  before the merge.
 - Post each `answer` that is not posted yet in its thread, and resolve the thread.
 - A bare `@name` notifies that person: write none by accident.
 

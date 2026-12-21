@@ -22,8 +22,8 @@ state, task or guard.
    and the agent mends it. Beyond its form, flow checks what only it knows, such as `head`, the worktree's `HEAD`, and
    its points against the kinds that the workflow declares: see "The kinds of points". The rest is the workflow's, in
    the rules of its kinds: see "The rules of a point".
-7. **The forge is an agent's, a Sonnet of its own**: it pushes, opens the pull request, waits for the CI, and merges. The
-   developer never merges its own code.
+7. **The forge is an agent's, a Sonnet of its own**: it pushes, opens the pull request, and waits for the CI. No agent
+   merges: the merge is the maintainer's.
 8. **Only an agent asks a question**, with a `needs_decision` report. flow writes none: it passes the question to the
    maintainer, and the answer to the agent. See "The maintainer".
 9. **What keeps a pull request from being ready is a `finding`**, like one of a review: a conflict, a red job, an open
@@ -43,13 +43,12 @@ state, task or guard.
 The workflows of `workflows/` are examples, and the maintainer's own: flow depends on none of them, and another folder
 of workflows works the same.
 
-`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to a green pull request, then to its merge when the
-maintainer sends the run there. Its `cases.toml` gives the transitions that it takes in chosen cases, and the most tasks
+`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to a green pull request: its CI has ended green, with no conflict
+and no open thread. Its `cases.toml` gives the transitions that it takes in chosen cases, and the most tasks
 that it does before it tells the maintainer: see "The cases".
 
 `fast`, in `workflows/fast/workflow.toml`, is the same loop for a small change, with one review: no second one reads the
-fix, and nothing is studied. The CI, the threads of the pull request and the maintainer, who sends it to the merge,
-still hold it. What the review found and nobody fixed is listed in the pull request, `high` too.
+fix, and nothing is studied. The CI and the threads of the pull request still hold it. What the review found and nobody fixed is listed in the pull request, `high` too.
 
 `do` is the task sent when the issue enters the state. Each workflow has its folder, where the paths of `prompt` and
 `system` start, next to `shared/`, which has what several of them use:
@@ -95,6 +94,7 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
 - a kind of `r.points(kind)` that the workflow does not declare;
+- `since` or `latest` of what is neither a report nor a message, and `points` of what is no report;
 - a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard or a rule that cannot give true or false.
 
@@ -136,9 +136,15 @@ which take far less time to read than a task. Expressions read it under these na
 | `all.<task>` | every report of a task, in order |
 | `last.maintainer`, `all.maintainer` | the last message of the maintainer and all of them, each with `n`, `words`, and `to`, `answers` or `state`; the last is `n` 0 when there is none |
 | `r.points(kind)` | the points of a kind of the report `r`, as `report.points('finding')`: `r.points` gives them all |
+| `xs.points(kind)` | the points of a kind of every report of the list `xs`, in order, as `all.fix.points('fixed')` |
+| `xs.since(r)` | those of `xs`, a list of reports or of messages, that came after `r`, a report or a message: their `n` is greater |
+| `latest(a, b)` | the one of these reports or messages that came last: the greatest `n` |
 
 - **A report has the `n` of its entry**, and an empty one has `n` 0, no task and no point. "Since" compares them: the
-  maintainer spoke since the last review when `last.maintainer.n > last.review.n`.
+  maintainer spoke since the last review when `last.maintainer.n > last.review.n`, and the fixes since the last review
+  are `all.fix.since(last.review)`: all of them when there is no review yet, as its `n` is 0.
+- **`latest` gives the first of those that have the same `n`**, as two empty ones do. Of a report and a message, it
+  gives what has their `n` only: flow refuses any other key of it, and its `points`.
 - **Only a report that is `done` or `nothing_to_do` is in it**: flow handles the others itself.
 - **A rule reads the memory before the report that comes**, which is `report`: `last` and `all` do not have it yet. A
   guard reads it once the report is there.
@@ -480,7 +486,7 @@ it, and no test of the engine reads a workflow of `workflows/`: a change of a wo
 | `[[case]]` | `state`, `journal`, and `expect`, the `id` of the line that the run takes from that state |
 | `[[value]]` | `of`, an expression, `journal`, then `has` and `lacks`, the texts that it gives and those that it does not |
 | `[[report]]` | `journal`, `report`, a report that comes after it, and `refused`, every point that breaks a rule of the workflow, in their order: none when it is taken |
-| an entry of `journal` | a report, `{ task = "review" }`, with `outcome` (`done` when left out), `head` (1) and `points`; or `{ sent = "Merge" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
+| an entry of `journal` | a report, `{ task = "review" }`, with `outcome` (`done` when left out), `head` (1) and `points`; or `{ sent = "Fix" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
 | a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1", severity = "high" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong |
 
 ```toml
@@ -488,9 +494,9 @@ stuck = "stuck"
 most  = 10
 
 [[case]]
-state   = "Repush"
-journal = [{ task = "pr" }, { sent = "Merge" }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
-expect  = "B2"
+state   = "Fix"
+journal = [{ task = "review" }, { says = "x" }, { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] }, { task = "fix", head = 2 }]
+expect  = "F2"
 ```
 
 `cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
@@ -548,7 +554,7 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
   state, unless it was on the task with no report: its next task is then a new conversation.
 - **A run that ended goes back to the queue**, at the place that it had in its order: before the runs put there after
-  it, so a merge sent in the morning does not wait for the work of the day. It works once it has a place. flow reads its
+  it, so a run sent back in the morning does not wait for the work of the day. It works once it has a place. flow reads its
   workflow again, as for any run put in the queue, and the run goes on in the worktree that stayed, so in its pull
   request. A worktree of the maintainer was never removed: the run takes it back, unless another run has it now.
 - **A worktree that is gone, as removed by hand, is not made again**, as it would not have the work of the run. flow
@@ -569,27 +575,17 @@ The agent that knows the case asks, when its prompt or its task needs it:
 | --- | --- |
 | a task cannot go on | the agent of the task |
 | three fixes of the pull request were not enough (P3) | a new agent, in the task `stuck`: it has the reports, says what does not work, and gives options |
-| the merge | nobody: a run of `fast` or `ultra` ends at a green pull request, and the maintainer sends it to `Merge` with `runs_restart` |
-| before the merge | the agent of the forge, when the prompt of `merge` says to ask. A change that the maintainer wants is a `finding` of its report |
-| the merge is blocked, or the pull request moved again after several tries | the agent of the forge, in its task `merge` |
+| the merge | nobody: a run of `fast` or `ultra` ends at a green pull request, and the maintainer merges it |
 
 When the issue is already done, `code` reports `nothing_to_do`, and the run ends with no question (D2).
 
 **The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether a run
-merges is the choice of each workflow: in `fast` and `ultra`, a pull request that is ready ends the run, and waits for
-the maintainer without holding a place in the queue. When the pull request moved before its merge (M2), the run goes to
-`Repush`, which pushes it again and goes back to `Merge` once it is ready (B2). A finding there sends it to `Fix` (B1),
-and the run then ends at `PR`, for the maintainer to look at it again. The prompt of `merge` gives their words at each
-try, as flow adds them to the first only. Whether `merge` asks again is the choice of its prompt.
-
-**The prompt of `merge` must say when to ask**: `nothing_to_do` is only for a pull request that moved, and M2 then looks
-at it again. No guard counts these turns, so a merge blocked by anything else, such as a protection of the branch, would
-go round with nobody told. The prompt gives the agent the earlier reports of `merge`, for it to see that it is not the
-first try.
+merges is the choice of each workflow: in `fast` and `ultra`, a pull request that is ready ends the run, which waits
+for the maintainer without holding a place in the queue, and the merge is theirs. A change that they want then is the
+run sent to `Fix`, with their words: it ends at the pull request again.
 
 **The pull request holds what the maintainer reads before the merge**: what changes, what the reviews found, what was
-fixed, and what is left open, as the prompt of `pr` says. The maintainer decides on it, then sends the run to `Merge`:
-the prompt of `merge` gives the agent only the earlier tries of the merge.
+fixed, and what is left open, as the prompt of `pr` says.
 
 A question ends the agent's turn, not its task:
 

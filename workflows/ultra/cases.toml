@@ -83,13 +83,7 @@ expect = "F0"
 
 [[case]]
 state = "Fix"
-journal = [
-  { task = "review" },
-  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
-  { says = "x" },
-  { task = "merge", points = [{ kind = "finding", id = "F9", severity = "low" }] },
-  { task = "fix" },
-]
+journal = [{ task = "review" }, { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] }, { says = "x" }, { task = "fix" }]
 expect = "F0"
 
 [[case]]
@@ -122,9 +116,8 @@ expect = "F2"
 state = "Fix"
 journal = [
   { task = "review" },
-  { task = "pr" },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
   { says = "x" },
-  { task = "merge", points = [{ kind = "finding", id = "F9", severity = "low" }] },
   { task = "fix", head = 2 },
 ]
 expect = "F2"
@@ -194,50 +187,6 @@ journal = [
 ]
 expect = "P3"
 
-# Sent to the merge, which the pull request moved: back there once it is ready again.
-[[case]]
-state = "Repush"
-journal = [{ task = "pr" }, { sent = "Merge" }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
-expect = "B2"
-
-[[case]]
-state = "Repush"
-journal = [
-  { task = "pr" },
-  { sent = "Merge" },
-  { task = "merge", outcome = "nothing_to_do" },
-  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
-]
-expect = "B1"
-
-# Its code changed since: the maintainer looks at it again.
-[[case]]
-state = "PR"
-journal = [
-  { task = "pr" },
-  { sent = "Merge" },
-  { task = "merge", outcome = "nothing_to_do" },
-  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
-  { task = "fix", head = 2 },
-  { task = "pr", head = 2 },
-]
-expect = "P5"
-
-[[case]]
-state = "Merge"
-journal = [{ task = "merge" }]
-expect = "M1"
-
-[[case]]
-state = "Merge"
-journal = [{ task = "merge", outcome = "nothing_to_do" }]
-expect = "M2"
-
-[[case]]
-state = "Merge"
-journal = [{ says = "x" }, { task = "merge", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
-expect = "M3"
-
 # The pull request lists what the last review found and nobody fixed.
 [[value]]
 of = "left"
@@ -287,13 +236,6 @@ journal = [
   { sent = "Fix", says = "Fix it again." },
 ]
 has = ["F1"]
-
-# The merge has the words of the maintainer at each try.
-[[value]]
-of = "asked"
-journal = [{ sent = "Merge", says = "Rebase it." }, { sent = "Merge", says = "Squash it." }, { task = "merge", outcome = "nothing_to_do" }, { task = "pr" }]
-has = ["Squash it."]
-lacks = ["Rebase it."]
 
 # Its checks of a report that comes. Before it, the high H1 and the low L1, then the high H2 in a report that failed.
 [[report]]

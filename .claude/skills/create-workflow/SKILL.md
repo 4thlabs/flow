@@ -11,8 +11,9 @@ form of the workflows that exist, never their states by habit.
 ## 1. Read the format
 
 Read `docs/workflow-format.md`, at least "The file", "The memory", "The report", "The prompts" and "The let expressions".
-It is the reference, and this skill does not repeat it. Then read one workflow of `workflows/`, with its prompts, and
-`workflows/shared/rules.md`.
+It is the reference, and this skill does not repeat it. Then read the example of "Write a workflow" in `README.md`, and
+`workflows/shared/rules.md`. The workflows of `workflows/` show the form of the files: take none of their states,
+tasks, kinds of points or rules by habit.
 
 ## 2. Know the work
 
@@ -44,22 +45,24 @@ In `workflow.toml`:
   holds is taken. After the limit, the run goes on with what is left, or comes to a task that always asks the user what to
   do. Name it in `stuck`, in `cases.toml`: the simulation answers it as the user would. With no loop, there is none.
 - **The count starts again after `stuck`**, else the run is back there at once, such as
-  `size(all.pr.filter(r, r.n > last.stuck.n)) > 3`. The simulation does not see it: write a case for it.
+  `size(all.check.since(last.stuck)) > 3`, for a task `stuck`. The simulation does not see it: write a case for it.
 - **The user can send a run to any state**, with their words, even after its end: a state that no line reaches is valid.
   The journal has an entry with `state` for it, and flow adds their words to the prompt of that task. It may come before
   the first report, where `previous` is empty, or after any task: a `let` that needs the report of a given task reads
   `last.<task>`.
 - **A guard reads the memory that flow keeps**: `report`, `previous`, `last.<task>`, `all.<task>` and
-  `last.maintainer`. "Since" compares the `n` of reports: `last.maintainer.n > last.review.n`. A workflow writes no
+  `last.maintainer`. "Since" compares the `n` of reports, `last.maintainer.n > last.check.n`, and
+  `all.write.since(last.check)` gives those of a list that came after one. `latest(last.check, last.write)` is the one
+  that came last, and `all.check.points('finding')` the points of every report of a list: write no loop in a loop for
+  them. A workflow writes no
   memory: when a rule needs one, write the rule another way, such as a state of its own.
-- **A guard reads facts of a report**: its `outcome`, the `kind` and the `severity` of its points. Never the words of a
-  text. The prompt tells the agent which fact to give in which case.
+- **A guard reads facts of a report**: its `outcome`, the `kind` of its points, and a key whose values are declared, as
+  `high | low`. Never the words of a text. The prompt tells the agent which fact to give in which case.
 - **`[points]` declares each kind of point** that a guard or a prompt reads, with its keys: `text`, `id`, `texts` or
   the values, as `high | low`, with `?` when it can be left out, then what it means. A guard names a point by a key of
   the form `id`, which flow keeps unique among the points of its kind in a report. `r.points('finding')` gives the points
   of a kind. The agent reads them as they are
-  written: say what it would get wrong. flow refuses any other kind, key or value. `question` is flow's own. Take
-  those of `workflows/ultra` when they fit.
+  written: say what it would get wrong. flow refuses any other kind, key or value. `question` is flow's own.
 - **A rule of a point that a guard counts on goes under `[points.<kind>.check]`**: a CEL expression on `point` that must
   hold, and its key tells the agent what it broke. flow refuses the report with it, for the agent to mend it. It reads
   the memory before the report that comes, which is `report`.
@@ -71,11 +74,11 @@ In the prompts:
   `{{ }}`. One that has `keep` can lose its conversation, so its prompt stands on its own too.
 - **Write only what the agent would get wrong without it**: the goal, what it needs, and which points to report. Not the
   form of a report, nor the rules of the repository: it has both.
-- **Say what `high` and `low` mean here.** The agent only knows that a `high` must be fixed before the merge.
-- **An agent that can find again what an earlier one found** gets the earlier findings, and is told to write the `root`
-  of each `high` and to compare roots, then to name the earlier `high` of the same root in `again`. The rules of a
-  finding refuse a report that breaks the rules its guards count on, such as a `high` with the `id` of an earlier one
-  and no `again`: take those of `workflows/ultra`.
+- **Say when to give each value of a key that a guard reads**, as `high` or `low`. The agent only has what `[points]`
+  says of it.
+- **An agent that can find again what an earlier one found** gets the earlier reports, and is told what makes two
+  findings the same one: "A bug that comes back", in `docs/workflow-format.md`, says how a loop tells that it goes round
+  on one problem. The rules of the kind refuse a report that breaks what the guards count on.
 - **Say where the result goes.** At the end, flow keeps the worktree until the user cleans the run with `runs_clean`,
   then removes it, and the branch stays on this machine: a task must commit and push, or publish, what the run is for. With nothing to
   keep, the worktree stays clean, else flow leaves it.
@@ -84,17 +87,16 @@ In the prompts:
 - At the end, the user is sent the `summary` of the last report, and nothing else: say what it must hold.
 - End with `Questions: in {{run.language}}.`, as `rules.md` counts on it.
 
-Give each agent `../shared/rules.md`. Take a prompt of `workflows/shared/prompts/` only when it fits as it is: they are for
-an issue that ends in a pull request, need some names in `[let]`, and some read the reports of tasks by name, such as
-`code`. Else write your own, and do not change a shared one for one workflow.
+Give each agent `../shared/rules.md`, and write the prompts of the workflow in its own folder. A prompt of
+`workflows/shared/prompts/` is of the workflows that share it, with the tasks and the `let` that it reads: do not change
+one for another workflow.
 
 ## 5. Test it
 
-Write `cases.toml` next to `workflow.toml`: its form is in "The cases" of `docs/workflow-format.md`, and those of
-`workflows/ultra` and `workflows/fast` are examples.
+Write `cases.toml` next to `workflow.toml`: its form is in "The cases" of `docs/workflow-format.md`, with an example.
 
-- **A case for each line of `next`**, with the shortest journal that takes it: `{ task = "check", points = [{ kind = "finding", id = "F1", severity = "high" }] }`
-  is a report, `{ sent = "Merge" }` the user sending the run to a state, `{ says = "x" }` their words.
+- **A case for each line of `next`**, with the shortest journal that takes it: `{ task = "check", points = [{ kind = "finding", id = "F1" }] }`
+  is a report, `{ sent = "Check" }` the user sending the run to a state, `{ says = "x" }` their words.
 - **A case at each limit**: the last turn that goes round, and the first that stops, such as 3 checks and 4. And one
   where the count starts again, after `stuck` or after the user spoke.
 - **A `[[report]]` for each rule**: a report that breaks it, with the texts `refused`, and one that keeps it, with none.
