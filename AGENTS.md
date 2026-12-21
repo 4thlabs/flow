@@ -12,13 +12,16 @@ The maintainer writes in French: answer in French. Code, comments, docs and comm
 ## Read first
 
 `README.md` says what flow does and how to use it. `docs/workflow-format.md` is the design: the decisions, the
-examples, the report, the journal, the memory and the prompts. Read both before any change. When a decision changes, change them in the same commit.
+file, the report, the journal, the memory and the prompts. Read both before any change. When a decision changes, change them in the same commit.
 
 - **The engine names no workflow, state, task or guard.** What is particular to a loop goes in its TOML file or its
   prompts, never in Rust.
 - **The workflows of `workflows/` are examples, and the maintainer's own: flow does not depend on them.** A change of a
   workflow changes its folder only: its TOML, its prompts and its `cases.toml`. No test of the engine reads one: each
   writes its own small workflow, in `src/core/tests/fixtures/`, as `TRANSLATION` does.
+- **`docs/workflow-format.md` describes the format, for any workflow**: it names no workflow of `workflows/`, nor a
+  state, a task, a guard or a kind of point of one. Its examples take neutral names, as the workflow of the README
+  does. What a workflow of `workflows/` does is in the README, and why in its TOML and its prompts.
 - **The skills of `.claude/skills/` are generic, as the engine is**: each is for any workflow, and names no state, task,
   kind of point or rule of one of `workflows/`. Its examples take neutral names, as the workflow of the README does.
 - **A guard reads the memory that flow keeps of a run, and nothing else**, and no model evaluates it. flow rebuilds

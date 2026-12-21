@@ -17,63 +17,36 @@ state, task or guard.
    it, the last report of each task and all of them, and the maintainer's messages. flow rebuilds it from the journal,
    which stays the only truth, and a workflow writes none. See "The memory".
 4. **`[let]` names an expression**, to use it again. It is flow's, not CEL's: see "The let expressions".
-5. **A triage says whether a type of bug came back**, by the outcome of its report: see "A bug that comes back".
-6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
+5. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
    and the agent mends it. Beyond its form, flow checks what only it knows, such as `head`, the worktree's `HEAD`, and
    its points against the kinds that the workflow declares: see "The kinds of points". The rest is the workflow's, in
    the rules of its kinds: see "The rules of a point".
-7. **The forge is an agent's, a Sonnet of its own**: it pushes, opens the pull request, and waits for the CI. No agent
-   merges: the merge is the maintainer's.
-8. **Only an agent asks a question**, with a `needs_decision` report. flow writes none: it passes the question to the
+6. **flow knows no forge.** A push, a pull request, the wait for its CI and a merge are tasks of a workflow, or the
+   maintainer's: an agent does them, and its report says what it found.
+7. **Only an agent asks a question**, with a `needs_decision` report. flow writes none: it passes the question to the
    maintainer, and the answer to the agent. See "The maintainer".
-9. **What keeps a pull request from being ready is a `finding`**, like one of a review: a conflict, a red job, an open
-   thread. One task, `fix`, takes them all, and a workflow adds no kind of point.
-10. **flow fills the prompts**, and what is between `{{` and `}}` is CEL too: see "The prompts".
-11. **Only a `high` holds a review.** A review nearly always finds something. With no `high`, the branch goes to the pull
-    request, which lists the `low` left. With one, the fix takes every finding of the review, `low` included. `ultra`
-    fixes what its first 3 reviews find: from the third one, a `high` is fixed no more (T2, R2), unless it is a type
-    of bug that comes back, which is studied and fixed at the third one too (T1): the branch goes to the pull request,
-    which lists it for the maintainer. No agent opens an issue for it.
-12. **There is no judge.** A choice that takes a model is a task like another: an agent reads, and its report says.
-13. **An MCP tool is a route of the contract**, declared with [quoll](https://github.com/4thlabs/quoll) in `flow-api`,
+8. **flow fills the prompts**, and what is between `{{` and `}}` is CEL too: see "The prompts".
+9. **There is no judge.** A choice that takes a model is a task like another: an agent reads, and its report says. A
+   guard then reads its outcome or its points.
+10. **An MCP tool is a route of the contract**, declared with [quoll](https://github.com/4thlabs/quoll) in `flow-api`,
     which serves it as a tool. flow has no MCP code of its own.
-14. **The page of a browser only reads.** Its routes are those of `Page`, in the contract, all `GET`: flow asks for no
+11. **The page of a browser only reads.** Its routes are those of `Page`, in the contract, all `GET`: flow asks for no
     password, and a page of any site may send to it. See "The page".
 
-## The examples
+## The file
 
-The workflows of `workflows/` are examples, and the maintainer's own: flow depends on none of them, and another folder
-of workflows works the same.
-
-`ultra`, in `workflows/ultra/workflow.toml`, takes an issue to a green pull request: its CI has ended green, with no conflict
-and no open thread. Its `cases.toml` gives the transitions that it takes in chosen cases, and the most tasks
-that it does before it tells the maintainer: see "The cases".
-
-`fast`, in `workflows/fast/workflow.toml`, is the same loop for a small change, with one review: no second one reads the
-fix, and nothing is studied. The CI and the threads of the pull request still hold it. What the review found and nobody fixed is listed in the pull request, `high` too.
-
-`do` is the task sent when the issue enters the state. Each workflow has its folder, where the paths of `prompt` and
-`system` start, next to `shared/`, which has what several of them use:
+A workflow is a folder of the folder of workflows, the one that `workflows` names in the settings: its name is the
+workflow's. Any other folder of workflows works the same, and flow depends on no workflow.
 
 ```text
 workflows/
-  shared/rules.md       the rules of every agent
-  shared/prompts/       the prompts that several workflows use
-  ultra/workflow.toml   the full loop of an issue
-  ultra/cases.toml      its cases, for the tests
-  ultra/prompts/        its own prompts
-  fast/                 the loop of a small change
+  shared/               what several workflows use, as it has no `workflow.toml`: the rules of the agents, prompts
+  <name>/workflow.toml  the workflow
+  <name>/cases.toml     its cases, for the tests
+  <name>/prompts/       its prompts
 ```
 
-**Three agents are enough.** `dev` keeps its conversation from `code` to each `fix`. `general`, the same without
-`keep`, has a new one for each task: a review never comes from the one who wrote the code. `forge` is a Sonnet. What
-differs between the tasks is in their prompts, so an agent is added only when its model, its effort, its system prompt or
-its `keep` must differ.
-
-**A text says only what an agent would get wrong without it.** It does not repeat the rules of the repository, which the
-agent reads, nor the form of a report, which the tool that takes it gives.
-
-## The file
+The paths of `prompt` and of `system` start from the folder of the workflow.
 
 | Key | What it is |
 | --- | --- |
@@ -100,6 +73,12 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard or a rule that cannot give true or false.
 
+- **An agent is added only when its model, its effort, its system prompt or its `keep` must differ.** What differs
+  between two tasks is in their prompts. An agent without `keep` has a new conversation for each task: a check then
+  never comes from the one who wrote.
+- **A text says only what an agent would get wrong without it.** It does not repeat the rules of the repository, which
+  the agent reads, nor the form of a report, which the tool that takes it gives.
+
 A state that no line reaches is valid, as the maintainer can send a run there: see "A run sent to a state". A run that
 ended may be at a state that its workflow no longer has: flow keeps it all the same, and checks only the state where the
 maintainer sends it.
@@ -109,10 +88,10 @@ maintainer sends it.
 One entry per report of an agent and per message of the maintainer, numbered by `n`. An agent never writes it: flow does.
 
 ```json
-{"n": 2, "from": "general", "report": {"task": "review", "outcome": "done", "head": "3e03...", "points": []}}
-{"n": 3, "from": "maintainer", "to": "dev", "words": "Drop this test."}
-{"n": 4, "from": "maintainer", "answers": "general", "words": "Keep the old name."}
-{"n": 5, "from": "maintainer", "state": "Review", "words": "Review it again, the fix missed the point."}
+{"n": 2, "from": "reader", "report": {"task": "check", "outcome": "done", "head": "3e03...", "points": []}}
+{"n": 3, "from": "maintainer", "to": "writer", "words": "Drop this paragraph."}
+{"n": 4, "from": "maintainer", "answers": "reader", "words": "Keep the old title."}
+{"n": 5, "from": "maintainer", "state": "Check", "words": "Check it again, the last change missed the point."}
 ```
 
 An entry has `n`, `from`, the name of an agent or `maintainer`, then a `report` or `words`. A message has `to` when the
@@ -138,13 +117,13 @@ which take far less time to read than a task. Expressions read it under these na
 | `all.<task>` | every report of a task, in order |
 | `last.maintainer`, `all.maintainer` | the last message of the maintainer and all of them, each with `n`, `words`, and `to`, `answers` or `state`; the last is `n` 0 when there is none |
 | `r.points(kind)` | the points of a kind of the report `r`, as `report.points('finding')`: `r.points` gives them all |
-| `xs.points(kind)` | the points of a kind of every report of the list `xs`, in order, as `all.fix.points('fixed')` |
+| `xs.points(kind)` | the points of a kind of every report of the list `xs`, in order, as `all.check.points('finding')` |
 | `xs.since(r)` | those of `xs`, a list of reports or of messages, that came after `r`, a report or a message: their `n` is greater |
 | `latest(a, b)` | the one of these reports or messages that came last: the greatest `n` |
 
 - **A report has the `n` of its entry**, and an empty one has `n` 0, no task and no point. "Since" compares them: the
-  maintainer spoke since the last review when `last.maintainer.n > last.review.n`, and the fixes since the last review
-  are `all.fix.since(last.review)`: all of them when there is no review yet, as its `n` is 0.
+  maintainer spoke since the last check when `last.maintainer.n > last.check.n`, and the writes since the last check
+  are `all.write.since(last.check)`: all of them when there is no check yet, as its `n` is 0.
 - **`latest` gives the first of those that have the same `n`**, as two empty ones do. Of a report and a message, it
   gives what has their `n` only: flow refuses any other key of it, and its `points`.
 - **Only a report that is `done` or `nothing_to_do` is in it**: flow handles the others itself.
@@ -157,15 +136,14 @@ Every task ends with the same report, whatever the workflow: one JSON object, an
 
 ```json
 {
-  "task": "review",
+  "task": "check",
   "outcome": "done",
   "head": "3e03c9e42718473aa607252aab95aa4533f4c428",
-  "summary": "Two findings, one high: the deadline of a call is lost on a retry.",
+  "summary": "Two findings: the second paragraph says the contrary of the title.",
   "points": [
-    {"kind": "finding", "id": "F3", "severity": "high", "where": "src/client.rs:42",
-     "text": "A retry drops the deadline.",
-     "detail": "send with a 1 s deadline, the first try fails: the retry waits 30 s. Fix: pass the deadline to retry()."},
-    {"kind": "follow_up", "where": "src/pool.rs:10", "text": "The pool copies the retry loop of the client."}
+    {"kind": "finding", "id": "F1", "text": "The second paragraph says the contrary of the title.",
+     "detail": "The title says that the cache loses nothing, the paragraph that a write is lost at a restart."},
+    {"kind": "finding", "id": "F2", "text": "The last sentence has no verb."}
   ]
 }
 ```
@@ -198,12 +176,12 @@ What flow refuses, beyond a wrong form:
   key left out;
 - a `task` that is not the one sent;
 - a `question` in a report that is not `needs_decision`, and a `needs_decision` with no `question`;
-- a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and F0 would see no
-  change of the code;
+- a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and a guard that
+  compares two `head` would see no change;
 - a point that breaks a rule of its kind.
 
-It does not check that a `fix` answers each finding. What the last review found and no report says `fixed`, `high` or
-`low`, is in `{{left}}`: the pull request lists it.
+It does not check that a task answers each point that it was sent. A workflow that wants it has a kind of point for the
+answer, and a `let` for what is left.
 
 A wrong form gives its first problem only, as serde does: an envelope with a key left out, a point with no `kind`, or
 a key that is neither a text nor a list of texts. The rest is given all at once, each point by its place, from 1.
@@ -225,26 +203,13 @@ keys.detail   = "text?: What shows it, and how to fix it."
 - **A form is `text`, `id`, `texts`**, a list of texts, **or the values that the key takes**, two or more, as
   `high | low`. Then `:`, and what the key means, for the agent.
 - **An `id` is a text that no other point of its kind has in the report**, as a rule checks it: in a report that a guard
-  reads. A guard names a point by it. flow gives it
-  with the place of a problem of the point, as `point 2, a finding "F1"`.
+  reads. A guard names a point by it. flow gives it with the place of a problem of the point, as
+  `point 2, a finding "F1"`.
 - **A form that ends with `?` can be left out**: a guard reads it with `has`. The others are required.
 - **`question` is flow's own**: it asks the maintainer with it. Its keys are `text`; `options`, a list of texts, the
   recommended first; and `detail`, which can be left out. A workflow does not declare it.
-- **What a key names is the workflow's**: flow does not know that the `id` of a `fixed` names the finding it fixes. The
-  rules of a kind hold what the guards count on.
-
-The kinds of `ultra` and `fast`:
-
-| `kind` | What it is | Its keys |
-| --- | --- | --- |
-| `finding` | something to fix | `text`, `id` (of the form `id`), `severity` (`high` or `low`), `where`; `detail` |
-| `fixed` | a finding that the task was sent, and fixed | `text`, `id`; `detail`, its test |
-| `departure` | what the issue or a finding says, what was done instead, and why | `text`; `id`, when it is about a finding; `detail` |
-| `follow_up` | something seen outside the task, and left alone | `text`, `where`; `detail` |
-| `answer` | the answer to a review thread | `text`, `where`, the thread's id; `detail` |
-
-The keys after `;` can be left out. `where` is a file and its line, or what keeps a pull request from its merge: see
-"The findings of a pull request".
+- **What a key names is the workflow's**: flow does not know that the `id` of a point of one kind names a point of
+  another, such as an answer and the finding that it answers. The rules of a kind hold what the guards count on.
 
 ### The rules of a point
 
@@ -270,31 +235,14 @@ The agent reads `point 1, a finding "F1": a \`high\` says what shows it, in \`de
   its report. The workflow is wrong, not the report: the maintainer mends it, starts flow again for it to read it, then
   restarts the task, as the pause says. When flow or another rule refuses the report all the same, the agent mends it
   first, and the rule is told once nothing else is wrong.
-- **A workflow with no rule takes any point of the form of its kind**: `ultra` and `fast` have none.
-
-### The findings of a pull request
-
-In the state `PR`, `findings` is what the agent of the forge reports: all that keeps the pull request from its merge, once
-the CI has ended, and the review of a bot when the repository has one. P1 sends it whole to the developer, in one `fix`. The prompt of `pr` says the form of each: a conflict,
-a red job, an open review thread.
-
-In `ultra`, the severity decides what follows the fix. After a fix of `low` findings alone, no review reads the code again
-(F1), unless the maintainer spoke since the last one: no review has read what the fix makes of it. A review follows
-every fix of a `high` (F2), after 3 reviews too: it then only checks, and the pull request lists a `high` that it finds. So
-the looks at the pull request that found something count since the last `stuck`, whatever reviews came between them.
-In `fast`, no review ever follows. A conflict and a red job are `high`, as their fix changes the code.
-
-- The developer fixes what a thread asks, or says why not, and gives an `answer` point. At the next `pr` task, the agent
-  of the forge posts it and closes the thread.
-- The findings that the review left are not findings here: the agent only lists them in the description of the pull
-  request, from `{{left}}`. As findings, they would go back to the developer.
+- **A workflow with no rule takes any point of the form of its kind.**
 
 ## The prompts
 
 ```text
-Fix issue #{{run.subject}} on the branch {{run.branch}}, in {{run.worktree}}:
+Write the text of issue #{{run.subject}} on the branch {{run.branch}}, in {{run.worktree}}.
 
-{{to_fix}}
+What the last check found: {{last.check.points('finding')}}
 
 What the maintainer said: {{all.maintainer}}
 ```
@@ -307,8 +255,8 @@ What the maintainer said: {{all.maintainer}}
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
 - `report` is not in a prompt, nor in a `let` that it uses, as the report of the task has not come: flow refuses it
-  there. `previous` is the one that led the run to the state, empty before the first report, such as in the prompt of
-  `code`.
+  there. `previous` is the one that led the run to the state, empty before the first report, as in the prompt of the
+  first task.
 - When the maintainer sent the run to the state with words, flow adds them after the prompt: see "A run sent to a state".
 
 ## The agents
@@ -486,47 +434,25 @@ it, and no test of the engine reads a workflow of `workflows/`: a change of a wo
 | `[[case]]` | `state`, `journal`, and `expect`, the `id` of the line that the run takes from that state |
 | `[[value]]` | `of`, an expression, `journal`, then `has` and `lacks`, the texts that it gives and those that it does not |
 | `[[report]]` | `journal`, `report`, a report that comes after it, and `refused`, every point that breaks a rule of the workflow, in their order: none when it is taken |
-| an entry of `journal` | a report, `{ task = "review" }`, with `outcome` (`done` when left out), `head` (1) and `points`; or `{ sent = "Fix" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
-| a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1", severity = "high" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong |
+| an entry of `journal` | a report, `{ task = "check" }`, with `outcome` (`done` when left out), `head` (1) and `points`; or `{ sent = "Write" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
+| a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong |
 
 ```toml
-stuck = "stuck"
-most  = 10
+most = 6
 
 [[case]]
-state   = "Fix"
-journal = [{ task = "review" }, { says = "x" }, { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] }, { task = "fix", head = 2 }]
-expect  = "F2"
+state   = "Check"
+journal = [{ task = "write" }, { says = "x" }, { task = "check", points = [{ kind = "finding", id = "F1" }] }]
+expect  = "C2"
 ```
 
 `cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
 its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
-reports, whose points it draws from the kinds of the workflow, each checked as a real one, and drawn again when the rules of the workflow refuse it, as an agent mends it:
-each prompt is filled, and each run ends, or comes to `stuck` more than 5 times, within `most` tasks when each
-look finds something. Now and then, the maintainer sends a run to a state, even one that has ended, and each line of
+reports, whose points it draws from the kinds of the workflow, each checked as a real one, and drawn again when the
+rules of the workflow refuse it, as an agent mends it: each prompt is filled, and each run ends, or comes to the task
+of `stuck` more than 5 times, within `most` tasks when each look finds something. Now and then, the maintainer sends a run to a state, even one that has ended, and each line of
 `next` is taken at least once. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
 workflow only.
-
-## A bug that comes back
-
-The question is whether the loop goes round on one problem. In `ultra`, the reviewer only finds, and says how much each
-finding weighs. From the second review, a task of its own, `triage`, compares the `high` findings of the review with
-those of the earlier ones, and says by its outcome whether one is of their family: `done` when one is, with the
-findings of the family and their root in its `summary`, and `nothing_to_do` when none is. No kind of point nor rule is
-needed for it, as a guard reads the outcome.
-
-Two bugs of one family rarely look alike: one is in the order of the steps of a function, the other in what Orca does
-with a branch, and a triage that compares symptoms sees no family. So it finds the root of each `high`, the fix that
-would have prevented it beyond its line, and compares roots. Two examples:
-
-- the same root: a branch lost when flow stops while it removes a worktree, then a branch that Orca deletes at the next
-  restart. Both come from a branch that flow reads from the worktree and from Orca, rather than keeping it itself;
-- not the same root: two missing tests, of two behaviours.
-
-A type of bug that comes back is studied before its next fix (T1), at the second review and at the third: the study
-fixes its family, rather than the fixes piling up. The first review has no earlier one to compare with, and a review
-after the third only checks: neither has a triage. With no family, the `high` of the second review is fixed (T3), and
-the one of the third is left to the maintainer, in the pull request (T2).
 
 ## The maintainer
 
@@ -542,7 +468,8 @@ the one of the third is left to the maintainer, in the pull request (T2).
 The maintainer can also stop a run at any time, or send it to a state: see "A run sent to a state".
 
 No message is ever kept for later, and no guard reads its text: the agent does. All that the maintainer says is in the
-journal, and the reviewer gets it, with `{{all.maintainer}}`: else it reports as missing what the maintainer dropped.
+journal, and a prompt gives it with `{{all.maintainer}}`: else an agent that checks reports as missing what the
+maintainer dropped.
 
 ### A run sent to a state
 
@@ -568,31 +495,22 @@ journal: to take again a run that ended, at a later step, or to send one back. T
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
 - **A prompt may be filled before the first report**, when the run is sent to its state then: `previous` is then
   empty, with no task, no outcome and no point. Nor is `previous` always the one that a state expects, after another
-  task: the triage and the study of `ultra` read the last review, with what was fixed since, in `open_highs`.
+  task: a prompt that needs the report of one task reads `last.<task>`.
 - **Words with no state are refused**: `runs_say` gives them to the agent. With no state, `runs_restart` starts the task
   of a paused run again, as in "An agent that stops".
 
 ### A question of an agent
 
-The agent that knows the case asks, when its prompt or its task needs it:
+The agent that knows the case asks, when its prompt or its task needs it: a task that cannot go on, or a choice that
+is the maintainer's. flow has no state for a question, and asks none itself.
 
-| The case | Who asks |
-| --- | --- |
-| a task cannot go on | the agent of the task |
-| three fixes of the pull request were not enough (P3) | a new agent, in the task `stuck`: it has the reports, says what does not work, and gives options |
-| the merge | nobody: a run of `fast` or `ultra` ends at a green pull request, and the maintainer merges it |
+**A loop that may go round has a task that always asks**: a new agent has the reports, says what does not work, and
+gives options. It is what keeps the loop from going round with nobody told. `stuck`, in `cases.toml`, names it: see
+"The cases".
 
-When the issue is already done, `code` reports `nothing_to_do`, and the run ends with no question (D2).
-
-**The prompt of `stuck` must always ask**: it is what keeps the loop from going round with nobody told. Whether a run
-merges is the choice of each workflow: in `fast` and `ultra`, a pull request that is ready ends the run, which waits
-for the maintainer without holding a place in the queue, and the merge is theirs. A change that they want then is the
-run sent to `Fix`, with their words: it ends at the pull request again.
-
-**The pull request holds what the maintainer reads before the merge**: what changes, what the reviews found, what was
-fixed, and what is left open, as the prompt of `pr` says. When the run ends, they are sent the `summary` of its last
-report, the one of `pr`: the link of the pull request, each `departure`, each `follow_up` and each point left open. No
-agent opens an issue for them: what becomes one is the maintainer's choice.
+**When a run ends, the maintainer is sent the `summary` of its last report**: the prompt of the last task says what
+they must find there. The run then waits for them, with no agent and no place in the queue: a change that they want
+then is the run sent to a state, with their words.
 
 A question ends the agent's turn, not its task:
 
@@ -601,7 +519,7 @@ A question ends the agent's turn, not its task:
 3. The answer goes to the same agent, in the same conversation: it has kept its context.
 4. The agent goes on with its task, and can ask again. Its `done` report is the one that the guards read.
 
-So an agent stays open until its task is finished, even one that is new for each task, such as the reviewer.
+So an agent stays open until its task is finished, even one that is new for each task.
 
 ### An agent that stops
 

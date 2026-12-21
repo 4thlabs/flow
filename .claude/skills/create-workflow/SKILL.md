@@ -77,8 +77,8 @@ In the prompts:
 - **Say when to give each value of a key that a guard reads**, as `high` or `low`. The agent only has what `[points]`
   says of it.
 - **An agent that can find again what an earlier one found** gets the earlier reports, and is told what makes two
-  findings the same one: "A bug that comes back", in `docs/workflow-format.md`, says how a loop tells that it goes round
-  on one problem. The rules of the kind refuse a report that breaks what the guards count on.
+  findings the same one. When telling it takes a model, it is a task of its own, whose outcome a guard reads. The rules
+  of the kind refuse a report that breaks what the guards count on.
 - **Say where the result goes.** At the end, flow keeps the worktree until the user cleans the run with `runs_clean`,
   then removes it, and the branch stays on this machine: a task must commit and push, or publish, what the run is for. With nothing to
   keep, the worktree stays clean, else flow leaves it.
