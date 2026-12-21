@@ -20,6 +20,12 @@ state = "Review"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] }]
 expect = "R1"
 
+# And the mediums, as the lows.
+[[case]]
+state = "Review"
+journal = [{ task = "review", points = [{ kind = "finding", id = "F8", severity = "medium" }] }]
+expect = "R1"
+
 [[case]]
 state = "Review"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }, { kind = "finding", id = "F1", severity = "high" }] }]

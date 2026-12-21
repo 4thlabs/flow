@@ -50,7 +50,7 @@ goes_round = "size(all.pr.since(last.stuck).filter(r, size(r.points('finding')) 
 about = "Something to fix."
 keys.text     = "text: What is wrong."
 keys.id       = "id: Its name, kept when the same one is found again."
-keys.severity = "high | low: How much it weighs."
+keys.severity = "high | medium | low: How much it weighs."
 keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
 keys.detail   = "text?: What shows it, and how to fix it."
 
@@ -125,8 +125,8 @@ next = [{ id = "Q1", to = "Fix" }]
 do   = "fix"
 next = [
   { id = "F0", if = "report.head == look.head", to = "PR" },  # no code changed
-  # Only lows to fix, and the maintainer said nothing since the last review.
-  { id = "F1", if = "size(to_fix) > 0 && to_fix.all(p, p.severity == 'low') && !spoke", to = "PR" },
+  # No high to fix, and the maintainer said nothing since the last review: a medium is fixed as a low is.
+  { id = "F1", if = "size(to_fix) > 0 && to_fix.all(p, p.severity != 'high') && !spoke", to = "PR" },
   { id = "F2", to = "Review" },  # every fix of a high is reviewed
 ]
 

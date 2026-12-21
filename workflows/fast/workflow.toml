@@ -36,7 +36,7 @@ goes_round = "size(all.pr.since(last.stuck).filter(r, size(r.points('finding')) 
 about = "Something to fix."
 keys.text     = "text: What is wrong."
 keys.id       = "id: Its name, kept when the same one is found again."
-keys.severity = "high | low: How much it weighs."
+keys.severity = "high | medium | low: How much it weighs."
 keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
 keys.detail   = "text?: What shows it, and how to fix it."
 

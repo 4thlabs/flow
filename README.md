@@ -134,7 +134,8 @@ flowchart LR
 
 **`ultra`, for the rest**: it reviews again after each serious fix. From the second review, a triage says whether what
 is serious is of the family of an earlier bug: a type of bug that comes back is studied before its next fix. From the
-third review, what else is serious is fixed no more: the pull request lists it, for you to decide.
+third review, what else is serious is fixed no more: the pull request lists it, for you to decide. The pull request
+has its triage too: what is serious there again, such as a red job, is triaged from its second round, and always fixed.
 
 ```mermaid
 flowchart LR
@@ -146,11 +147,12 @@ flowchart LR
   Review -->|serious, after the third time| PR
   Triage -->|the same type of bug again| Study
   Triage -->|another bug, the second time| Fix
-  Triage -->|another bug, the third time| PR
+  Triage -->|another bug, of the third review| PR
   Study --> Fix
   Fix -->|serious| Review
   Fix -->|minor| PR
   PR -->|conflict, red CI, open thread| Fix
+  PR -->|serious again| Triage
   PR -->|ready| End
   You([you]) -.->|runs_restart, with your words| Fix
 ```
