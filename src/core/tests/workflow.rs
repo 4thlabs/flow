@@ -236,6 +236,22 @@ fn a_wrong_name_in_an_expression_is_refused() {
             "\"latest\" takes reports or messages",
         ),
         (
+            "latest(report, last.maintainer).words == ''",
+            "a report or a message has no key \"words\"",
+        ),
+        (
+            "size(latest(report, last.maintainer).points('question')) > 0",
+            "\"points\" gives the points of a report, or of a list of reports",
+        ),
+        (
+            "size((all.proofread + all.maintainer).points('question')) > 0",
+            "\"points\" gives the points of a report, or of a list of reports",
+        ),
+        (
+            "(size(wrong) > 0 ? report : last.maintainer).task == ''",
+            "a report or a message has no key \"task\"",
+        ),
+        (
             "latest().n > 0",
             "\"latest\" is written `latest(report, report)`",
         ),

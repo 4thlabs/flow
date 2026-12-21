@@ -139,7 +139,7 @@ fn the_memory_gives_what_came_since_and_what_came_last() {
     for (prompt, expected) in [
         ("{{latest(last.translate, last.proofread).n}}", "0"),
         (
-            "{{latest(last.maintainer, last.translate).from}}",
+            "{{dyn(latest(last.maintainer, last.translate)).from}}",
             "maintainer",
         ),
         ("{{size(all.proofread.since(last.translate))}}", "0"),
@@ -197,7 +197,10 @@ fn the_memory_gives_what_came_since_and_what_came_last() {
         ("{{all.proofread.points('follow_up')}}", "[]"),
         ("{{latest(last.translate, last.proofread).n}}", "7"),
         ("{{latest(last.proofread, last.translate).n}}", "7"),
-        ("{{latest(last.proofread, last.maintainer).state}}", "Draft"),
+        (
+            "{{dyn(latest(last.proofread, last.maintainer)).state}}",
+            "Draft",
+        ),
         ("{{latest(last.proofread).head}}", "2"),
     ] {
         assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");

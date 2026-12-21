@@ -143,7 +143,8 @@ which take far less time to read than a task. Expressions read it under these na
 - **A report has the `n` of its entry**, and an empty one has `n` 0, no task and no point. "Since" compares them: the
   maintainer spoke since the last review when `last.maintainer.n > last.review.n`, and the fixes since the last review
   are `all.fix.since(last.review)`: all of them when there is no review yet, as its `n` is 0.
-- **`latest` gives the first of those that have the same `n`**, as two empty ones do.
+- **`latest` gives the first of those that have the same `n`**, as two empty ones do. Of a report and a message, it
+  gives what has their `n` only: flow refuses any other key of it, and its `points`.
 - **Only a report that is `done` or `nothing_to_do` is in it**: flow handles the others itself.
 - **A rule reads the memory before the report that comes**, which is `report`: `last` and `all` do not have it yet. A
   guard reads it once the report is there.

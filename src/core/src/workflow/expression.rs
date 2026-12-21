@@ -109,6 +109,8 @@ enum Object {
     Report,
     /// A message of the maintainer.
     Message,
+    /// A report or a message, as `latest` gives of one of each: only their `n` can be read.
+    Entry,
     /// A point of a report.
     Point,
     /// `last`: the last report of each task, and the last message of the maintainer.
@@ -163,6 +165,7 @@ impl Object {
             (Self::Message, "n" | "from" | "to" | "answers" | "state" | "words") => {
                 Some(Shape::Value)
             }
+            (Self::Entry, "n") => Some(Shape::Value),
             (Self::Report, "points") => Some(Shape::list(Self::Point)),
             (Self::Report, "n" | "task" | "outcome" | "head" | "summary") => Some(Shape::Value),
             (Self::Point, key) => known.points.get(key).cloned(),
@@ -182,6 +185,7 @@ impl Object {
         match self {
             Self::Report => "a report",
             Self::Message => "a message of the maintainer",
+            Self::Entry => "a report or a message",
             Self::Point => "a point",
             Self::Last => "`last`, by task,",
             Self::All => "`all`, by task,",
@@ -201,16 +205,25 @@ impl Shape {
             (Self::Nothing, shape) | (shape, Self::Nothing) => shape,
             (Self::List(one), Self::List(other)) => Self::List(Box::new(one.or(*other))),
             (one, other) if one == other => one,
+            // A report and a message share their `n`, and nothing else.
+            (one, other) if one.is_known_entry() && other.is_known_entry() => {
+                Self::Object(Object::Entry)
+            }
             _ => Self::Any,
         }
     }
 
-    /// Whether it can be a report or a message, which have an `n`: what `since` and `latest` read.
-    fn is_entry(&self) -> bool {
+    /// Whether it is a report or a message, which have an `n`.
+    fn is_known_entry(&self) -> bool {
         matches!(
             self,
-            Self::Object(Object::Report | Object::Message) | Self::Any
+            Self::Object(Object::Report | Object::Message | Object::Entry)
         )
+    }
+
+    /// Whether it can be a report or a message: what `since` and `latest` read.
+    fn is_entry(&self) -> bool {
+        self.is_known_entry() || *self == Self::Any
     }
 
     /// Whether it can be a list of reports or of messages.
