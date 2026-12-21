@@ -59,6 +59,18 @@ fn a_guard_with_no_value_is_told() {
             "dyn(1)",
             "`dyn(1)` has no value: it gives neither true nor false",
         ),
+        (
+            "size(dyn([1]).since(report)) > 0",
+            "`size(dyn([1]).since(report)) > 0` has no value: Error executing function 'since': it reads reports or messages",
+        ),
+        (
+            "latest(report, dyn(report.head)).n > 0",
+            "`latest(report, dyn(report.head)).n > 0` has no value: Error executing function 'latest': it reads reports or messages",
+        ),
+        (
+            "size(dyn([report.head]).points('finding')) > 0",
+            "`size(dyn([report.head]).points('finding')) > 0` has no value: Error executing function 'points': it is not a report",
+        ),
     ] {
         let guarded = TRANSLATION.replace("size(wrong) > 0 && size(all.proofread) < 10", guard);
         let workflow = parse(&format!("{guarded}{POINTS}"));
@@ -111,6 +123,82 @@ fn a_prompt_is_filled() {
             "110",
         ),
         ("{{'{{'}} }}", "{{ }}"),
+    ] {
+        assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
+    }
+}
+
+/// `since`, `latest` and the points of a list of reports say "since" and "the last of them" with no loop on the `n` of
+/// the entries.
+#[test]
+fn the_memory_gives_what_came_since_and_what_came_last() {
+    let workflow = parse(&format!("{TRANSLATION}{POINTS}"));
+    let mut journal = Vec::new();
+
+    // Before the first entry, each one is empty, with `n` 0: the first of them is the latest.
+    for (prompt, expected) in [
+        ("{{latest(last.translate, last.proofread).n}}", "0"),
+        (
+            "{{latest(last.maintainer, last.translate).from}}",
+            "maintainer",
+        ),
+        ("{{size(all.proofread.since(last.translate))}}", "0"),
+        ("{{all.proofread.points('finding')}}", "[]"),
+    ] {
+        assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
+    }
+
+    let send = What::Restart {
+        state: "Draft".to_owned(),
+        words: "Again.".to_owned(),
+    };
+
+    push(&mut journal, report("translate", Done, 1, vec![]));
+    push(
+        &mut journal,
+        report("proofread", Done, 1, vec![finding("F1", "low", None)]),
+    );
+    push(&mut journal, words());
+    push(&mut journal, report("translate", Done, 2, vec![]));
+    push(
+        &mut journal,
+        report(
+            "proofread",
+            Done,
+            2,
+            vec![finding("F2", "high", None), finding("F3", "low", None)],
+        ),
+    );
+    push(&mut journal, send);
+    push(&mut journal, report("translate", Done, 3, vec![]));
+
+    for (prompt, expected) in [
+        (
+            "{{all.proofread.since(all.maintainer[0]).map(r, r.n)}}",
+            "[5]",
+        ),
+        ("{{all.proofread.since(last.translate)}}", "[]"),
+        (
+            "{{all.proofread.since(all.translate[0]).map(r, r.n)}}",
+            "[2,5]",
+        ),
+        (
+            "{{all.maintainer.since(last.proofread).map(m, m.n)}}",
+            "[6]",
+        ),
+        (
+            "{{all.proofread.points('finding').map(p, p.id)}}",
+            r#"["F1","F2","F3"]"#,
+        ),
+        (
+            "{{all.proofread.since(all.translate[1]).points('finding').map(p, p.id)}}",
+            r#"["F2","F3"]"#,
+        ),
+        ("{{all.proofread.points('follow_up')}}", "[]"),
+        ("{{latest(last.translate, last.proofread).n}}", "7"),
+        ("{{latest(last.proofread, last.translate).n}}", "7"),
+        ("{{latest(last.proofread, last.maintainer).state}}", "Draft"),
+        ("{{latest(last.proofread).head}}", "2"),
     ] {
         assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
     }

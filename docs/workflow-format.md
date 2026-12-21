@@ -94,6 +94,7 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a task called `maintainer`: `last.maintainer` is theirs;
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
+- `since` or `latest` of what is neither a report nor a message, and `points` of what is no report;
 - a kind of `r.points(kind)` that the workflow does not declare;
 - a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard or a rule that cannot give true or false.
@@ -135,10 +136,15 @@ which take far less time to read than a task. Expressions read it under these na
 | `last.<task>` | the last report of a task of the workflow, or an empty one when there is none |
 | `all.<task>` | every report of a task, in order |
 | `last.maintainer`, `all.maintainer` | the last message of the maintainer and all of them, each with `n`, `words`, and `to`, `answers` or `state`; the last is `n` 0 when there is none |
+| `xs.points(kind)` | the points of a kind of every report of the list `xs`, in order, as `all.fix.points('fixed')` |
+| `xs.since(r)` | those of `xs`, a list of reports or of messages, that came after `r`, a report or a message: their `n` is greater |
+| `latest(a, b)` | the one of these reports or messages that came last: the greatest `n` |
 | `r.points(kind)` | the points of a kind of the report `r`, as `report.points('finding')`: `r.points` gives them all |
 
 - **A report has the `n` of its entry**, and an empty one has `n` 0, no task and no point. "Since" compares them: the
-  maintainer spoke since the last review when `last.maintainer.n > last.review.n`.
+  maintainer spoke since the last review when `last.maintainer.n > last.review.n`, and the fixes since the last review
+  are `all.fix.since(last.review)`: all of them when there is no review yet, as its `n` is 0.
+- **`latest` gives the first of those that have the same `n`**, as two empty ones do.
 - **Only a report that is `done` or `nothing_to_do` is in it**: flow handles the others itself.
 - **A rule reads the memory before the report that comes**, which is `report`: `last` and `all` do not have it yet. A
   guard reads it once the report is there.

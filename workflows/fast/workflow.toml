@@ -26,10 +26,11 @@ look       = "last.review.n > last.pr.n && last.review.n > last.merge.n ? last.r
 to_fix     = "look.points('finding')"
 advice     = "previous.task == 'stuck' ? [previous] : []"  # what to do, for the fix
 # What the review found and no fix fixed, high too, as no other review follows: the pull request lists it.
-left       = "last.review.points('finding').filter(p, !all.fix.exists(f, f.points('fixed').exists(q, q.id == p.id)))"
+fixed      = "all.fix.points('fixed').map(p, p.id)"
+left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
 # The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
 # maintainer.
-goes_round = "size(all.pr.filter(r, r.n > last.stuck.n && size(r.points('finding')) > 0)) > 3"
+goes_round = "size(all.pr.since(last.stuck).filter(r, size(r.points('finding')) > 0)) > 3"
 reviewed   = "all.review"  # for the pull request
 asked      = "all.maintainer.filter(m, has(m.state) && !all.maintainer.exists(o, has(o.state) && o.n > m.n)).map(m, m.words)"  # the words of the last send, for the merge at each try
 

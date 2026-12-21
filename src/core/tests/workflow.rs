@@ -197,7 +197,55 @@ fn a_wrong_name_in_an_expression_is_refused() {
         ),
         (
             "size(report.head.points('question')) > 0",
-            "\"points\" gives the points of a report",
+            "\"points\" gives the points of a report, or of a list of reports",
+        ),
+        (
+            "size(all.maintainer.points('question')) > 0",
+            "\"points\" gives the points of a report, or of a list of reports",
+        ),
+        (
+            "all.proofread.points('question').exists(p, p.knid == '')",
+            "a point has no key \"knid\"",
+        ),
+        (
+            "size(report.since(report)) > 0",
+            "\"since\" reads a list of reports or of messages",
+        ),
+        (
+            "size(report.points.since(report)) > 0",
+            "\"since\" reads a list of reports or of messages",
+        ),
+        (
+            "size(all.proofread.since(report.head)) > 0",
+            "\"since\" takes a report or a message",
+        ),
+        (
+            "size(since(all.proofread, report)) > 0",
+            "\"since\" is written `all.task.since(report)`",
+        ),
+        (
+            "size(all.proofread.since()) > 0",
+            "\"since\" is written `all.task.since(report)`",
+        ),
+        (
+            "all.proofread.since(report).exists(r, r.hed == '')",
+            "a report has no key \"hed\"",
+        ),
+        (
+            "latest(report, report.head).n > 0",
+            "\"latest\" takes reports or messages",
+        ),
+        (
+            "latest().n > 0",
+            "\"latest\" is written `latest(report, report)`",
+        ),
+        (
+            "report.latest(previous).n > 0",
+            "\"latest\" is written `latest(report, report)`",
+        ),
+        (
+            "latest(report, previous).hed == ''",
+            "a report has no key \"hed\"",
         ),
         (
             "size(points(report, 'question')) > 0",
@@ -455,6 +503,24 @@ fn an_expression_can_use_all_of_cel() {
         "size(wrong) > 1 ? true : false",
         "wrong.all(p, !has(p.again) || p.again.startsWith('F'))",
         "{'a': true}['a'] && {'a': true}.a",
+    ] {
+        let guarded = TRANSLATION.replace("size(wrong) > 0 && size(all.proofread) < 10", guard);
+
+        parse(&format!("{guarded}{POINTS}"));
+    }
+}
+
+#[test]
+fn an_expression_can_use_the_words_of_the_memory() {
+    for guard in [
+        "size(all.proofread.since(last.translate)) > 2",
+        "size(all.maintainer.since(report)) > 0",
+        "size(all.proofread.since(last.maintainer).since(previous)) > 0",
+        "latest(last.translate, last.proofread).task == 'proofread'",
+        "latest(report).n > latest(last.translate, last.maintainer).n",
+        "all.proofread.since(last.translate).points('finding').exists(p, p.severity == 'high')",
+        "(all.translate + all.proofread).points('finding').all(p, p.id != '')",
+        "all.proofread.filter(r, r.n > 1).points('finding') == []",
     ] {
         let guarded = TRANSLATION.replace("size(wrong) > 0 && size(all.proofread) < 10", guard);
 
