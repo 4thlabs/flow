@@ -74,5 +74,6 @@ pub fn run() -> Facts {
         head: "abc".to_owned(),
         scratch: "/tmp/s".to_owned(),
         language: "French".to_owned(),
+        stateless: true,
     }
 }

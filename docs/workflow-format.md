@@ -52,7 +52,7 @@ The paths of `prompt` and of `system` start from the folder of the workflow.
 | --- | --- |
 | `description` | what the workflow is for, in a sentence: the maintainer's session chooses by it |
 | `first` | the state where a run starts |
-| `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `keep` is false when left out. `system`, the files added to its system prompt, can be left out |
+| `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `stateless`, a new conversation for each task, is true when left out. `system`, the files added to its system prompt, can be left out |
 | `[tasks]` | for each one, `prompt`, its file, and `agent` |
 | `[let]` | a name for each expression. It can be left out |
 | `[points.X]` | a kind of point of its reports: `about`, what it is, `keys`, and `check`, its rules. See "The kinds of points". It can be left out, for a workflow whose reports have none but `question` |
@@ -73,8 +73,8 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard or a rule that cannot give true or false.
 
-- **An agent is added only when its model, its effort, its system prompt or its `keep` must differ.** What differs
-  between two tasks is in their prompts. An agent without `keep` has a new conversation for each task: a check then
+- **An agent is added only when its model, its effort, its system prompt or its `stateless` must differ.** What
+  differs between two tasks is in their prompts. A `stateless` agent has a new conversation for each task: a check then
   never comes from the one who wrote.
 - **A text says only what an agent would get wrong without it.** It does not repeat the rules of the repository, which
   the agent reads, nor the form of a report, which the tool that takes it gives.
@@ -249,8 +249,12 @@ What the maintainer said: {{all.maintainer}}
 
 - Between `{{` and `}}` is a CEL expression, with the same names and `let` as the guards. A new value is a new `let`, with no Rust.
 - `run` holds what only flow knows: `repo`, `subject` (the short name of the run), `brief` (what the maintainer asks),
-  `worktree`, `branch`, `head`, `scratch` (a new folder) and `language` (the maintainer's). Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and
-  in a `let`.
+  `worktree`, `branch`, `head`, `scratch` (a new folder), `language` (the maintainer's) and `stateless`. Only a prompt
+  reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
+- **`run.stateless` is true when the task starts in a new conversation**, which knows nothing of the run: its agent is
+  `stateless`, or lost the conversation that it kept, after a pause or an end. Else the task goes to a conversation
+  that has done the earlier ones, and its prompt need not give them again, such as
+  `{{ run.stateless ? all.write : [] }}`.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
@@ -312,8 +316,8 @@ It has a folder of its own:
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
 - **A report is kept, then acted on**, in two steps: the agent does not wait for what comes next.
-- **An agent that does not `keep` its conversation is stopped when its task is done.** One that does gets its next task as
-  a message, or a new conversation when it has ended.
+- **A `stateless` agent is stopped when its task is done.** One that is not gets its next task as a message, or a new
+  conversation when it has ended.
 - **What fails between two tasks pauses the run**, as an agent that stops does: an agent that does not start, or cannot be
   stopped, a guard with no value. When the task was done, a restart goes on from its report, and does not do it again.
 - **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the

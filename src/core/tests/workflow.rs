@@ -28,7 +28,7 @@ fn another_workflow_is_right() {
     assert_eq!(guard, Some("size(wrong) > 0 && size(all.proofread) < 10"));
     assert_eq!(proofread.next[1].to, "Published");
     assert!(workflow.states["Published"].task.is_none());
-    assert!(workflow.agents["writer"].keep);
+    assert!(!workflow.agents["writer"].stateless);
 }
 
 #[test]
@@ -70,6 +70,12 @@ fn a_wrong_form_is_refused() {
             "\"high\"",
             "\"hihg\"",
             "23: unknown variant `hihg`, expected one of `low`, `medium`, `high`, `xhigh`, `max`",
+        ),
+        // `keep`, the name it had before `stateless`.
+        (
+            "stateless = false",
+            "keep = true",
+            "24: unknown field `keep`, expected one of `cli`, `model`, `effort`, `stateless`, `system`",
         ),
     ] {
         assert_eq!(problems_with(from, to), expected, "{from} -> {to}");

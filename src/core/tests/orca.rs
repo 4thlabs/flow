@@ -40,7 +40,7 @@ impl Desk {
             cli: Cli::Claude,
             model: "claude-haiku-5-5".to_owned(),
             effort: Effort::Low,
-            keep: false,
+            stateless: true,
             system: Vec::new(),
         };
 

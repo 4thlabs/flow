@@ -26,7 +26,7 @@ next = [
 cli = "claude"
 model = "opus"
 effort = "high"
-keep = true
+stateless = false
 
 [tasks]
 translate = { prompt = "translate.md", agent = "writer" }

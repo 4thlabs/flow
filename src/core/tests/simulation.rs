@@ -18,7 +18,7 @@ use std::{env, thread};
 use cases::{Cases, folders};
 use flow_api::{Outcome, Point, Said};
 use flow_core::journal::{Entry, What, reports};
-use flow_core::workflow::{Form, Kind, Loaded, Points, QUESTION, Workflow};
+use flow_core::workflow::{Facts, Form, Kind, Loaded, Points, QUESTION, Workflow};
 use flow_core::{CheckError, check};
 use made_up::{push, report, run, step, words};
 
@@ -249,11 +249,16 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
     'run: loop {
         while let Some(task) = &workflow.states[&state].task {
             been.insert(state.clone());
-            prompts[task]
-                .fill(workflow, &journal, &run())
-                .unwrap_or_else(|error| {
-                    panic!("{name}, seed {seed}: the prompt of {task}: {error}")
-                });
+            // Its agent may have its conversation, or a new one.
+            for stateless in [true, false] {
+                let facts = Facts { stateless, ..run() };
+
+                prompts[task]
+                    .fill(workflow, &journal, &facts)
+                    .unwrap_or_else(|error| {
+                        panic!("{name}, seed {seed}: the prompt of {task}: {error}")
+                    });
+            }
 
             // While its agent works, even before the first report.
             if let Some(to) = restart(&mut journal, None) {
