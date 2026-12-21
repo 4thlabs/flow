@@ -55,7 +55,7 @@ keys.where    = "text: A file and its line, or what keeps a pull request from it
 keys.detail   = "text?: What shows it, and how to fix it."
 
 [points.family]
-about = "A type of bug that came back: `high` findings of one root, of the last review and of an earlier one."
+about = "A type of bug that came back: `high` findings of one root, of the last look, a review or the pull request, and of an earlier one."
 keys.text = "text: Their root."
 keys.ids  = "texts: The `id` of each finding of it, the earlier ones too."
 
