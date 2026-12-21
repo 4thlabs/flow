@@ -12,8 +12,12 @@ false.
 
 What the review before this one found, and nobody fixed since: {{left}}
 
+What the developer did not take of them since, and why: {{all.fix.since(last.review).points('departure')}}
+
+The advice it followed since, from a study or from the maintainer: {{(all.study + all.stuck).since(last.review)}}
+
 Check each of them again, and report it when it is still there, a `high` left to the maintainer too: the pull request
-lists what the last review found, and nothing of the ones before it. Whether a bug comes back is not yours to say: a
-triage compares the reviews.
+lists what the last review found, and nothing of the ones before it. One that a reason above settles is no finding.
+Whether a bug comes back is not yours to say: a triage compares the reviews.
 
 Questions: in {{run.language}}.
