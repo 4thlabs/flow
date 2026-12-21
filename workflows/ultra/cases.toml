@@ -2,8 +2,9 @@
 
 stuck = "stuck"
 # Its longest way: `code`, a review and its fix, two more with a triage and a study before their fix, then a fourth
-# review. Then 4 looks at the pull request, with a fix and its review between two of them: 1 + 2 + 4 + 4 + 1 + 4 + 3 * 2.
-most = 22
+# review. Then 4 looks at the pull request, with a fix and its review between two of them, and a triage and a study
+# before the fix from the second: 1 + 2 + 4 + 4 + 1 + 4 + 3 * 2 + 2 * 2.
+most = 26
 
 [[case]]
 state = "Dev"
@@ -122,6 +123,22 @@ journal = [
 ]
 expect = "T2"
 
+# A high of the pull request is still fixed after three reviews: else its CI stays red.
+[[case]]
+state = "Triage"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F3", severity = "high" }] },
+  { task = "triage" },
+  { task = "pr", points = [{ kind = "finding", id = "F5", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F5", severity = "high" }] },
+  { task = "triage", head = 2 },
+]
+expect = "T3"
+
 [[case]]
 state = "Study"
 journal = [{ task = "study" }]
@@ -236,6 +253,41 @@ journal = [
 ]
 expect = "P3"
 
+# A high again at the pull request is triaged: a red job may come back from the CI round after round.
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "P2"
+
+# A high after a look with only lows is the first.
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "fix", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "P1"
+
+# Only lows again: no triage.
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F9", severity = "low" }] },
+]
+expect = "P1"
+
 # Those with no finding do not count, nor those before the maintainer was told.
 [[case]]
 state = "PR"
@@ -329,3 +381,24 @@ has = ["F1"]
 [[report]]
 journal = []
 report = { task = "fix", points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F1" }] }
+
+# After a look at the pull request, the triage reads its highs, and not those of the review before it.
+[[value]]
+of = "open_highs"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F5", severity = "high" }, { kind = "finding", id = "F6", severity = "low" }] },
+]
+has = ["F5"]
+lacks = ["F1", "F6"]
+
+# What a fix fixed since is not open.
+[[value]]
+of = "open_highs"
+journal = [
+  { task = "pr", points = [{ kind = "finding", id = "F5", severity = "high" }, { kind = "finding", id = "F7", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F5" }] },
+]
+has = ["F7"]
+lacks = ["F5"]

@@ -1,11 +1,13 @@
 The same type of bug came back after its fix, on the branch {{run.branch}} of {{run.repo}}, in {{run.worktree}}. What
-the triage of the last review found:
+the triage of the last look at it, a review or its pull request, found:
 
 {{last.triage.points('family')}}
 
-The `high` findings of that review, still open: {{open_highs}}
+The `high` findings of that look, still open: {{open_highs}}
 
 The earlier reviews: {{all.review}}
+
+What the looks at the pull request found, such as its red jobs: {{all.pr.points('finding')}}
 
 What the maintainer said: {{all.maintainer}}
 

@@ -31,9 +31,14 @@ advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to 
 # The findings of the last review that no fix since fixed: the pull request lists them, for the maintainer.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
-# The highs that nobody fixed: for the triage and the study, whatever task came before, as the maintainer may send the
-# run there.
-open_highs = "left.filter(p, p.severity == 'high')"
+# The highs of the last look that nobody fixed: for the triage and the study, whatever task came before, as the
+# maintainer may send the run there.
+fixed_look = "all.fix.since(look).points('fixed').map(p, p.id)"
+open_highs = "to_fix.filter(p, p.severity == 'high' && !(p.id in fixed_look))"
+after_pr   = "last.pr.n > last.review.n"  # the last look is at the pull request
+# The looks at the pull request that found a high since the last `stuck`, this one too: from the second, the triage
+# reads them, as a red job may come back from the CI round after round.
+pr_highs   = "all.pr.since(last.stuck).filter(r, r.points('finding').exists(p, p.severity == 'high'))"
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "last.maintainer.n > last.review.n"
 # The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
@@ -95,12 +100,14 @@ next = [
   { id = "R5", to = "Fix" },
 ]
 
-# Whether a high is of the family of a high of an earlier review: a `family` point for each one, and none when none is.
+# Whether a high of the last look is of the family of an earlier high: a `family` point for each one, and none when
+# none is.
 [state.Triage]
 do   = "triage"
 next = [
   { id = "T1", if = "size(report.points('family')) > 0", to = "Study" },  # fix the family of the bug, rather than pile up fixes
-  { id = "T2", if = "size(all.review) >= 3", to = "PR" },  # the third review: its highs are fixed no more
+  # The third review: its highs are fixed no more. Those of the pull request are, else its CI stays red.
+  { id = "T2", if = "!after_pr && size(all.review) >= 3", to = "PR" },
   { id = "T3", to = "Fix" },
 ]
 
@@ -127,6 +134,8 @@ next = [
 do   = "pr"  # push, open or update the pull request, wait for the CI to end, report
 next = [
   { id = "P3", if = "size(findings) > 0 && goes_round", to = "Stuck" },
+  # A high again, from the second round: is it of a family that comes back?
+  { id = "P2", if = "size(highs) > 0 && size(pr_highs) > 1", to = "Triage" },
   { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
   { id = "P5", to = "End" },  # ready: its CI is green and no thread is open. The merge is the maintainer's
 ]
