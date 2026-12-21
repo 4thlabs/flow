@@ -837,7 +837,12 @@ impl<R: Runner> Run<R> {
     fn over_at(&self, to: &str) -> Vec<String> {
         let workflow = &self.loaded().workflow;
         let is_end = workflow.states[to].task.is_none();
-        let is_kept = |name: &str| workflow.agents.get(name).is_some_and(|agent| agent.keep);
+        let is_kept = |name: &str| {
+            workflow
+                .agents
+                .get(name)
+                .is_some_and(|agent| !agent.stateless)
+        };
         let agents = self.kept.sessions.keys();
 
         agents
@@ -887,11 +892,12 @@ impl<R: Runner> Run<R> {
         let name = format!("{}-{task}", self.journal().entries().len() + 1);
         let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
         let prompt = self.folder.join("prompts").join(format!("{name}.md"));
-        let text = self.fill(&task, &scratch).await?;
+        let is_there = self.is_there(&agent).await?;
+        let text = self.fill(&task, &scratch, !is_there).await?;
 
         write(&prompt, &text).await?;
 
-        if self.is_there(&agent).await? {
+        if is_there {
             return self.send(&self.kept.sessions[&agent], &text).await;
         }
 
@@ -1010,8 +1016,8 @@ impl<R: Runner> Run<R> {
         name.to_string_lossy().into_owned()
     }
 
-    /// The prompt of `task`, filled.
-    async fn fill(&self, task: &str, scratch: &Path) -> Result<String, RunError> {
+    /// The prompt of `task`, filled, for a new conversation when `stateless`.
+    async fn fill(&self, task: &str, scratch: &Path, stateless: bool) -> Result<String, RunError> {
         let (opening, worktree) = (&self.kept.opening, self.desk()?);
         let facts = Facts {
             repo: opening.repo.clone(),
@@ -1022,6 +1028,7 @@ impl<R: Runner> Run<R> {
             head: git::head(worktree).await?,
             scratch: scratch.display().to_string(),
             language: opening.language.clone(),
+            stateless,
         };
         let prompt = &self.loaded().prompts[task];
 

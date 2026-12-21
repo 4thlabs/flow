@@ -176,7 +176,7 @@ impl Object {
             (
                 Self::Run,
                 "repo" | "subject" | "brief" | "worktree" | "branch" | "head" | "scratch"
-                | "language",
+                | "language" | "stateless",
             ) => Some(Shape::Value),
             _ => None,
         }

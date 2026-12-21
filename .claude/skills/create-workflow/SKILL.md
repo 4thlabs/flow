@@ -31,7 +31,7 @@ Show the user the states and the transitions, in a few lines or a diagram, befor
 states that do the work:
 
 - A state is a task whose report decides what comes next. Two tasks in a row with nothing to decide are often one.
-- Who checks a work is not who did it: an agent without `keep` has a new conversation for each task.
+- Who checks a work is not who did it: a `stateless` agent has a new conversation for each task.
 - A question to the user needs no state: the prompt of a task says to ask, and the same agent acts on the answer. When the
   answer can send the work back, that agent reports it as a fact that a guard reads, such as a `finding`.
 
@@ -71,7 +71,8 @@ In `workflow.toml`:
 In the prompts:
 
 - **An agent knows only its prompt**, the files of its `system` and its worktree. What another one found goes in with
-  `{{ }}`. One that has `keep` can lose its conversation, so its prompt stands on its own too.
+  `{{ }}`. One that is not `stateless` can lose its conversation: its prompt gives what it did before when
+  `run.stateless`, such as `{{ run.stateless ? all.write : [] }}`.
 - **Write only what the agent would get wrong without it**: the goal, what it needs, and which points to report. Not the
   form of a report, nor the rules of the repository: it has both.
 - **Say when to give each value of a key that a guard reads**, as `high` or `low`. The agent only has what `[points]`

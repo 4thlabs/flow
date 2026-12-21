@@ -28,7 +28,7 @@ first = "Write"
 wrong = "report.points.filter(p, p.kind == 'finding')"
 
 [agents]
-writer = { cli = "claude", model = "opus", effort = "high", keep = true, system = ["rules.md"] }
+writer = { cli = "claude", model = "opus", effort = "high", stateless = false, system = ["rules.md"] }
 reader = { cli = "claude", model = "opus", effort = "high" }
 
 [tasks]
@@ -299,7 +299,10 @@ impl Place {
             ("workflow.toml", WORKFLOW),
             ("rules.md", "Be brief."),
             ("write.md", "Write {{run.brief}} on {{run.branch}}."),
-            ("mend.md", "Mend {{size(previous.points('finding'))}}."),
+            (
+                "mend.md",
+                "Mend {{size(previous.points('finding'))}}{{run.stateless ? ' anew' : ''}}.",
+            ),
             ("read.md", "Read."),
         ] {
             fs::write(workflow.join(file), text).expect("it writes");
@@ -456,6 +459,27 @@ async fn a_run_goes_to_its_end() {
     run.say("x").await.expect_err("it has ended");
     run.restart().await.expect_err("it has ended");
     run.stop().await.expect_err("it has ended");
+}
+
+// Its prompt tells the agent when it knows nothing of the run.
+#[tokio::test]
+async fn an_agent_that_lost_its_conversation_starts_a_new_one() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    stage.calls();
+    stage.crash(1);
+
+    give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 2",
+            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 1 anew."
+        ]
+    );
+    assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
 }
 
 #[tokio::test]
@@ -2374,7 +2398,7 @@ async fn a_restart_that_flow_did_not_keep_is_done_at_its_next_start() {
         stage.calls(),
         [
             "stop 1",
-            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 0.\n\nThe maintainer sent the run to this task, and said: x\n"
+            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 0 anew.\n\nThe maintainer sent the run to this task, and said: x\n"
         ]
     );
     assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));

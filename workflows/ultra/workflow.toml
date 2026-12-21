@@ -1,10 +1,10 @@
 description = "Takes an issue to a green pull request, with a review of each serious fix and a study of a type of bug that comes back. What is still serious after 3 reviews is left to the maintainer, in the pull request: for a large or delicate change."
 first       = "Dev"
 
-# `keep`: one conversation for all its tasks of the run. Else each task has a new one, such as a review, which must not
-# read its own code.
+# `stateless = false`: one conversation for all its tasks of the run. Else each task has a new one, such as a review,
+# which must not read its own code.
 [agents]
-dev     = { cli = "claude", model = "claude-opus-5-5", effort = "high", keep = true, system = ["../shared/rules.md"] }
+dev     = { cli = "claude", model = "claude-opus-5-5", effort = "high", stateless = false, system = ["../shared/rules.md"] }
 general = { cli = "claude", model = "claude-opus-5-5", effort = "high", system = ["../shared/rules.md"] }
 forge   = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", system = ["../shared/rules.md"] }
 

@@ -172,9 +172,9 @@ one has a text written, then checked, 3 times at most:
 description = "Writes a text, and has it checked 3 times at most."
 first       = "Write"
 
-# `keep`: the same conversation for all its tasks. Else each task has a new one.
+# `stateless = false`: the same conversation for all its tasks. Else each task has a new one.
 [agents]
-writer = { cli = "claude", model = "claude-opus-5-5", effort = "medium", keep = true, system = ["../shared/rules.md"] }
+writer = { cli = "claude", model = "claude-opus-5-5", effort = "medium", stateless = false, system = ["../shared/rules.md"] }
 reader = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", system = ["../shared/rules.md"] }
 
 [tasks]

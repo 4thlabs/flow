@@ -14,12 +14,18 @@ pub struct Agent {
     pub model: String,
     /// How much it thinks.
     pub effort: Effort,
-    /// Whether one conversation does all its tasks of a run. Else each task has a new one.
-    #[serde(default)]
-    pub keep: bool,
+    /// Whether each task has a new conversation. Else one conversation does all its tasks of a run, as long as it
+    /// lasts.
+    #[serde(default = "is_stateless")]
+    pub stateless: bool,
     /// The files added to its system prompt, in order, from the folder of the workflow.
     #[serde(default)]
     pub system: Vec<String>,
+}
+
+/// An agent has a new conversation for each task, unless its workflow says otherwise.
+fn is_stateless() -> bool {
+    true
 }
 
 /// A program that runs an agent.

@@ -30,6 +30,9 @@ pub struct Facts {
     pub scratch: String,
     /// The language of the maintainer.
     pub language: String,
+    /// Whether the task starts in a new conversation, which knows nothing of the run: its agent has a new one for each
+    /// task, or lost the one that it kept.
+    pub stateless: bool,
 }
 
 /// The prompt of a task: a text, with a CEL expression between each `{{` and `}}`.

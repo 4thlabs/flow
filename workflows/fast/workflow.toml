@@ -2,7 +2,7 @@ description = "Takes an issue to a green pull request, with one review: for a sm
 first       = "Dev"
 
 [agents]
-dev     = { cli = "claude", model = "claude-opus-5-5", effort = "medium", keep = true, system = ["../shared/rules.md"] }
+dev     = { cli = "claude", model = "claude-opus-5-5", effort = "medium", stateless = false, system = ["../shared/rules.md"] }
 general = { cli = "claude", model = "claude-opus-5-5", effort = "medium", system = ["../shared/rules.md"] }
 forge   = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", system = ["../shared/rules.md"] }
 
