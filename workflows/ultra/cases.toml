@@ -305,6 +305,7 @@ state = "PR"
 journal = [{ task = "pr" }, { task = "pr" }, { task = "pr" }, { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
 expect = "P1"
 
+# After `stuck`, the maintainer is not told again at once, and a high that comes back is triaged.
 [[case]]
 state = "PR"
 journal = [
@@ -316,7 +317,7 @@ journal = [
   { task = "fix", head = 2 },
   { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
 ]
-expect = "P1"
+expect = "P2"
 
 [[case]]
 state = "PR"

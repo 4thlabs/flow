@@ -36,9 +36,10 @@ left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
 fixed_look = "all.fix.since(look).points('fixed').map(p, p.id)"
 open_highs = "to_fix.filter(p, p.severity == 'high' && !(p.id in fixed_look))"
 after_pr   = "last.pr.n > last.review.n"  # the last look is at the pull request
-# The looks at the pull request that found a high since the last `stuck`, this one too: from the second, the triage
-# reads them, as a red job may come back from the CI round after round.
-pr_highs   = "all.pr.since(last.stuck).filter(r, r.points('finding').exists(p, p.severity == 'high'))"
+# The looks at the pull request that found a high, this one too: from the second, the triage reads them, as a red job
+# may come back from the CI round after round. A `stuck` does not start the count again: what comes back after it is
+# triaged too.
+pr_highs   = "all.pr.filter(r, r.points('finding').exists(p, p.severity == 'high'))"
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "last.maintainer.n > last.review.n"
 # The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
