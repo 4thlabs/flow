@@ -1,5 +1,7 @@
-Review the branch {{run.branch}} of {{run.repo}} against main, for the issue #{{run.subject}}: run the skill
-`code-review high {{run.worktree}}`, then check that the branch does what the issue asks.
+Review the branch {{run.branch}} of {{run.repo}} against main: run the skill `code-review high {{run.worktree}}`, then
+check that the branch does what this asks, with the issue that it names, if any:
+
+{{run.brief}}
 
 Change nothing in the worktree: try things in {{run.scratch}}. Check each point in the code, and drop those that are
 false. It is the only review.

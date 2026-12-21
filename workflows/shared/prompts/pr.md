@@ -7,8 +7,10 @@ What the developer did: {{all.code + all.fix}}
 What the reviews found: {{all.review}}
 
 - The title and the description are in the `summary` of `code`. Add what each review found and what was fixed, each
-  `departure` and `follow_up`, `Closes #{{run.subject}}`, and these points left open: {{left}}. The maintainer reads it
-  before the merge. Open no issue for them.
+  `departure` and `follow_up`, and these points left open: {{left}}. The maintainer reads it before the merge. Open no
+  issue for them.
+- Name the issue of the brief, when it names one: `Closes #12` when the branch does all of it, else `Refs #12`, and
+  `Refs 4thlabs/api#12` for one of another repository. The brief: {{run.brief}}
 - Post each `answer` that is not posted yet in its thread, and resolve the thread.
 - A bare `@name` notifies that person: write none by accident.
 

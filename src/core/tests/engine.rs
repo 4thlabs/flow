@@ -108,8 +108,8 @@ fn a_prompt_is_filled() {
     for (prompt, expected) in [
         ("no value", "no value"),
         (
-            "Fix #{{run.subject}} on {{ run.branch }}.",
-            "Fix #12 on issue-12.",
+            "Fix {{run.subject}} on {{ run.branch }}: {{run.brief}}.",
+            "Fix #12 on issue-12: #12.",
         ),
         // The report of the task has not come: `previous` is the one that led to it.
         ("{{size(previous.points)}}{{previous.task}}", "2proofread"),

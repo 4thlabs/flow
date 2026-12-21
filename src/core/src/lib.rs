@@ -10,6 +10,7 @@ mod problems;
 pub mod run;
 pub mod runner;
 mod runs;
+pub mod subject;
 pub mod turns;
 pub mod workflow;
 
@@ -21,4 +22,5 @@ pub use problems::{Problem, Problems};
 pub use run::Run;
 pub use runner::Runner;
 pub use runs::{Failure, Held, Runs};
+pub use subject::{Brief, OpeningError, Subject};
 pub use workflow::{Prompt, Workflow};

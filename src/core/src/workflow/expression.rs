@@ -175,7 +175,8 @@ impl Object {
             (Self::All, _) if is_task => Some(Shape::list(Self::Report)),
             (
                 Self::Run,
-                "repo" | "subject" | "worktree" | "branch" | "head" | "scratch" | "language",
+                "repo" | "subject" | "brief" | "worktree" | "branch" | "head" | "scratch"
+                | "language",
             ) => Some(Shape::Value),
             _ => None,
         }

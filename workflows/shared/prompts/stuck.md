@@ -1,5 +1,9 @@
-The work on the issue #{{run.subject}} of {{run.repo}} does not converge. Its branch is {{run.branch}}, in
-{{run.worktree}}: change nothing there. The reports so far, by task, and what the maintainer said:
+The work on {{run.subject}} of {{run.repo}} does not converge. Its branch is {{run.branch}}, in {{run.worktree}}: change
+nothing there. What was asked:
+
+{{run.brief}}
+
+The reports so far, by task, and what the maintainer said:
 
 {{all}}
 

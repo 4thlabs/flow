@@ -236,7 +236,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     let agent = Caller::Agent(Some("flow-12"));
     let run = json!({"run": "flow-12"});
     let new = json!({"body": {
-        "workflow": "small", "repo": "4thlabs/flow", "subject": "12", "worktree": place.path("worktree"),
+        "workflow": "small", "repo": "4thlabs/flow", "subject": "#12", "brief": "#12", "worktree": place.path("worktree"),
     }});
 
     // An agent cannot answer its own question, nor stop a run.
@@ -264,6 +264,17 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
             .await,
         Ok(json!([{"name": "small", "description": "Writes, then reads."}]))
     );
+
+    // The instruction goes in the brief, not in the subject.
+    let mut long = new.clone();
+
+    long["body"]["subject"] = json!("Fix the login\nand its tests");
+    let refused = flow
+        .call(Caller::Maintainer, "runs_start", long)
+        .await
+        .expect_err("a subject of two lines");
+
+    assert!(refused.contains("the subject is one line"), "{refused}");
 
     let started = flow
         .call(Caller::Maintainer, "runs_start", new.clone())
@@ -309,7 +320,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         "{calls}"
     );
     assert!(calls.contains(r#""X-Flow-Run":"flow-12""#), "{calls}");
-    assert_eq!(prompt.expect("the prompt"), "Write 12 in French.");
+    assert_eq!(prompt.expect("the prompt"), "Write #12 in French.");
 
     // No second run in the same worktree.
     let error = flow

@@ -16,8 +16,10 @@ const CLOSE: &str = "}}";
 pub struct Facts {
     /// The repository, as the forge names it, such as `4thlabs/flow`.
     pub repo: String,
-    /// What the run works on, such as the number of an issue.
+    /// The short name of what the run works on, such as `#12`.
     pub subject: String,
+    /// What the maintainer asks: an issue to read, their own words, or both.
+    pub brief: String,
     /// The folder where the agents work.
     pub worktree: String,
     /// Its branch.

@@ -67,7 +67,8 @@ pub fn step(workflow: &Workflow, state: &str, journal: &[Entry]) -> (String, Str
 pub fn run() -> Facts {
     Facts {
         repo: "4thlabs/flow".to_owned(),
-        subject: "12".to_owned(),
+        subject: "#12".to_owned(),
+        brief: "#12".to_owned(),
         worktree: "/w/issue-12".to_owned(),
         branch: "issue-12".to_owned(),
         head: "abc".to_owned(),

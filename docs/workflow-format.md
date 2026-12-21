@@ -240,7 +240,7 @@ The agent reads `point 1, a finding "F1": a \`high\` says what shows it, in \`de
 ## The prompts
 
 ```text
-Write the text of issue #{{run.subject}} on the branch {{run.branch}}, in {{run.worktree}}.
+Write this on the branch {{run.branch}}, in {{run.worktree}}: {{run.brief}}
 
 What the last check found: {{last.check.points('finding')}}
 
@@ -248,8 +248,8 @@ What the maintainer said: {{all.maintainer}}
 ```
 
 - Between `{{` and `}}` is a CEL expression, with the same names and `let` as the guards. A new value is a new `let`, with no Rust.
-- `run` holds what only flow knows: `repo`, `subject` (the issue), `worktree`, `branch`, `head`, `scratch` (a new folder)
-  and `language` (the maintainer's). Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and
+- `run` holds what only flow knows: `repo`, `subject` (the short name of the run), `brief` (what the maintainer asks),
+  `worktree`, `branch`, `head`, `scratch` (a new folder) and `language` (the maintainer's). Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and
   in a `let`.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
@@ -293,7 +293,16 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
 
 ## The run
 
-A run takes one subject through a workflow, in a worktree for it alone. It has a folder of its own:
+A run takes one piece of work through a workflow, in a worktree for it alone. The maintainer gives it two texts:
+
+- **its subject, a short name**: one line of 40 characters at most, such as `#12` or `fix-login`. The name of the run,
+  of its folder and of its branch come from it, such as `flow-12`, and the news show it. A longer one is refused: what to
+  do is in the brief.
+- **its brief, what to do**, as long as needed: an issue to read, words of the maintainer, or both. It is not empty. It
+  is what the run was started with, and stays so: a prompt reads it, and a guard does not, as the maintainer's words
+  during the run are in the journal.
+
+It has a folder of its own:
 
 | In the folder | What it is |
 | --- | --- |
@@ -344,7 +353,7 @@ are no tools: the agent does not see them.
 - **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
   hooks. It is no argument of `task_report`, so the model never writes it, and a report never says its run. It is no
   credential either: flow has none.
-- **`runs_start` puts a run in the queue**, so the maintainer can give many issues at once. The oldest one starts as soon
+- **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
   even over the number: the maintainer does not wait.
@@ -362,7 +371,7 @@ are no tools: the agent does not see them.
   changes in no commit stays, and so does the run: `runs_clean` says why, and is called again once they are in a
   commit. Its branch goes only when it is merged. After `runs_stop`, all stays, until `runs_clean` too.
 - **A cleaned run leaves every list**: `runs_join`, `runs_list` and the page. Its folder, with its journal, goes to
-  `cleaned/`, in the folder of the runs, where flow does not look for runs. A new run of its issue never takes its name,
+  `cleaned/`, in the folder of the runs, where flow does not look for runs. A new run of its subject never takes its name,
   which is the one of its branch: Orca keeps a branch that is not merged. `runs_clean` refuses a run that is not over:
   `runs_stop` comes first. A stopped run keeps the worktree that flow made too: no other run has it until the clean.
 - **A run that is over is opened without its workflow**, when its files are gone or wrong: it needs it only to go on,

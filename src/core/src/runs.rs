@@ -620,14 +620,21 @@ async fn tell<R: Runner>(
     }
 }
 
-/// The name of a run of `opening`, such as `flow-12`, of characters that a path and a header both take.
+/// The name of a run of `opening`, such as `flow-12` for the subject `#12`, of characters that a path and a header both
+/// take.
 fn name_of(opening: &Opening) -> String {
     let repo = opening.repo.rsplit('/').next().unwrap_or_default();
     let name = format!("{repo}-{}", opening.subject);
-
-    name.chars()
+    let name: String = name
+        .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect()
+        .collect();
+
+    // `#12` gives `flow-12`, and not `flow--12`, as the subject `12` did before.
+    name.split('-')
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 /// The folders of `folder` that hold a run, in order.

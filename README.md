@@ -1,7 +1,8 @@
 # flow
 
-flow takes issues to a green pull request with a team of coding agents: one codes, another one reviews, a third one
-takes care of the pull request. You give the issues, answer the questions, and merge the pull requests.
+flow takes issues, or your instructions, to a green pull request with a team of coding agents: one codes, another one
+reviews, a third one takes care of the pull request. You give the work, answer the questions, and merge the pull
+requests.
 
 What the agents do, and in which order, is in a TOML file. A new workflow is a new folder, with no Rust to write.
 
@@ -66,6 +67,8 @@ Open a Claude Code session in Orca, and talk to it:
 - "Join flow": the questions come to this session from now on.
 - "Which workflows are there?"
 - "Run the issues 12, 13 and 14 of 4thlabs/flow with `fast`."
+- "In 4thlabs/flow, with `fast`: the login keeps the user signed in for a day, not an hour."
+- "Issue 4thlabs/api#12 takes 4thlabs/api and 4thlabs/client: run both with `ultra`."
 - "Where are the runs?"
 - "Run 4 at once."
 - "Send flow-12 back to `Review`: the fix missed the point."
@@ -77,7 +80,7 @@ It calls these tools:
 | `runs_join` | has flow write to this session when a run asks, is paused or ends. A run that ended waits for you until you clean it |
 | `workflows_list` | says what each workflow is for |
 | `workflows_show` | gives a workflow, with its states and their guards |
-| `runs_start` | puts an issue in the queue, with its workflow |
+| `runs_start` | puts a run in the queue, with its workflow, its subject and its brief |
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
 | `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there |
@@ -86,7 +89,16 @@ It calls these tools:
 | `runs_clean` | is the end of a run that ended or was stopped, once you are done with it: flow removes the worktree that it made, unless it holds changes in no commit, and the run leaves every list. Its journal is kept in `cleaned/`, in the folder of the runs |
 | `runs_parallel`, `runs_set_parallel` | give and change how many runs work at once |
 
-A run is one issue that goes through a workflow, in a worktree that flow makes, and removes once you clean the run. It is:
+A run is a piece of work that goes through a workflow, in one repository, in a worktree that flow makes, and removes once
+you clean the run. It has:
+
+- **a subject**, a short name on one line, such as `#12`, `api#12` or `fix-login`: the run and its branch take their name
+  from it, such as `flow-12`, and the news show it;
+- **a brief**, what to do, as long as needed: an issue for the agents to read, such as `#12` or `4thlabs/api#12`, your
+  own words, or both. The pull request closes the issue that the run does in full, and refers to the others. For an
+  issue that takes several repositories, start one run in each, and say in each brief the part that it takes.
+
+It is:
 
 | Status | What it means |
 | --- | --- |
