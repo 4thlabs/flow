@@ -32,10 +32,13 @@ advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to 
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
 said_fixed = "last.review.points('finding').filter(p, p.id in fixed)"  # for the next review to check
-# The highs of the last look that nobody fixed: for the triage and the study, whatever task came before, as the
-# maintainer may send the run there.
+# The highs that nobody fixed: for the triage and the study, whatever task came before, as the maintainer may send the
+# run there. Those of the last look, else those of the last review, such as the ones left to the maintainer.
 fixed_look = "all.fix.since(look).points('fixed').map(p, p.id)"
-open_highs = "to_fix.filter(p, p.severity == 'high' && !(p.id in fixed_look))"
+look_highs = "to_fix.filter(p, p.severity == 'high' && !(p.id in fixed_look))"
+open_highs = "size(look_highs) > 0 ? look_highs : left.filter(p, p.severity == 'high')"
+# The ids that a finding took, for a new one to take another.
+taken      = "(all.review + all.pr).points('finding').map(p, p.id)"
 after_pr   = "last.pr.n > last.review.n"  # the last look is at the pull request
 # The looks at the pull request that found a high, this one too: from the second, the triage reads them, as a red job
 # may come back from the CI round after round. A `stuck` does not start the count again: what comes back after it is

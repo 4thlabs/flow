@@ -424,3 +424,18 @@ journal = [
 ]
 has = ["F1"]
 lacks = ["F2"]
+
+# The highs left to the maintainer are still open for a triage or a study that they send the run to, after a look at
+# the pull request with none.
+[[value]]
+of = "open_highs"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F7", severity = "high" }] },
+  { task = "triage" },
+  { task = "pr", points = [{ kind = "finding", id = "F10", severity = "low" }] },
+  { sent = "Study", says = "Study F7." },
+]
+has = ["F7"]
+lacks = ["F10"]

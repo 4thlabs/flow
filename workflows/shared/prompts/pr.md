@@ -33,6 +33,12 @@ from its merge, each as a `finding`:
 | a red job | `ci <job>` | the part of its failed log that shows why it failed, its error and some lines around it: never the whole log | `high` |
 | an open thread | `thread <id>` | its comments | `low` for a question or a matter of form, else `high` |
 
+What the last look at the pull request found, by `id` and `where`:
+{{last.pr.points('finding').map(p, p.id + ' ' + p.where)}}
+
+One that is still there keeps its `id`, such as a job that is red again. A new one takes an `id` that no review nor
+look at the pull request took yet: {{(all.review + all.pr).points('finding').map(p, p.id)}}
+
 When nothing keeps it from its merge, the run ends, and the maintainer is sent your `summary` alone: give the link of the
 pull request, then each `departure`, each `follow_up` and each point left open, in a line each.
 
