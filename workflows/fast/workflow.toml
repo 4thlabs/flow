@@ -30,7 +30,6 @@ left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
 # The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
 # maintainer.
 goes_round = "size(all.pr.since(last.stuck).filter(r, size(r.points('finding')) > 0)) > 3"
-reviewed   = "all.review"  # for the pull request
 
 # The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
 [points.finding]

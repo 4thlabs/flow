@@ -2,6 +2,10 @@ Fix these findings on the branch {{run.branch}} of {{run.repo}}, in {{run.worktr
 
 {{to_fix}}
 
+What the last review found and nobody fixed since: {{left}}
+
+Those that are not in the list above are left to the maintainer: fix one only when they ask for it.
+
 What you did before, as your conversation may be new: {{all.code + all.fix}}
 
 What to do about them, from a study or from the maintainer, if any: {{advice}}

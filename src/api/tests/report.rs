@@ -28,8 +28,8 @@ fn the_example_of_the_note_is_read() {
 
     assert_eq!(report.outcome, Outcome::Done);
     assert_eq!(report.points[0].kind, "finding");
-    assert_eq!(report.points[0].text("again"), Some("F1"));
-    assert_eq!(report.points[1].kind, "follow_up");
+    assert_eq!(report.points[0].text("id"), Some("F1"));
+    assert_eq!(report.points[1].text("detail"), None);
 }
 
 /// The keys of a point are the workflow's: the contract takes any, a text or a list of texts each.

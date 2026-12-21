@@ -1,4 +1,4 @@
-description = "Takes an issue to a green pull request, with 3 reviews at most, and a study of a bug that comes back: for a large or delicate change."
+description = "Takes an issue to a green pull request, with a review of each serious fix and a study of a type of bug that comes back. What is still serious after 3 reviews is left to the maintainer, in the pull request: for a large or delicate change."
 first       = "Dev"
 
 # `keep`: one conversation for all its tasks of the run. Else each task has a new one, such as a review, which must not
@@ -12,9 +12,9 @@ forge   = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", syst
 code             = { prompt = "../shared/prompts/code.md", agent = "dev" }
 fix              = { prompt = "../shared/prompts/fix.md", agent = "dev" }
 review           = { prompt = "prompts/review.md", agent = "general" }
+triage           = { prompt = "prompts/triage.md", agent = "general" }
 study            = { prompt = "prompts/study.md", agent = "general" }
 stuck            = { prompt = "../shared/prompts/stuck.md", agent = "general" }
-follow_up_issues = { prompt = "prompts/follow_up_issues.md", agent = "forge" }
 pr               = { prompt = "../shared/prompts/pr.md", agent = "forge" }
 
 # flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one before it,
@@ -23,28 +23,22 @@ pr               = { prompt = "../shared/prompts/pr.md", agent = "forge" }
 [let]
 findings   = "report.points('finding')"
 highs      = "findings.filter(p, p.severity == 'high')"
-back       = "highs.filter(p, has(p.again))"  # the same type of bug came back
 # The last look at the code. A fix works on its findings, from its head, after a study or `stuck` too, and wherever the
 # maintainer sends the run.
 look       = "latest(last.review, last.pr)"
 to_fix     = "look.points('finding')"
 advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to do, for the fix
-# The findings of the last review that no fix since fixed, for the pull request. Its highs have their issues too, after
-# three reviews.
+# The findings of the last review that no fix since fixed: the pull request lists them, for the maintainer.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
-# The highs that nobody fixed, and those that came back: for the study and the issues, whatever task came before, as the
-# maintainer may send the run there.
+# The highs that nobody fixed: for the triage and the study, whatever task came before, as the maintainer may send the
+# run there.
 open_highs = "left.filter(p, p.severity == 'high')"
-open_back  = "open_highs.filter(p, has(p.again))"
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "last.maintainer.n > last.review.n"
-# The pull request goes round: more than three looks at it found something, since the last review and the last `stuck`,
-# which tells the maintainer.
-goes_round = "size(all.pr.since(latest(last.review, last.stuck)).filter(r, size(r.points('finding')) > 0)) > 3"
-reviewed   = "all.review + all.follow_up_issues"  # for the pull request
-# The `id` of each high of the earlier reviews, for the rules of a finding.
-earlier    = "all.review.points('finding').filter(p, p.severity == 'high').map(p, p.id)"
+# The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
+# maintainer. A review does not start the count again, as one follows each fix of a high.
+goes_round = "size(all.pr.since(last.stuck).filter(r, size(r.points('finding')) > 0)) > 3"
 
 # The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
 [points.finding]
@@ -54,17 +48,11 @@ keys.id       = "id: Its name, kept when the same one is found again."
 keys.severity = "high | low: How much it weighs."
 keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
 keys.detail   = "text?: What shows it, and how to fix it."
-keys.root     = """text?: Its root: the fix that would have prevented it, beyond the line where it shows. A later \
-review may compare it with the root of what it finds."""
-keys.again    = "text?: The `id` of the earlier finding of the same type."
 
-# The rules of a finding, each with what tells one that breaks it. A bug that comes back is named by `again`, to the
-# first `high` of its root: R3 counts on it.
-[points.finding.check]
-"`root` is only on a `high`" = "!has(point.root) || point.severity == 'high'"
-"`again` is only on a `high`" = "!has(point.again) || point.severity == 'high'"
-"`again` names a `high` finding of an earlier review" = "!has(point.again) || point.again in earlier"
-"an earlier `high` has its id: for the same bug, set `again` to it, else give a new id" = "point.severity != 'high' || has(point.again) || !(point.id in earlier)"
+[points.family]
+about = "A type of bug that came back: `high` findings of one root, of the last review and of an earlier one."
+keys.text = "text: Their root."
+keys.ids  = "texts: The `id` of each finding of it, the earlier ones too."
 
 [points.fixed]
 about = "A finding that the task was sent, and fixed."
@@ -101,14 +89,20 @@ next = [
 do   = "review"
 next = [
   { id = "R1", if = "size(highs) == 0", to = "PR" },  # a review nearly always finds something: lows do not hold it
-  { id = "R2", if = "size(all.review) >= 3", to = "FollowUp" },  # no endless loop of reviews
-  { id = "R3", if = "size(back) > 0", to = "Study" },  # fix the family of the bug, rather than pile up fixes
+  # No endless loop of fixes: a review after the third only checks, and the pull request lists what it found.
+  { id = "R2", if = "size(all.review) > 3", to = "PR" },
+  { id = "R3", if = "size(all.review) > 1", to = "Triage" },  # an earlier review to compare it with
   { id = "R5", to = "Fix" },
 ]
 
-[state.FollowUp]
-do   = "follow_up_issues"  # an issue for each high finding still open
-next = [{ id = "U1", to = "PR" }]
+# Whether a high is of the family of a high of an earlier review: a `family` point for each one, and none when none is.
+[state.Triage]
+do   = "triage"
+next = [
+  { id = "T1", if = "size(report.points('family')) > 0", to = "Study" },  # fix the family of the bug, rather than pile up fixes
+  { id = "T2", if = "size(all.review) >= 3", to = "PR" },  # the third review: its highs are fixed no more
+  { id = "T3", to = "Fix" },
+]
 
 [state.Study]
 do   = "study"
@@ -126,8 +120,7 @@ next = [
   { id = "F0", if = "report.head == look.head", to = "PR" },  # no code changed
   # Only lows to fix, and the maintainer said nothing since the last review.
   { id = "F1", if = "size(to_fix) > 0 && to_fix.all(p, p.severity == 'low') && !spoke", to = "PR" },
-  { id = "F3", if = "size(all.review) >= 3", to = "PR" },
-  { id = "F2", to = "Review" },
+  { id = "F2", to = "Review" },  # every fix of a high is reviewed
 ]
 
 [state.PR]
