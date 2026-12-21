@@ -93,7 +93,7 @@ jobs:
     name: the edge release
     needs: binaries
     runs-on: ubuntu-latest
-    # One publication at a time, which ends: each publishes only a commit after the one of `edge`.
+    # One publication at a time, which ends: each publishes only a commit that is not before the one of `edge`.
     concurrency:
       group: edge
       cancel-in-progress: false
@@ -108,11 +108,12 @@ jobs:
           pattern: flow-*
           merge-multiple: true
       - run: |
-          # A later commit, whose binaries were built first, may have published them already.
+          # A later commit, whose binaries were built first, may have published them already. The same commit
+          # publishes again: its first publication may have failed halfway.
           if gh api "repos/$GH_REPO/git/ref/tags/edge" > /dev/null 2>&1; then
             status=$(gh api "repos/$GH_REPO/compare/edge...$GITHUB_SHA" --jq .status)
 
-            if [ "$status" != ahead ]; then
+            if [ "$status" != ahead ] && [ "$status" != identical ]; then
               echo "$GITHUB_SHA is not after edge, it is $status: its binaries are not published"
               exit 0
             fi
@@ -120,7 +121,24 @@ jobs:
             gh release create edge --prerelease --title edge --target "$GITHUB_SHA" --notes ""
           fi
 
-          # The binaries first: if they fail, edge stays whole, on the commit before.
-          gh release upload edge flow-*.tar.gz --clobber
+          # Under another name first: if one fails, those published stay.
+          for archive in flow-*.tar.gz; do
+            cp "$archive" "next-$archive"
+            gh release upload edge "next-$archive" --clobber
+          done
+
+          assets=$(gh api "repos/$GH_REPO/releases/tags/edge" --jq '.assets[] | "\(.id) \(.name)"')
+
+          for archive in flow-*.tar.gz; do
+            old=$(echo "$assets" | awk -v name="$archive" '$2 == name { print $1 }')
+            next=$(echo "$assets" | awk -v name="next-$archive" '$2 == name { print $1 }')
+
+            if [ -n "$old" ]; then
+              gh api -X DELETE "repos/$GH_REPO/releases/assets/$old"
+            fi
+
+            gh api -X PATCH "repos/$GH_REPO/releases/assets/$next" -f name="$archive" > /dev/null
+          done
+
           gh api -X PATCH "repos/$GH_REPO/git/refs/tags/edge" -f sha="$GITHUB_SHA" -F force=true > /dev/null
           gh release edit edge --notes "The binaries of $GITHUB_SHA, the last commit of main whose checks pass."
