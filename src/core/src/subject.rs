@@ -21,8 +21,8 @@ impl Subject {
         &self.0
     }
 
-    /// The subject of a run written before subjects were checked, as it was: its name is made already, and it is only
-    /// shown.
+    /// The subject of a run, as flow wrote it in its file: checked as it entered, or written before subjects were
+    /// checked. Its name is made already, and it is only shown.
     pub(crate) fn unchecked(text: &str) -> Self {
         Self(text.to_owned())
     }

@@ -2598,7 +2598,7 @@ fn a_run_written_before_the_brief_reads_its_issue() {
     let stored = r#"{"workflow":"w","repo":"4thlabs/flow","subject":"12","worktree":null,"language":"French"}"#;
     let opening: Opening = serde_json::from_str(stored).expect("it reads");
 
-    assert_eq!(opening.subject.as_str(), "#12");
+    assert_eq!(opening.subject.as_str(), "12");
     assert_eq!(opening.brief.as_str(), "#12");
 
     // Nothing checked its subject then: it opens all the same.
@@ -2606,10 +2606,11 @@ fn a_run_written_before_the_brief_reads_its_issue() {
     let stored = stored.replace("\"12\"", &format!("{long:?}"));
     let opening: Opening = serde_json::from_str(&stored).expect("it reads");
 
-    assert_eq!(opening.subject.as_str(), format!("#{long}"));
+    assert_eq!(opening.subject.as_str(), long);
 
-    // One written since is checked.
-    let stored = stored.replace("\"language\"", "\"brief\":\"#12\",\"language\"");
+    // flow writes it again, with its brief, and reads it as it was.
+    let written = serde_json::to_string(&opening).expect("it writes");
+    let again: Opening = serde_json::from_str(&written).expect("it reads again");
 
-    serde_json::from_str::<Opening>(&stored).expect_err("a long subject");
+    assert_eq!(again, opening);
 }

@@ -19,7 +19,7 @@ use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
-use crate::subject::{Brief, OpeningError, Subject};
+use crate::subject::{Brief, Subject};
 use crate::turns::{Turn, Turns};
 use crate::workflow::{self, EvalError, Facts, LoadError, Loaded, State};
 
@@ -52,7 +52,7 @@ pub struct Run<R: Runner> {
 
 /// What a run works on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "Stored")]
+#[serde(from = "Stored")]
 pub struct Opening {
     /// The name of its workflow: a folder, among those of the workflows.
     pub workflow: String,
@@ -69,8 +69,9 @@ pub struct Opening {
     pub language: String,
 }
 
-/// An [`Opening`] as its file holds it. One written before the brief has none: its subject was then the number of an
-/// issue of its repository, which was all that it asked, and nothing checked it.
+/// An [`Opening`] as its file holds it, which flow wrote. Its subject is not checked again: `runs_start` checks a new one,
+/// and one written before the brief, which has none, was the number of an issue of its repository, which was all that
+/// it asked, and nothing checked it. A run must open as it was, or flow would not start while it is not over.
 #[derive(Deserialize)]
 struct Stored {
     workflow: String,
@@ -81,10 +82,8 @@ struct Stored {
     language: String,
 }
 
-impl TryFrom<Stored> for Opening {
-    type Error = OpeningError;
-
-    fn try_from(stored: Stored) -> Result<Self, Self::Error> {
+impl From<Stored> for Opening {
+    fn from(stored: Stored) -> Self {
         let Stored {
             workflow,
             repo,
@@ -93,25 +92,23 @@ impl TryFrom<Stored> for Opening {
             worktree,
             language,
         } = stored;
-        let (subject, brief) = match brief {
-            Some(brief) => (subject.try_into()?, brief),
-            // It must open as it was, or flow would not start while it is not over. Its news show `#12`, as before.
-            None => {
-                let issue = format!("#{subject}");
-                let brief = issue.parse().expect("`#` alone is not empty");
 
-                (Subject::unchecked(&issue), brief)
-            }
-        };
+        // A prompt that reads `#{{run.subject}}` still gives `#12` for it.
+        let brief = brief.unwrap_or_else(|| {
+            format!("#{subject}")
+                .parse()
+                .expect("`#` alone is not empty")
+        });
+        let subject = Subject::unchecked(&subject);
 
-        Ok(Self {
+        Self {
             workflow,
             repo,
             subject,
             brief,
             worktree,
             language,
-        })
+        }
     }
 }
 
