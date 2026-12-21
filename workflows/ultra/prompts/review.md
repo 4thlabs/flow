@@ -10,14 +10,20 @@ false.
   a missing test. `low`: the rest, such as a matter of form.
 - What the maintainer settled is not a finding: {{all.maintainer}}
 
-What the review before this one found, and nobody fixed since: {{left}}
+What the review before this one found, and the developer says it fixed: {{said_fixed}}
 
-What the developer did not take of them since, and why: {{all.fix.since(last.review).points('departure')}}
+What it found, and nobody fixed since: {{left}}
+
+What the developer did not take of them, and why: {{all.fix.since(last.review).points('departure')}}
 
 The advice it followed since, from a study or from the maintainer: {{(all.study + all.stuck).since(last.review)}}
 
 Check each of them again, and report it when it is still there, a `high` left to the maintainer too: the pull request
-lists what the last review found, and nothing of the ones before it. One that a reason above settles is no finding.
-Whether a bug comes back is not yours to say: a triage compares the reviews.
+lists what the last review found, and nothing of the ones before it. A reason that shows a finding was false settles
+it, and so does the maintainer's word or the advice above; a reason that only declines it does not. Whether a bug comes
+back is not yours to say: a triage compares the reviews.
+
+A finding that is still there keeps its `id`. A new one takes an `id` that no review took yet:
+{{all.review.points('finding').map(p, p.id)}}
 
 Questions: in {{run.language}}.

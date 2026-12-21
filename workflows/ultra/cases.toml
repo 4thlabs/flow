@@ -414,3 +414,13 @@ journal = [
 ]
 has = ["F7"]
 lacks = ["F5"]
+
+# The next review checks what the last one found and a fix says it fixed.
+[[value]]
+of = "said_fixed"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }, { kind = "finding", id = "F2", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F1" }] },
+]
+has = ["F1"]
+lacks = ["F2"]

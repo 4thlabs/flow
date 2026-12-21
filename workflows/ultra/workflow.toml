@@ -31,6 +31,7 @@ advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to 
 # The findings of the last review that no fix since fixed: the pull request lists them, for the maintainer.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
+said_fixed = "last.review.points('finding').filter(p, p.id in fixed)"  # for the next review to check
 # The highs of the last look that nobody fixed: for the triage and the study, whatever task came before, as the
 # maintainer may send the run there.
 fixed_look = "all.fix.since(look).points('fixed').map(p, p.id)"
