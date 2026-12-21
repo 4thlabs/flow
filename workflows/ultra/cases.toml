@@ -287,6 +287,18 @@ journal = [
 ]
 expect = "P1"
 
+# A conflict with main is a medium: a rebase mends it, with no triage.
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F2", severity = "medium" }] },
+]
+expect = "P1"
+
 # Only lows again: no triage.
 [[case]]
 state = "PR"
@@ -430,7 +442,7 @@ journal = [
 has = ["F7"]
 lacks = ["F10"]
 
-# Once a fix fixed the highs of the pull request, those left to the maintainer are not what a triage is about.
+# Once a fix fixed the highs of the pull request, a triage is about those left to the maintainer again.
 [[value]]
 of = "open_highs"
 journal = [
@@ -442,7 +454,23 @@ journal = [
   { task = "fix", head = 2, points = [{ kind = "fixed", id = "F5" }] },
   { sent = "Triage", says = "Look again." },
 ]
-lacks = ["F5", "F7"]
+has = ["F7"]
+lacks = ["F5"]
+
+# And with no family, it sends no fix.
+[[case]]
+state = "Triage"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F7", severity = "high" }] },
+  { task = "triage" },
+  { task = "pr", points = [{ kind = "finding", id = "F5", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F5" }] },
+  { sent = "Triage", says = "Look again." },
+  { task = "triage", head = 2 },
+]
+expect = "T2"
 
 # A triage about the highs left to the maintainer, after a look at the pull request with none, sends no fix.
 [[case]]

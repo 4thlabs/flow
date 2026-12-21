@@ -29,7 +29,7 @@ from its merge, each as a `finding`:
 
 | What | `where` | `detail` | `severity` |
 | --- | --- | --- | --- |
-| a conflict with main | `conflict` | the files | `high` |
+| a conflict with main | `conflict` | the files | `medium`: a rebase mends it, and the CI checks it |
 | a red job | `ci <job>` | the part of its failed log that shows why it failed, its error and some lines around it: never the whole log | `high` |
 | an open thread | `thread <id>` | its comments | `low` for a question or a matter of form, else `high` |
 

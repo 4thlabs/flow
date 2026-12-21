@@ -31,11 +31,12 @@ advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to 
 # The findings of the last review that no fix since fixed: the pull request lists them, for the maintainer.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
-# The last look is at the pull request, and found a high: the triage is about its highs, and they are fixed.
-pr_high    = "last.pr.n > last.review.n && to_fix.exists(p, p.severity == 'high')"
+# The last look is at the pull request, and found a high that no fix fixed since: the triage is about its highs, and
+# they are fixed.
+fixed_look = "all.fix.since(look).points('fixed').map(p, p.id)"
+pr_high    = "last.pr.n > last.review.n && to_fix.exists(p, p.severity == 'high' && !(p.id in fixed_look))"
 # The highs that nobody fixed: for the triage and the study, whatever task came before, as the maintainer may send the
 # run there. Those of the pull request, else those of the last review, such as the ones left to the maintainer.
-fixed_look = "all.fix.since(look).points('fixed').map(p, p.id)"
 open_highs = "(pr_high ? to_fix.filter(p, !(p.id in fixed_look)) : left).filter(p, p.severity == 'high')"
 # The ids that a finding took, for a new one to take another.
 taken      = "(all.review + all.pr).points('finding').map(p, p.id)"
