@@ -27,8 +27,10 @@ quoll::api! {
         /// runs that wait for the maintainer, the user of your session. Their questions come to you: show each one in
         /// full, and never answer in their place. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
         POST "/join" => join(terminal: String) -> Vec<String>;
-        /// Puts a run in the queue. It starts as soon as there is a place, so you can give many issues at once. Join
-        /// first, else nobody is told of its questions. An issue can have several runs: `flow-12`, then `flow-12-2`.
+        /// Puts a run in the queue, on an issue or on an instruction, given in its `brief`. It starts as soon as there
+        /// is a place, so you can give many at once. Join first, else nobody is told of its questions. A subject can
+        /// have several runs: `flow-12`, then `flow-12-2`. For an issue that spans several repositories, start one run
+        /// in each, with the same issue, and say in each brief the part that it takes.
         POST "/runs" => start(run: NewRun) -> Run;
         /// How many runs work at once.
         GET "/parallel" => parallel() -> Parallel;

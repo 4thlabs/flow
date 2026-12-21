@@ -15,8 +15,15 @@ pub struct NewRun {
     pub workflow: String,
     /// The repository, as the forge names it, such as `4thlabs/flow`.
     pub repo: String,
-    /// What the run works on, such as the number of an issue.
+    /// A short name for the run, never the instruction itself: one line of 40 characters at most, such as `#12` for an
+    /// issue, `api#12` for an issue of another repository, or `fix-login` for an instruction. The run and its branch
+    /// take their name from it, such as `flow-12`, and the news show it.
     pub subject: String,
+    /// What the agents must do, as long as needed. Either an issue, which they read on the forge: `#12`, or
+    /// `4thlabs/api#12` for one of another repository. Or an instruction, in the maintainer's words, when there is no
+    /// issue. Or both: an issue, and what to do of it, such as the part that this repository takes when the issue
+    /// spans several.
+    pub brief: String,
     /// Left out: flow makes a worktree on a new branch, from the last state of main, and removes it at the end. Else the
     /// absolute path of one that Orca knows, for this run only, on its own branch.
     pub worktree: Option<String>,
@@ -31,7 +38,7 @@ pub struct Run {
     pub workflow: String,
     /// The repository.
     pub repo: String,
-    /// What it works on.
+    /// The short name of what it works on.
     pub subject: String,
     /// The state of the workflow where it is.
     pub state: String,

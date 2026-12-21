@@ -19,6 +19,7 @@ use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
+use crate::subject::{Brief, Subject};
 use crate::turns::{Turn, Turns};
 use crate::workflow::{self, EvalError, Facts, LoadError, Loaded, State};
 
@@ -51,18 +52,64 @@ pub struct Run<R: Runner> {
 
 /// What a run works on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(from = "Stored")]
 pub struct Opening {
     /// The name of its workflow: a folder, among those of the workflows.
     pub workflow: String,
     /// The repository, as the forge names it, such as `4thlabs/flow`.
     pub repo: String,
-    /// What the run works on, such as the number of an issue.
-    pub subject: String,
+    /// Its short name, such as `#12`.
+    pub subject: Subject,
+    /// What the maintainer asks.
+    pub brief: Brief,
     /// The folder where the agents work: a worktree for this run, on its branch. Else flow makes one, and removes it at
     /// the end.
     pub worktree: Option<PathBuf>,
     /// The language of the maintainer.
     pub language: String,
+}
+
+/// An [`Opening`] as its file holds it, which flow wrote. Its subject is not checked again: `runs_start` checks a new one,
+/// and one written before the brief, which has none, was the number of an issue of its repository, which was all that
+/// it asked, and nothing checked it. A run must open as it was, or flow would not start while it is not over.
+#[derive(Deserialize)]
+struct Stored {
+    workflow: String,
+    repo: String,
+    subject: String,
+    brief: Option<Brief>,
+    worktree: Option<PathBuf>,
+    language: String,
+}
+
+impl From<Stored> for Opening {
+    fn from(stored: Stored) -> Self {
+        let Stored {
+            workflow,
+            repo,
+            subject,
+            brief,
+            worktree,
+            language,
+        } = stored;
+
+        // A prompt that reads `#{{run.subject}}` still gives `#12` for it.
+        let brief = brief.unwrap_or_else(|| {
+            format!("#{subject}")
+                .parse()
+                .expect("`#` alone is not empty")
+        });
+        let subject = Subject::unchecked(&subject);
+
+        Self {
+            workflow,
+            repo,
+            subject,
+            brief,
+            worktree,
+            language,
+        }
+    }
 }
 
 /// Why a run did not do what it was asked.
@@ -376,7 +423,7 @@ impl<R: Runner> Run<R> {
 
         Some(News {
             run: name.to_owned(),
-            subject: format!("{} #{}", self.kept.opening.repo, self.kept.opening.subject),
+            subject: format!("{} {}", self.kept.opening.repo, self.kept.opening.subject),
             status: self.kept.status.clone(),
             last_report: self.last_report(),
             worktree: self.worktree().map(Path::to_owned),
@@ -856,7 +903,7 @@ impl<R: Runner> Run<R> {
         let opening = &self.kept.opening;
         let start = Start {
             run: &self.name(),
-            title: &format!("{} #{} {task}", opening.repo, opening.subject),
+            title: &format!("{} {} {task}", opening.repo, opening.subject),
             worktree: self.desk()?,
             conversation: &name,
             agent: &self.loaded().workflow.agents[&agent],
@@ -968,7 +1015,8 @@ impl<R: Runner> Run<R> {
         let (opening, worktree) = (&self.kept.opening, self.desk()?);
         let facts = Facts {
             repo: opening.repo.clone(),
-            subject: opening.subject.clone(),
+            subject: opening.subject.to_string(),
+            brief: opening.brief.to_string(),
             worktree: worktree.display().to_string(),
             branch: git::branch(worktree).await?,
             head: git::head(worktree).await?,

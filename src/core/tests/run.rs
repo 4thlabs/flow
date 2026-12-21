@@ -298,7 +298,7 @@ impl Place {
         for (file, text) in [
             ("workflow.toml", WORKFLOW),
             ("rules.md", "Be brief."),
-            ("write.md", "Write {{run.subject}} on {{run.branch}}."),
+            ("write.md", "Write {{run.brief}} on {{run.branch}}."),
             ("mend.md", "Mend {{size(previous.points('finding'))}}."),
             ("read.md", "Read."),
         ] {
@@ -318,7 +318,8 @@ impl Place {
         Opening {
             workflow: "workflow".to_owned(),
             repo: "4thlabs/flow".to_owned(),
-            subject: "12".to_owned(),
+            subject: "#12".parse().expect("a subject"),
+            brief: "#12".parse().expect("a brief"),
             worktree: Some(self.path("worktree")),
             language: "French".to_owned(),
         }
@@ -433,7 +434,7 @@ async fn a_run_goes_to_its_end() {
 
     assert_eq!(
         stage.calls(),
-        ["start 1 [4thlabs/flow #12 write] (Be brief.) Write 12 on issue-12."]
+        ["start 1 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."]
     );
     assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
 
@@ -583,7 +584,7 @@ async fn an_agent_that_ends_pauses_the_run() {
     assert_eq!(run.status(), &Status::Working);
     assert_eq!(
         stage.calls(),
-        ["start 2 [4thlabs/flow #12 write] (Be brief.) Write 12 on issue-12."]
+        ["start 2 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."]
     );
     run.restart().await.expect_err("it is at work");
 }
@@ -825,7 +826,8 @@ async fn a_relative_folder_is_made_absolute() {
     let opening = Opening {
         workflow: "workflow".to_owned(),
         repo: "4thlabs/flow".to_owned(),
-        subject: "12".to_owned(),
+        subject: "#12".parse().expect("a subject"),
+        brief: "#12".parse().expect("a brief"),
         worktree: Some(relative("worktree")),
         language: "French".to_owned(),
     };
@@ -843,7 +845,7 @@ async fn runs_are_named_found_again_and_watched() {
     let (place, stage) = (Place::new(), Stage::default());
     let (workflows, folder) = (place.0.path(), place.path("runs"));
     let opening = |subject: &str| Opening {
-        subject: subject.to_owned(),
+        subject: subject.parse().expect("a subject"),
         ..place.opening()
     };
     let open = async || {
@@ -853,8 +855,9 @@ async fn runs_are_named_found_again_and_watched() {
     };
     let (runs, _) = open().await;
 
+    // The `#` of an issue leaves no `--` in the name.
     assert_eq!(
-        start(&runs, opening("12")).await.expect("it starts"),
+        start(&runs, opening("#12")).await.expect("it starts"),
         "flow-12"
     );
 
@@ -1525,7 +1528,7 @@ async fn the_queue_goes_on_when_there_is_a_place() {
     // In the order of their start, not of their names.
     for subject in ["9", "8", "7", "6"] {
         let opening = Opening {
-            subject: subject.to_owned(),
+            subject: subject.parse().expect("a subject"),
             worktree: None,
             ..place.opening()
         };
@@ -1613,7 +1616,7 @@ async fn the_queue_goes_on_alone() {
 
     for subject in ["1", "2", "3"] {
         let opening = Opening {
-            subject: subject.to_owned(),
+            subject: subject.parse().expect("a subject"),
             worktree: None,
             ..place.opening()
         };
@@ -1665,7 +1668,7 @@ async fn no_run_leaves_the_queue_once_flow_stops() {
 
     for subject in ["1", "2"] {
         let opening = Opening {
-            subject: subject.to_owned(),
+            subject: subject.parse().expect("a subject"),
             worktree: None,
             ..place.opening()
         };
@@ -1712,7 +1715,7 @@ async fn flow_makes_the_worktree_and_removes_it_once_cleaned() {
         [
             "make 4thlabs/flow flow-12",
             "make 4thlabs/flow flow-12",
-            "start 1 [4thlabs/flow #12 write] (Be brief.) Write 12 on issue-12.",
+            "start 1 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12.",
         ]
     );
     drop(run);
@@ -1842,7 +1845,7 @@ async fn an_ended_run_keeps_its_place_in_the_order_of_the_queue() {
     let (runs, _) = opened.await.expect("the folder");
     let queue = async |subject: &str| {
         let opening = Opening {
-            subject: subject.to_owned(),
+            subject: subject.parse().expect("a subject"),
             worktree: None,
             ..place.opening()
         };
@@ -2130,7 +2133,7 @@ async fn the_maintainer_sends_a_run_to_a_state() {
         stage.calls(),
         [
             "stop 1",
-            "start 3 [4thlabs/flow #12 write] (Be brief.) Write 12 on issue-12."
+            "start 3 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."
         ]
     );
 
@@ -2263,7 +2266,7 @@ async fn an_ended_run_does_not_take_back_a_worktree_of_another_run() {
     drop(run);
 
     let other = Opening {
-        subject: "13".to_owned(),
+        subject: "#13".parse().expect("a subject"),
         ..place.opening()
     };
 
@@ -2518,7 +2521,7 @@ async fn a_run_whose_workflow_is_gone_is_there_until_it_is_cleaned() {
     // It keeps its worktree from a run of another workflow.
     let other = Opening {
         workflow: "other".to_owned(),
-        subject: "13".to_owned(),
+        subject: "#13".parse().expect("a subject"),
         worktree: Some(place.path("worktree")),
         ..place.opening()
     };
@@ -2588,4 +2591,26 @@ async fn a_run_that_flow_cannot_read_is_cleaned_all_the_same() {
     let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
 
     assert!(opened.expect("the folder").1.is_empty());
+}
+
+#[test]
+fn a_run_written_before_the_brief_reads_its_issue() {
+    let stored = r#"{"workflow":"w","repo":"4thlabs/flow","subject":"12","worktree":null,"language":"French"}"#;
+    let opening: Opening = serde_json::from_str(stored).expect("it reads");
+
+    assert_eq!(opening.subject.as_str(), "12");
+    assert_eq!(opening.brief.as_str(), "#12");
+
+    // Nothing checked its subject then: it opens all the same.
+    let long = "x".repeat(50);
+    let stored = stored.replace("\"12\"", &format!("{long:?}"));
+    let opening: Opening = serde_json::from_str(&stored).expect("it reads");
+
+    assert_eq!(opening.subject.as_str(), long);
+
+    // flow writes it again, with its brief, and reads it as it was.
+    let written = serde_json::to_string(&opening).expect("it writes");
+    let again: Opening = serde_json::from_str(&written).expect("it reads again");
+
+    assert_eq!(again, opening);
 }

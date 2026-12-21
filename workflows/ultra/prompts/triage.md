@@ -1,4 +1,4 @@
-The review of the branch {{run.branch}} of {{run.repo}}, for the issue #{{run.subject}}, found these `high` findings:
+The review of the branch {{run.branch}} of {{run.repo}} found these `high` findings:
 
 {{open_highs}}
 

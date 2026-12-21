@@ -19,7 +19,7 @@ tasks, kinds of points or rules by habit.
 
 Find these in the request. Ask the user, in one go, only for what it does not say and you cannot decide:
 
-- what a run takes as its `subject`, the number of an issue or a short text, and what it leaves when it ends;
+- what a run takes as its `brief`, an issue, an instruction or both, and what it leaves when it ends;
 - what can be wrong with the work, who sees it, and what is then done again;
 - how many times, and what happens after the last one;
 - what the user decides on their own;

@@ -3,7 +3,7 @@
 use flow_api::{NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
 use flow_core::channel::ChannelError;
 use flow_core::run::Opening;
-use flow_core::{Channel, Run, Runner};
+use flow_core::{Channel, OpeningError, Run, Runner};
 use http::StatusCode;
 use quoll::{Error, Response, Result};
 
@@ -27,10 +27,13 @@ impl RunsServer for App {
 
     async fn start(&self, new: NewRun) -> Result<Response<RunView>> {
         let app = self.clone();
+        let wrong =
+            |error: OpeningError| Error::new(StatusCode::UNPROCESSABLE_ENTITY, error.to_string());
         let opening = Opening {
             workflow: new.workflow,
             repo: new.repo,
-            subject: new.subject,
+            subject: new.subject.try_into().map_err(wrong)?,
+            brief: new.brief.try_into().map_err(wrong)?,
             worktree: new.worktree.map(Into::into),
             language: self.language.clone(),
         };
@@ -145,7 +148,7 @@ fn view<R: Runner>(name: &str, run: &Run<R>) -> RunView {
         name: name.to_owned(),
         workflow: opening.workflow.clone(),
         repo: opening.repo.clone(),
-        subject: opening.subject.clone(),
+        subject: opening.subject.to_string(),
         state: run.state().to_owned(),
         status: run.status().clone(),
     }
