@@ -10,6 +10,10 @@ use workflows::{POINTS, TRANSLATION, parse};
 
 #[path = "fixtures/reports.rs"]
 mod made_up;
+
+/// What flow says after a prompt when the maintainer sent the run to its state, before their words.
+const SENT: &str = "The maintainer sent the run to this task: no step of it led here, and what is above is what the \
+                    run holds so far.";
 #[path = "fixtures/workflows.rs"]
 mod workflows;
 
@@ -144,6 +148,10 @@ fn the_memory_gives_what_came_since_and_what_came_last() {
         ),
         ("{{size(all.proofread.since(last.translate))}}", "0"),
         ("{{all.proofread.points('finding')}}", "[]"),
+        // The latest of nothing is empty too.
+        ("{{latest(all.proofread).n}}", "0"),
+        ("{{latest(all.maintainer).words}}", ""),
+        ("{{latest([]).n}}", "0"),
     ] {
         assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
     }
@@ -202,6 +210,14 @@ fn the_memory_gives_what_came_since_and_what_came_last() {
             "Draft",
         ),
         ("{{latest(last.proofread).head}}", "2"),
+        // A list gives each of its entries.
+        ("{{latest(all.maintainer.filter(m, has(m.state))).n}}", "6"),
+        ("{{latest(all.proofread).n}}", "5"),
+        ("{{latest(last.translate, all.maintainer).n}}", "7"),
+        (
+            "{{latest(all.proofread.since(last.translate), last.maintainer).n}}",
+            "6",
+        ),
     ] {
         assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
     }
@@ -250,7 +266,7 @@ fn each_prompt_gives_the_words_of_the_maintainer() {
     push(&mut journal, sent("Rename it."));
     assert_eq!(
         fill(&workflow, "Fix it.", &journal),
-        "Fix it.\n\nThe maintainer sent the run to this task, and said: Rename it.\n"
+        format!("Fix it.\n\n{SENT} They said: Rename it.\n")
     );
 
     push(&mut journal, words());
@@ -259,8 +275,45 @@ fn each_prompt_gives_the_words_of_the_maintainer() {
     push(&mut journal, report("code", Done, 1, vec![]));
     assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
 
+    // With no words too: what the prompt gives is not what a step gave.
     push(&mut journal, sent(""));
-    assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
+    assert_eq!(
+        fill(&workflow, "Fix it.", &journal),
+        format!("Fix it.\n\n{SENT} They said nothing.\n")
+    );
+}
+
+/// `previous` is the report that led the run to its state: none, when the maintainer sent it there.
+#[test]
+fn previous_is_empty_when_the_maintainer_sent_the_run() {
+    let guarded = TRANSLATION.replace(
+        "size(wrong) > 0 && size(all.proofread) < 10",
+        "previous.task == 'translate'",
+    );
+    let workflow = parse(&guarded);
+    let mut journal = Vec::new();
+
+    push(&mut journal, report("translate", Done, 1, vec![]));
+    assert_eq!(fill(&workflow, "{{previous.task}}", &journal), "translate");
+
+    push(&mut journal, report("proofread", Done, 1, vec![]));
+    assert_eq!(step(&workflow, "Proofread", &journal).1, "Draft");
+
+    push(
+        &mut journal,
+        What::Restart {
+            state: "Proofread".to_owned(),
+            words: String::new(),
+        },
+    );
+    assert!(fill(&workflow, "{{previous.n}}{{previous.task}}.", &journal).starts_with("0.\n\n"));
+
+    push(&mut journal, words());
+    assert!(fill(&workflow, "{{previous.n}}{{previous.task}}.", &journal).starts_with("0.\n\n"));
+
+    push(&mut journal, report("proofread", Done, 2, vec![]));
+    assert_eq!(step(&workflow, "Proofread", &journal).1, "Published");
+    assert_eq!(fill(&workflow, "{{previous.task}}", &journal), "proofread");
 }
 
 /// A prompt can be sent before the first report: `previous` is then empty.

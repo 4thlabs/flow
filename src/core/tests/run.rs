@@ -2138,7 +2138,8 @@ async fn the_maintainer_sends_a_run_to_a_state() {
         stage.calls(),
         [
             "stop 2",
-            "send 1 Mend 0.\n\nThe maintainer sent the run to this task, and said: Mend the title.\n"
+            "send 1 Mend 0.\n\nThe maintainer sent the run to this task: no step of it led here, and what \
+             is above is what the run holds so far. They said: Mend the title.\n"
         ]
     );
     assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
@@ -2157,7 +2158,9 @@ async fn the_maintainer_sends_a_run_to_a_state() {
         stage.calls(),
         [
             "stop 1",
-            "start 3 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."
+            "start 3 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12.\n\nThe maintainer sent the \
+             run to this task: no step of it led here, and what is above is what the run holds so far. They said \
+             nothing.\n"
         ]
     );
 
@@ -2169,7 +2172,13 @@ async fn the_maintainer_sends_a_run_to_a_state() {
         .expect("it is right");
     assert!(run.turns().end(&name), "{name} has reported");
     run.restart_at("Mend", "").await.expect("it goes on");
-    assert_eq!(stage.calls(), ["send 3 Mend 0."]);
+    assert_eq!(
+        stage.calls(),
+        [
+            "send 3 Mend 0.\n\nThe maintainer sent the run to this task: no step of it led here, and what is above \
+          is what the run holds so far. They said nothing.\n"
+        ]
+    );
     run.advance().await.expect("there is nothing to do");
     assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
 
@@ -2199,7 +2208,8 @@ async fn the_maintainer_sends_a_run_to_a_state() {
     assert_eq!(
         stage.calls(),
         [
-            "start 4 [4thlabs/flow #12 read] Read.\n\nThe maintainer sent the run to this task, and said: Read it again.\n"
+            "start 4 [4thlabs/flow #12 read] Read.\n\nThe maintainer sent the run to this task: no step of it led \
+             here, and what is above is what the run holds so far. They said: Read it again.\n"
         ]
     );
 
@@ -2261,7 +2271,8 @@ async fn an_ended_run_goes_on_in_its_worktree() {
     assert_eq!(
         stage.calls(),
         [
-            "start 3 [4thlabs/flow #12 read] Read.\n\nThe maintainer sent the run to this task, and said: Read it again.\n"
+            "start 3 [4thlabs/flow #12 read] Read.\n\nThe maintainer sent the run to this task: no step of it led \
+             here, and what is above is what the run holds so far. They said: Read it again.\n"
         ]
     );
     assert_eq!(
@@ -2398,7 +2409,8 @@ async fn a_restart_that_flow_did_not_keep_is_done_at_its_next_start() {
         stage.calls(),
         [
             "stop 1",
-            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 0 anew.\n\nThe maintainer sent the run to this task, and said: x\n"
+            "start 3 [4thlabs/flow #12 mend] (Be brief.) Mend 0 anew.\n\nThe maintainer sent the run to this task: \
+             no step of it led here, and what is above is what the run holds so far. They said: x\n"
         ]
     );
     assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));

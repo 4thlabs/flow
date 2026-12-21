@@ -567,21 +567,33 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         entries.clone()
     }
 
-    /// What `latest(a, b)` gives: the one of these reports or messages that came last.
+    /// What `latest(a, b)` gives: the one of these reports or messages, or of those of these lists, that came last.
     fn latest(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
         if call.target.is_some() || values.is_empty() {
             self.add(format!("{LATEST:?} is written `latest(report, report)`"));
             return Shape::Any;
         }
 
-        if !values.iter().all(Shape::is_entry) {
-            self.add(format!("{LATEST:?} takes reports or messages"));
+        if !values
+            .iter()
+            .all(|value| value.is_entry() || value.is_entries())
+        {
+            self.add(format!(
+                "{LATEST:?} takes reports or messages, or lists of them"
+            ));
             return Shape::Any;
         }
 
-        let entries = values.iter().cloned();
+        let entries = values.iter().cloned().map(|value| match value {
+            Shape::List(element) => *element,
+            value => value,
+        });
 
-        entries.reduce(Shape::or).unwrap_or(Shape::Any)
+        match entries.reduce(Shape::or) {
+            // Lists that are always empty, as `[]`: the latest is an empty entry.
+            Some(Shape::Nothing) => Shape::Object(Object::Entry),
+            shape => shape.unwrap_or(Shape::Any),
+        }
     }
 
     /// Refuses a function that CEL does not have, or not with these arguments.

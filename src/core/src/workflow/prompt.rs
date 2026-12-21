@@ -82,8 +82,8 @@ impl Prompt {
     }
 
     /// The text to send, for a run of `workflow` at the end of `journal`. A text goes in as it is, and anything else as
-    /// JSON. What goes in is never read again for a `{{`. When the maintainer sent the run to its state with words, they
-    /// come after it, whatever the prompt says: the agent must know why it is there.
+    /// JSON. What goes in is never read again for a `{{`. When the maintainer sent the run to its state, flow says it
+    /// after it, with their words, whatever the prompt says: the agent must know why it is there.
     ///
     /// # Errors
     ///
@@ -105,8 +105,14 @@ impl Prompt {
         }
 
         if let Some(words) = words_of_restart(journal) {
+            let said = match words {
+                "" => "They said nothing.".to_owned(),
+                words => format!("They said: {words}"),
+            };
+
             filled = format!(
-                "{}\n\nThe maintainer sent the run to this task, and said: {words}\n",
+                "{}\n\nThe maintainer sent the run to this task: no step of it led here, and what is above is what \
+                 the run holds so far. {said}\n",
                 filled.trim_end()
             );
         }

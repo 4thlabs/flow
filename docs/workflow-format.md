@@ -69,7 +69,8 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
 - a kind of `r.points(kind)` that the workflow does not declare;
-- `since` or `latest` of what is neither a report nor a message, and `points` of what is no report;
+- `since` of what is neither a report nor a message, `latest` of what is neither that nor a list of them, and `points`
+  of what is no report;
 - a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard or a rule that cannot give true or false.
 
@@ -112,20 +113,24 @@ which take far less time to read than a task. Expressions read it under these na
 | Name | What it is |
 | --- | --- |
 | `report` | the report of the task of the state: the one that comes, for a guard or a rule. A prompt does not read it, as it has not come |
-| `previous` | the report before it: the one that led the run to the state |
+| `previous` | the report that led the run to the state: the one before `report`, or none when the maintainer sent the run there since |
 | `last.<task>` | the last report of a task of the workflow, or an empty one when there is none |
 | `all.<task>` | every report of a task, in order |
 | `last.maintainer`, `all.maintainer` | the last message of the maintainer and all of them, each with `n`, `words`, and `to`, `answers` or `state`; the last is `n` 0 when there is none |
 | `r.points(kind)` | the points of a kind of the report `r`, as `report.points('finding')`: `r.points` gives them all |
 | `xs.points(kind)` | the points of a kind of every report of the list `xs`, in order, as `all.check.points('finding')` |
 | `xs.since(r)` | those of `xs`, a list of reports or of messages, that came after `r`, a report or a message: their `n` is greater |
-| `latest(a, b)` | the one of these reports or messages that came last: the greatest `n` |
+| `latest(a, b)` | the one of these reports or messages that came last: the greatest `n`. A list gives each of its entries, as `latest(all.maintainer.filter(m, has(m.state)))` |
 
 - **A report has the `n` of its entry**, and an empty one has `n` 0, no task and no point. "Since" compares them: the
   maintainer spoke since the last check when `last.maintainer.n > last.check.n`, and the writes since the last check
   are `all.write.since(last.check)`: all of them when there is no check yet, as its `n` is 0.
-- **`latest` gives the first of those that have the same `n`**, as two empty ones do. Of a report and a message, it
-  gives what has their `n` only: flow refuses any other key of it, and its `points`.
+- **`latest` gives the first of those that have the same `n`**, as two empty ones do, and an empty one when it has no
+  entry, as of an empty list. Of a report and a message, it gives what has their `n` only: flow refuses any other key
+  of it, and its `points`.
+- **`previous` is empty when no report led the run to its state**: before the first report, and when the maintainer
+  sent the run there, until the task of the state reports. A guard of that state then reads an empty `previous`, as its
+  prompt did.
 - **Only a report that is `done` or `nothing_to_do` is in it**: flow handles the others itself.
 - **A rule reads the memory before the report that comes**, which is `report`: `last` and `all` do not have it yet. A
   guard reads it once the report is there.
@@ -259,9 +264,10 @@ What the maintainer said: {{all.maintainer}}
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
 - `report` is not in a prompt, nor in a `let` that it uses, as the report of the task has not come: flow refuses it
-  there. `previous` is the one that led the run to the state, empty before the first report, as in the prompt of the
-  first task.
-- When the maintainer sent the run to the state with words, flow adds them after the prompt: see "A run sent to a state".
+  there. `previous` is the one that led the run to the state, empty when none did: before the first report, as in the
+  prompt of the first task, and when the maintainer sent the run there.
+- When the maintainer sent the run to the state, flow says it after the prompt, with their words: see "A run sent to a
+  state".
 
 ## The agents
 
@@ -492,8 +498,9 @@ journal: to take again a run that ended, at a later step, or to send one back. T
 - **The journal says it first**, with an entry that has `state`: a guard reads in `last.maintainer` that the run was
   sent there. The run
   does not act on the report of the task that it leaves.
-- **The agent of the task gets the words**, after its prompt, whatever the workflow: flow adds them to each prompt of the
-  task until it is over, as when its agent is started again. When flow stops
+- **The agent of the task is told**, after its prompt, whatever the workflow: that the maintainer sent the run there,
+  that no step of it led there, and what is above is what the run holds so far, then their words, or that they said
+  none. flow adds it to each prompt of the task until it is over, as when its agent is started again. When flow stops
   between that entry and the run at its state, it puts the run there at its next start: paused, as its agent may have
   been stopped, in the queue after its end, or ended at a state that ends the run.
 - **A run at work, asking or paused has its agent stopped first**, as `runs_stop` does: when one cannot be stopped, the
@@ -506,9 +513,17 @@ journal: to take again a run that ended, at a later step, or to send one back. T
 - **A worktree that is gone, as removed by hand, is not made again**, as it would not have the work of the run. flow
   forgets one that it made for a run that ended, which then does not go on. At the start of a task, it pauses the run.
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
-- **A prompt may be filled before the first report**, when the run is sent to its state then: `previous` is then
-  empty, with no task, no outcome and no point. Nor is `previous` always the one that a state expects, after another
-  task: a prompt that needs the report of one task reads `last.<task>`.
+- **No report led the run there**: `previous` is empty, with no task, no outcome and no point, in the prompt of the
+  task as at its guards. A prompt or a guard that needs the report of a task reads `last.<task>`.
+- **A workflow is right on the ways of its guards, and safe after a send.** Each expression has a value for any
+  journal: flow checks its form when it reads it, and the simulation its value. It gives what it means on a journal
+  that the guards make, which the cases hold. On a journal that only a send makes, the run ends or comes to the task
+  that asks the maintainer, and each value that a prompt gives is what the prompt says it is, such as the findings of
+  the last check: what the task does with it is in the maintainer's words.
+- **A count of patience starts again when the maintainer decided**: how many times a loop went round with nobody told
+  counts from the last send, or the last answer of the task that asks them, as
+  `latest(last.ask, all.maintainer.filter(m, has(m.state)))`. A count of what happened, as whether there is an earlier
+  check to compare with, reads all.
 - **Words with no state are refused**: `runs_say` gives them to the agent. With no state, `runs_restart` starts the task
   of a paused run again, as in "An agent that stops".
 

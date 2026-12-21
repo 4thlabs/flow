@@ -239,7 +239,15 @@ fn a_wrong_name_in_an_expression_is_refused() {
         ),
         (
             "latest(report, report.head).n > 0",
-            "\"latest\" takes reports or messages",
+            "\"latest\" takes reports or messages, or lists of them",
+        ),
+        (
+            "latest(report, [report.head]).n > 0",
+            "\"latest\" takes reports or messages, or lists of them",
+        ),
+        (
+            "latest(all.proofread, all.maintainer).words == ''",
+            "a report or a message has no key \"words\"",
         ),
         (
             "latest(report, last.maintainer).words == ''",
@@ -540,6 +548,9 @@ fn an_expression_can_use_the_words_of_the_memory() {
         "size(all.proofread.since(last.maintainer).since(previous)) > 0",
         "latest(last.translate, last.proofread).task == 'proofread'",
         "latest(report).n > latest(last.translate, last.maintainer).n",
+        "latest(all.maintainer.filter(m, has(m.state))).words == ''",
+        "size(latest(all.proofread).points('finding')) > 0",
+        "latest(last.translate, all.proofread, []).task == 'proofread'",
         "all.proofread.since(last.translate).points('finding').exists(p, p.severity == 'high')",
         "(all.translate + all.proofread).points('finding').all(p, p.id != '')",
         "all.proofread.filter(r, r.n > 1).points('finding') == []",
