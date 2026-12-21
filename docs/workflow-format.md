@@ -17,7 +17,7 @@ state, task or guard.
    it, the last report of each task and all of them, and the maintainer's messages. flow rebuilds it from the journal,
    which stays the only truth, and a workflow writes none. See "The memory".
 4. **`[let]` names an expression**, to use it again. It is flow's, not CEL's: see "The let expressions".
-5. **`again` names the earlier finding that came back**: see "A bug that comes back".
+5. **A triage says whether a type of bug came back**, by the outcome of its report: see "A bug that comes back".
 6. **flow validates a report when it arrives**, through an MCP tool: a wrong one is refused at once, with its problems,
    and the agent mends it. Beyond its form, flow checks what only it knows, such as `head`, the worktree's `HEAD`, and
    its points against the kinds that the workflow declares: see "The kinds of points". The rest is the workflow's, in
@@ -31,7 +31,9 @@ state, task or guard.
 10. **flow fills the prompts**, and what is between `{{` and `}}` is CEL too: see "The prompts".
 11. **Only a `high` holds a review.** A review nearly always finds something. With no `high`, the branch goes to the pull
     request, which lists the `low` left. With one, the fix takes every finding of the review, `low` included. `ultra`
-    does 3 reviews at most: a `high` of the third one gets its own issue (R2), and the branch goes to the pull request.
+    fixes what its first 3 reviews find: from the third one, a `high` is fixed no more (T2, R2), unless it is a type
+    of bug that comes back, which is studied and fixed at the third one too (T1): the branch goes to the pull request,
+    which lists it for the maintainer. No agent opens an issue for it.
 12. **There is no judge.** A choice that takes a model is a task like another: an agent reads, and its report says.
 13. **An MCP tool is a route of the contract**, declared with [quoll](https://github.com/4thlabs/quoll) in `flow-api`,
     which serves it as a tool. flow has no MCP code of its own.
@@ -160,7 +162,7 @@ Every task ends with the same report, whatever the workflow: one JSON object, an
   "head": "3e03c9e42718473aa607252aab95aa4533f4c428",
   "summary": "Two findings, one high: the deadline of a call is lost on a retry.",
   "points": [
-    {"kind": "finding", "id": "F3", "severity": "high", "again": "F1", "where": "src/client.rs:42",
+    {"kind": "finding", "id": "F3", "severity": "high", "where": "src/client.rs:42",
      "text": "A retry drops the deadline.",
      "detail": "send with a 1 s deadline, the first try fails: the retry waits 30 s. Fix: pass the deadline to retry()."},
     {"kind": "follow_up", "where": "src/pool.rs:10", "text": "The pool copies the retry loop of the client."}
@@ -217,7 +219,7 @@ same for every workflow.
 about = "Something to fix."
 keys.id       = "id: Its name, kept when the same one is found again."
 keys.severity = "high | low: How much it weighs."
-keys.again    = "text?: The `id` of the earlier finding of the same type."
+keys.detail   = "text?: What shows it, and how to fix it."
 ```
 
 - **A form is `text`, `id`, `texts`**, a list of texts, **or the values that the key takes**, two or more, as
@@ -235,7 +237,7 @@ The kinds of `ultra` and `fast`:
 
 | `kind` | What it is | Its keys |
 | --- | --- | --- |
-| `finding` | something to fix | `text`, `id` (of the form `id`), `severity` (`high` or `low`), `where`; `detail`. In `ultra`, `root`, the fix that would have prevented it, and `again`, the `id` of an earlier finding of the same type |
+| `finding` | something to fix | `text`, `id` (of the form `id`), `severity` (`high` or `low`), `where`; `detail` |
 | `fixed` | a finding that the task was sent, and fixed | `text`, `id`; `detail`, its test |
 | `departure` | what the issue or a finding says, what was done instead, and why | `text`; `id`, when it is about a finding; `detail` |
 | `follow_up` | something seen outside the task, and left alone | `text`, `where`; `detail` |
@@ -252,10 +254,10 @@ point that breaks a rule, after its own problems, in the order of the points, th
 
 ```toml
 [points.finding.check]
-"`again` is only on a `high`" = "!has(point.again) || point.severity == 'high'"
+"a `high` says what shows it, in `detail`" = "point.severity != 'high' || has(point.detail)"
 ```
 
-The agent reads `point 1, a finding "F1": \`again\` is only on a \`high\``.
+The agent reads `point 1, a finding "F1": a \`high\` says what shows it, in \`detail\``.
 
 - **A rule reads `point`**, each point of its kind in turn, and the memory before the report that comes: `report` is
   that report, and `last` and `all` what was there before it. A `let` reads the same, but not `point`.
@@ -268,11 +270,7 @@ The agent reads `point 1, a finding "F1": \`again\` is only on a \`high\``.
   its report. The workflow is wrong, not the report: the maintainer mends it, starts flow again for it to read it, then
   restarts the task, as the pause says. When flow or another rule refuses the report all the same, the agent mends it
   first, and the rule is told once nothing else is wrong.
-- **A workflow with no rule takes any finding**, such as a `low` with `again`: `again` and `root` mean what its prompts
-  and its guards make of them.
-
-`ultra` has four rules of a finding, for "A bug that comes back": `root` and `again` only on a `high`, `again` names a
-`high` of an earlier review, and a `high` with the `id` of an earlier `high` names it in `again`, else takes a new id.
+- **A workflow with no rule takes any point of the form of its kind**: `ultra` and `fast` have none.
 
 ### The findings of a pull request
 
@@ -281,8 +279,10 @@ the CI has ended, and the review of a bot when the repository has one. P1 sends 
 a red job, an open review thread.
 
 In `ultra`, the severity decides what follows the fix. After a fix of `low` findings alone, no review reads the code again
-(F1), unless the maintainer spoke since the last one: no review has read what the fix makes of it. After 3 reviews, none
-follows (F3). In `fast`, none ever does. A conflict and a red job are `high`, as their fix changes the code.
+(F1), unless the maintainer spoke since the last one: no review has read what the fix makes of it. A review follows
+every fix of a `high` (F2), after 3 reviews too: it then only checks, and the pull request lists a `high` that it finds. So
+the looks at the pull request that found something count since the last `stuck`, whatever reviews came between them.
+In `fast`, no review ever follows. A conflict and a red job are `high`, as their fix changes the code.
 
 - The developer fixes what a thread asks, or says why not, and gives an `answer` point. At the next `pr` task, the agent
   of the forge posts it and closes the thread.
@@ -458,20 +458,20 @@ flow evaluates those that are a `let` first, then adds them to the context. So:
 
 - a `let` can use another, in any order, and is evaluated only when a guard needs it;
 - it has no parameter: it is a value, not a function;
-- it must never fail, as it is evaluated before the expression that uses it: a test there, such as `has(p.again) &&`,
-  does not protect it. So `p.again` read with no `has` is not a `let`;
+- it must never fail, as it is evaluated before the expression that uses it: a test there, such as `has(p.detail) &&`,
+  does not protect it. So `p.detail` read with no `has` is not a `let`;
 - flow refuses, when it reads a workflow, a `let` that uses itself, and a name that is neither a `let` nor one flow
   gives.
 
-When an expression has no value all the same, such as `p.again` read with no `has`, flow takes no transition, and says
+When an expression has no value all the same, such as `p.detail` read with no `has`, flow takes no transition, and says
 which expression and why.
 
 It also compares the keys that an expression reads with the form of the memory and of the points. CEL finds
 `report.outcom` only when it evaluates it.
 
-**A key left out must not become `null`**: `has(p.again)` is true for a `null`. A struct whose `again` is an
+**A key left out must not become `null`**: `has(p.detail)` is true for a `null`. A struct whose `detail` is an
 `Option<String>` gives one, unless the field has `#[serde(skip_serializing_if = "Option::is_none")]`. The raw JSON has the
-same trap when an agent writes `"again": null`. So flow reads the report into its type, where such a `null` is a key
+same trap when an agent writes `"detail": null`. So flow reads the report into its type, where such a `null` is a key
 left out, and writes that type to the journal, never the agent's JSON.
 
 ## The cases
@@ -509,18 +509,24 @@ workflow only.
 
 ## A bug that comes back
 
-The question is whether the loop goes round on one problem. The reviewer of `ultra` reads the earlier reviews, so it names
-the earlier finding, in `again`. Two bugs of one family rarely look alike: one is in the order of the steps of a
-function, the other in what Orca does with a branch, and a reviewer that compares symptoms sees no family. So it writes
-the `root` of each `high`, the fix that would have prevented it beyond its line, and compares roots: `again` follows
-from that comparison. Two examples:
+The question is whether the loop goes round on one problem. In `ultra`, the reviewer only finds, and says how much each
+finding weighs. From the second review, a task of its own, `triage`, compares the `high` findings of the review with
+those of the earlier ones, and says by its outcome whether one is of their family: `done` when one is, with the
+findings of the family and their root in its `summary`, and `nothing_to_do` when none is. No kind of point nor rule is
+needed for it, as a guard reads the outcome.
+
+Two bugs of one family rarely look alike: one is in the order of the steps of a function, the other in what Orca does
+with a branch, and a triage that compares symptoms sees no family. So it finds the root of each `high`, the fix that
+would have prevented it beyond its line, and compares roots. Two examples:
 
 - the same root: a branch lost when flow stops while it removes a worktree, then a branch that Orca deletes at the next
   restart. Both come from a branch that flow reads from the worktree and from Orca, rather than keeping it itself;
 - not the same root: two missing tests, of two behaviours.
 
-A bug that comes back is studied before its next fix (R3): the study fixes its family, rather than the fixes piling up.
-The rules of `ultra` hold `again` to an earlier `high`, so that R3 counts right.
+A type of bug that comes back is studied before its next fix (T1), at the second review and at the third: the study
+fixes its family, rather than the fixes piling up. The first review has no earlier one to compare with, and a review
+after the third only checks: neither has a triage. With no family, the `high` of the second review is fixed (T3), and
+the one of the third is left to the maintainer, in the pull request (T2).
 
 ## The maintainer
 
@@ -562,8 +568,7 @@ journal: to take again a run that ended, at a later step, or to send one back. T
 - **A run in the queue stays there**, at its new state. A stopped run does not go on.
 - **A prompt may be filled before the first report**, when the run is sent to its state then: `previous` is then
   empty, with no task, no outcome and no point. Nor is `previous` always the one that a state expects, after another
-  task: the study and the issues of `ultra` read the last review, with what was fixed since, in `open_back` and
-  `open_highs`.
+  task: the triage and the study of `ultra` read the last review, with what was fixed since, in `open_highs`.
 - **Words with no state are refused**: `runs_say` gives them to the agent. With no state, `runs_restart` starts the task
   of a paused run again, as in "An agent that stops".
 
@@ -585,7 +590,9 @@ for the maintainer without holding a place in the queue, and the merge is theirs
 run sent to `Fix`, with their words: it ends at the pull request again.
 
 **The pull request holds what the maintainer reads before the merge**: what changes, what the reviews found, what was
-fixed, and what is left open, as the prompt of `pr` says.
+fixed, and what is left open, as the prompt of `pr` says. When the run ends, they are sent the `summary` of its last
+report, the one of `pr`: the link of the pull request, each `departure`, each `follow_up` and each point left open. No
+agent opens an issue for them: what becomes one is the maintainer's choice.
 
 A question ends the agent's turn, not its task:
 

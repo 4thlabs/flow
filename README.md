@@ -100,19 +100,22 @@ flowchart LR
   You([you]) -.->|runs_restart, with your words| Fix
 ```
 
-**`ultra`, for the rest**: it reviews again after a serious fix, with 3 reviews at most in all. A bug that comes back is studied before its
-next fix, and what is still serious after the last review gets its own issue.
+**`ultra`, for the rest**: it reviews again after each serious fix. From the second review, a triage says whether what
+is serious is of the family of an earlier bug: a type of bug that comes back is studied before its next fix. From the
+third review, what else is serious is fixed no more: the pull request lists it, for you to decide.
 
 ```mermaid
 flowchart LR
   Dev --> Review
   Dev -->|already done| End
   Review -->|nothing serious| PR
-  Review -->|to fix| Fix
-  Review -->|the same bug again| Study
-  Review -->|still serious the third time| FollowUp
+  Review -->|serious, the first time| Fix
+  Review -->|serious, the second and third time| Triage
+  Review -->|serious, after the third time| PR
+  Triage -->|the same type of bug again| Study
+  Triage -->|another bug, the second time| Fix
+  Triage -->|another bug, the third time| PR
   Study --> Fix
-  FollowUp --> PR
   Fix -->|serious| Review
   Fix -->|minor| PR
   PR -->|conflict, red CI, open thread| Fix
@@ -122,8 +125,9 @@ flowchart LR
 
 In both, the pull request and its fixes go round until its CI is green, with no conflict and no open thread: when the
 fixes do not work, an agent says why and asks you what to do. A run ends at that pull request, and the merge is yours.
-For a change that you want then, `runs_restart` with the state `Fix` and your words has the run go on, and it ends at
-the pull request again.
+You are then told what the agents did otherwise than asked, what they saw outside their task, and what is left open:
+no issue is opened for you. For a change that you want then, `runs_restart` with the state `Fix` and your words has
+the run go on, and it ends at the pull request again.
 
 ## Write a workflow
 
@@ -183,8 +187,7 @@ keys.detail = "text?: What shows it."
   `previous`.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 - **A kind of point has its rules**, under `[points.<kind>.check]`: each is a CEL expression on `point` that must
-  hold, and its key tells the agent what it broke, for it to mend its report. `ultra` holds `again` to an earlier
-  `high` finding with four of them.
+  hold, and its key tells the agent what it broke, for it to mend its report.
 
 Give it its cases in `cases.toml`, next to it: from a state, with such reports, the line that it takes.
 

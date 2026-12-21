@@ -1,6 +1,9 @@
-The same type of bug came back after its fix, on the branch {{run.branch}} of {{run.repo}}, in {{run.worktree}}:
+The same type of bug came back after its fix, on the branch {{run.branch}} of {{run.repo}}, in {{run.worktree}}. What
+the triage of the last review found:
 
-{{open_back}}
+{{last.triage.points('family')}}
+
+The `high` findings of that review, still open: {{open_highs}}
 
 The earlier reviews: {{all.review}}
 

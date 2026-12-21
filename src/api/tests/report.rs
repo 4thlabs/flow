@@ -28,7 +28,7 @@ fn the_example_of_the_note_is_read() {
 
     assert_eq!(report.outcome, Outcome::Done);
     assert_eq!(report.points[0].kind, "finding");
-    assert_eq!(report.points[0].text("again"), Some("F1"));
+    assert_eq!(report.points[0].text("severity"), Some("high"));
     assert_eq!(report.points[1].kind, "follow_up");
 }
 
