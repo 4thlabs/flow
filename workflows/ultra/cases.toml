@@ -415,16 +415,6 @@ journal = [
 has = ["F7"]
 lacks = ["F5"]
 
-# The next review checks what the last one found and a fix says it fixed.
-[[value]]
-of = "said_fixed"
-journal = [
-  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }, { kind = "finding", id = "F2", severity = "high" }] },
-  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F1" }] },
-]
-has = ["F1"]
-lacks = ["F2"]
-
 # The highs left to the maintainer are still open for a triage or a study that they send the run to, after a look at
 # the pull request with none.
 [[value]]
@@ -439,3 +429,31 @@ journal = [
 ]
 has = ["F7"]
 lacks = ["F10"]
+
+# Once a fix fixed the highs of the pull request, those left to the maintainer are not what a triage is about.
+[[value]]
+of = "open_highs"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F7", severity = "high" }] },
+  { task = "triage" },
+  { task = "pr", points = [{ kind = "finding", id = "F5", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F5" }] },
+  { sent = "Triage", says = "Look again." },
+]
+lacks = ["F5", "F7"]
+
+# A triage about the highs left to the maintainer, after a look at the pull request with none, sends no fix.
+[[case]]
+state = "Triage"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F7", severity = "high" }] },
+  { task = "triage" },
+  { task = "pr", points = [{ kind = "finding", id = "F10", severity = "low" }] },
+  { sent = "Triage" },
+  { task = "triage" },
+]
+expect = "T2"
