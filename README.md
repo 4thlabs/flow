@@ -1,8 +1,7 @@
 # flow
 
 flow takes issues to a green pull request with a team of coding agents: one codes, another one reviews, a third one
-takes care of the pull request. You give the issues, answer the questions, look at the pull requests, and send each run
-that you want merged to its merge.
+takes care of the pull request. You give the issues, answer the questions, and merge the pull requests.
 
 What the agents do, and in which order, is in a TOML file. A new workflow is a new folder, with no Rust to write.
 
@@ -13,7 +12,7 @@ You need Orca, Claude Code, and the latest stable Rust to build flow. For each r
 - add it to Orca, which makes the worktrees;
 - open it once in Claude Code, and say that you trust it. Else its agents do not start: skipping the permissions, as flow
   does, does not skip this question;
-- have the program of its forge logged in, such as `gh` for GitHub: the agents open and merge the pull requests with it.
+- have the program of its forge logged in, such as `gh` for GitHub: the agents open the pull requests with it.
 
 1. Build it: `cargo build --release -p flow-server`. Its page, which draws the workflows, needs Node 24 and
    [`cargo quoll`](docs/web.md): `npm ci --prefix web && cargo quoll build`.
@@ -98,11 +97,7 @@ flowchart LR
   Fix --> PR
   PR -->|conflict, red CI, open thread| Fix
   PR -->|ready| End
-  You([you]) -.->|runs_restart| Merge
-  Merge -->|you want a change| Fix
-  Merge -->|it moved meanwhile| PR
-  PR -->|ready again, same code| Merge
-  Merge -->|you say yes| End
+  You([you]) -.->|runs_restart, with your words| Fix
 ```
 
 **`ultra`, for the rest**: it reviews again after a serious fix, with 3 reviews at most in all. A bug that comes back is studied before its
@@ -122,17 +117,13 @@ flowchart LR
   Fix -->|minor| PR
   PR -->|conflict, red CI, open thread| Fix
   PR -->|ready| End
-  You([you]) -.->|runs_restart| Merge
-  Merge -->|you want a change| Fix
-  Merge -->|it moved meanwhile| PR
-  PR -->|ready again, same code| Merge
-  Merge -->|you say yes| End
+  You([you]) -.->|runs_restart, with your words| Fix
 ```
 
-In both, when the fixes do not work, an agent says why and asks you what to do. A run ends at a green pull request: once
-you looked at it, `runs_restart` with the state `Merge` has it merged. When the pull request moved meanwhile, the run
-goes back to `Merge` once it is ready again, with no change of its code. A change that you ask for there goes back to `Fix`, and the run ends at the
-pull request again.
+In both, the pull request and its fixes go round until its CI is green, with no conflict and no open thread: when the
+fixes do not work, an agent says why and asks you what to do. A run ends at that pull request, and the merge is yours.
+For a change that you want then, `runs_restart` with the state `Fix` and your words has the run go on, and it ends at
+the pull request again.
 
 ## Write a workflow
 
