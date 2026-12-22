@@ -504,8 +504,10 @@ is filled and must give it, and the answer is drawn and checked. When each look 
 task as many times as `asks` says, then once more, which flow must refuse. Each answer is a task in `most`. Now and
 then, the maintainer sends a run to a state, even one that has ended. With
 `FLOW_RUNS`, each line of `next` is taken at least once: the 40 runs of the default may not try one that only a long way
-takes, and the CI goes through 300. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
-workflow only.
+takes. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one workflow only. The
+simulation goes through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS` is given, as its runs
+take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 in a job of their own, when a commit
+changes `workflows/`, `src/core/` or `Cargo.lock`.
 
 ## The maintainer
 
