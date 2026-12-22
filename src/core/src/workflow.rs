@@ -100,6 +100,7 @@ struct WorkflowFile {
 struct TaskFile {
     prompt: String,
     agent: Spanned<String>,
+    about: Option<Spanned<String>>,
     #[serde(default)]
     asks: BTreeMap<String, Spanned<u32>>,
 }
@@ -411,12 +412,14 @@ fn tasks(
 ) -> BTreeMap<String, Task> {
     let mut tasks = BTreeMap::new();
     let mut asked = Vec::new();
+    let mut abouts = Vec::new();
 
     for (
         name,
         TaskFile {
             prompt,
             agent,
+            about,
             asks,
         },
     ) in files
@@ -449,13 +452,38 @@ fn tasks(
             most.insert(to, times);
         }
 
+        let about = about.map(|about| {
+            let at = about.span().start;
+            let about = about.into_inner();
+
+            if about.trim().is_empty() {
+                finder.add(
+                    at,
+                    format!("the `about` of {name:?} is empty: leave it out"),
+                );
+            }
+
+            abouts.push((name.clone(), at));
+            about
+        });
         let task = Task {
             prompt,
             agent,
+            about,
             asks: most,
         };
 
         tasks.insert(name, task);
+    }
+
+    // Only an agent that may ask a task reads its `about`.
+    for (name, at) in abouts {
+        if !asked.iter().any(|(_, to, _)| *to == name) {
+            finder.add(
+                at,
+                format!("the task {name:?} has `about`, but no task asks it: leave it out"),
+            );
+        }
     }
 
     for (name, to, at) in asked {

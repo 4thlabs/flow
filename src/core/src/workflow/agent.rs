@@ -56,6 +56,8 @@ pub struct Task {
     pub prompt: String,
     /// The name of the agent that does it.
     pub agent: String,
+    /// What it is for, in a sentence, to a task that may ask it: flow tells it after the prompt of that task.
+    pub about: Option<String>,
     /// The tasks that its agent may ask while it does it, each with the most times in one of its turns.
     pub asks: BTreeMap<String, u32>,
 }

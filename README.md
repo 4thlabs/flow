@@ -226,7 +226,8 @@ keys.detail = "text?: What shows it."
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 - **An agent may ask another task**, when its task says so with `asks`, as `write = { ..., asks = { check = 2 } }`: it
   reports `needs_answer`, flow starts that task with the question, and gives its report to the agent that asked, which
-  goes on. No state is needed for it either, and the answer is in `last.check`.
+  goes on. No state is needed for it either, and the answer is in `last.check`. flow tells the agent after its prompt
+  whom it may ask, with the `about` of each task, what it is for, and how many times are left.
 - **A kind of point has its rules**, under `[points.<kind>.check]`: each is a CEL expression on `point` that must
   hold, and its key tells the agent what it broke, for it to mend its report.
 

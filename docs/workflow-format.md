@@ -54,7 +54,7 @@ The paths of `prompt` and of `system` start from the folder of the workflow.
 | `description` | what the workflow is for, in a sentence: the maintainer's session chooses by it |
 | `first` | the state where a run starts |
 | `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `stateless`, a new conversation for each task, is true when left out. `system`, the files added to its system prompt, can be left out |
-| `[tasks]` | for each one, `prompt`, its file, and `agent`. `asks`, the tasks that its agent may ask and how many times in one of its turns, as `{ check = 2 }`, can be left out: see "A question to another task" |
+| `[tasks]` | for each one, `prompt`, its file, and `agent`. `asks`, the tasks that its agent may ask and how many times in one of its turns, as `{ check = 2 }`, and `about`, what the task is for, to a task that may ask it, can be left out: see "A question to another task" |
 | `[let]` | a name for each expression. It can be left out |
 | `[points.X]` | a kind of point of its reports: `about`, what it is, `keys`, and `check`, its rules. See "The kinds of points". It can be left out, for a workflow whose reports have none but `question` |
 | `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run |
@@ -68,6 +68,7 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a `let` that uses itself, or has the name of something else, such as `report`;
 - a task called `maintainer`: `last.maintainer` is theirs;
 - in `asks`, a task that does not exist, one that has `asks` itself, one of the same agent, and 0 times;
+- an `about` on a task that no task asks, and an empty one;
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
 - a kind of `r.points(kind)` that the workflow does not declare;
@@ -282,6 +283,8 @@ What the maintainer said: {{all.maintainer}}
   state".
 - When another task asks the task, flow says after its prompt which one asks, and the questions: see "A question to
   another task".
+- After the prompt of a task that has `asks`, and after the words of the maintainer, flow says each task that its agent
+  may ask, with its `about` and how many times are left in this turn: the prompt need not say it.
 
 ## The agents
 
@@ -582,12 +585,15 @@ workflow's: flow supposes no lead.
 ```toml
 [tasks]
 write = { prompt = "prompts/write.md", agent = "writer", asks = { check = 2 } }
-check = { prompt = "prompts/check.md", agent = "reader" }
+check = { prompt = "prompts/check.md", agent = "reader", about = "A check of what you have committed, before you build more on it." }
 ```
 
 - **`asks` names the tasks that the agent may ask while it does its task, each with how many times in one of its
   turns.** The count starts again when the task starts again from a state, and when the maintainer sends the run to a
   state. It is a number, not CEL: a question takes no line of `next`, so a run that asks still ends.
+- **flow tells the agent whom it may ask**, after the prompt of its task: each task of `asks`, with its `about`, what
+  it is for, and how many times are left in this turn. `about` is a sentence to the agent that asks, as the `about` of a
+  kind of point is; left out, flow gives the name and the count only.
 - **A task asked asks nobody but the maintainer**, and has another agent than the one that asks it, which would wait
   for itself.
 - **The agent reports `needs_answer`**, with `question` points that all name the task with `to`, and stops. flow
