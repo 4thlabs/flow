@@ -33,10 +33,12 @@ to_fix     = "look.points('finding')"
 # What to do about them, for the fix: the maintainer's answer to `stuck`, and the experts asked since, which the
 # developer reads again when it lost its conversation.
 advice     = "(all.stuck + all.architect + all.security).since(look)"
-# What the review found, and the flaws that the specialist of security found since, which no review reads, that no
-# fix fixed since, high too, as no other review follows: the pull request lists it.
+# What the review found and no fix fixed since, high too, as no other review follows, and the flaws that the specialist
+# of security found since, which no review reads: the pull request lists them.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
-left       = "(last.review.points('finding') + all.security.since(last.review).points('finding')).filter(p, !(p.id in fixed))"
+# A flaw is fixed by a fix after the last report of the specialist that found it: one found again is open again.
+flaws      = "all.security.since(last.review).points('finding').filter(p, !(p.id in all.fix.since(latest(all.security.filter(r, r.points('finding').exists(q, q.id == p.id)))).points('fixed').map(q, q.id)))"
+left       = "last.review.points('finding').filter(p, !(p.id in fixed)) + flaws"
 # The ids that a finding took, for a new one to take another: a `fixed` names its finding by its id alone.
 taken      = "(all.review + all.pr + all.security).points('finding').map(p, p.id)"
 # The pull request goes round: more than three looks at it found something since the maintainer said where the run

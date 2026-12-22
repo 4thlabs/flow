@@ -311,3 +311,27 @@ journal = [
   { task = "review", head = 3, points = [{ kind = "finding", id = "F2", severity = "high" }] },
 ]
 lacks = ["\"task\":\"stuck\""]
+
+# A lead that lost its conversation, after it asked a review, reads the red job and what `stuck` said in `all`: the
+# review that it asked is the last look.
+[[value]]
+of = "look.points('finding')"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "ci-test", severity = "high" }] },
+  { task = "stuck", head = 2 },
+  { task = "review", head = 2, answers = "lead" },
+]
+lacks = ["ci-test"]
+
+[[value]]
+of = "all"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "ci-test", severity = "high" }] },
+  { task = "stuck", head = 2 },
+  { task = "review", head = 2, answers = "lead" },
+]
+has = ["ci-test", "\"task\":\"stuck\""]

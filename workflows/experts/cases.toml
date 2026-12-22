@@ -226,3 +226,18 @@ lacks = ["S1"]
 of = "taken"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
 has = ["F1"]
+
+# A flaw that a fix fixed, and that the specialist finds again during the next fix, is open again.
+[[value]]
+of = "left"
+journal = [
+  { task = "code", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
+  { task = "fix", head = 3, points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "S1" }] },
+  { task = "pr", head = 3, points = [{ kind = "finding", id = "ci-test", severity = "high" }] },
+  { task = "security", head = 3, answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
+  { task = "fix", head = 4, points = [{ kind = "fixed", id = "ci-test" }] },
+]
+has = ["S1"]
+lacks = ["F1"]
