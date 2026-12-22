@@ -111,10 +111,12 @@ What flow needs to go on after a stop, such as the task under way and its termin
 
 ## The memory
 
-flow keeps the memory of a run, and a workflow writes none. flow rebuilds it from the whole journal each time that it
-reads an expression: for a guard, a prompt or a report that comes. So it keeps nothing that the journal does not say,
-and a change of the workflow, a stop or a case of `cases.toml` reads it the same. A journal has some tens of entries,
-which take far less time to read than a task. Expressions read it under these names:
+flow keeps the memory of a run, and a workflow writes none. flow builds it from the journal, entry by entry, for a
+guard, a prompt or a report that comes: what it keeps is derived from the entries alone. A run builds it from the first
+entry at each of these, which come once in a turn of an agent. The simulation, which decides far more often, keeps one
+memory for each run, which takes only the entries that came since, and reads again from its first entry a journal
+shorter than the one it followed. So the memory holds nothing that the journal does not say, and a change of the
+workflow, a stop or a case of `cases.toml` reads it the same. Expressions read it under these names:
 
 | Name | What it is |
 | --- | --- |

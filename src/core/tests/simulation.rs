@@ -23,7 +23,7 @@ use std::{env, thread};
 use cases::{Cases, folders};
 use flow_api::{Outcome, Point, Report, Said};
 use flow_core::journal::{Entry, What, reports};
-use flow_core::workflow::{Facts, Form, Kind, Loaded, Points, QUESTION, Workflow};
+use flow_core::workflow::{Facts, Form, Kind, Loaded, Memory, Points, QUESTION, Workflow};
 use flow_core::{CheckError, check};
 use made_up::{answer, push, question, report, run, step, words};
 
@@ -63,11 +63,12 @@ impl Draw {
 }
 
 /// A made-up report that `workflow` takes: as an agent mends the one that its checks refuse, another one is drawn, up to
-/// `MENDS` times.
+/// `MENDS` times. `memory` follows `journal`.
 fn mended(
     task: &str,
     head: u64,
     journal: &[Entry],
+    memory: &mut Memory,
     is_hard: bool,
     draw: &mut Draw,
     workflow: &Workflow,
@@ -81,7 +82,7 @@ fn mended(
             return Ok(what);
         };
 
-        match check(report, task, &head.to_string(), journal, workflow) {
+        match check(report, task, &head.to_string(), journal, memory, workflow) {
             Ok(()) => return Ok(what),
             Err(CheckError::Refused(_)) if tries < MENDS => tries += 1,
             Err(error) => return Err(error),
@@ -221,14 +222,21 @@ fn random_restart(
     Some(state)
 }
 
-/// Fills the prompt of `task` on `journal`, as its agent may have its conversation or a new one: one that cannot be
-/// filled panics, with the seed of the run.
-fn fill(name: &str, seed: u64, loaded: &Loaded, task: &str, journal: &[Entry]) -> Vec<String> {
+/// Fills the prompt of `task` on `journal`, which `memory` follows, as its agent may have its conversation or a new one:
+/// one that cannot be filled panics, with the seed of the run.
+fn fill(
+    name: &str,
+    seed: u64,
+    loaded: &Loaded,
+    task: &str,
+    journal: &[Entry],
+    memory: &mut Memory,
+) -> Vec<String> {
     let filled = [true, false].map(|stateless| {
         let facts = Facts { stateless, ..run() };
 
         loaded.prompts[task]
-            .fill(&loaded.workflow, journal, &facts)
+            .fill(&loaded.workflow, journal, memory, &facts)
             .unwrap_or_else(|error| panic!("{name}, seed {seed}: the prompt of {task}: {error}"))
     });
 
@@ -260,6 +268,8 @@ struct Walker<'a> {
     is_hard: bool,
     draw: Draw,
     journal: Vec<Entry>,
+    /// The memory of the run, which follows `journal`.
+    memory: Memory,
     head: u64,
     /// The tasks done since the maintainer was last told.
     quiet: u32,
@@ -300,6 +310,7 @@ impl Walker<'_> {
                     task,
                     &self.head.to_string(),
                     &self.journal,
+                    &mut self.memory,
                     workflow,
                 )
                 .unwrap_or_else(|refused| {
@@ -307,7 +318,7 @@ impl Walker<'_> {
                 });
                 push(&mut self.journal, asks);
 
-                let filled = fill(name, seed, self.loaded, to, &self.journal);
+                let filled = fill(name, seed, self.loaded, to, &self.journal, &mut self.memory);
 
                 assert!(
                     filled.iter().all(|filled| filled.contains(&text)),
@@ -321,6 +332,7 @@ impl Walker<'_> {
                     to,
                     self.head,
                     &self.journal,
+                    &mut self.memory,
                     self.is_hard,
                     &mut self.draw,
                     workflow,
@@ -341,6 +353,7 @@ impl Walker<'_> {
                 task,
                 &self.head.to_string(),
                 &self.journal,
+                &mut self.memory,
                 workflow,
             );
 
@@ -372,6 +385,7 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
         is_hard,
         draw: Draw(seed),
         journal: Vec::new(),
+        memory: workflow.memory(),
         head: 0,
         quiet: 0,
         walk: Walk::default(),
@@ -392,7 +406,14 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
     'run: loop {
         while let Some(task) = &workflow.states[&state].task {
             been.insert(state.clone());
-            fill(name, seed, loaded, task, &walker.journal);
+            fill(
+                name,
+                seed,
+                loaded,
+                task,
+                &walker.journal,
+                &mut walker.memory,
+            );
             walker.ask(task);
 
             // While its agent works, even before the first report.
@@ -426,11 +447,12 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
 
             let Walker {
                 journal,
+                memory,
                 draw,
                 head,
                 ..
             } = &mut walker;
-            let what = mended(task, *head, journal, is_hard, draw, workflow)
+            let what = mended(task, *head, journal, memory, is_hard, draw, workflow)
                 .unwrap_or_else(|refused| panic!("{name}, seed {seed}: {refused}"));
 
             push(journal, what);
@@ -441,7 +463,7 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
                 continue;
             }
 
-            let (id, to) = step(workflow, &state, journal);
+            let (id, to) = step(workflow, &state, journal, memory);
 
             walker.walk.taken.insert(id);
             state = to;

@@ -213,7 +213,7 @@ fn value_of(of: &str, workflow: &Workflow, journal: &[Entry]) -> Result<String, 
     let prompt = Prompt::parse(&format!("{{{{{of}}}}}{END}"), workflow)
         .map_err(|problems| problems.to_string())?;
     let filled = prompt
-        .fill(workflow, journal, &run())
+        .fill(workflow, journal, &mut workflow.memory(), &run())
         .map_err(|error| error.to_string())?;
     let (value, _) = filled.split_once(END).expect("the prompt ends with END");
 
@@ -265,7 +265,7 @@ impl Cases {
                 continue;
             };
 
-            match workflow.next(state, &journal) {
+            match workflow.next(state, &journal, &mut workflow.memory()) {
                 Ok(Some(taken)) if taken.id == case.expect => {}
                 Ok(Some(taken)) => {
                     wrong.push(format!("{place}: takes {}, not {}", taken.id, case.expect))
@@ -308,7 +308,7 @@ impl Cases {
                     return Err("`report` is a report of `task`".to_owned());
                 };
 
-                match workflow.refusals(&report, &journal) {
+                match workflow.refusals(&report, &journal, &mut workflow.memory()) {
                     (problems, None) => Ok(problems),
                     (_, Some(error)) => Err(error.to_string()),
                 }

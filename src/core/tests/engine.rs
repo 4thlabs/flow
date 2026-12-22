@@ -4,6 +4,7 @@ use Outcome::Done;
 use flow_api::{Outcome, Point, Said};
 
 use flow_core::journal::{Entry, What};
+use flow_core::workflow::Memory;
 use flow_core::{Prompt, Workflow};
 use made_up::{answer, finding, push, question, report, run, step, words};
 use workflows::{POINTS, TRANSLATION, parse};
@@ -18,11 +19,11 @@ const SENT: &str = "The maintainer sent the run to this task: no step of it led 
 mod workflows;
 
 /// `text` filled as a prompt.
-fn fill(workflow: &Workflow, text: &str, journal: &[Entry]) -> String {
+fn fill(workflow: &Workflow, text: &str, journal: &[Entry], memory: &mut Memory) -> String {
     let prompt = Prompt::parse(text, workflow).unwrap_or_else(|problems| panic!("{problems}"));
 
     prompt
-        .fill(workflow, journal, &run())
+        .fill(workflow, journal, memory, &run())
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -30,20 +31,30 @@ fn fill(workflow: &Workflow, text: &str, journal: &[Entry]) -> String {
 fn another_workflow_takes_its_own_transitions() {
     let workflow = parse(TRANSLATION);
     let mut journal = Vec::new();
+    let mut memory = workflow.memory();
 
     push(&mut journal, report("translate", Done, 1, vec![]));
-    assert_eq!(step(&workflow, "Draft", &journal).1, "Proofread");
+    assert_eq!(
+        step(&workflow, "Draft", &journal, &mut memory).1,
+        "Proofread"
+    );
 
     push(
         &mut journal,
         report("proofread", Done, 1, vec![finding("F1", "low", None)]),
     );
-    assert_eq!(step(&workflow, "Proofread", &journal).1, "Draft");
+    assert_eq!(
+        step(&workflow, "Proofread", &journal, &mut memory).1,
+        "Draft"
+    );
 
     push(&mut journal, report("proofread", Done, 1, vec![]));
-    assert_eq!(step(&workflow, "Proofread", &journal).1, "Published");
+    assert_eq!(
+        step(&workflow, "Proofread", &journal, &mut memory).1,
+        "Published"
+    );
 
-    let end = workflow.next(&workflow.states["Published"], &journal);
+    let end = workflow.next(&workflow.states["Published"], &journal, &mut memory);
 
     assert!(end.expect("no guard").is_none());
 }
@@ -80,11 +91,12 @@ fn a_guard_with_no_value_is_told() {
         let workflow = parse(&format!("{guarded}{POINTS}"));
         let point = Point::new("follow_up", [("text", Said::from("x"))]);
         let mut journal = Vec::new();
+        let mut memory = workflow.memory();
 
         push(&mut journal, report("proofread", Done, 1, vec![point]));
 
         let error = workflow
-            .next(&workflow.states["Proofread"], &journal)
+            .next(&workflow.states["Proofread"], &journal, &mut memory)
             .expect_err(guard);
 
         assert_eq!(error.to_string(), expected);
@@ -95,6 +107,7 @@ fn a_guard_with_no_value_is_told() {
 fn a_prompt_is_filled() {
     let workflow = parse(TRANSLATION);
     let mut journal = Vec::new();
+    let mut memory = workflow.memory();
     let trap = Point::new(
         "follow_up",
         [
@@ -128,7 +141,11 @@ fn a_prompt_is_filled() {
         ),
         ("{{'{{'}} }}", "{{ }}"),
     ] {
-        assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
+        assert_eq!(
+            fill(&workflow, prompt, &journal, &mut memory),
+            expected,
+            "{prompt}"
+        );
     }
 }
 
@@ -138,6 +155,7 @@ fn a_prompt_is_filled() {
 fn the_memory_gives_what_came_since_and_what_came_last() {
     let workflow = parse(&format!("{TRANSLATION}{POINTS}"));
     let mut journal = Vec::new();
+    let mut memory = workflow.memory();
 
     // Before the first entry, each one is empty, with `n` 0: the first of them is the latest.
     for (prompt, expected) in [
@@ -153,7 +171,11 @@ fn the_memory_gives_what_came_since_and_what_came_last() {
         ("{{latest(all.maintainer).words}}", ""),
         ("{{latest([]).n}}", "0"),
     ] {
-        assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
+        assert_eq!(
+            fill(&workflow, prompt, &journal, &mut memory),
+            expected,
+            "{prompt}"
+        );
     }
 
     let send = What::Restart {
@@ -219,7 +241,11 @@ fn the_memory_gives_what_came_since_and_what_came_last() {
             "6",
         ),
     ] {
-        assert_eq!(fill(&workflow, prompt, &journal), expected, "{prompt}");
+        assert_eq!(
+            fill(&workflow, prompt, &journal, &mut memory),
+            expected,
+            "{prompt}"
+        );
     }
 }
 
@@ -262,23 +288,24 @@ fn each_prompt_gives_the_words_of_the_maintainer() {
         words: words.to_owned(),
     };
     let workflow = parse(TRANSLATION);
+    let mut memory = workflow.memory();
 
     push(&mut journal, sent("Rename it."));
     assert_eq!(
-        fill(&workflow, "Fix it.", &journal),
+        fill(&workflow, "Fix it.", &journal, &mut memory),
         format!("Fix it.\n\n{SENT} They said: Rename it.\n")
     );
 
     push(&mut journal, words());
-    assert!(fill(&workflow, "Fix it.", &journal).ends_with("said: Rename it.\n"));
+    assert!(fill(&workflow, "Fix it.", &journal, &mut memory).ends_with("said: Rename it.\n"));
 
     push(&mut journal, report("code", Done, 1, vec![]));
-    assert_eq!(fill(&workflow, "Fix it.", &journal), "Fix it.");
+    assert_eq!(fill(&workflow, "Fix it.", &journal, &mut memory), "Fix it.");
 
     // With no words too: what the prompt gives is not what a step gave.
     push(&mut journal, sent(""));
     assert_eq!(
-        fill(&workflow, "Fix it.", &journal),
+        fill(&workflow, "Fix it.", &journal, &mut memory),
         format!("Fix it.\n\n{SENT} They said nothing.\n")
     );
 }
@@ -292,12 +319,19 @@ fn previous_is_empty_when_the_maintainer_sent_the_run() {
     );
     let workflow = parse(&guarded);
     let mut journal = Vec::new();
+    let mut memory = workflow.memory();
 
     push(&mut journal, report("translate", Done, 1, vec![]));
-    assert_eq!(fill(&workflow, "{{previous.task}}", &journal), "translate");
+    assert_eq!(
+        fill(&workflow, "{{previous.task}}", &journal, &mut memory),
+        "translate"
+    );
 
     push(&mut journal, report("proofread", Done, 1, vec![]));
-    assert_eq!(step(&workflow, "Proofread", &journal).1, "Draft");
+    assert_eq!(
+        step(&workflow, "Proofread", &journal, &mut memory).1,
+        "Draft"
+    );
 
     push(
         &mut journal,
@@ -306,14 +340,36 @@ fn previous_is_empty_when_the_maintainer_sent_the_run() {
             words: String::new(),
         },
     );
-    assert!(fill(&workflow, "{{previous.n}}{{previous.task}}.", &journal).starts_with("0.\n\n"));
+    assert!(
+        fill(
+            &workflow,
+            "{{previous.n}}{{previous.task}}.",
+            &journal,
+            &mut memory
+        )
+        .starts_with("0.\n\n")
+    );
 
     push(&mut journal, words());
-    assert!(fill(&workflow, "{{previous.n}}{{previous.task}}.", &journal).starts_with("0.\n\n"));
+    assert!(
+        fill(
+            &workflow,
+            "{{previous.n}}{{previous.task}}.",
+            &journal,
+            &mut memory
+        )
+        .starts_with("0.\n\n")
+    );
 
     push(&mut journal, report("proofread", Done, 2, vec![]));
-    assert_eq!(step(&workflow, "Proofread", &journal).1, "Published");
-    assert_eq!(fill(&workflow, "{{previous.task}}", &journal), "proofread");
+    assert_eq!(
+        step(&workflow, "Proofread", &journal, &mut memory).1,
+        "Published"
+    );
+    assert_eq!(
+        fill(&workflow, "{{previous.task}}", &journal, &mut memory),
+        "proofread"
+    );
 }
 
 /// A prompt can be sent before the first report: `previous` is then empty.
@@ -325,7 +381,8 @@ fn a_prompt_with_no_report_yet_is_told() {
         fill(
             &workflow,
             "{{all.maintainer}} {{previous.points}} {{previous.task}}.",
-            &[]
+            &[],
+            &mut workflow.memory()
         ),
         "[] [] ."
     );
@@ -353,6 +410,7 @@ advise = { prompt = "advise.md", agent = "sage", about = "A choice of words." }"
 fn an_answer_is_no_step_of_the_run() {
     let workflow = advised();
     let mut journal = Vec::new();
+    let mut memory = workflow.memory();
 
     push(&mut journal, report("translate", Done, 1, vec![]));
     push(&mut journal, question("proofread", "advise", 1));
@@ -367,23 +425,24 @@ fn an_answer_is_no_step_of_the_run() {
         fill(
             &workflow,
             "{{previous.task}} {{last.advise.n}} {{size(all.advise)}} {{size(last.advise.points('finding'))}}",
-            &journal
+            &journal,
+            &mut memory
         ),
         "translate 3 1 1"
     );
 
     push(&mut journal, report("proofread", Done, 2, vec![]));
-    assert_eq!(step(&workflow, "Proofread", &journal).0, "T2");
+    assert_eq!(step(&workflow, "Proofread", &journal, &mut memory).0, "T2");
 }
 
 /// The prompt "Do it." of `task`, filled.
-fn prompt_of(workflow: &Workflow, task: &str, journal: &[Entry]) -> String {
+fn prompt_of(workflow: &Workflow, task: &str, journal: &[Entry], memory: &mut Memory) -> String {
     let prompt = Prompt::parse("Do it.", workflow)
         .expect("a prompt")
         .of(task);
 
     prompt
-        .fill(workflow, journal, &run())
+        .fill(workflow, journal, memory, &run())
         .unwrap_or_else(|error| panic!("{error}"))
 }
 
@@ -391,7 +450,9 @@ fn prompt_of(workflow: &Workflow, task: &str, journal: &[Entry]) -> String {
 #[test]
 fn the_prompt_of_a_task_that_asks_gives_whom_it_may_ask() {
     let workflow = advised();
-    let prompt = |task: &str, journal: &[Entry]| prompt_of(&workflow, task, journal);
+    let mut memory = workflow.memory();
+    let mut prompt =
+        |task: &str, journal: &[Entry]| prompt_of(&workflow, task, journal, &mut memory);
     let colleagues = |left: &str| {
         format!(
             "Do it.\n\nYou may ask these tasks of the workflow while you do yours, when you see fit: report \
@@ -445,7 +506,9 @@ fn the_prompt_of_a_task_that_asks_gives_whom_it_may_ask() {
 #[test]
 fn the_prompt_of_a_task_asked_gives_the_questions() {
     let workflow = advised();
-    let prompt = |task: &str, journal: &[Entry]| prompt_of(&workflow, task, journal);
+    let mut memory = workflow.memory();
+    let mut prompt =
+        |task: &str, journal: &[Entry]| prompt_of(&workflow, task, journal, &mut memory);
     let mut journal = Vec::new();
 
     push(

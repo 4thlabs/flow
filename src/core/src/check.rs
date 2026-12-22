@@ -7,7 +7,7 @@ use std::fmt;
 use flow_api::{Outcome, Report};
 
 use crate::journal::{Entry, times_asked};
-use crate::workflow::{EvalError, QUESTION, TO, Workflow};
+use crate::workflow::{EvalError, Memory, QUESTION, TO, Workflow};
 
 /// Why a report is refused: every problem, one or more, for the agent to mend.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,7 +24,8 @@ pub enum CheckError {
 
 /// Checks what the form of `report` does not say: the rules of flow, its points against the kinds of `workflow`, then
 /// the rules of those kinds, on a report that a guard reads, `done` or `nothing_to_do`. It ends the task `task`, `head`
-/// is the `HEAD` of the worktree now, and `journal` has the entries before it.
+/// is the `HEAD` of the worktree now, and `journal` has the entries before it. `memory` follows `journal`: a [`Memory`]
+/// follows one journal of one workflow, and a shorter journal makes it start again.
 ///
 /// # Errors
 ///
@@ -34,6 +35,7 @@ pub fn check(
     task: &str,
     head: &str,
     journal: &[Entry],
+    memory: &mut Memory,
     workflow: &Workflow,
 ) -> Result<(), CheckError> {
     let mut problems = Vec::new();
@@ -53,7 +55,7 @@ pub fn check(
     // Only a report that a guard reads: one that asks or fails reaches the maintainer as it is.
     let is_read = matches!(report.outcome, Outcome::Done | Outcome::NothingToDo);
     let (found, no_value) = match is_read {
-        true => workflow.refusals(report, journal),
+        true => workflow.refusals(report, journal, memory),
         false => (Vec::new(), None),
     };
 

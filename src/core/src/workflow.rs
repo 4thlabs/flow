@@ -3,6 +3,7 @@
 mod agent;
 mod expression;
 mod loaded;
+mod memory;
 mod points;
 mod prompt;
 mod values;
@@ -22,6 +23,7 @@ use values::{At, Values};
 pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
 pub use loaded::{LoadError, Loaded, find, list};
+pub use memory::Memory;
 pub use points::{Form, Key, Kind, Points, QUESTION, TO};
 pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
@@ -240,7 +242,8 @@ impl Workflow {
     }
 
     /// The transition that a run takes from `state`, once the task of the state is over and its report is the last of
-    /// `journal`: the first one whose guard holds. `None` for a state that ends the run.
+    /// `journal`: the first one whose guard holds. `None` for a state that ends the run. `memory` follows `journal` first:
+    /// a [`Memory`] follows one journal of one workflow, and a shorter journal makes it start again.
     ///
     /// # Errors
     ///
@@ -249,8 +252,11 @@ impl Workflow {
         &'a self,
         state: &'a State,
         journal: &[Entry],
+        memory: &mut Memory,
     ) -> Result<Option<&'a Transition>, EvalError> {
-        let mut values = Values::new(self, journal, At::Guard);
+        memory.follow(journal);
+
+        let mut values = Values::new(self, memory, At::Guard);
 
         for transition in &state.next {
             let holds = match &transition.guard {
@@ -268,8 +274,17 @@ impl Workflow {
 
     /// The points of `report`, which comes after `journal`, that have the `id` of another point of their kind or do not
     /// hold a rule of their kind, each with its message, and the first rule that has no value: one that cannot be evaluated, or gives neither true nor false.
-    pub fn refusals(&self, report: &Report, journal: &[Entry]) -> (Vec<String>, Option<EvalError>) {
-        let mut values = Values::new(self, journal, At::Check(report));
+    /// `memory` follows `journal` first: a [`Memory`] follows one journal of one workflow, and a shorter journal makes it
+    /// start again.
+    pub fn refusals(
+        &self,
+        report: &Report,
+        journal: &[Entry],
+        memory: &mut Memory,
+    ) -> (Vec<String>, Option<EvalError>) {
+        memory.follow(journal);
+
+        let mut values = Values::new(self, memory, At::Check(report));
         let (mut problems, mut no_value) = (Vec::new(), None);
 
         for (i, point) in report.points.iter().enumerate() {

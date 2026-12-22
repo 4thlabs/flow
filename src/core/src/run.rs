@@ -484,12 +484,16 @@ impl<R: Runner> Run<R> {
         let (of_state, asker) = self.task()?;
         let head = git::head(self.desk()?).await?;
 
+        let workflow = &self.loaded().workflow;
+        // A run decides once in a turn of an agent: a memory of its own for each decision costs little, and there is
+        // none to keep in step with the journal, or with the workflow when it is read again.
         let checked = check(
             &report,
             &task,
             &head,
             self.journal().entries(),
-            &self.loaded().workflow,
+            &mut workflow.memory(),
+            workflow,
         );
 
         match checked {
@@ -954,7 +958,11 @@ impl<R: Runner> Run<R> {
 
         let next = {
             let workflow = &self.loaded().workflow;
-            let next = workflow.next(self.current(), self.journal().entries());
+            let next = workflow.next(
+                self.current(),
+                self.journal().entries(),
+                &mut workflow.memory(),
+            );
 
             next.map(|next| next.map(|transition| transition.to.clone()))
         };
@@ -1171,10 +1179,15 @@ impl<R: Runner> Run<R> {
             language: opening.language.clone(),
             stateless,
         };
-        let prompt = &self.loaded().prompts[task];
+        let (prompt, workflow) = (&self.loaded().prompts[task], &self.loaded().workflow);
 
         prompt
-            .fill(&self.loaded().workflow, self.journal().entries(), &facts)
+            .fill(
+                workflow,
+                self.journal().entries(),
+                &mut workflow.memory(),
+                &facts,
+            )
             .map_err(RunError::Value)
     }
 
