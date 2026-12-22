@@ -2950,9 +2950,20 @@ async fn the_task_that_asked_starts_again_with_the_answer() {
     );
 
     run.restart().await.expect("it restarts");
-    assert_eq!(
-        stage.calls(),
-        ["start 3 [4thlabs/flow #12 write] (Be brief.) Write, with 1 advice."]
+
+    // The question that it asked counts in its turn, which goes on.
+    let calls = stage.calls();
+
+    assert!(
+        calls[0]
+            .starts_with("start 3 [4thlabs/flow #12 write] (Be brief.) Write, with 1 advice.\n\n"),
+        "{calls:?}"
+    );
+    assert!(
+        calls[0].ends_with(
+            "\n\n- `advise` (none left in this turn)\n- `read` (1 time left in this turn)\n"
+        ),
+        "{calls:?}"
     );
     assert_eq!(run.conversation(), Some("3-write"));
 }

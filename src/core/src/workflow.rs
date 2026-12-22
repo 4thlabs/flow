@@ -100,6 +100,7 @@ struct WorkflowFile {
 struct TaskFile {
     prompt: String,
     agent: Spanned<String>,
+    about: Option<String>,
     #[serde(default)]
     asks: BTreeMap<String, Spanned<u32>>,
 }
@@ -417,6 +418,7 @@ fn tasks(
         TaskFile {
             prompt,
             agent,
+            about,
             asks,
         },
     ) in files
@@ -452,6 +454,7 @@ fn tasks(
         let task = Task {
             prompt,
             agent,
+            about,
             asks: most,
         };
 

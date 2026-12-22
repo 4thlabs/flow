@@ -340,7 +340,7 @@ fn advised() -> Workflow {
     let tasks = guarded.replace(
         r#"proofread = { prompt = "proofread.md", agent = "writer" }"#,
         r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 2 } }
-advise = { prompt = "advise.md", agent = "sage" }"#,
+advise = { prompt = "advise.md", agent = "sage", about = "A choice of words." }"#,
     );
 
     parse(&format!(
@@ -376,19 +376,76 @@ fn an_answer_is_no_step_of_the_run() {
     assert_eq!(step(&workflow, "Proofread", &journal).0, "T2");
 }
 
+/// The prompt "Do it." of `task`, filled.
+fn prompt_of(workflow: &Workflow, task: &str, journal: &[Entry]) -> String {
+    let prompt = Prompt::parse("Do it.", workflow)
+        .expect("a prompt")
+        .of(task);
+
+    prompt
+        .fill(workflow, journal, &run())
+        .unwrap_or_else(|error| panic!("{error}"))
+}
+
+/// The prompt of a task that may ask others says each one, what it is for, and how many times are left in its turn.
+#[test]
+fn the_prompt_of_a_task_that_asks_gives_whom_it_may_ask() {
+    let workflow = advised();
+    let prompt = |task: &str, journal: &[Entry]| prompt_of(&workflow, task, journal);
+    let colleagues = |left: &str| {
+        format!(
+            "Do it.\n\nYou may ask these tasks of the workflow while you do yours, when you see fit: report \
+             `needs_answer`, with `question` points whose `to` names the task, and stop. Its answer is your next \
+             message, and you go on with your task.\n\n- `advise` ({left} in this turn): A choice of words.\n"
+        )
+    };
+    let mut journal = Vec::new();
+
+    push(&mut journal, report("translate", Done, 1, vec![]));
+    assert_eq!(prompt("proofread", &journal), colleagues("2 times left"));
+    assert_eq!(prompt("translate", &journal), "Do it.");
+
+    push(&mut journal, question("proofread", "advise", 1));
+    assert!(!prompt("advise", &journal).contains("You may ask"));
+
+    push(
+        &mut journal,
+        answer(report("advise", Done, 1, vec![]), "writer"),
+    );
+    assert_eq!(prompt("proofread", &journal), colleagues("1 time left"));
+
+    push(&mut journal, question("proofread", "advise", 1));
+    push(
+        &mut journal,
+        answer(report("advise", Done, 1, vec![]), "writer"),
+    );
+    assert_eq!(prompt("proofread", &journal), colleagues("none left"));
+
+    // A new turn of the task.
+    push(&mut journal, report("proofread", Done, 2, vec![]));
+    assert_eq!(prompt("proofread", &journal), colleagues("2 times left"));
+
+    // The words of the maintainer come first: why the agent is there, then whom it may ask.
+    push(
+        &mut journal,
+        What::Restart {
+            state: "Proofread".to_owned(),
+            words: "Look again.".to_owned(),
+        },
+    );
+
+    let sent = prompt("proofread", &journal);
+    let said = sent.find("said: Look again.").expect("the words");
+    let may = sent.find("You may ask").expect("whom it may ask");
+
+    assert!(said < may, "{sent}");
+}
+
 /// The prompt of the task asked says who asks, and the questions: that one only, and until its answer.
 #[test]
 fn the_prompt_of_a_task_asked_gives_the_questions() {
     let workflow = advised();
-    let prompt = |task: &str, journal: &[Entry]| {
-        let prompt = Prompt::parse("Do it.", &workflow)
-            .expect("a prompt")
-            .of(task);
-
-        prompt
-            .fill(&workflow, journal, &run())
-            .unwrap_or_else(|error| panic!("{error}"))
-    };
+    let prompt = |task: &str, journal: &[Entry]| prompt_of(&workflow, task, journal);
     let mut journal = Vec::new();
 
     push(
@@ -416,7 +473,7 @@ fn the_prompt_of_a_task_asked_gives_the_questions() {
         answer(report("advise", Done, 1, vec![]), "writer"),
     );
     assert!(!prompt("advise", &journal).contains("asks you this"));
-    assert!(prompt("proofread", &journal).ends_with("said: Look again.\n"));
+    assert!(prompt("proofread", &journal).contains("said: Look again.\n"));
 
     push(&mut journal, question("proofread", "advise", 1));
     push(&mut journal, words());

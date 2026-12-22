@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::Workflow;
 use super::expression::{Checker, Expression};
 use super::values::{At, EvalError, Values};
-use crate::journal::{Entry, asked, words_of_restart};
+use crate::journal::{Entry, asked, times_asked, words_of_restart};
 use crate::problems::{Finder, Problems};
 
 const OPEN: &str = "{{";
@@ -39,7 +39,8 @@ pub struct Facts {
 #[derive(Debug)]
 pub struct Prompt {
     pieces: Vec<Piece>,
-    /// The task that it is the prompt of, in its workflow: flow tells it the question that it is asked.
+    /// The task that it is the prompt of, in its workflow: flow tells it the question that it is asked, or whom it may
+    /// ask.
     task: Option<String>,
 }
 
@@ -93,7 +94,7 @@ impl Prompt {
     /// The text to send, for a run of `workflow` at the end of `journal`. A text goes in as it is, and anything else as
     /// JSON. What goes in is never read again for a `{{`. Whatever the prompt says, flow says after it what the agent must
     /// know of why it is there: the questions that the agent of another task asks its task, or else, when the maintainer
-    /// sent the run to its state, their words.
+    /// sent the run to its state, their words. Then, for a task that may ask others, whom it may ask.
     ///
     /// # Errors
     ///
@@ -131,7 +132,47 @@ impl Prompt {
             );
         }
 
+        if let Some(colleagues) = self.colleagues(workflow, journal) {
+            filled = format!("{}\n\n{colleagues}", filled.trim_end());
+        }
+
         Ok(filled)
+    }
+
+    /// What flow adds for a task that may ask others: each one, what it is for, and how many times it may still be asked
+    /// in this turn. `None` when the task of the prompt asks nobody.
+    fn colleagues(&self, workflow: &Workflow, journal: &[Entry]) -> Option<String> {
+        let task = workflow.tasks.get(self.task.as_deref()?)?;
+
+        if task.asks.is_empty() {
+            return None;
+        }
+
+        let mut text = "You may ask these tasks of the workflow while you do yours, when you see fit: report \
+                        `needs_answer`, with `question` points whose `to` names the task, and stop. Its answer is your \
+                        next message, and you go on with your task.\n"
+            .to_owned();
+
+        for (to, &most) in &task.asks {
+            let left = match most.saturating_sub(times_asked(journal, to)) {
+                0 => "none left in this turn".to_owned(),
+                1 => "1 time left in this turn".to_owned(),
+                left => format!("{left} times left in this turn"),
+            };
+            let about = workflow
+                .tasks
+                .get(to)
+                .and_then(|task| task.about.as_deref());
+
+            text.push_str(&format!("\n- `{to}` ({left})"));
+
+            if let Some(about) = about {
+                text.push_str(&format!(": {about}"));
+            }
+        }
+
+        text.push('\n');
+        Some(text)
     }
 
     /// What flow adds for the task that another one asks: which one asks, and its questions. `None` when no question

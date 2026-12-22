@@ -428,7 +428,7 @@ fn a_wrong_task_to_ask_is_refused() {
     };
     let right = parse(&with(
         r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 2 } }
-advise = { prompt = "advise.md", agent = "sage" }"#,
+advise = { prompt = "advise.md", agent = "sage", about = "A choice of words." }"#,
     ));
 
     assert_eq!(
@@ -436,6 +436,11 @@ advise = { prompt = "advise.md", agent = "sage" }"#,
         BTreeMap::from([("advise".to_owned(), 2)])
     );
     assert!(right.tasks["advise"].asks.is_empty());
+    assert_eq!(
+        right.tasks["advise"].about.as_deref(),
+        Some("A choice of words.")
+    );
+    assert_eq!(right.tasks["proofread"].about, None);
 
     for (tasks, expected) in [
         (
