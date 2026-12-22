@@ -132,10 +132,12 @@ flowchart LR
   You([you]) -.->|runs_restart, with your words| Fix
 ```
 
-**`ultra`, for the rest**: it reviews again after each serious fix. From the second review, a triage says whether what
-is serious is of the family of an earlier bug: a type of bug that comes back is studied before its next fix. From the
-third review, what else is serious is fixed no more: the pull request lists it, for you to decide. The pull request
-has its triage too: what is serious there again, such as a red job, is triaged from its second round, and always fixed.
+**`ultra`, for the rest**: it reviews again after each serious fix. Once something serious was found, by a review or
+by the pull request, such as a red job, a triage says whether what is serious again is of the family of an earlier
+bug: a type of bug that comes back is studied before its next fix. From the third review, what else it finds serious
+is fixed no more: the pull request lists it, for you to decide. What is serious at the pull request is always fixed,
+else its CI stays red.
+When you send the run to a state, the reviews count from there: a new work has its three reviews too.
 
 ```mermaid
 flowchart LR
@@ -143,10 +145,10 @@ flowchart LR
   Dev -->|already done| End
   Review -->|nothing serious| PR
   Review -->|serious, the first time| Fix
-  Review -->|serious, the second and third time| Triage
+  Review -->|serious again, until the third review| Triage
   Review -->|serious, after the third time| PR
   Triage -->|the same type of bug again| Study
-  Triage -->|another bug, the second time| Fix
+  Triage -->|another bug| Fix
   Triage -->|another bug, of the third review| PR
   Study --> Fix
   Fix -->|serious| Review
@@ -158,7 +160,8 @@ flowchart LR
 ```
 
 In both, the pull request and its fixes go round until its CI is green, with no conflict and no open thread: when the
-fixes do not work, an agent says why and asks you what to do. A run ends at that pull request, and the merge is yours.
+fixes do not work, an agent says why and asks you what to do, and they count again from your answer, or from when you
+send the run to a state. A run ends at that pull request, and the merge is yours.
 You are then told what the agents did otherwise than asked, what they saw outside their task, and what is left open:
 no issue is opened for you. For a change that you want then, `runs_restart` with the state `Fix` and your words has
 the run go on, and it ends at the pull request again.

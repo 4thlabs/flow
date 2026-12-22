@@ -13,7 +13,7 @@ review = { prompt = "prompts/review.md", agent = "general" }
 stuck  = { prompt = "../shared/prompts/stuck.md", agent = "general" }
 pr     = { prompt = "../shared/prompts/pr.md", agent = "forge" }
 
-# flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one before it,
+# flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one that led there,
 # `last.<task>` and `all.<task>` the last report of a task and all of them, `last.maintainer` and `all.maintainer` the
 # messages of the maintainer. `xs.since(r)` gives those of `xs` that came after `r`, and `latest` the one that came last.
 [let]
@@ -23,13 +23,14 @@ highs      = "findings.filter(p, p.severity == 'high')"
 # maintainer sends the run.
 look       = "latest(last.review, last.pr)"
 to_fix     = "look.points('finding')"
-advice     = "previous.task == 'stuck' ? [previous] : []"  # what to do, for the fix
-# What the review found and no fix fixed, high too, as no other review follows: the pull request lists it.
-fixed      = "all.fix.points('fixed').map(p, p.id)"
+advice     = "all.stuck.since(look)"  # what to do about them, for the fix
+# What the review found and no fix fixed since, high too, as no other review follows: the pull request lists it.
+fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
-# The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
-# maintainer.
-goes_round = "size(all.pr.since(last.stuck).filter(r, size(r.points('finding')) > 0)) > 3"
+# The pull request goes round: more than three looks at it found something since the maintainer said where the run
+# goes: they sent it to a state, or answered `stuck`.
+told       = "latest(last.stuck, all.maintainer.filter(m, has(m.state)))"
+goes_round = "size(all.pr.since(told).filter(r, size(r.points('finding')) > 0)) > 3"
 
 # The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
 [points.finding]

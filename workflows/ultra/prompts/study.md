@@ -3,7 +3,7 @@ the triage of the last look at it, a review or its pull request, found:
 
 {{last.triage.points('family')}}
 
-The `high` findings of that look, still open: {{open_highs}}
+The `high` findings of that look: {{to_fix.filter(p, p.severity == 'high')}}
 
 The earlier reviews: {{all.review}}
 

@@ -17,38 +17,34 @@ study            = { prompt = "prompts/study.md", agent = "general" }
 stuck            = { prompt = "../shared/prompts/stuck.md", agent = "general" }
 pr               = { prompt = "../shared/prompts/pr.md", agent = "forge" }
 
-# flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one before it,
+# flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one that led there,
 # `last.<task>` and `all.<task>` the last report of a task and all of them, `last.maintainer` and `all.maintainer` the
 # messages of the maintainer. `xs.since(r)` gives those of `xs` that came after `r`, and `latest` the one that came last.
 [let]
 findings   = "report.points('finding')"
 highs      = "findings.filter(p, p.severity == 'high')"
-# The last look at the code. A fix works on its findings, from its head, after a study or `stuck` too, and wherever the
-# maintainer sends the run.
+# The last look at the code, a review or the pull request. A fix works on its findings, from its head, and a triage and
+# a study on its highs: neither is a look, so it stays the same until the next one.
 look       = "latest(last.review, last.pr)"
 to_fix     = "look.points('finding')"
-advice     = "previous.task in ['study', 'stuck'] ? [previous] : []"  # what to do, for the fix
+advice     = "(all.study + all.stuck).since(look)"  # what to do about them, for the fix
 # The findings of the last review that no fix since fixed: the pull request lists them, for the maintainer.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
-# The last look is at the pull request, and found a high that no fix fixed since: the triage is about its highs, and
-# they are fixed.
-fixed_look = "all.fix.since(look).points('fixed').map(p, p.id)"
-pr_high    = "last.pr.n > last.review.n && to_fix.exists(p, p.severity == 'high' && !(p.id in fixed_look))"
-# The highs that nobody fixed: for the triage and the study, whatever task came before, as the maintainer may send the
-# run there. Those of the pull request, else those of the last review, such as the ones left to the maintainer.
-open_highs = "(pr_high ? to_fix.filter(p, !(p.id in fixed_look)) : left).filter(p, p.severity == 'high')"
+# An earlier look, a review or the pull request, found a high: one that this look finds may be of its family.
+again      = "(all.review + all.pr).exists(r, r.n < report.n && r.points('finding').exists(p, p.severity == 'high'))"
 # The ids that a finding took, for a new one to take another.
 taken      = "(all.review + all.pr).points('finding').map(p, p.id)"
-# The looks at the pull request that found a high, this one too: from the second, the triage reads them, as a red job
-# may come back from the CI round after round. A `stuck` does not start the count again: what comes back after it is
-# triaged too.
-pr_highs   = "all.pr.filter(r, r.points('finding').exists(p, p.severity == 'high'))"
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "last.maintainer.n > last.review.n"
-# The pull request goes round: more than three looks at it found something, since the last `stuck`, which tells the
-# maintainer. A review does not start the count again, as one follows each fix of a high.
-goes_round = "size(all.pr.since(last.stuck).filter(r, size(r.points('finding')) > 0)) > 3"
+# The last time the maintainer said where the run goes: they sent it to a state, or answered `stuck`. The counts of
+# patience start again there.
+sent       = "latest(all.maintainer.filter(m, has(m.state)))"
+told       = "latest(last.stuck, sent)"
+reviews    = "size(all.review.since(sent))"
+# The pull request goes round: more than three looks at it found something since the maintainer was told. A review
+# does not start the count again, as one follows each fix of a high.
+goes_round = "size(all.pr.since(told).filter(r, size(r.points('finding')) > 0)) > 3"
 
 # The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
 [points.finding]
@@ -100,8 +96,8 @@ do   = "review"
 next = [
   { id = "R1", if = "size(highs) == 0", to = "PR" },  # a review nearly always finds something: lows do not hold it
   # No endless loop of fixes: a review after the third only checks, and the pull request lists what it found.
-  { id = "R2", if = "size(all.review) > 3", to = "PR" },
-  { id = "R3", if = "size(all.review) > 1", to = "Triage" },  # an earlier review to compare it with
+  { id = "R2", if = "reviews > 3", to = "PR" },
+  { id = "R3", if = "again", to = "Triage" },  # a high came before: is this one of its family?
   { id = "R5", to = "Fix" },
 ]
 
@@ -112,7 +108,7 @@ do   = "triage"
 next = [
   { id = "T1", if = "size(report.points('family')) > 0", to = "Study" },  # fix the family of the bug, rather than pile up fixes
   # The third review: its highs are fixed no more. Those of the pull request are, else its CI stays red.
-  { id = "T2", if = "!pr_high && size(all.review) >= 3", to = "PR" },
+  { id = "T2", if = "look.task == 'review' && reviews >= 3", to = "PR" },
   { id = "T3", to = "Fix" },
 ]
 
@@ -139,8 +135,7 @@ next = [
 do   = "pr"  # push, open or update the pull request, wait for the CI to end, report
 next = [
   { id = "P3", if = "size(findings) > 0 && goes_round", to = "Stuck" },
-  # A high again, from the second round: is it of a family that comes back?
-  { id = "P2", if = "size(highs) > 0 && size(pr_highs) > 1", to = "Triage" },
+  { id = "P2", if = "size(highs) > 0 && again", to = "Triage" },  # as at a review
   { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
   { id = "P5", to = "End" },  # ready: its CI is green and no thread is open. The merge is the maintainer's
 ]

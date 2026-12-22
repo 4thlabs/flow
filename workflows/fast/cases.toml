@@ -91,6 +91,35 @@ journal = [
 ]
 expect = "P3"
 
+# A run sent back after its end goes round again: the looks of before do not count.
+[[case]]
+state = "PR"
+journal = [
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 3 },
+  { task = "pr", head = 3, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 4 },
+  { task = "pr", head = 4 },
+  { sent = "Fix", says = "Also rename it." },
+  { task = "fix", head = 5 },
+  { task = "pr", head = 5, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "P1"
+
+# A finding that a review finds again after its fix is open again.
+[[value]]
+of = "left"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F1" }] },
+  { task = "pr", head = 2 },
+  { sent = "Review" },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+has = ["F1"]
+
 # What the review found and nobody fixed, high too, as no other review follows.
 [[value]]
 of = "left"

@@ -1,6 +1,6 @@
 The last look at the branch {{run.branch}} of {{run.repo}}, a review or its pull request, found these `high` findings:
 
-{{open_highs}}
+{{to_fix.filter(p, p.severity == 'high')}}
 
 Say whether one of them is of the family of a `high` found before, by a review or by the pull request: the same bug,
 still there or back, or another bug of the same root. Read the code in {{run.worktree}}, and change nothing there.
