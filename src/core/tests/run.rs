@@ -90,6 +90,8 @@ struct Scene {
     late_until: Option<Instant>,
     /// Whether the runner cannot tell, the next time, when an agent ends.
     wait_fails: bool,
+    /// Whether the runner cannot tell, the next time, whether an agent runs.
+    running_fails: bool,
     /// The agents that cannot be stopped.
     stubborn: BTreeSet<u32>,
     /// Whether each start, each look at an agent at rest, and the end of each message waits for `goes_on`.
@@ -226,12 +228,13 @@ impl Runner for Stage {
     }
 
     async fn is_running(&self, session: &u32) -> Result<bool, RunnerError> {
-        Ok(self
-            .scene
-            .lock()
-            .expect("the scene")
-            .there
-            .contains(session))
+        let mut scene = self.scene.lock().expect("the scene");
+
+        if std::mem::take(&mut scene.running_fails) {
+            return Err(RunnerError::NoAnswer("it cannot tell".to_owned()));
+        }
+
+        Ok(scene.there.contains(session))
     }
 
     async fn is_at_rest(&self, session: &u32) -> Result<bool, RunnerError> {
@@ -2993,4 +2996,33 @@ async fn a_run_sent_to_a_state_leaves_its_question() {
     assert!(stage.calls()[0].starts_with(&format!(
         "start 4 [4thlabs/flow #12 advise] Advise.\n\n{QUESTIONED}"
     )));
+}
+
+/// The runner cannot tell whether the agent that asked is there when the answer comes: the run is paused with the answer
+/// to give, and a restart gives it.
+#[tokio::test]
+async fn an_answer_that_cannot_be_given_pauses_the_run() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("read"),
+    )
+    .await;
+    stage.calls();
+    stage.scene.lock().expect("the scene").running_fails = true;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!(stage.calls(), ["stop 2"]);
+    assert_eq!(run.status(), &paused("it cannot tell"));
+
+    run.restart().await.expect("it restarts");
+    assert_eq!(
+        stage.calls(),
+        ["send 1 The task `read` answers your question:\n\nIt is so.\n\nGo on with your task."]
+    );
+    assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
 }

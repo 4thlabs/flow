@@ -599,8 +599,14 @@ impl<R: Runner> Run<R> {
 
         let (task, asker) = self.task()?;
 
+        // The answer stays to give: a restart acts on it again.
+        let is_there = match self.is_there(&asker).await {
+            Ok(is_there) => is_there,
+            Err(error) => return self.pause(error.to_string()).await,
+        };
+
         // Its task starts again in a new conversation, which reads the answer in the memory.
-        if !self.is_there(&asker).await? {
+        if !is_there {
             self.kept.sessions.remove(&asker);
             self.kept.seen = n;
             self.kept.given = false;

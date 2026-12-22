@@ -207,7 +207,7 @@ pub(crate) fn words_of_restart(entries: &[Entry]) -> Option<&str> {
 /// The question under way that an agent asked another task, and not the maintainer: the task asked, and the report
 /// that asks. There is none once a task has reported its end, such as the answer, or the maintainer sent the run to a
 /// state.
-pub fn asked(entries: &[Entry]) -> Option<(&str, &Report)> {
+pub(crate) fn asked(entries: &[Entry]) -> Option<(&str, &Report)> {
     for entry in entries.iter().rev() {
         match &entry.what {
             What::Restart { .. } => return None,
@@ -223,7 +223,7 @@ pub fn asked(entries: &[Entry]) -> Option<(&str, &Report)> {
 }
 
 /// The task that the questions of `report` are for, with `to`: `None` when they are for the maintainer.
-pub fn addressee(report: &Report) -> Option<&str> {
+pub(crate) fn addressee(report: &Report) -> Option<&str> {
     let mut questions = report.points.iter().filter(|point| point.kind == QUESTION);
 
     questions.find_map(|point| point.text(TO))
@@ -231,7 +231,7 @@ pub fn addressee(report: &Report) -> Option<&str> {
 
 /// How many times the agent of the task under way asked the task `to`: since that task began, after the last report
 /// that ended a task of a state, or since the maintainer last sent the run to a state.
-pub fn times_asked(entries: &[Entry], to: &str) -> u32 {
+pub(crate) fn times_asked(entries: &[Entry], to: &str) -> u32 {
     let mut times = 0;
 
     for entry in entries.iter().rev() {
