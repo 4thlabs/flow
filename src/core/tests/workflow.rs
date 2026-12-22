@@ -661,3 +661,92 @@ fn a_workflow_that_the_disk_does_not_tell_is_an_error() {
 
     assert!(none.is_none());
 }
+
+/// A kind of point with a key of the form `id`, named `name`.
+fn kind_with_id(name: &str) -> String {
+    format!(
+        "\n[points.{name}]\nabout = \"x\"\nkeys.id = \"id: Its name.\"\nkeys.text = \"text: x\"\n"
+    )
+}
+
+/// The prefix of the ids of each kind of `kinds`, when the workflow declares them all with a key `id`, and a
+/// `follow_up` with none.
+fn prefixes(kinds: &[&str]) -> BTreeMap<String, Option<String>> {
+    let declared: String = kinds.iter().map(|name| kind_with_id(name)).collect();
+    let follow_up = "\n[points.follow_up]\nabout = \"x\"\nkeys.text = \"text: x\"\n";
+    let workflow = parse(&format!("{TRANSLATION}{declared}{follow_up}"));
+    let kinds = workflow.points.kinds().iter();
+
+    kinds
+        .map(|(name, kind)| (name.clone(), kind.prefix.clone()))
+        .collect()
+}
+
+#[test]
+fn a_kind_with_an_id_has_the_shortest_prefix_that_tells_it_apart() {
+    for (kinds, expected) in [
+        (vec!["finding"], vec![("finding", "F")]),
+        (
+            vec!["finding", "family"],
+            vec![("family", "FA"), ("finding", "FI")],
+        ),
+        (
+            vec!["fix", "fixed"],
+            vec![("fix", "FIX"), ("fixed", "FIXE")],
+        ),
+        (
+            vec!["finding", "fixed", "note"],
+            vec![("finding", "FIN"), ("fixed", "FIX"), ("note", "N")],
+        ),
+    ] {
+        let mut expected: BTreeMap<String, Option<String>> = expected
+            .into_iter()
+            .map(|(name, prefix)| (name.to_owned(), Some(prefix.to_owned())))
+            .collect();
+
+        // Neither flow's `question` nor a kind with no `id` has one.
+        expected.insert("follow_up".to_owned(), None);
+        expected.insert("question".to_owned(), None);
+        assert_eq!(prefixes(&kinds), expected, "{kinds:?}");
+    }
+}
+
+#[test]
+fn an_id_that_can_be_left_out_or_two_ids_are_refused() {
+    let first = TRANSLATION.lines().count();
+    let optional = "[points.finding]\nabout = \"x\"\nkeys.id = \"id?: Its name.\"\n";
+
+    assert_eq!(
+        problems(&format!("{TRANSLATION}{optional}")),
+        format!(
+            "{}: \"id\": an `id` can always be left out, as flow gives it: write `id`",
+            first + 3
+        )
+    );
+
+    let twice =
+        "[points.finding]\nabout = \"x\"\nkeys.id = \"id: Its name.\"\nkeys.name = \"id: x\"\n";
+
+    assert_eq!(
+        problems(&format!("{TRANSLATION}{twice}")),
+        format!(
+            "{}: \"finding\" has 2 keys of the form `id`: a kind has one at most, the name of its points",
+            first + 1
+        )
+    );
+}
+
+/// The agent reads that flow gives the id of a new point.
+#[test]
+fn the_prompt_says_that_flow_gives_the_id() {
+    let workflow = parse(&format!("{TRANSLATION}{}", kind_with_id("finding")));
+
+    assert!(
+        workflow.points.prompt().contains(
+            "  - `id` (optional: leave it out for a new `finding`, and flow gives it; or the id of a `finding` \
+             already reported, when it is the same one): Its name.\n"
+        ),
+        "{}",
+        workflow.points.prompt()
+    );
+}

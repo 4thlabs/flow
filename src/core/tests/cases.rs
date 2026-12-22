@@ -230,3 +230,44 @@ expect = "W2"
         wrong[3]
     );
 }
+
+/// In a journal, an id that the case writes is taken as it is, and one left out is the one that flow would give. The
+/// report of a `[[report]]` has its ids given and checked first, as flow does.
+#[test]
+fn a_case_has_the_ids_that_flow_gives() {
+    let workflow = WRITE.replace("id = \"text: Its name.\"", "id = \"id: Its name.\"")
+        + "\n[points.finding.check]\n\"its id is new\" = \"point.id == 'F8'\"\n";
+    let cases = r#"
+[[value]]
+of = "last.write.points('finding').map(p, p.id)"
+journal = [
+  { task = "write", points = [{ kind = "finding", id = "F7" }] },
+  { task = "write", points = [{ kind = "finding" }, { kind = "finding", id = "F01" }] },
+]
+has = ["F8", "F01"]
+
+[[report]]
+journal = [{ task = "write", points = [{ kind = "finding", id = "F7" }] }]
+report = { task = "write", points = [{ kind = "finding" }] }
+
+[[report]]
+journal = [{ task = "write", points = [{ kind = "finding", id = "F7" }] }]
+report = { task = "write", points = [{ kind = "finding", id = "F7" }] }
+refused = ["point 1, a finding \"F7\": its id is new"]
+
+[[report]]
+journal = []
+report = { task = "write", points = [{ kind = "finding", id = "F1" }] }
+"#;
+    let workflow = Workflow::parse(&workflow).unwrap_or_else(|problems| panic!("{problems}"));
+    let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
+    let wrong = cases.wrong("small", &workflow);
+
+    assert_eq!(
+        wrong,
+        [
+            "small, report 3: point 1, a finding \"F1\": no finding has the id \"F1\": leave `id` out for a new one, \
+             and flow gives it"
+        ]
+    );
+}

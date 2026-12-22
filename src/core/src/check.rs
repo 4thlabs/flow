@@ -7,11 +7,20 @@ use std::fmt;
 use flow_api::{Outcome, Report};
 
 use crate::journal::{Entry, times_asked};
-use crate::workflow::{EvalError, Memory, QUESTION, TO, Workflow};
+use crate::workflow::{EvalError, Given, Memory, QUESTION, TO, Workflow};
 
 /// Why a report is refused: every problem, one or more, for the agent to mend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refused(Vec<String>);
+
+/// A report that flow takes, with the ids that it gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Checked {
+    /// The report, with the id of each point that left it out, as flow keeps it.
+    pub report: Report,
+    /// The ids that flow gave, in the order of the points.
+    pub given: Vec<Given>,
+}
 
 /// Why a report is not taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -22,8 +31,9 @@ pub enum CheckError {
     Value(EvalError),
 }
 
-/// Checks what the form of `report` does not say: the rules of flow, its points against the kinds of `workflow`, then
-/// the rules of those kinds, on a report that a guard reads, `done` or `nothing_to_do`. It ends the task `task`, `head`
+/// Checks what the form of `report` does not say: the rules of flow, its points against the kinds of `workflow`, and
+/// their ids, which flow gives to those that leave them out, then the rules of those kinds on the report with its
+/// ids, when a guard reads it, `done` or `nothing_to_do`. It ends the task `task`, `head`
 /// is the `HEAD` of the worktree now, and `journal` has the entries before it. `memory` follows `journal`: a [`Memory`]
 /// follows one journal of one workflow, and a shorter journal makes it start again.
 ///
@@ -37,7 +47,7 @@ pub fn check(
     journal: &[Entry],
     memory: &mut Memory,
     workflow: &Workflow,
-) -> Result<(), CheckError> {
+) -> Result<Checked, CheckError> {
     let mut problems = Vec::new();
 
     if report.task != task {
@@ -52,10 +62,15 @@ pub fn check(
     check_addressee(report, task, journal, workflow, &mut problems);
     problems.extend(workflow.points.problems(&report.points));
 
+    let mut report = report.clone();
+    let (given, unknown) = workflow.points.give_ids(&mut report.points, journal);
+
+    problems.extend(unknown);
+
     // Only a report that a guard reads: one that asks or fails reaches the maintainer as it is.
     let is_read = matches!(report.outcome, Outcome::Done | Outcome::NothingToDo);
     let (found, no_value) = match is_read {
-        true => workflow.refusals(report, journal, memory),
+        true => workflow.refusals(&report, journal, memory),
         false => (Vec::new(), None),
     };
 
@@ -70,7 +85,7 @@ pub fn check(
     }
 
     match problems.is_empty() {
-        true => Ok(()),
+        true => Ok(Checked { report, given }),
         false => Err(CheckError::Refused(Refused(problems))),
     }
 }

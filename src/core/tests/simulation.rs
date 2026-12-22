@@ -62,8 +62,8 @@ impl Draw {
     }
 }
 
-/// A made-up report that `workflow` takes: as an agent mends the one that its checks refuse, another one is drawn, up to
-/// `MENDS` times. `memory` follows `journal`.
+/// A made-up report that `workflow` takes, as flow keeps it, with the ids that it gives: as an agent mends the one that
+/// its checks refuse, another one is drawn, up to `MENDS` times. `memory` follows `journal`.
 fn mended(
     task: &str,
     head: u64,
@@ -78,12 +78,17 @@ fn mended(
     loop {
         let what = random_report(task, head, journal, is_hard, draw, &workflow.points);
 
-        let What::Report { report, .. } = &what else {
+        let What::Report { report, answers } = &what else {
             return Ok(what);
         };
 
         match check(report, task, &head.to_string(), journal, memory, workflow) {
-            Ok(()) => return Ok(what),
+            Ok(checked) => {
+                return Ok(What::Report {
+                    report: checked.report,
+                    answers: answers.clone(),
+                });
+            }
             Err(CheckError::Refused(_)) if tries < MENDS => tries += 1,
             Err(error) => return Err(error),
         }
@@ -120,10 +125,20 @@ fn random_report(
             (false, _) => 1 + draw.under(2),
         };
 
-        for i in 0..count {
-            let fresh = format!("P{}-{i}", journal.len());
+        // The ids of the points of this kind that exist: each point that names one takes it, so none names it again.
+        let mut ids: Vec<&str> = match kind.id_key() {
+            Some(key) => reports(journal)
+                .flat_map(|(_, report)| &report.points)
+                .filter(|point| point.kind == *name)
+                .filter_map(|point| point.text(key))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect(),
+            None => Vec::new(),
+        };
 
-            made.push(random_point(name, kind, &fresh, &earlier, draw));
+        for _ in 0..count {
+            made.push(random_point(name, kind, &mut ids, &earlier, draw));
         }
     }
 
@@ -132,19 +147,34 @@ fn random_report(
 
 /// A point of `kind`, with each of its keys that can be left out a third of the time, as a rule of the workflow may ask
 /// for one: more often, the rules refuse most reports, and the runs are slow. A text names an earlier one, as `again` or
-/// a `fixed` does, and a key of the form `id` is `fresh` 3 times out of 4.
-fn random_point(name: &str, kind: &Kind, fresh: &str, earlier: &[&str], draw: &mut Draw) -> Point {
+/// a `fixed` does. A key of the form `id` is left out 3 times out of 4, for flow to give it, and else takes one of
+/// `ids`, those of the points of its kind that the report does not name yet, which it leaves.
+fn random_point(
+    name: &str,
+    kind: &Kind,
+    ids: &mut Vec<&str>,
+    earlier: &[&str],
+    draw: &mut Draw,
+) -> Point {
     let mut point = Point::new(name, []);
 
     for (key, declared) in &kind.keys {
+        if declared.form == Form::Id {
+            if !ids.is_empty() && draw.under(4) == 0 {
+                let id = ids.swap_remove(draw.under(ids.len() as u64) as usize);
+
+                point.keys.insert(key.clone(), Said::from(id));
+            }
+
+            continue;
+        }
+
         if !declared.is_required && draw.under(3) > 0 {
             continue;
         }
 
-        // An `id` names a new point 3 times out of 4, and another text always names an earlier one, as `again` does:
-        // `text` or `where` are read by no guard.
-        let odds = if declared.form == Form::Id { 4 } else { 1 };
-        let mut named = || match earlier.is_empty() || draw.under(odds) > 0 {
+        // Another text always names an earlier one, as `again` does: `text` or `where` are read by no guard.
+        let named = match earlier.is_empty() {
             true => None,
             false => Some(earlier[draw.under(earlier.len() as u64) as usize]),
         };
@@ -153,8 +183,7 @@ fn random_point(name: &str, kind: &Kind, fresh: &str, earlier: &[&str], draw: &m
                 Said::Text(values[draw.under(values.len() as u64) as usize].clone())
             }
             Form::Texts => Said::Texts(vec!["x".to_owned()]),
-            Form::Id => Said::from(named().unwrap_or(fresh)),
-            Form::Text => Said::from(named().unwrap_or("x")),
+            Form::Text | Form::Id => Said::from(named.unwrap_or("x")),
         };
 
         point.keys.insert(key.clone(), said);

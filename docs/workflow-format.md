@@ -156,9 +156,9 @@ Every task ends with the same report, whatever the workflow: one JSON object, an
   "head": "3e03c9e42718473aa607252aab95aa4533f4c428",
   "summary": "Two findings: the second paragraph says the contrary of the title.",
   "points": [
-    {"kind": "finding", "id": "F1", "text": "The second paragraph says the contrary of the title.",
+    {"kind": "finding", "text": "The second paragraph says the contrary of the title.",
      "detail": "The title says that the cache loses nothing, the paragraph that a write is lost at a restart."},
-    {"kind": "finding", "id": "F2", "text": "The last sentence has no verb."}
+    {"kind": "finding", "id": "F1", "text": "The last sentence has no verb."}
   ]
 }
 ```
@@ -183,7 +183,8 @@ The outcomes. The memory has the first two only: flow handles the others itself,
 | `needs_answer` | the agent asks another task of its workflow | starts that task with its `question` points, gives its report to the same agent, and waits for its next report: see "A question to another task" |
 | `failed` | the task cannot be done, `summary` says why | pauses the run: see "An agent that stops" |
 
-A point has `kind`, and the keys of its kind: see "The kinds of points".
+A point has `kind`, and the keys of its kind: see "The kinds of points". A point that leaves out its key of the form
+`id` is new, and flow gives it its id, as `F2` for the first one above, in a run where the greatest id of a finding is `F1`.
 
 A report comes only from the conversation that has the run: the one of the task under way, which is the task of the
 state, or the task that its agent asked, until its answer. flow writes the name of each conversation in the settings of
@@ -202,6 +203,8 @@ What flow refuses, beyond a wrong form:
   this turn;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and a guard that
   compares two `head` would see no change;
+- an `id` that is not that of a point of its kind in the memory, in a report of any outcome: the refusal says to leave
+  it out for a new point;
 - a point that breaks a rule of its kind.
 
 It does not check that a task answers each point that it was sent. A workflow that wants it has a kind of point for the
@@ -209,6 +212,10 @@ answer, and a `let` for what is left.
 
 A wrong form gives its first problem only, as serde does: an envelope with a key left out, a point with no `kind`, or
 a key that is neither a text nor a list of texts. The rest is given all at once, each point by its place, from 1.
+
+The report that flow takes is kept with the ids that it gave, and the rules of the kinds read it with them. The answer
+of `task_report` says them after its sentence, each with the place of its point, as
+`flow gave the ids: F8 (point 2), F9 (point 3).`, and says nothing of ids when flow gave none.
 
 ### The kinds of points
 
@@ -226,9 +233,16 @@ keys.detail   = "text?: What shows it, and how to fix it."
 
 - **A form is `text`, `id`, `texts`**, a list of texts, **or the values that the key takes**, two or more, as
   `high | low`. Then `:`, and what the key means, for the agent.
-- **An `id` is a text that no other point of its kind has in the report**, as a rule checks it: in a report that a guard
-  reads. A guard names a point by it. flow gives it with the place of a problem of the point, as
-  `point 2, a finding "F1"`.
+- **An `id` is the name of a point**, which a guard names it by. A kind has one key of the form `id` at most, which
+  flow refuses with a `?`: it can always be left out. **flow gives it to a new point**, which leaves it out: the prefix
+  of its kind, then 1 and the greatest number of the ids of that form of its kind in every report of the run, whatever
+  its outcome, so that an id shown in a question is never given again. Given by the agent, it is that of a point of its
+  kind in the memory, the same one found again, else the report is refused. No other point of its kind has it in the
+  report, as a rule checks it: in a report that a guard reads. flow gives it with the place of a problem of the point,
+  as `point 2, a finding "F1"`.
+- **The prefix of a kind with a key `id`** is the shortest head of its name, in capitals, that no other kind with a key
+  `id` has of the same length, as flow reads the workflow: `F` for `finding` alone, `FI` and `FA` for `finding` and
+  `family`. A name shorter than that length is taken whole: `FIX` and `FIXE` for `fix` and `fixed`.
 - **A form that ends with `?` can be left out**: a guard reads it with `has`. The others are required.
 - **`question` is flow's own**: it asks the maintainer with it, or another task. Its keys are `text`; `options`, a list
   of texts, the recommended first; `detail`, which can be left out; and `to`, the task that answers, in a report
@@ -480,7 +494,7 @@ it, and no test of the engine reads a workflow of `workflows/`: a change of a wo
 | `[[value]]` | `of`, an expression, `journal`, then `has` and `lacks`, the texts that it gives and those that it does not |
 | `[[report]]` | `journal`, `report`, a report that comes after it, and `refused`, every point that breaks a rule of the workflow, in their order: none when it is taken |
 | an entry of `journal` | a report, `{ task = "check" }`, with `outcome` (`done` when left out), `head` (1), `points`, and `answers`, the agent whose question it answers: the agent of a task whose `asks` names it, with a report `done` or `nothing_to_do`; or `{ sent = "Write" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
-| a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong |
+| a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong. In a `journal`, which is as flow kept it, an `id` written is taken as it is, and one left out is the one that flow would give. The `report` of a `[[report]]` has its ids given and checked first, as flow does: an `id` that names no point makes the case wrong |
 
 ```toml
 most = 6
@@ -499,7 +513,8 @@ expect  = "W2"
 `cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
 its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
 reports, whose points it draws from the kinds of the workflow, each checked as a real one, and drawn again when the
-rules of the workflow refuse it, as an agent mends it: each prompt is filled, and each run ends, or comes to the task
+rules of the workflow refuse it, as an agent mends it, then kept with the ids that flow gives. A key of the form `id`
+is most often left out, and else names a point of its kind that exists, never twice in a report: each prompt is filled, and each run ends, or comes to the task
 of `stuck` more than 5 times, within `most` tasks when each look finds something. Before the report of a task that has
 `asks`, its agent asks those tasks, now and then: each question is checked as a real one, the prompt of the task asked
 is filled and must give it, and the answer is drawn and checked. When each look finds something, the agent asks each

@@ -8,6 +8,7 @@ use flow_api::{Point, Said};
 use serde::Deserialize;
 use toml::Spanned;
 
+use crate::journal::{Entry, What, reports};
 use crate::problems::Finder;
 
 /// The kind that an agent asks the maintainer or another task with: a workflow does not declare it.
@@ -27,6 +28,17 @@ pub struct Kind {
     pub about: String,
     /// Its keys, by name, with no `kind`.
     pub keys: BTreeMap<String, Key>,
+    /// What begins the ids that flow gives to its points, such as `F` for `F8`, when it has a key of the form `id`.
+    pub prefix: Option<String>,
+}
+
+/// An id that flow gave to a point of a report, which left it out.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Given {
+    /// The place of the point in its report, from 0.
+    pub point: usize,
+    /// The id.
+    pub id: String,
 }
 
 /// A key of a kind of point.
@@ -45,7 +57,8 @@ pub struct Key {
 pub enum Form {
     /// A text.
     Text,
-    /// A text that no other point of its kind has in the report.
+    /// The name of a point of its kind, which flow gives when the point leaves it out: a new point. Given, it is the
+    /// name of a point of its kind already reported, and no other point of its kind has it in the report.
     Id,
     /// A list of texts.
     Texts,
@@ -102,6 +115,15 @@ impl Points {
                 }
 
                 match Key::parse(spec.get_ref()) {
+                    Some(spec) if spec.form == Form::Id && !spec.is_required => {
+                        finder.add(
+                            at,
+                            format!(
+                                "{key:?}: an `id` can always be left out, as flow gives it: write `id`"
+                            ),
+                        );
+                        None
+                    }
                     Some(spec) => Some((key, spec)),
                     None => {
                         finder.add(at, format!("{key:?}: {FORM}"));
@@ -109,7 +131,17 @@ impl Points {
                     }
                 }
             });
-            let keys = keys.collect();
+            let keys: BTreeMap<String, Key> = keys.collect();
+            let ids = keys.values().filter(|key| key.form == Form::Id).count();
+
+            if ids > 1 {
+                finder.add(
+                    at,
+                    format!(
+                        "{name:?} has {ids} keys of the form `id`: a kind has one at most, the name of its points"
+                    ),
+                );
+            }
 
             for (message, rule) in kind.check {
                 checks.push((name.clone(), message, rule));
@@ -120,9 +152,12 @@ impl Points {
                 Kind {
                     about: kind.about,
                     keys,
+                    prefix: None,
                 },
             );
         }
+
+        give_prefixes(&mut kinds);
 
         (Self(kinds), checks)
     }
@@ -133,7 +168,7 @@ impl Points {
     }
 
     /// Every problem of `points`, the points of a report: a kind, a key or a value that is not declared, and a required
-    /// key left out.
+    /// key left out. A key of the form `id` can be left out, as flow gives it: see [`Points::give_ids`].
     pub fn problems(&self, points: &[Point]) -> Vec<String> {
         let mut problems = Vec::new();
 
@@ -162,10 +197,9 @@ impl Points {
                 }
             }
 
-            let left_out = kind
-                .keys
-                .iter()
-                .filter(|(key, declared)| declared.is_required && !point.keys.contains_key(*key));
+            let left_out = kind.keys.iter().filter(|(key, declared)| {
+                declared.is_required && declared.form != Form::Id && !point.keys.contains_key(*key)
+            });
 
             for (key, _) in left_out {
                 problems.push(format!("{place}: {key:?} is left out"));
@@ -175,37 +209,81 @@ impl Points {
         problems
     }
 
+    /// Gives its id to each point of `points`, a report that comes after `journal`, whose kind has a key of the form
+    /// `id` that it leaves out: the prefix of its kind, then 1 and the greatest number of the ids of that form of its
+    /// kind, in every report of `journal`, whatever its outcome, so that an id once shown is never given again, and
+    /// in those given before it. An id that a point gives must be that of a point of its kind that a guard reads: one
+    /// of the reports of `journal` that are done or had nothing to do.
+    ///
+    /// Gives the ids given, in the order of the points, and the problem of each id given that names no point.
+    pub fn give_ids(&self, points: &mut [Point], journal: &[Entry]) -> (Vec<Given>, Vec<String>) {
+        let (mut given, mut problems) = (Vec::new(), Vec::new());
+        let mut greatest: BTreeMap<String, u64> = BTreeMap::new();
+
+        for (i, point) in points.iter_mut().enumerate() {
+            let Some(kind) = self.0.get(&point.kind) else {
+                continue;
+            };
+            let (Some(key), Some(prefix)) = (kind.id_key(), &kind.prefix) else {
+                continue;
+            };
+
+            match point.keys.get(key) {
+                None => {
+                    let n = greatest
+                        .entry(point.kind.clone())
+                        .or_insert_with(|| greatest_id(journal, &point.kind, key, prefix));
+
+                    // A journal written before flow gave the ids may hold any number: none of them panics.
+                    *n = n.saturating_add(1);
+
+                    let id = format!("{prefix}{n}");
+
+                    point.keys.insert(key.to_owned(), Said::Text(id.clone()));
+                    given.push(Given { point: i, id });
+                }
+                Some(Said::Text(id)) if !is_known(journal, &point.kind, key, id) => {
+                    problems.push(format!(
+                        "{}: no {} has the id {id:?}: leave `{key}` out for a new one, and flow gives it",
+                        self.place(i, point),
+                        point.kind
+                    ));
+                }
+                // A list is a problem of its form.
+                Some(_) => {}
+            }
+        }
+
+        (given, problems)
+    }
+
     /// What tells that the point `i` of `points`, from 0, has a key of the form `id` that a point of its kind before it
     /// has.
-    pub(super) fn taken(&self, i: usize, points: &[Point]) -> Vec<String> {
+    pub(super) fn taken(&self, i: usize, points: &[Point]) -> Option<String> {
         let point = &points[i];
-        let Some(kind) = self.0.get(&point.kind) else {
-            return Vec::new();
-        };
-        let ids = kind.keys.iter().filter(|(_, key)| key.form == Form::Id);
-        let taken = ids.filter(|(key, _)| {
-            let said = point.keys.get(*key);
+        let key = self.0.get(&point.kind)?.id_key()?;
+        let said = point.keys.get(key)?;
+        let before = points[..i].iter();
 
-            said.is_some()
-                && points[..i]
-                    .iter()
-                    .any(|other| other.kind == point.kind && other.keys.get(*key) == said)
-        });
-        let place = self.place(i, point);
-
-        taken
-            .map(|(key, _)| format!("{place}: {key:?} is the {key} of another {}", point.kind))
-            .collect()
+        before
+            .filter(|other| other.kind == point.kind)
+            .any(|other| other.keys.get(key) == Some(said))
+            .then(|| {
+                format!(
+                    "{}: {key:?} is the {key} of another {}",
+                    self.place(i, point),
+                    point.kind
+                )
+            })
     }
 
     /// Where `point`, the point `i` of a report from 0, is, for a problem of it: with its `id` when its kind has one.
     pub(super) fn place(&self, i: usize, point: &Point) -> String {
         let place = format!("point {}, a {}", i + 1, point.kind);
-        let id = self.0.get(&point.kind).and_then(|kind| {
-            let (key, _) = kind.keys.iter().find(|(_, key)| key.form == Form::Id)?;
-
-            point.text(key)
-        });
+        let id = self
+            .0
+            .get(&point.kind)
+            .and_then(|kind| point.text(kind.id_key()?));
 
         match id {
             Some(id) => format!("{place} {id:?}"),
@@ -225,7 +303,10 @@ impl Points {
             for (key, declared) in &kind.keys {
                 let form = match &declared.form {
                     Form::Text => "a text".to_owned(),
-                    Form::Id => format!("a text that no other `{name}` of the report has"),
+                    Form::Id => format!(
+                        "optional: leave it out for a new `{name}`, and flow gives it; or the id of a `{name}` \
+                         already reported, when it is the same one"
+                    ),
                     Form::Texts => "a list of texts".to_owned(),
                     Form::OneOf(values) => {
                         let values: Vec<String> =
@@ -234,7 +315,7 @@ impl Points {
                         values.join(" or ")
                     }
                 };
-                let optional = if declared.is_required {
+                let optional = if declared.is_required || declared.form == Form::Id {
                     ""
                 } else {
                     ", optional"
@@ -246,6 +327,73 @@ impl Points {
 
         text
     }
+}
+
+impl Kind {
+    /// The name of its key of the form `id`, when it has one.
+    pub fn id_key(&self) -> Option<&str> {
+        let (name, _) = self.keys.iter().find(|(_, key)| key.form == Form::Id)?;
+
+        Some(name)
+    }
+}
+
+/// Gives its prefix to each kind of `kinds` with a key of the form `id`: the shortest head of its name, in capitals,
+/// that no other such kind has of the same length, such as `F` for `finding` alone, or `FI` and `FA` with `family`. A
+/// name shorter than that length is taken whole: `FIX` and `FIXE` for `fix` and `fixed`.
+fn give_prefixes(kinds: &mut BTreeMap<String, Kind>) {
+    let names: Vec<Vec<char>> = kinds
+        .iter()
+        .filter(|(_, kind)| kind.id_key().is_some())
+        .map(|(name, _)| name.to_uppercase().chars().collect())
+        .collect();
+    let longest = names.iter().map(Vec::len).max().unwrap_or(0);
+    let head = |name: &[char], len: usize| name[..len.min(name.len())].to_vec();
+
+    for (name, kind) in kinds.iter_mut() {
+        if kind.id_key().is_none() {
+            continue;
+        }
+
+        let name: Vec<char> = name.to_uppercase().chars().collect();
+        let apart = |len: &usize| {
+            let mut others = names.iter().filter(|other| **other != name);
+
+            others.all(|other| head(other, *len) != head(&name, *len))
+        };
+        // At the longest length, two names that differ in capitals are each whole, so apart. Two that do not, such as
+        // `fix` and `Fix`, share their prefix, which does no harm: each kind numbers its own ids.
+        let len = (1..=longest).find(apart).unwrap_or(name.len());
+
+        kind.prefix = Some(head(&name, len).into_iter().collect());
+    }
+}
+
+/// The greatest number of the ids of the form `<prefix><digits>` that the points of `kind` give in `key`, in every
+/// report of `journal`, or 0.
+fn greatest_id(journal: &[Entry], kind: &str, key: &str, prefix: &str) -> u64 {
+    let reported = journal.iter().filter_map(|entry| match &entry.what {
+        What::Report { report, .. } => Some(&report.points),
+        _ => None,
+    });
+    let ids = reported
+        .flatten()
+        .filter(|point| point.kind == kind)
+        .filter_map(|point| point.text(key)?.strip_prefix(prefix));
+    let numbers = ids
+        .filter(|digits| !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter_map(|digits| digits.parse::<u64>().ok());
+
+    numbers.max().unwrap_or(0)
+}
+
+/// Whether a point of `kind` gives `id` in `key`, in a report of `journal` that a guard reads.
+fn is_known(journal: &[Entry], kind: &str, key: &str, id: &str) -> bool {
+    let points = reports(journal).flat_map(|(_, report)| &report.points);
+
+    points
+        .filter(|point| point.kind == kind)
+        .any(|point| point.text(key) == Some(id))
 }
 
 impl Key {
@@ -326,5 +474,6 @@ fn question() -> Kind {
                 key(Form::Text, false, "Why it arises, and what each choice gives and costs."),
             ),
         ]),
+        prefix: None,
     }
 }

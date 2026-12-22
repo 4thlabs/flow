@@ -28,7 +28,9 @@ fn the_example_of_the_note_is_read() {
 
     assert_eq!(report.outcome, Outcome::Done);
     assert_eq!(report.points[0].kind, "finding");
-    assert_eq!(report.points[0].text("id"), Some("F1"));
+    // A new point, whose id flow gives, then one found again.
+    assert_eq!(report.points[0].text("id"), None);
+    assert_eq!(report.points[1].text("id"), Some("F1"));
     assert_eq!(report.points[1].text("detail"), None);
 }
 

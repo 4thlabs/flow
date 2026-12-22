@@ -21,7 +21,7 @@ quoll::api! {
     /// conversation, which flow both writes in its settings: neither is an argument of the tool.
     pub group Task {
         /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again, unless the
-        /// refusal says to send no other.
+        /// refusal says to send no other. Taken, it says the ids that flow gave to the points that left theirs out.
         POST "/report" => report(
             header("X-Flow-Run") run: String,
             header("X-Flow-Conversation") conversation: String,

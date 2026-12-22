@@ -14,14 +14,14 @@ use flow_api::{Outcome, Report};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
-use crate::check::{CheckError, Refused, check};
+use crate::check::{CheckError, Checked, Refused, check};
 use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What, asked, is_finished};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
 use crate::subject::{Brief, Subject};
 use crate::turns::{Turn, Turns};
-use crate::workflow::{self, EvalError, Facts, LoadError, Loaded, State};
+use crate::workflow::{self, EvalError, Facts, Given, LoadError, Loaded, State};
 
 /// The file of what flow needs to go on after it stopped. No guard sees it.
 pub(crate) const KEPT: &str = "run.json";
@@ -458,8 +458,9 @@ impl<R: Runner> Run<R> {
         self.journal().entries().to_vec()
     }
 
-    /// Takes the report of the agent at work, from its conversation `conversation`. The run does not act on it yet:
-    /// [`Run::advance`] does, which may take a while, and the agent need not wait for it.
+    /// Takes the report of the agent at work, from its conversation `conversation`, and keeps it with the ids that flow
+    /// gives to its points that leave them out, which it gives, in the order of the points. The run does not act on it
+    /// yet: [`Run::advance`] does, which may take a while, and the agent need not wait for it.
     ///
     /// Only the conversation that has the run reports: another one, such as the agent that asked while the task asked
     /// works, would give its report under a task that is not its own. An agent that asked may report too, from the
@@ -470,7 +471,11 @@ impl<R: Runner> Run<R> {
     ///
     /// [`RunError::Report`] when the report is wrong: the agent mends it and gives it again. [`RunError::NotNow`] when
     /// the run waits for no report from `conversation`.
-    pub async fn report(&mut self, conversation: &str, report: Report) -> Result<(), RunError> {
+    pub async fn report(
+        &mut self,
+        conversation: &str,
+        report: Report,
+    ) -> Result<Vec<Given>, RunError> {
         // Nothing invites it to mend its report: under another task, it would be taken as the report of that task.
         if self.conversation() != Some(conversation) {
             return Err(RunError::NotNow(
@@ -496,8 +501,8 @@ impl<R: Runner> Run<R> {
             workflow,
         );
 
-        match checked {
-            Ok(()) => {}
+        let Checked { report, given } = match checked {
+            Ok(checked) => checked,
             Err(CheckError::Refused(refused)) => return Err(RunError::Report(refused)),
             // The workflow is wrong, not the report. It is not kept, as no guard may act on a report that the workflow
             // has not checked: the maintainer mends the workflow, then starts the task again. The agent must not mend
@@ -514,7 +519,7 @@ impl<R: Runner> Run<R> {
                      turn, and send no other report"
                 )));
             }
-        }
+        };
 
         // The end of a task that was asked is the answer to the agent that asked.
         let answers = (task != of_state && is_finished(report.outcome)).then_some(asker);
@@ -532,7 +537,7 @@ impl<R: Runner> Run<R> {
             self.tell();
         }
 
-        Ok(())
+        Ok(given)
     }
 
     /// Acts on the last report, when it was not done yet: goes to the next state and starts its task, or waits for the

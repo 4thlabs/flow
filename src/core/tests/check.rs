@@ -97,7 +97,7 @@ fn problems_in(workflow: &Workflow, report: &Report) -> String {
         &mut workflow.memory(),
         workflow,
     ) {
-        Ok(()) => String::new(),
+        Ok(_) => String::new(),
         Err(CheckError::Refused(refused)) => refused.to_string(),
         Err(CheckError::Value(error)) => panic!("{error}"),
     }
@@ -302,23 +302,37 @@ fn a_check_with_no_value_is_told() {
     );
 }
 
+/// `TRANSLATION` with `POINTS`, where the `id` of a finding is of the form `id`, and `more` after them.
+fn with_ids(more: &str) -> Workflow {
+    let points = POINTS.replace("keys.id = \"text:", "keys.id = \"id:");
+
+    parse(&format!("{TRANSLATION}{points}{more}"))
+}
+
+/// A finding of `POINTS` that leaves its `id` out, for flow to give it.
+fn new_finding(severity: &str) -> Point {
+    let mut point = finding("x", severity, None);
+
+    point.keys.remove("id");
+    point
+}
+
 /// A key of the form `id` names one point of its kind in a report.
 #[test]
 fn two_points_of_a_kind_have_two_ids() {
-    let points = POINTS.replace("keys.id = \"text:", "keys.id = \"id:");
-    let workflow = parse(&format!("{TRANSLATION}{points}"));
+    let workflow = with_ids("");
     let twice = report(
         Outcome::Done,
         vec![
-            finding("F1", "low", None),
-            finding("F2", "low", None),
-            finding("F1", "high", None),
+            finding("H1", "low", None),
+            finding("L1", "low", None),
+            finding("H1", "high", None),
         ],
     );
 
     assert_eq!(
         problems_in(&workflow, &twice),
-        "point 3, a finding \"F1\": \"id\" is the id of another finding"
+        "point 3, a finding \"H1\": \"id\" is the id of another finding"
     );
 
     // A report that asks reaches the maintainer as it is.
@@ -326,8 +340,8 @@ fn two_points_of_a_kind_have_two_ids() {
         Outcome::NeedsDecision,
         vec![
             question(),
-            finding("F1", "low", None),
-            finding("F1", "high", None),
+            finding("H1", "low", None),
+            finding("H1", "high", None),
         ],
     );
 
@@ -381,7 +395,7 @@ fn a_question_goes_to_the_maintainer_or_to_a_task_that_may_be_asked() {
             &mut workflow.memory(),
             &workflow,
         ) {
-            Ok(()) => String::new(),
+            Ok(_) => String::new(),
             Err(error) => error.to_string(),
         }
     };
@@ -495,5 +509,170 @@ fn a_task_asks_another_one_as_many_times_as_it_may() {
     assert_eq!(
         refused.to_string(),
         "advise cannot ask \"proofread\": it may ask no task: ask the maintainer, with the outcome \"needs_decision\""
+    );
+}
+
+/// The journal of `entries`, each a report with its outcome and its points.
+fn journal_of(entries: Vec<(Outcome, Vec<Point>)>) -> Vec<Entry> {
+    let mut journal = Vec::new();
+
+    for (outcome, points) in entries {
+        add(&mut journal, report(outcome, points), None);
+    }
+
+    journal
+}
+
+/// A new point takes the prefix of its kind and the number after every id of that form in the journal, even in a
+/// report that asked, and in the points before it. An id that is not of that form counts for nothing.
+#[test]
+fn flow_gives_the_id_of_a_new_point() {
+    let workflow = with_ids("");
+    let journal = journal_of(vec![
+        (
+            Outcome::Done,
+            vec![finding("F2", "low", None), finding("F9x", "low", None)],
+        ),
+        (
+            Outcome::NeedsDecision,
+            vec![question(), finding("F5", "low", None)],
+        ),
+        (
+            Outcome::Failed,
+            vec![finding("G40", "low", None), finding("F", "low", None)],
+        ),
+    ]);
+    let points = vec![
+        new_finding("low"),
+        finding("F2", "low", None),
+        new_finding("high"),
+        // A follow-up has no `id`.
+        Point::new(
+            "follow_up",
+            [("text", Said::from("x")), ("where", Said::from("a.rs:1"))],
+        ),
+    ];
+    let checked = check(
+        &report(Outcome::Done, points),
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let ids: Vec<(usize, &str)> = checked
+        .given
+        .iter()
+        .map(|given| (given.point, given.id.as_str()))
+        .collect();
+    let kept: Vec<Option<&str>> = checked
+        .report
+        .points
+        .iter()
+        .map(|point| point.text("id"))
+        .collect();
+
+    assert_eq!(ids, [(0, "F6"), (2, "F7")]);
+    assert_eq!(kept, [Some("F6"), Some("F2"), Some("F7"), None]);
+
+    // A report that asks has its ids too, as the maintainer reads them.
+    let asks = report(Outcome::NeedsDecision, vec![question(), new_finding("low")]);
+    let checked = check(
+        &asks,
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+
+    assert_eq!(checked.report.points[1].text("id"), Some("F6"));
+}
+
+/// An id that a point gives is that of a point of its kind that a guard reads: not of a report that asked or failed.
+#[test]
+fn an_id_given_names_a_point_of_its_kind() {
+    let workflow = with_ids("");
+    let journal = journal_of(vec![
+        (Outcome::Done, vec![finding("F1", "low", None)]),
+        (
+            Outcome::NeedsDecision,
+            vec![question(), finding("F2", "low", None)],
+        ),
+    ]);
+    let points = vec![
+        finding("F1", "low", None),
+        finding("F2", "low", None),
+        finding("F01", "low", None),
+    ];
+    let refused = check(
+        &report(Outcome::Done, points),
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .expect_err("unknown ids");
+
+    assert_eq!(
+        refused.to_string(),
+        "point 2, a finding \"F2\": no finding has the id \"F2\": leave `id` out for a new one, and flow gives it\n\
+         point 3, a finding \"F01\": no finding has the id \"F01\": leave `id` out for a new one, and flow gives it"
+    );
+
+    // So in a report that asks too.
+    let asks = report(
+        Outcome::NeedsDecision,
+        vec![question(), finding("F3", "low", None)],
+    );
+    let refused = check(
+        &asks,
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .expect_err("an unknown id");
+
+    assert_eq!(
+        refused.to_string(),
+        "point 2, a finding \"F3\": no finding has the id \"F3\": leave `id` out for a new one, and flow gives it"
+    );
+}
+
+/// The rules of a kind read the report with its ids: `point.id` is there, even for a point that left it out.
+#[test]
+fn a_rule_reads_the_id_that_flow_gave() {
+    let rule = "\n[points.finding.check]\n\"its id is new\" = \"point.id == 'F2'\"\n";
+    let workflow = with_ids(rule);
+    let journal = journal_of(vec![(Outcome::Done, vec![finding("F1", "low", None)])]);
+    let checked = check(
+        &report(Outcome::Done, vec![new_finding("low")]),
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    );
+
+    assert!(checked.is_ok(), "{checked:?}");
+
+    let refused = check(
+        &report(Outcome::Done, vec![finding("F1", "low", None)]),
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .expect_err("an old id");
+
+    assert_eq!(
+        refused.to_string(),
+        "point 1, a finding \"F1\": its id is new"
     );
 }

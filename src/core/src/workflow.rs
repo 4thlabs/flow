@@ -24,7 +24,7 @@ pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
 pub use loaded::{LoadError, Loaded, find, list};
 pub use memory::Memory;
-pub use points::{Form, Key, Kind, Points, QUESTION, TO};
+pub use points::{Form, Given, Key, Kind, Points, QUESTION, TO};
 pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
 

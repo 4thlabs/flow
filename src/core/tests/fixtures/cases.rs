@@ -113,7 +113,8 @@ struct Made {
 }
 
 /// A point of a kind of the workflow, such as `{ kind = "finding", id = "F1", severity = "high" }`. A required key
-/// left out takes `x`, `[]`, or the first of its values: a case gives only what it tests.
+/// left out takes `x`, `[]`, or the first of its values: a case gives only what it tests. A key of the form `id` stays
+/// left out, for flow to give it.
 fn point(made: &Point, points: &Points) -> Point {
     let mut point = made.clone();
     let Some(kind) = points.kinds().get(&point.kind) else {
@@ -123,7 +124,8 @@ fn point(made: &Point, points: &Points) -> Point {
     for (key, declared) in &kind.keys {
         let said = match &declared.form {
             _ if !declared.is_required || point.keys.contains_key(key) => continue,
-            Form::Text | Form::Id => Said::from("x"),
+            Form::Id => continue,
+            Form::Text => Said::from("x"),
             Form::Texts => Said::Texts(Vec::new()),
             Form::OneOf(values) => Said::Text(values[0].clone()),
         };
@@ -195,12 +197,20 @@ impl Made {
     }
 }
 
-/// The journal of `made`, with the points of `workflow`, or why an entry of it is wrong.
+/// The journal of `made`, with the points of `workflow`, or why an entry of it is wrong. It is the journal as flow kept
+/// it: an id that a point gives is taken as it is, and one left out is the one that flow would give.
 fn journal(made: &[Made], workflow: &Workflow) -> Result<Vec<Entry>, String> {
     let mut journal = Vec::new();
 
     for made in made {
-        push(&mut journal, made.what(workflow)?);
+        let mut what = made.what(workflow)?;
+
+        if let What::Report { report, .. } = &mut what {
+            // An id that the case gives is taken as it is: the case writes the journal as flow kept it.
+            let _ = workflow.points.give_ids(&mut report.points, &journal);
+        }
+
+        push(&mut journal, what);
     }
 
     Ok(journal)
@@ -304,9 +314,14 @@ impl Cases {
         for (i, checked) in self.reports.iter().enumerate() {
             let place = format!("{name}, report {}", i + 1);
             let problems = journal(&checked.journal, workflow).and_then(|journal| {
-                let What::Report { report, .. } = checked.report.what(workflow)? else {
+                let What::Report { mut report, .. } = checked.report.what(workflow)? else {
                     return Err("`report` is a report of `task`".to_owned());
                 };
+                let (_, unknown) = workflow.points.give_ids(&mut report.points, &journal);
+
+                if !unknown.is_empty() {
+                    return Err(unknown.join("; "));
+                }
 
                 match workflow.refusals(&report, &journal, &mut workflow.memory()) {
                     (problems, None) => Ok(problems),
