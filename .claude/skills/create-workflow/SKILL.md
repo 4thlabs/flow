@@ -113,8 +113,11 @@ Write `cases.toml` next to `workflow.toml`: its form is in "The cases" of `docs/
 - **A `[[report]]` for each rule**: a report that breaks it, with the texts `refused`, and one that keeps it, with none.
 - **A `[[value]]` for a `let` that a prompt gives**, such as what is left to fix: `has` what it must give, `lacks` what
   it must not.
+- **A case for each guard that reads an answer**: `{ task = "check", head = 2, answers = "writer" }` is the report of a
+  task asked by the agent `writer`, which goes in `last.check` and no step of the run.
 - **`stuck` and `most`**: the task that asks the user, and the most tasks before they are told when each check finds
-  something. Count `most` from the guards, on the longest way, and say how in a comment.
+  something. Count `most` from the guards, on the longest way, and say how in a comment. Each answer counts: a task
+  with `asks = { check = 2 }` that comes 3 times on that way adds 6.
 
 ```bash
 FLOW_WORKFLOW=<name> cargo test -p flow-core --test cases
@@ -122,8 +125,9 @@ FLOW_WORKFLOW=<name> cargo test --release -p flow-core --test simulation -- --no
 ```
 
 The cases come first: each wrong one is given, with its number and its state. The simulation reads the files as flow
-does, then goes through random runs, which the user sends to a random state now and then. Each one must end or come to
-`stuck`, within `most` tasks when each check finds something. With `FLOW_RUNS`, each transition must be taken too: the
+does, then goes through random runs, which the user sends to a random state now and then. Before each report of a task
+with `asks`, its agent asks those tasks, and flow must refuse one question more than `asks` allows. Each run must end or
+come to `stuck`, within `most` tasks when each check finds something. With `FLOW_RUNS`, each transition must be taken too: the
 40 runs of the default may miss one that only a long way takes. It prints the most tasks done with the user told
 nothing, and the lines never taken: see that it is what you meant. `FLOW_RUNS=300` goes through more runs, and
 `FLOW_SEED=<seed>` takes again the one that a failure names. `FLOW_WORKFLOWS=<folder>` reads the workflows of another

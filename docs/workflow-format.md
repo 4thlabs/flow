@@ -467,7 +467,7 @@ it, and no test of the engine reads a workflow of `workflows/`: a change of a wo
 | `[[case]]` | `state`, `journal`, and `expect`, the `id` of the line that the run takes from that state |
 | `[[value]]` | `of`, an expression, `journal`, then `has` and `lacks`, the texts that it gives and those that it does not |
 | `[[report]]` | `journal`, `report`, a report that comes after it, and `refused`, every point that breaks a rule of the workflow, in their order: none when it is taken |
-| an entry of `journal` | a report, `{ task = "check" }`, with `outcome` (`done` when left out), `head` (1) and `points`; or `{ sent = "Write" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
+| an entry of `journal` | a report, `{ task = "check" }`, with `outcome` (`done` when left out), `head` (1), `points`, and `answers`, the agent whose question it answers: the agent of a task whose `asks` names it, with a report `done` or `nothing_to_do`; or `{ sent = "Write" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
 | a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong |
 
 ```toml
@@ -477,13 +477,22 @@ most = 6
 state   = "Check"
 journal = [{ task = "write" }, { says = "x" }, { task = "check", points = [{ kind = "finding", id = "F1" }] }]
 expect  = "C2"
+
+[[case]]
+state   = "Write"
+journal = [{ task = "check", head = 2, answers = "writer" }, { task = "write", head = 2 }]
+expect  = "W2"
 ```
 
 `cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
 its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
 reports, whose points it draws from the kinds of the workflow, each checked as a real one, and drawn again when the
 rules of the workflow refuse it, as an agent mends it: each prompt is filled, and each run ends, or comes to the task
-of `stuck` more than 5 times, within `most` tasks when each look finds something. Now and then, the maintainer sends a run to a state, even one that has ended. With
+of `stuck` more than 5 times, within `most` tasks when each look finds something. Before the report of a task that has
+`asks`, its agent asks those tasks, now and then: each question is checked as a real one, the prompt of the task asked
+is filled and must give it, and the answer is drawn and checked. When each look finds something, the agent asks each
+task as many times as `asks` says, then once more, which flow must refuse. Each answer is a task in `most`. Now and
+then, the maintainer sends a run to a state, even one that has ended. With
 `FLOW_RUNS`, each line of `next` is taken at least once: the 40 runs of the default may not try one that only a long way
 takes, and the CI goes through 300. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
 workflow only.

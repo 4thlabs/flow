@@ -1,6 +1,6 @@
 //! Goes through random runs of each workflow of `workflows/`, with made-up reports and no agent: each run must end, or
 //! come to the task that its `cases.toml` names `stuck`, which tells the maintainer. Now and then, the maintainer sends a run to a state, even one
-//! that has ended.
+//! that has ended. Before its report, the agent of a task asks the tasks of its `asks`.
 //!
 //! ```bash
 //! cargo test -p flow-core --test simulation
@@ -17,11 +17,11 @@ use std::ops::RangeInclusive;
 use std::{env, thread};
 
 use cases::{Cases, folders};
-use flow_api::{Outcome, Point, Said};
+use flow_api::{Outcome, Point, Report, Said};
 use flow_core::journal::{Entry, What, reports};
 use flow_core::workflow::{Facts, Form, Kind, Loaded, Points, QUESTION, Workflow};
 use flow_core::{CheckError, check};
-use made_up::{push, report, run, step, words};
+use made_up::{answer, push, question, report, run, step, words};
 
 #[path = "fixtures/cases.rs"]
 #[expect(
@@ -217,6 +217,137 @@ fn random_restart(
     Some(state)
 }
 
+/// Fills the prompt of `task` on `journal`, as its agent may have its conversation or a new one: one that cannot be
+/// filled panics, with the seed of the run.
+fn fill(name: &str, seed: u64, loaded: &Loaded, task: &str, journal: &[Entry]) -> Vec<String> {
+    let filled = [true, false].map(|stateless| {
+        let facts = Facts { stateless, ..run() };
+
+        loaded.prompts[task]
+            .fill(&loaded.workflow, journal, &facts)
+            .unwrap_or_else(|error| panic!("{name}, seed {seed}: the prompt of {task}: {error}"))
+    });
+
+    filled.into()
+}
+
+/// The question of the agent of `task` to the task `to`, with a text of its own, as the prompt of `to` must give it.
+fn asking(task: &str, to: &str, head: u64, text: &str) -> (What, Report) {
+    let mut asks = question(task, to, head);
+    let What::Report { report, .. } = &mut asks else {
+        unreachable!("a question is a report");
+    };
+
+    for point in &mut report.points {
+        point.keys.insert("text".to_owned(), Said::from(text));
+    }
+
+    let report = report.clone();
+
+    (asks, report)
+}
+
+/// A random run of one workflow, as it goes.
+struct Walker<'a> {
+    name: &'a str,
+    seed: u64,
+    loaded: &'a Loaded,
+    cases: &'a Cases,
+    is_hard: bool,
+    draw: Draw,
+    journal: Vec<Entry>,
+    head: u64,
+    /// The tasks done since the maintainer was last told.
+    quiet: u32,
+    walk: Walk,
+}
+
+impl Walker<'_> {
+    /// One more task with the maintainer told nothing: a step of the run, or an answer to an agent.
+    fn count(&mut self) {
+        self.quiet += 1;
+        self.walk.quiet = self.walk.quiet.max(self.quiet);
+        assert!(
+            self.quiet <= self.cases.most.max(100),
+            "{}, seed {}: the run goes round, with nobody told",
+            self.name,
+            self.seed
+        );
+    }
+
+    /// The agent of `task` asks the tasks of its `asks`, each as many times as it may when the run is hard, and else
+    /// now and then: each question is checked as a real one, the prompt of the task asked is filled and gives it, and
+    /// the answer is checked too. In a hard run, one question more is refused.
+    fn ask(&mut self, task: &str) {
+        let (name, seed, workflow) = (self.name, self.seed, &self.loaded.workflow);
+        let agent = &workflow.tasks[task].agent;
+
+        for (to, &most) in &workflow.tasks[task].asks {
+            for _ in 0..most {
+                if !self.is_hard && self.draw.under(3) > 0 {
+                    break;
+                }
+
+                let text = format!("Question {} of {task} to {to}", self.journal.len());
+                let (asks, report) = asking(task, to, self.head, &text);
+
+                check(
+                    &report,
+                    task,
+                    &self.head.to_string(),
+                    &self.journal,
+                    workflow,
+                )
+                .unwrap_or_else(|refused| {
+                    panic!("{name}, seed {seed}: {task} asks {to}: {refused}")
+                });
+                push(&mut self.journal, asks);
+
+                let filled = fill(name, seed, self.loaded, to, &self.journal);
+
+                assert!(
+                    filled.iter().all(|filled| filled.contains(&text)),
+                    "{name}, seed {seed}: the prompt of {to} does not give the question of {task}"
+                );
+
+                // The one that answers may do a part of the work.
+                self.head += self.draw.under(2);
+
+                let what = mended(
+                    to,
+                    self.head,
+                    &self.journal,
+                    self.is_hard,
+                    &mut self.draw,
+                    workflow,
+                )
+                .unwrap_or_else(|refused| panic!("{name}, seed {seed}: {refused}"));
+
+                push(&mut self.journal, answer(what, agent));
+                self.count();
+            }
+
+            if !self.is_hard {
+                continue;
+            }
+
+            let (_, report) = asking(task, to, self.head, "One more");
+            let once_more = check(
+                &report,
+                task,
+                &self.head.to_string(),
+                &self.journal,
+                workflow,
+            );
+
+            assert!(
+                matches!(once_more, Err(CheckError::Refused(_))),
+                "{name}, seed {seed}: {task} asks {to} more than {most} times"
+            );
+        }
+    }
+}
+
 /// What a random run went through.
 #[derive(Default)]
 struct Walk {
@@ -228,14 +359,21 @@ struct Walk {
 /// Goes through a run, each report checked as a real one is. Only a run that `is_hard` is never restarted: it gives the
 /// longest way of the workflow.
 fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) -> Walk {
-    let Loaded {
-        workflow, prompts, ..
-    } = loaded;
-    let mut draw = Draw(seed);
-    let mut journal = Vec::new();
-    let mut walk = Walk::default();
-    let (mut state, mut head) = (workflow.first.clone(), 0);
-    let (mut stuck, mut quiet, mut restarts) = (0, 0, 0);
+    let workflow = &loaded.workflow;
+    let mut walker = Walker {
+        name,
+        seed,
+        loaded,
+        cases,
+        is_hard,
+        draw: Draw(seed),
+        journal: Vec::new(),
+        head: 0,
+        quiet: 0,
+        walk: Walk::default(),
+    };
+    let mut state = workflow.first.clone();
+    let (mut stuck, mut restarts) = (0, 0);
     // Draws of their own: the reports of a run are the same until the maintainer sends it somewhere.
     let mut sends = Draw(!seed);
     let mut been = BTreeSet::new();
@@ -250,25 +388,17 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
     'run: loop {
         while let Some(task) = &workflow.states[&state].task {
             been.insert(state.clone());
-            // Its agent may have its conversation, or a new one.
-            for stateless in [true, false] {
-                let facts = Facts { stateless, ..run() };
-
-                prompts[task]
-                    .fill(workflow, &journal, &facts)
-                    .unwrap_or_else(|error| {
-                        panic!("{name}, seed {seed}: the prompt of {task}: {error}")
-                    });
-            }
+            fill(name, seed, loaded, task, &walker.journal);
+            walker.ask(task);
 
             // While its agent works, even before the first report.
-            if let Some(to) = restart(&mut journal, None) {
-                (state, quiet) = (to, 0);
+            if let Some(to) = restart(&mut walker.journal, None) {
+                (state, walker.quiet) = (to, 0);
                 continue;
             }
 
             if cases.stuck.as_ref() == Some(task) {
-                (stuck, quiet) = (stuck + 1, 0);
+                (stuck, walker.quiet) = (stuck + 1, 0);
 
                 if stuck > PATIENCE {
                     break 'run;
@@ -279,46 +409,47 @@ fn walk(name: &str, loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) ->
                     words: "x".to_owned(),
                 };
 
-                push(&mut journal, answer);
+                push(&mut walker.journal, answer);
             } else {
-                quiet += 1;
-                walk.quiet = walk.quiet.max(quiet);
-                assert!(
-                    quiet <= cases.most.max(100),
-                    "{name}, seed {seed}: the run goes round, with nobody told"
-                );
+                walker.count();
             }
 
-            if draw.under(12) == 0 {
-                push(&mut journal, words());
+            if walker.draw.under(12) == 0 {
+                push(&mut walker.journal, words());
             }
 
-            head += u64::from(draw.under(10) < 8);
+            walker.head += u64::from(walker.draw.under(10) < 8);
 
-            let what = mended(task, head, &journal, is_hard, &mut draw, workflow)
+            let Walker {
+                journal,
+                draw,
+                head,
+                ..
+            } = &mut walker;
+            let what = mended(task, *head, journal, is_hard, draw, workflow)
                 .unwrap_or_else(|refused| panic!("{name}, seed {seed}: {refused}"));
 
-            push(&mut journal, what);
+            push(journal, what);
 
             // The run leaves its task, and the report of it is not acted on.
-            if let Some(to) = restart(&mut journal, None) {
-                (state, quiet) = (to, 0);
+            if let Some(to) = restart(journal, None) {
+                (state, walker.quiet) = (to, 0);
                 continue;
             }
 
-            let (id, to) = step(workflow, &state, &journal);
+            let (id, to) = step(workflow, &state, journal);
 
-            walk.taken.insert(id);
+            walker.walk.taken.insert(id);
             state = to;
         }
 
-        match restart(&mut journal, Some(&been)) {
+        match restart(&mut walker.journal, Some(&been)) {
             Some(to) => state = to,
             None => break,
         }
     }
 
-    walk
+    walker.walk
 }
 
 /// The number in the variable `name` of the environment.
@@ -409,5 +540,58 @@ fn every_run_ends_or_is_stuck() {
             seed.is_some() || runs.is_none() || never.is_empty(),
             "{name}: never taken: {never:?}"
         );
+    }
+}
+
+/// A workflow whose writer may ask the check twice in each of its turns, and writes 3 times when each check finds
+/// something.
+const ASKS: &str = r#"description = "Writes, with checks."
+first = "Write"
+
+[state.Write]
+do = "write"
+next = [
+  { id = "W1", if = "size(report.points('finding')) > 0 && size(all.write) < 3", to = "Write" },
+  { id = "W2", to = "End" },
+]
+
+[state.End]
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high", stateless = false }
+reader = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer", asks = { check = 2 } }
+check = { prompt = "check.md", agent = "reader" }
+
+[points.finding]
+about = "Something to fix."
+keys = { id = "text: Its name." }
+"#;
+
+#[test]
+fn an_agent_asks_and_each_answer_counts() {
+    let folder = tempfile::tempdir().expect("a folder");
+
+    for (file, text) in [
+        ("workflow.toml", ASKS),
+        (
+            "write.md",
+            "Write. The check said {{ last.check.summary }}.",
+        ),
+        ("check.md", "Check."),
+    ] {
+        std::fs::write(folder.path().join(file), text).expect("it writes");
+    }
+
+    let loaded = Loaded::open(folder.path()).unwrap_or_else(|error| panic!("{error}"));
+    let cases = Cases::parse("most = 9").expect("cases");
+
+    // The usual runs check each question and each answer, and the hard ones refuse a third question too.
+    for (usual, hard) in walks("asks", &loaded, &cases, &(1..=40)) {
+        // 3 writes, and 2 answers before each.
+        assert_eq!(hard.quiet, 9);
+        assert!(usual.taken.contains("W2"));
     }
 }

@@ -11,7 +11,7 @@ use flow_core::workflow::{Form, Points};
 use flow_core::{Prompt, Workflow};
 use serde::Deserialize;
 
-use crate::made_up::{push, report, run};
+use crate::made_up::{answer, push, report, run};
 
 /// The folder of each workflow, by name: those of `FLOW_WORKFLOWS`, else of `workflows/`, or only the one of
 /// `FLOW_WORKFLOW`. A workflow is a folder with a `workflow.toml`.
@@ -106,6 +106,8 @@ struct Made {
     head: Option<u64>,
     #[serde(default)]
     points: Vec<Point>,
+    /// The agent whose question the report answers: it is then no step of the run.
+    answers: Option<String>,
     sent: Option<String>,
     says: Option<String>,
 }
@@ -134,25 +136,48 @@ fn point(made: &Point, points: &Points) -> Point {
 
 impl Made {
     /// The entry, or why it mixes kinds: a case that says more than it makes would test something else. Its points
-    /// are of the kinds of `points`.
-    fn what(&self, points: &Points) -> Result<What, String> {
-        let is_report = self.outcome.is_some() || self.head.is_some() || !self.points.is_empty();
+    /// are of the kinds of `workflow`, and it answers an agent that may ask its task.
+    fn what(&self, workflow: &Workflow) -> Result<What, String> {
+        let is_report = self.outcome.is_some()
+            || self.head.is_some()
+            || !self.points.is_empty()
+            || self.answers.is_some();
 
         match (&self.task, &self.sent, &self.says) {
             (Some(task), None, None) => {
+                let points = &workflow.points;
                 let made: Vec<Point> = self.points.iter().map(|made| point(made, points)).collect();
-                let problems = points.problems(&made);
+                let mut problems = points.problems(&made);
+
+                let outcome = self.outcome.unwrap_or(Outcome::Done);
+
+                // flow keeps the answer with the report that ends the task asked, for an agent that may ask it.
+                if let Some(asker) = &self.answers {
+                    let mut tasks = workflow.tasks.values();
+
+                    if !tasks.any(|of| of.agent == *asker && of.asks.contains_key(task)) {
+                        problems.push(format!(
+                            "`answers` names {asker:?}, which is the agent of no task that may ask {task}"
+                        ));
+                    }
+
+                    if !matches!(outcome, Outcome::Done | Outcome::NothingToDo) {
+                        problems.push(
+                            "a report that `answers` is `done` or `nothing_to_do`".to_owned(),
+                        );
+                    }
+                }
 
                 if !problems.is_empty() {
                     return Err(problems.join("; "));
                 }
 
-                Ok(report(
-                    task,
-                    self.outcome.unwrap_or(Outcome::Done),
-                    self.head.unwrap_or(1),
-                    made,
-                ))
+                let made = report(task, outcome, self.head.unwrap_or(1), made);
+
+                Ok(match &self.answers {
+                    Some(asker) => answer(made, asker),
+                    None => made,
+                })
             }
             (None, Some(state), says) if !is_report => Ok(What::Restart {
                 state: state.clone(),
@@ -175,7 +200,7 @@ fn journal(made: &[Made], workflow: &Workflow) -> Result<Vec<Entry>, String> {
     let mut journal = Vec::new();
 
     for made in made {
-        push(&mut journal, made.what(&workflow.points)?);
+        push(&mut journal, made.what(workflow)?);
     }
 
     Ok(journal)
@@ -279,7 +304,7 @@ impl Cases {
         for (i, checked) in self.reports.iter().enumerate() {
             let place = format!("{name}, report {}", i + 1);
             let problems = journal(&checked.journal, workflow).and_then(|journal| {
-                let What::Report { report, .. } = checked.report.what(&workflow.points)? else {
+                let What::Report { report, .. } = checked.report.what(workflow)? else {
                     return Err("`report` is a report of `task`".to_owned());
                 };
 
