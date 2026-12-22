@@ -8,7 +8,8 @@
 //!
 //! - `FLOW_WORKFLOWS=<folder>` reads the workflows of another folder than `workflows/`;
 //! - `FLOW_WORKFLOW=ultra` takes one workflow only;
-//! - `FLOW_RUNS=8000` goes through more runs, best with `--release`;
+//! - `FLOW_RUNS=8000` goes through more runs, best with `--release`, and each line of `next` must then be taken: the
+//!   40 runs of the default may not try a line that only a long way takes;
 //! - `FLOW_SEED=12` goes only through the runs of one seed, such as the one of a failure.
 
 use std::collections::BTreeSet;
@@ -367,9 +368,10 @@ fn walks(
 #[test]
 fn every_run_ends_or_is_stuck() {
     let seed = number("FLOW_SEED");
+    let runs = number("FLOW_RUNS");
     let seeds = match seed {
         Some(seed) => seed..=seed,
-        None => 1..=number("FLOW_RUNS").unwrap_or(40),
+        None => 1..=runs.unwrap_or(40),
     };
 
     for (name, folder) in folders() {
@@ -399,8 +401,12 @@ fn every_run_ends_or_is_stuck() {
             .filter(|id| !taken.contains(*id))
             .collect();
 
+        if !never.is_empty() {
+            println!("{name}: never taken: {never:?}");
+        }
+
         assert!(
-            seed.is_some() || never.is_empty(),
+            seed.is_some() || runs.is_none() || never.is_empty(),
             "{name}: never taken: {never:?}"
         );
     }

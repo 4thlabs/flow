@@ -20,6 +20,11 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
+      # The workflows of `workflows/` again, on more random runs than the 40 of `cargo test`, as a line that only a long
+      # way takes may be seldom tried.
+      - run: cargo test --release --locked -p flow-core --test simulation
+        env:
+          FLOW_RUNS: 300
 
   # The page, in web/: the TypeScript written from the contract of the commit, type-checked and bundled, linted with its
   # types, then its tests. A change of the contract that breaks the page breaks the pull request. These are the steps of

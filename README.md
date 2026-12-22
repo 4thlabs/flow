@@ -243,13 +243,13 @@ expect  = "C1"
 ```
 
 Then have it go through random reports. Now and then, the test sends a run to a state, as you can: a state that no line
-reaches is valid. Each run must end, or come to the task that `stuck` names in `cases.toml`, which asks you what to do, and each line of `next` must be taken at least once.
+reaches is valid. Each run must end, or come to the task that `stuck` names in `cases.toml`, which asks you what to do. With `FLOW_RUNS`, the number of runs, each line of `next` must be taken at least once too.
 More than `most` tasks before one or the other is a failure too. `FLOW_WORKFLOWS` gives the folder of your workflows,
 `workflows/` when left out:
 
 ```bash
 FLOW_WORKFLOW=<its folder> cargo test -p flow-core --test cases
-FLOW_WORKFLOW=<its folder> cargo test --release -p flow-core --test simulation
+FLOW_WORKFLOW=<its folder> FLOW_RUNS=300 cargo test --release -p flow-core --test simulation
 ```
 
 ## Read more

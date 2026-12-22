@@ -119,8 +119,9 @@ FLOW_WORKFLOW=<name> cargo test --release -p flow-core --test simulation -- --no
 
 The cases come first: each wrong one is given, with its number and its state. The simulation reads the files as flow
 does, then goes through random runs, which the user sends to a random state now and then. Each one must end or come to
-`stuck`, within `most` tasks when each check finds something, and each transition must be taken. It prints the most
-tasks done with the user told nothing: see that it is what you meant. `FLOW_RUNS=200` goes through more runs, and
+`stuck`, within `most` tasks when each check finds something. With `FLOW_RUNS`, each transition must be taken too: the
+40 runs of the default may miss one that only a long way takes. It prints the most tasks done with the user told
+nothing, and the lines never taken: see that it is what you meant. `FLOW_RUNS=300` goes through more runs, and
 `FLOW_SEED=<seed>` takes again the one that a failure names. `FLOW_WORKFLOWS=<folder>` reads the workflows of another
 folder than `workflows/`. Mend the workflow or its cases, never a test of `flow-core`: no test of the engine reads a
 workflow of `workflows/`.

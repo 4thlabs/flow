@@ -469,8 +469,9 @@ expect  = "C2"
 its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
 reports, whose points it draws from the kinds of the workflow, each checked as a real one, and drawn again when the
 rules of the workflow refuse it, as an agent mends it: each prompt is filled, and each run ends, or comes to the task
-of `stuck` more than 5 times, within `most` tasks when each look finds something. Now and then, the maintainer sends a run to a state, even one that has ended, and each line of
-`next` is taken at least once. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
+of `stuck` more than 5 times, within `most` tasks when each look finds something. Now and then, the maintainer sends a run to a state, even one that has ended. With
+`FLOW_RUNS`, each line of `next` is taken at least once: the 40 runs of the default may not try one that only a long way
+takes, and the CI goes through 300. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
 workflow only.
 
 ## The maintainer
