@@ -564,6 +564,63 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         .expect_err("it is gone");
 }
 
+/// A workflow whose task has a name that is not ASCII, as a header cannot hold it.
+const ACCENTS: &str = r#"
+description = "Revises."
+first = "Revise"
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+"révision" = { prompt = "revise.md", agent = "writer" }
+
+[state.Revise]
+do = "révision"
+next = [{ id = "R", to = "End" }]
+
+[state.End]
+"#;
+
+#[tokio::test]
+async fn a_task_whose_name_is_not_ascii_reports() {
+    let place = Place::new();
+
+    fs::create_dir(place.path("workflows/accents")).expect("a folder");
+    fs::write(place.path("workflows/accents/workflow.toml"), ACCENTS).expect("it writes");
+    fs::write(place.path("workflows/accents/revise.md"), "Revise.").expect("it writes");
+
+    let flow = place.serve().await;
+    let new = json!({"body": {
+        "workflow": "accents", "repo": "4thlabs/flow", "subject": "#12", "brief": "#12", "worktree": place.path("worktree"),
+    }});
+
+    flow.call(Caller::Maintainer, "runs_start", new)
+        .await
+        .expect("it is taken");
+
+    while flow.show().await["run"]["status"] == "queued" {}
+
+    // Its settings say its conversation, `1-révision`, in the characters of a header.
+    let calls = fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
+
+    assert!(
+        calls.contains(r#""X-Flow-Conversation":"1-r%C3%A9vision""#),
+        "{calls}"
+    );
+
+    let agent = Caller::Agent(Some(("flow-12", "1-r%C3%A9vision")));
+    let done = place.report("révision", "done", json!([]));
+
+    flow.call(agent, "task_report", done)
+        .await
+        .expect("it is taken");
+
+    while flow.show().await["run"]["status"] == "working" {}
+
+    assert_eq!(flow.show().await["run"]["state"], "End");
+}
+
 #[tokio::test]
 async fn a_page_of_a_browser_is_refused() {
     let place = Place::new();

@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use flow_api::{CONVERSATION, RUN};
+use flow_api::{CONVERSATION, RUN, encode_conversation};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -380,12 +380,13 @@ fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerE
     };
     // Alone: the other servers of the maintainer may hold the tools that answer an agent.
     // The hook has its conversation in its URL.
+    let conversation = encode_conversation(start.conversation);
     let headers = json!({RUN: start.run});
-    let named = json!({RUN: start.run, CONVERSATION: start.conversation});
+    let named = json!({RUN: start.run, CONVERSATION: conversation});
     let tools = json!({"mcpServers": {"flow": {"type": "http", "url": tools, "headers": named}}});
     let hook = json!([{"hooks": [{
         "type": "http",
-        "url": format!("{turns}/{}", in_url(start.conversation)),
+        "url": format!("{turns}/{conversation}"),
         "headers": headers,
         "timeout": HOOK.as_secs(),
     }]}]);
@@ -398,16 +399,6 @@ fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerE
         "exec {program} --model {model} --effort {effort}{system} --settings {settings} --strict-mcp-config \
          --mcp-config {tools} -- \"$(cat {prompt})\" || exit 127"
     ))
-}
-
-/// `text` as one part of the path of a URL.
-fn in_url(text: &str) -> String {
-    let encoded = text.bytes().map(|byte| match byte {
-        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => char::from(byte).to_string(),
-        _ => format!("%{byte:02X}"),
-    });
-
-    encoded.collect()
 }
 
 /// `text` as one word of a shell.

@@ -1,6 +1,6 @@
 //! What an agent does.
 
-use flow_api::{Report, TaskServer};
+use flow_api::{Report, TaskServer, decode_conversation};
 use quoll::{Response, Result};
 
 use crate::App;
@@ -17,6 +17,9 @@ impl TaskServer for App {
 
         to_its_end(async move {
             let mut run = app.run(&name).await?;
+
+            // A value that no name gives is refused as any conversation that has not the run: none has an empty name.
+            let conversation = decode_conversation(&conversation).unwrap_or_default();
 
             run.report(&conversation, report).await.map_err(refused)?;
 

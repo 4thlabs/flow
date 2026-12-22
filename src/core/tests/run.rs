@@ -3160,6 +3160,7 @@ async fn an_answer_that_cannot_be_given_pauses_the_run() {
 async fn an_answer_is_given_once_when_flow_stops_during_it() {
     let (place, stage) = (team(), Stage::default());
     let mut run = place.start(&stage).await.expect("it starts");
+    let writer = conversation(&run);
 
     give(
         &mut run,
@@ -3169,12 +3170,12 @@ async fn an_answer_is_given_once_when_flow_stops_during_it() {
         asks("advise"),
     )
     .await;
-    run.report(
-        &conversation(&run),
-        place.report("advise", Outcome::Done, vec![]),
-    )
-    .await
-    .expect("it is taken");
+
+    let sage = conversation(&run);
+
+    run.report(&sage, place.report("advise", Outcome::Done, vec![]))
+        .await
+        .expect("it is taken");
     stage.calls();
     stage.scene.lock().expect("the scene").is_slow = true;
 
@@ -3199,8 +3200,17 @@ async fn an_answer_is_given_once_when_flow_stops_during_it() {
         )
     );
 
+    // The task asked has answered: the agent that asked has the run again, and the one that answered no more.
+    let late = place.report("advise", Outcome::Done, vec![]);
+    let error = run.report(&sage, late).await.expect_err("it has answered");
+
+    assert!(error.to_string().contains(NOT_ITS_TASK), "{error}");
+
     // The agent had it, and goes on.
-    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    run.report(&writer, place.report("write", Outcome::Done, vec![]))
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    run.advance().await.expect("it goes on");
     assert_eq!(run.state(), "Read");
 }
 

@@ -183,9 +183,9 @@ The outcomes. The memory has the first two only: flow handles the others itself,
 
 A point has `kind`, and the keys of its kind: see "The kinds of points".
 
-A report comes only from the conversation that has the run: the one of the task under way, or of the task that its
-agent asked. flow writes the name of each conversation in the settings of its agent, as it writes its run, and the
-model never writes it. A report from another one is refused, saying that the run is not at its task: its agent ends its
+A report comes only from the conversation that has the run: the one of the task under way, which is the task of the
+state, or the task that its agent asked, until its answer. flow writes the name of each conversation in the settings of
+its agent, as it writes its run, and the model never writes it. A report from another one is refused, saying that the run is not at its task: its agent ends its
 turn and sends no other, as under another task its report would be taken for that one. Nothing is kept of it.
 
 What flow refuses, beyond a wrong form:
@@ -384,6 +384,7 @@ are no tools: the agent does not see them.
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
 - **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
   hooks, and the name of its conversation in `X-Flow-Conversation`, of its tools: its hooks have it in their address.
+  The name is encoded as in a URL, in both places, as a header holds ASCII only and a task may have another name.
   Neither is an argument of `task_report`, so the model never writes them, and a report never says its run. They are no
   credential either: flow has none.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
