@@ -2,9 +2,9 @@
 
 use serde::Serialize;
 
-use super::Workflow;
 use super::expression::{Checker, Expression};
 use super::values::{At, EvalError, Values};
+use super::{Memory, Workflow};
 use crate::journal::{Entry, asked, times_asked, words_of_restart};
 use crate::problems::{Finder, Problems};
 
@@ -94,7 +94,8 @@ impl Prompt {
     /// The text to send, for a run of `workflow` at the end of `journal`. A text goes in as it is, and anything else as
     /// JSON. What goes in is never read again for a `{{`. Whatever the prompt says, flow says after it what the agent must
     /// know of why it is there: the questions that the agent of another task asks its task, or else, when the maintainer
-    /// sent the run to its state, their words. Then, for a task that may ask others, whom it may ask.
+    /// sent the run to its state, their words. Then, for a task that may ask others, whom it may ask. `memory` follows
+    /// `journal` first: a [`Memory`] follows one journal of one workflow, and a shorter journal makes it start again.
     ///
     /// # Errors
     ///
@@ -103,13 +104,12 @@ impl Prompt {
         &self,
         workflow: &Workflow,
         journal: &[Entry],
+        memory: &mut Memory,
         facts: &Facts,
     ) -> Result<String, EvalError> {
-        let mut memory = workflow.memory();
-
         memory.follow(journal);
 
-        let mut values = Values::new(workflow, &memory, At::Prompt).with_run(facts);
+        let mut values = Values::new(workflow, memory, At::Prompt).with_run(facts);
         let mut filled = String::new();
 
         for piece in &self.pieces {

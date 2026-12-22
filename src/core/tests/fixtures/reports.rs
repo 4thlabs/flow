@@ -3,7 +3,7 @@
 use flow_api::{Outcome, Point, Report, Said};
 use flow_core::Workflow;
 use flow_core::journal::{Entry, MAINTAINER, What};
-use flow_core::workflow::Facts;
+use flow_core::workflow::{Facts, Memory};
 
 /// A finding of `POINTS`, whose `severity` is `high` or `low`.
 pub fn finding(id: &str, severity: &str, again: Option<&str>) -> Point {
@@ -83,9 +83,14 @@ pub fn push(journal: &mut Vec<Entry>, what: What) {
     });
 }
 
-/// The transition that `workflow` takes from `state`: its id, and where it goes.
-pub fn step(workflow: &Workflow, state: &str, journal: &[Entry]) -> (String, String) {
-    let next = workflow.next(&workflow.states[state], journal);
+/// The transition that `workflow` takes from `state`, with the memory of `journal`: its id, and where it goes.
+pub fn step(
+    workflow: &Workflow,
+    state: &str,
+    journal: &[Entry],
+    memory: &mut Memory,
+) -> (String, String) {
+    let next = workflow.next(&workflow.states[state], journal, memory);
     let next = next.unwrap_or_else(|error| panic!("{state}: {error}"));
     let taken = next.expect("the state does not end the run");
 

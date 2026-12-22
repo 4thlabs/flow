@@ -89,7 +89,14 @@ fn journal() -> Vec<Entry> {
 
 /// The problems of `report`, for the task `proofread` of `workflow`, after `journal()`.
 fn problems_in(workflow: &Workflow, report: &Report) -> String {
-    match check(report, "proofread", HEAD, &journal(), workflow) {
+    match check(
+        report,
+        "proofread",
+        HEAD,
+        &journal(),
+        &mut workflow.memory(),
+        workflow,
+    ) {
         Ok(()) => String::new(),
         Err(CheckError::Refused(refused)) => refused.to_string(),
         Err(CheckError::Value(error)) => panic!("{error}"),
@@ -253,7 +260,14 @@ fn a_check_with_no_value_is_told() {
     let rule = "\n[points.finding.check]\n\"a `detail` is said\" = \"point.detail != ''\"\n";
     let workflow = parse(&format!("{TRANSLATION}{POINTS}{rule}"));
     let report = report(Outcome::Done, vec![finding("F1", "low", None)]);
-    let checked = check(&report, "proofread", HEAD, &journal(), &workflow);
+    let checked = check(
+        &report,
+        "proofread",
+        HEAD,
+        &journal(),
+        &mut workflow.memory(),
+        &workflow,
+    );
 
     let Err(CheckError::Value(error)) = checked else {
         panic!("{checked:?}");
@@ -359,7 +373,14 @@ fn a_question_goes_to_the_maintainer_or_to_a_task_that_may_be_asked() {
     let problems = |outcome, points: Vec<Point>| {
         let report = report(outcome, points);
 
-        match check(&report, "proofread", HEAD, &[], &workflow) {
+        match check(
+            &report,
+            "proofread",
+            HEAD,
+            &[],
+            &mut workflow.memory(),
+            &workflow,
+        ) {
             Ok(()) => String::new(),
             Err(error) => error.to_string(),
         }
@@ -417,12 +438,14 @@ fn a_task_asks_another_one_as_many_times_as_it_may() {
         ..report(Outcome::Done, Vec::new())
     };
     let mut journal = Vec::new();
+    let mut memory = workflow.memory();
 
-    check(&asks, "proofread", HEAD, &journal, &workflow).expect("it may ask once");
+    check(&asks, "proofread", HEAD, &journal, &mut memory, &workflow).expect("it may ask once");
     add(&mut journal, asks.clone(), None);
     add(&mut journal, answer, Some("writer"));
 
-    let refused = check(&asks, "proofread", HEAD, &journal, &workflow).expect_err("once only");
+    let refused =
+        check(&asks, "proofread", HEAD, &journal, &mut memory, &workflow).expect_err("once only");
 
     assert_eq!(
         refused.to_string(),
@@ -434,7 +457,15 @@ fn a_task_asks_another_one_as_many_times_as_it_may() {
     let mut ended = journal.clone();
 
     add(&mut ended, report(Outcome::Done, Vec::new()), None);
-    check(&asks, "proofread", HEAD, &ended, &workflow).expect("a new turn");
+    check(
+        &asks,
+        "proofread",
+        HEAD,
+        &ended,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .expect("a new turn");
 
     journal.push(Entry {
         n: journal.len() as i64 + 1,
@@ -444,14 +475,22 @@ fn a_task_asks_another_one_as_many_times_as_it_may() {
             words: String::new(),
         },
     });
-    check(&asks, "proofread", HEAD, &journal, &workflow).expect("a send");
+    check(&asks, "proofread", HEAD, &journal, &mut memory, &workflow).expect("a send");
 
     // The one that is asked answers, or asks the maintainer.
     let back = Report {
         task: "advise".to_owned(),
         ..report(Outcome::NeedsAnswer, vec![question_to("proofread")])
     };
-    let refused = check(&back, "advise", HEAD, &[], &workflow).expect_err("it asks nobody");
+    let refused = check(
+        &back,
+        "advise",
+        HEAD,
+        &[],
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .expect_err("it asks nobody");
 
     assert_eq!(
         refused.to_string(),
