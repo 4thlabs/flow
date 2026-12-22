@@ -156,3 +156,67 @@ fn a_workflow_with_no_cases_has_the_defaults() {
             .is_empty()
     );
 }
+
+#[test]
+fn a_case_gives_the_answer_to_an_agent() {
+    let workflow = r#"description = "Writes, with checks."
+first = "Write"
+
+[state.Write]
+do = "write"
+next = [
+  { id = "W1", if = "size(all.check) > 0 && last.check.head == '2'", to = "End" },
+  { id = "W2", to = "Write" },
+]
+
+[state.End]
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+reader = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer", asks = { check = 1 } }
+check = { prompt = "check.md", agent = "reader" }
+"#;
+    let cases = r#"
+# The answer is in the memory, as a report of its task.
+[[case]]
+state = "Write"
+journal = [{ task = "check", head = 2, answers = "writer" }, { task = "write", head = 2 }]
+expect = "W1"
+
+[[case]]
+state = "Write"
+journal = [{ task = "check", head = 2, answers = "write" }, { task = "write", head = 2 }]
+expect = "W1"
+
+[[case]]
+state = "Write"
+journal = [{ task = "check", outcome = "needs_decision", answers = "writer" }]
+expect = "W2"
+
+[[case]]
+state = "Write"
+journal = [{ answers = "writer" }]
+expect = "W2"
+"#;
+    let workflow = Workflow::parse(workflow).unwrap_or_else(|problems| panic!("{problems}"));
+    let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
+    let wrong = cases.wrong("small", &workflow);
+
+    assert_eq!(wrong.len(), 3, "{}", wrong.join("\n"));
+    assert_eq!(
+        wrong[0],
+        "small, case 2 at Write: `answers` names no agent of the workflow: \"write\""
+    );
+    assert_eq!(
+        wrong[1],
+        "small, case 3 at Write: a report that `answers` is `done` or `nothing_to_do`"
+    );
+    assert!(
+        wrong[2].starts_with("small, case 4 at Write: an entry is a report of `task`"),
+        "{}",
+        wrong[2]
+    );
+}
