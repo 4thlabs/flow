@@ -20,8 +20,45 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
-      # The workflows of `workflows/` again, on more random runs than the 40 of `cargo test`, as a line that only a long
-      # way takes may be seldom tried.
+
+  # Whether the commit changes what the simulation of `workflows/` reads: the workflows, the engine that runs them, the
+  # contract of its reports, their dependencies, or this file.
+  changes:
+    name: what changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      simulation: ${{ steps.filter.outputs.simulation }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: filter
+        uses: dorny/paths-filter@v3
+        with:
+          filters: |
+            simulation:
+              - 'workflows/**'
+              - 'src/core/**'
+              - 'src/api/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.github/workflows/ci.yml'
+
+  # The workflows of `workflows/` on random runs, which `cargo test` leaves out: they are examples, not the engine, and
+  # take minutes. A change of the engine can break one, so it runs when either changes.
+  simulation:
+    name: the simulation of the workflows
+    needs: changes
+    if: needs.changes.outputs.simulation == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable
+      # The dependencies, built once, until Cargo.lock changes: in release, apart from those of the job `rust`.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release
       - run: cargo test --release --locked -p flow-core --test simulation
         env:
           FLOW_RUNS: 300
@@ -62,8 +99,9 @@ jobs:
   # workflows of `workflows/`.
   binaries:
     name: the binary for ${{ matrix.target }}
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [rust, web]
+    # The simulation may be skipped, when the commit changes neither the workflows nor the engine; never failed.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !failure() && !cancelled()
+    needs: [rust, web, simulation]
     strategy:
       matrix:
         include:

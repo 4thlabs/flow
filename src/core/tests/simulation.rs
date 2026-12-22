@@ -2,8 +2,12 @@
 //! come to the task that its `cases.toml` names `stuck`, which tells the maintainer. Now and then, the maintainer sends a run to a state, even one
 //! that has ended. Before its report, the agent of a task asks the tasks of its `asks`.
 //!
+//! It goes through them only when one of the variables below is given, as their runs take minutes: else it prints that
+//! it took none. `cargo test --workspace` leaves them to a job of the CI of their own, which runs when `workflows/`,
+//! `src/core/`, `src/api/`, the root `Cargo.toml`, `Cargo.lock` or the file of the CI change. The tests of the simulation on their own workflows, written here, always run.
+//!
 //! ```bash
-//! cargo test -p flow-core --test simulation
+//! FLOW_RUNS=300 cargo test --release -p flow-core --test simulation
 //! ```
 //!
 //! - `FLOW_WORKFLOWS=<folder>` reads the workflows of another folder than `workflows/`;
@@ -496,8 +500,21 @@ fn walks(
     })
 }
 
+/// The variables that ask for the simulation of a folder of workflows.
+const ASKED_BY: [&str; 4] = ["FLOW_RUNS", "FLOW_SEED", "FLOW_WORKFLOW", "FLOW_WORKFLOWS"];
+
 #[test]
 fn every_run_ends_or_is_stuck() {
+    // The workflows of `workflows/` are examples, not the engine: `cargo test --workspace` leaves them to a job of the
+    // CI of their own, as their runs take minutes.
+    if !ASKED_BY.iter().any(|name| env::var_os(name).is_some()) {
+        println!(
+            "no run of a workflow taken: give FLOW_RUNS, FLOW_SEED, FLOW_WORKFLOW or FLOW_WORKFLOWS, such as \
+             `FLOW_RUNS=300 cargo test --release -p flow-core --test simulation`"
+        );
+        return;
+    }
+
     let seed = number("FLOW_SEED");
     let runs = number("FLOW_RUNS");
     let seeds = match seed {
