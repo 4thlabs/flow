@@ -1,4 +1,5 @@
-//! What runs the agents: the trait [`Runner`], and [`Orca`], which runs them in its terminals.
+//! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, and how a conversation
+//! names itself in the calls of its agent.
 
 mod orca;
 
@@ -152,3 +153,69 @@ impl fmt::Display for RunnerError {
 }
 
 impl Error for RunnerError {}
+
+/// The name of a conversation as the value of the header [`CONVERSATION`](flow_api::CONVERSATION), and as one part of the path of a URL: an ASCII letter, a
+/// digit, `-` and `_` stay, and every other byte of its UTF-8 is `%` and two hexadecimal digits. A header may hold no
+/// other character, and a name holds those of its task.
+pub fn encode_conversation(name: &str) -> String {
+    let encoded = name.bytes().map(|byte| match byte {
+        b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_' => char::from(byte).to_string(),
+        _ => format!("%{byte:02X}"),
+    });
+
+    encoded.collect()
+}
+
+/// The name of a conversation from what [`encode_conversation`] gives, or `None` when `value` is not such a text: a
+/// character that is not kept as it is, a `%` with no two hexadecimal digits, or bytes that are not UTF-8.
+pub fn decode_conversation(value: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value.as_bytes();
+
+    while let [first, after @ ..] = rest {
+        let (byte, next) = match (first, after) {
+            (b'%', [high, low, next @ ..]) => ((digit(*high)? << 4) | digit(*low)?, next),
+            (b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'_', _) => (*first, after),
+            _ => return None,
+        };
+
+        bytes.push(byte);
+        rest = next;
+    }
+
+    String::from_utf8(bytes).ok()
+}
+
+/// The value of a hexadecimal digit, in either case. `u8::from_str_radix` would take a sign too.
+fn digit(byte: u8) -> Option<u8> {
+    char::from(byte)
+        .to_digit(16)
+        .and_then(|digit| u8::try_from(digit).ok())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_conversation_comes_back_as_it_was() {
+        for name in ["1-write", "2-révision", "3-校对", "4-a%b", "5-a_b-c", ""] {
+            let encoded = encode_conversation(name);
+
+            assert!(encoded.is_ascii(), "{encoded}");
+            assert_eq!(decode_conversation(&encoded).as_deref(), Some(name));
+        }
+
+        assert_eq!(encode_conversation("2-révision"), "2-r%C3%A9vision");
+        assert_eq!(encode_conversation("4-a%b"), "4-a%25b");
+    }
+
+    #[test]
+    fn a_value_that_no_name_gives_is_refused() {
+        for value in [
+            "1 write", "1-a%", "1-a%2", "1-a%zz", "1-a%+1", "1-%FF", "1-é",
+        ] {
+            assert_eq!(decode_conversation(value), None, "{value}");
+        }
+    }
+}

@@ -4,12 +4,12 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use flow_api::{CONVERSATION, RUN, encode_conversation};
+use flow_api::{CONVERSATION, RUN};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
 
-use super::{Runner, RunnerError, Start};
+use super::{Runner, RunnerError, Start, encode_conversation};
 use crate::git::{self, GitError};
 use crate::orca::{Program, TIMEOUT, find, flag, is_gone, text, value, yes};
 use crate::workflow::{Agent, Cli};

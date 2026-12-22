@@ -45,6 +45,10 @@ To update it, stop it with Ctrl-C, get it again in the same place, and start it:
 finds its runs again. A run reads its whole workflow when you put it in the queue, and again each time flow starts. flow
 does not start when a run that is not over no longer fits its workflow, such as one whose state is gone.
 
+flow names the conversation of each agent in its settings, and takes a report only from the conversation that has the
+run. An agent started by a flow from before this naming cannot report to a later one: let the runs under way end, or
+stop them, before such an update.
+
 > [!WARNING]
 > The agents ask for no permission: they can run any command that you can. flow has no password either, so it listens on
 > your machine only.
@@ -58,7 +62,8 @@ You need the latest stable Rust, and for its page, which draws the workflows, No
 3. Write its settings, `flow.toml`, at the root of the repository, as above, with `page = "web/dist"`.
 4. Start it: `target/release/flow serve flow.toml`.
 
-To update it, pull `main`, build it again, stop it with Ctrl-C, and start it.
+To update it, pull `main`, build it again, stop it with Ctrl-C, and start it: what is said above of the runs under way
+holds here too.
 
 ## Use it
 

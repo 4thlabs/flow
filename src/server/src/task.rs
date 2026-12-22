@@ -1,6 +1,7 @@
 //! What an agent does.
 
-use flow_api::{Report, TaskServer, decode_conversation};
+use flow_api::{Report, TaskServer};
+use flow_core::runner::decode_conversation;
 use quoll::{Response, Result};
 
 use crate::App;
