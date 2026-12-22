@@ -16,7 +16,7 @@ use tokio::sync::watch;
 
 use crate::check::{CheckError, Refused, check};
 use crate::git::{self, GitError};
-use crate::journal::{Entry, Journal, What};
+use crate::journal::{Entry, Journal, What, asked, is_finished};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
 use crate::subject::{Brief, Subject};
@@ -159,6 +159,16 @@ struct Kept<S> {
     given: bool,
     /// The agent at work, and those that keep their conversation, by name.
     sessions: BTreeMap<String, Talk<S>>,
+}
+
+/// The last report, which the run did not act on yet.
+#[derive(Debug)]
+struct Unseen {
+    n: i64,
+    outcome: Outcome,
+    summary: String,
+    /// Whether it answers the question of an agent.
+    is_answer: bool,
 }
 
 /// A conversation with an agent.
@@ -389,7 +399,8 @@ impl<R: Runner> Run<R> {
         &self.folder
     }
 
-    /// The agent on the task of the state, while it works or waits for an answer. It tells each change.
+    /// The agent at work, on the task of the state or on one that its agent asked, while it works or waits for an answer.
+    /// It tells each change.
     pub fn at_work(&self) -> watch::Receiver<Option<R::Session>> {
         self.at_work.subscribe()
     }
@@ -399,9 +410,10 @@ impl<R: Runner> Run<R> {
         self.turns.clone()
     }
 
-    /// The name of the conversation that has the task of the state, when it is there.
+    /// The name of the conversation that has the task under way, when it is there: the one of the task of the state, or
+    /// of a task that its agent asked.
     pub fn conversation(&self) -> Option<&str> {
-        let (_, agent) = self.task().ok()?;
+        let (_, agent) = self.floor().ok()?;
         let talk = self.kept.sessions.get(&agent)?;
 
         self.kept.given.then_some(talk.name.as_str())
@@ -436,7 +448,7 @@ impl<R: Runner> Run<R> {
         let mut last = journal.entries().iter().rev();
 
         last.find_map(|entry| match &entry.what {
-            What::Report { report } => Some(report.clone()),
+            What::Report { report, .. } => Some(report.clone()),
             _ => None,
         })
     }
@@ -458,7 +470,8 @@ impl<R: Runner> Run<R> {
     pub async fn report(&mut self, report: Report) -> Result<(), RunError> {
         self.refuse_unless_waiting("no task waits for a report")?;
 
-        let (task, agent) = self.task()?;
+        let (task, agent) = self.floor()?;
+        let (of_state, asker) = self.task()?;
         let head = git::head(self.desk()?).await?;
 
         let checked = check(
@@ -489,7 +502,10 @@ impl<R: Runner> Run<R> {
             }
         }
 
-        self.push(agent, What::Report { report }).await?;
+        // The end of a task that was asked is the answer to the agent that asked.
+        let answers = (task != of_state && is_finished(report.outcome)).then_some(asker);
+
+        self.push(agent, What::Report { report, answers }).await?;
         self.looks = 0;
 
         if let Some(conversation) = self.conversation() {
@@ -512,7 +528,13 @@ impl<R: Runner> Run<R> {
     ///
     /// When a file of the run cannot be written.
     pub async fn advance(&mut self) -> Result<(), RunError> {
-        let Some((n, outcome, summary)) = self.unseen() else {
+        let Some(Unseen {
+            n,
+            outcome,
+            summary,
+            is_answer,
+        }) = self.unseen()
+        else {
             return Ok(());
         };
 
@@ -525,12 +547,80 @@ impl<R: Runner> Run<R> {
                 self.kept.seen = n;
                 self.set(Status::Asking).await
             }
+            // The task asked has the run until its answer, as the journal tells from now on.
+            Outcome::NeedsAnswer => {
+                self.kept.seen = n;
+                self.enter().await
+            }
             Outcome::Failed => {
                 self.kept.seen = n;
                 self.pause(summary).await
             }
+            Outcome::Done | Outcome::NothingToDo if is_answer => self.answer(n).await,
             Outcome::Done | Outcome::NothingToDo => self.leave(n).await,
         }
+    }
+
+    /// Gives the report `n`, the answer of a task that was asked, to the agent that asked, which goes on with its task.
+    /// The agent that answered is stopped first, unless it keeps its conversation. While one is not, or the answer does
+    /// not reach the one that asked, the run is paused with the answer to give.
+    async fn answer(&mut self, n: i64) -> Result<(), RunError> {
+        let (from, text) = {
+            let journal = self.journal();
+            let entry =
+                &journal.entries()[usize::try_from(n - 1).expect("an entry is numbered from 1")];
+            let What::Report { report, .. } = &entry.what else {
+                unreachable!("an answer is a report");
+            };
+            let points = match report.points.is_empty() {
+                true => String::new(),
+                false => {
+                    let points = serde_json::to_string(&report.points).expect("points are texts");
+
+                    format!("\n\n{points}")
+                }
+            };
+            let text = format!(
+                "The task `{}` answers your question:\n\n{}{points}\n\nGo on with your task.",
+                report.task, report.summary
+            );
+
+            (entry.from.clone(), text)
+        };
+        let workflow = &self.loaded().workflow;
+        let is_kept = workflow
+            .agents
+            .get(&from)
+            .is_some_and(|agent| !agent.stateless);
+
+        if !is_kept && let Err(error) = self.dismiss(vec![from]).await {
+            return self.pause(error.to_string()).await;
+        }
+
+        let (task, asker) = self.task()?;
+
+        // Its task starts again in a new conversation, which reads the answer in the memory.
+        if !self.is_there(&asker).await? {
+            self.kept.sessions.remove(&asker);
+            self.kept.seen = n;
+            self.kept.given = false;
+
+            return self
+                .pause(format!(
+                    "the agent of {task} ended before the answer to its question: restart its task"
+                ))
+                .await;
+        }
+
+        if let Err(error) = self.send(&self.kept.sessions[&asker], &text).await {
+            return self.pause(error.to_string()).await;
+        }
+
+        self.reminders = 0;
+        self.looks = 0;
+        self.kept.seen = n;
+        self.kept.given = true;
+        self.set(Status::Working).await
     }
 
     /// Gives the words of the maintainer to the agent: the answer to its question, or a message while it works. A paused run
@@ -542,7 +632,7 @@ impl<R: Runner> Run<R> {
     pub async fn say(&mut self, words: &str) -> Result<(), RunError> {
         self.refuse_unless_waiting("no agent is there to read it")?;
 
-        let (_, agent) = self.task()?;
+        let (_, agent) = self.floor()?;
         let is_answer = self.kept.status == Status::Asking;
 
         // Nobody watches the agent of a paused run.
@@ -585,7 +675,7 @@ impl<R: Runner> Run<R> {
             return Ok(());
         }
 
-        let (task, agent) = self.task()?;
+        let (task, agent) = self.floor()?;
 
         if self.is_there(&agent).await? {
             return self.ask_if_stopped(&task, &agent).await;
@@ -654,7 +744,7 @@ impl<R: Runner> Run<R> {
 
         self.looks = 0;
 
-        let (task, _) = self.task()?;
+        let (task, _) = self.floor()?;
         let why = match turn {
             Turn::Waits => return Ok(None),
             Turn::Over { .. } if self.reminders < REMINDERS => {
@@ -689,7 +779,7 @@ impl<R: Runner> Run<R> {
             return self.advance().await;
         }
 
-        let (_, agent) = self.task()?;
+        let (_, agent) = self.floor()?;
 
         self.dismiss(vec![agent]).await?;
         self.enter().await
@@ -745,13 +835,24 @@ impl<R: Runner> Run<R> {
 
         let mut over = self.over_at(state);
 
-        // Its agent is at work on the task, or may be: one whose report is in has done it. One that is over has no task.
-        if !self.is_over()
-            && self.unseen().is_none()
-            && let Ok((_, agent)) = self.task()
-            && !over.contains(&agent)
-        {
-            over.push(agent);
+        // Its agent is at work on the task, or may be: one whose report is in has done it, unless it asked another task,
+        // and waits for the answer. The agent of a task that it asked is at work on it until its report. One that is over
+        // has no task.
+        if !self.is_over() {
+            let unseen = self.unseen();
+            let waits = unseen
+                .as_ref()
+                .is_none_or(|unseen| unseen.is_answer || unseen.outcome == Outcome::NeedsAnswer);
+            let at_work = [
+                self.task().ok().filter(|_| waits),
+                self.floor().ok().filter(|_| unseen.is_none()),
+            ];
+
+            for (_, agent) in at_work.into_iter().flatten() {
+                if !over.contains(&agent) {
+                    over.push(agent);
+                }
+            }
         }
 
         if let Err(error) = self.dismiss(over).await {
@@ -851,7 +952,8 @@ impl<R: Runner> Run<R> {
             .collect()
     }
 
-    /// Starts the task of the state, or ends the run when the state has none.
+    /// Starts the task under way, the one of the state or one that its agent asked, or ends the run when the state has
+    /// none.
     async fn enter(&mut self) -> Result<(), RunError> {
         // It waits for the maintainer, in its worktree, until they clean it.
         if self.current().task.is_none() {
@@ -873,7 +975,7 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Gives the task of the state to its agent: to the one that kept its conversation, or to a new one.
+    /// Gives the task under way to its agent: to the one that kept its conversation, or to a new one.
     async fn begin(&mut self) -> Result<(), RunError> {
         self.reminders = 0;
         self.looks = 0;
@@ -888,7 +990,7 @@ impl<R: Runner> Run<R> {
 
         self.check_worktree().await?;
 
-        let (task, agent) = self.task()?;
+        let (task, agent) = self.floor()?;
         let name = format!("{}-{task}", self.journal().entries().len() + 1);
         let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
         let prompt = self.folder.join("prompts").join(format!("{name}.md"));
@@ -1073,15 +1175,20 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// The last report, when the run did not act on it yet: its `n`, its outcome and its summary.
-    fn unseen(&self) -> Option<(i64, Outcome, String)> {
+    /// The last report, when the run did not act on it yet.
+    fn unseen(&self) -> Option<Unseen> {
         let journal = self.journal();
         let mut last = journal.entries().iter().rev();
 
         last.by_ref()
             .take_while(|entry| entry.n > self.kept.seen)
             .find_map(|entry| match &entry.what {
-                What::Report { report } => Some((entry.n, report.outcome, report.summary.clone())),
+                What::Report { report, answers } => Some(Unseen {
+                    n: entry.n,
+                    outcome: report.outcome,
+                    summary: report.summary.clone(),
+                    is_answer: answers.is_some(),
+                }),
                 _ => None,
             })
     }
@@ -1110,6 +1217,26 @@ impl<R: Runner> Run<R> {
         };
 
         Ok((task.clone(), workflow.tasks[task].agent.clone()))
+    }
+
+    /// The task under way, and the name of its agent: the task that the agent of the task of the state asked, until its
+    /// answer, else the task of the state. The journal tells it, up to the last report that the run acted on: until the run
+    /// acts on a report, its agent has the run.
+    fn floor(&self) -> Result<(String, String), RunError> {
+        let of_state = self.task()?;
+        let journal = self.journal();
+        let entries = journal.entries();
+        let acted = usize::try_from(self.kept.seen).map_or(0, |seen| seen.min(entries.len()));
+        let Some((to, _)) = asked(&entries[..acted]) else {
+            return Ok(of_state);
+        };
+        let workflow = &self.loaded().workflow;
+
+        // A workflow read again may no longer have the task: the one of the state goes on.
+        Ok(workflow
+            .tasks
+            .get(to)
+            .map_or(of_state, |task| (to.to_owned(), task.agent.clone())))
     }
 
     /// Whether an agent is at work, or waits for an answer.
@@ -1149,7 +1276,7 @@ impl<R: Runner> Run<R> {
 
     /// Tells who is at work.
     fn tell(&self) {
-        let agent = self.task().ok().filter(|_| self.has_agent());
+        let agent = self.floor().ok().filter(|_| self.has_agent());
         let session =
             agent.and_then(|(_, agent)| Some(self.kept.sessions.get(&agent)?.session.clone()));
 

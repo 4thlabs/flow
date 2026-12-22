@@ -77,7 +77,10 @@ fn journal() -> Vec<Entry> {
         journal.push(Entry {
             n: journal.len() as i64 + 1,
             from: "writer".to_owned(),
-            what: What::Report { report },
+            what: What::Report {
+                report,
+                answers: None,
+            },
         });
     }
 
@@ -141,7 +144,7 @@ fn a_wrong_report_is_refused() {
         (
             Outcome::Done,
             vec![question()],
-            "a `question` point needs the outcome \"needs_decision\"",
+            "a `question` point needs the outcome \"needs_decision\" or \"needs_answer\"",
         ),
         (
             Outcome::Done,
@@ -191,7 +194,7 @@ fn every_problem_is_given() {
         format!(
             "task is \"review\", not \"proofread\"\n\
              head is \"abc\", but HEAD is {HEAD:?}\n\
-             a `question` point needs the outcome \"needs_decision\""
+             a `question` point needs the outcome \"needs_decision\" or \"needs_answer\""
         )
     );
 }
@@ -232,7 +235,7 @@ fn the_checks_of_the_workflow_refuse_a_report() {
                 finding("H1", "high", None),
                 finding("L3", "low", None),
             ],
-            "a `question` point needs the outcome \"needs_decision\"\n\
+            "a `question` point needs the outcome \"needs_decision\" or \"needs_answer\"\n\
              point 2, a finding: a `high` has a `detail`\n\
              point 2, a finding: its id is new",
         ),
@@ -315,4 +318,143 @@ fn two_points_of_a_kind_have_two_ids() {
     );
 
     assert_eq!(problems_in(&workflow, &asks), "");
+}
+
+/// `TRANSLATION` with `POINTS`, where `proofread` may ask `advise` once in each of its turns.
+fn asking() -> Workflow {
+    let tasks = TRANSLATION.replace(
+        r#"proofread = { prompt = "proofread.md", agent = "writer" }"#,
+        r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 1 } }
+advise = { prompt = "advise.md", agent = "sage" }"#,
+    );
+
+    parse(&format!(
+        "{tasks}{POINTS}\n[agents.sage]\ncli = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\n"
+    ))
+}
+
+/// A question to the task `to`.
+fn question_to(to: &str) -> Point {
+    let mut question = question();
+
+    question.keys.insert("to".to_owned(), to.into());
+    question
+}
+
+/// Adds `report` to `journal`, as the answer to the agent `answers` when there is one.
+fn add(journal: &mut Vec<Entry>, report: Report, answers: Option<&str>) {
+    journal.push(Entry {
+        n: journal.len() as i64 + 1,
+        from: "writer".to_owned(),
+        what: What::Report {
+            report,
+            answers: answers.map(str::to_owned),
+        },
+    });
+}
+
+#[test]
+fn a_question_goes_to_the_maintainer_or_to_a_task_that_may_be_asked() {
+    let workflow = asking();
+    let problems = |outcome, points: Vec<Point>| {
+        let report = report(outcome, points);
+
+        match check(&report, "proofread", HEAD, &[], &workflow) {
+            Ok(()) => String::new(),
+            Err(error) => error.to_string(),
+        }
+    };
+
+    for (outcome, points, expected) in [
+        (Outcome::NeedsAnswer, vec![question_to("advise")], ""),
+        (
+            Outcome::NeedsAnswer,
+            vec![question_to("advise"), question_to("advise")],
+            "",
+        ),
+        (
+            Outcome::NeedsDecision,
+            vec![question(), question_to("advise")],
+            "a question to the maintainer has no `to`: the outcome \"needs_answer\" asks another task",
+        ),
+        (
+            Outcome::NeedsAnswer,
+            vec![question_to("advise"), question()],
+            "each question of a report \"needs_answer\" names with `to` the task that answers it",
+        ),
+        (
+            Outcome::NeedsAnswer,
+            vec![question_to("advise"), question_to("translate")],
+            "the questions of a report \"needs_answer\" are all for one task",
+        ),
+        (
+            Outcome::NeedsAnswer,
+            vec![question_to("translate")],
+            "proofread cannot ask \"translate\": it may ask advise",
+        ),
+        (
+            Outcome::NeedsAnswer,
+            Vec::new(),
+            "outcome is \"needs_answer\", with no `question` point",
+        ),
+        (
+            Outcome::Done,
+            vec![question_to("advise")],
+            "a `question` point needs the outcome \"needs_decision\" or \"needs_answer\"",
+        ),
+    ] {
+        assert_eq!(problems(outcome, points.clone()), expected, "{points:?}");
+    }
+}
+
+/// A task asks another one as many times as it may in each of its turns, and a task that is asked asks nobody.
+#[test]
+fn a_task_asks_another_one_as_many_times_as_it_may() {
+    let workflow = asking();
+    let asks = report(Outcome::NeedsAnswer, vec![question_to("advise")]);
+    let answer = Report {
+        task: "advise".to_owned(),
+        ..report(Outcome::Done, Vec::new())
+    };
+    let mut journal = Vec::new();
+
+    check(&asks, "proofread", HEAD, &journal, &workflow).expect("it may ask once");
+    add(&mut journal, asks.clone(), None);
+    add(&mut journal, answer, Some("writer"));
+
+    let refused = check(&asks, "proofread", HEAD, &journal, &workflow).expect_err("once only");
+
+    assert_eq!(
+        refused.to_string(),
+        "proofread has asked advise 1 times in this turn, which is the most: go on with what you have, or ask the \
+         maintainer, with the outcome \"needs_decision\""
+    );
+
+    // The count starts again with the next turn of the task, and when the maintainer sends the run to a state.
+    let mut ended = journal.clone();
+
+    add(&mut ended, report(Outcome::Done, Vec::new()), None);
+    check(&asks, "proofread", HEAD, &ended, &workflow).expect("a new turn");
+
+    journal.push(Entry {
+        n: journal.len() as i64 + 1,
+        from: "maintainer".to_owned(),
+        what: What::Restart {
+            state: "Proofread".to_owned(),
+            words: String::new(),
+        },
+    });
+    check(&asks, "proofread", HEAD, &journal, &workflow).expect("a send");
+
+    // The one that is asked answers, or asks the maintainer.
+    let back = Report {
+        task: "advise".to_owned(),
+        ..report(Outcome::NeedsAnswer, vec![question_to("proofread")])
+    };
+    let refused = check(&back, "advise", HEAD, &[], &workflow).expect_err("it asks nobody");
+
+    assert_eq!(
+        refused.to_string(),
+        "advise cannot ask \"proofread\": it may ask no task: ask the maintainer, with the outcome \"needs_decision\""
+    );
 }

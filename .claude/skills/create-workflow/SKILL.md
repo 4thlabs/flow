@@ -34,6 +34,10 @@ states that do the work:
 - Who checks a work is not who did it: a `stateless` agent has a new conversation for each task.
 - A question to the user needs no state: the prompt of a task says to ask, and the same agent acts on the answer. When the
   answer can send the work back, that agent reports it as a fact that a guard reads, such as a `finding`.
+- A task that an agent calls on when it sees fit, such as advice or a check before it builds more, needs no state
+  either: `asks = { check = 2 }` on the task that asks, and its agent reports `needs_answer`. The answer is in
+  `last.check`, and no step of the run. Take a state when the task must always come, as a check before the end: a
+  guard sends the run there when `last.check` did not read the last commit.
 
 ## 4. Write it
 

@@ -2650,3 +2650,347 @@ fn a_run_written_before_the_brief_reads_its_issue() {
 
     assert_eq!(again, opening);
 }
+
+/// A workflow where the writer may ask `advise`, whose agent keeps its conversation, and `read`, whose agent does not.
+const TEAM: &str = r#"
+description = "Writes, with advice."
+first = "Write"
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high", stateless = false, system = ["rules.md"] }
+reader = { cli = "claude", model = "opus", effort = "high" }
+sage   = { cli = "claude", model = "opus", effort = "high", stateless = false }
+
+[tasks]
+write  = { prompt = "write.md", agent = "writer", asks = { advise = 1, read = 1 } }
+advise = { prompt = "advise.md", agent = "sage" }
+read   = { prompt = "read.md", agent = "reader" }
+
+[state.Write]
+do = "write"
+next = [{ id = "W", to = "Read" }]
+
+[state.Read]
+do = "read"
+next = [{ id = "R", to = "End" }]
+
+[state.End]
+
+[points.finding]
+about = "Something to fix."
+keys = { text = "text: What is wrong.", id = "text: Its name." }
+"#;
+
+/// What flow adds to the prompt of a task that the writer asks.
+const QUESTIONED: &str = "The agent of the task `write` asks you this while it does it";
+
+/// What the writer gets of the answer of `advise`, with no point.
+const ADVICE: &str =
+    "send 1 The task `advise` answers your question:\n\nIt is so.\n\nGo on with your task.";
+
+fn team() -> Place {
+    let place = Place::new();
+    let workflow = place.path("workflow");
+
+    fs::write(workflow.join("workflow.toml"), TEAM).expect("it writes");
+    fs::write(
+        workflow.join("write.md"),
+        "Write, with {{size(all.advise)}} advice.",
+    )
+    .expect("it writes");
+    fs::write(workflow.join("advise.md"), "Advise.").expect("it writes");
+    place
+}
+
+/// A question to the task `to`.
+fn asks(to: &str) -> Vec<Point> {
+    let mut point = question();
+
+    point.keys.insert("to".to_owned(), to.into());
+    vec![point]
+}
+
+#[tokio::test]
+async fn an_agent_asks_the_tasks_that_it_may() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    stage.calls();
+
+    // The task asked starts with its prompt, then the question, and the run is at work at its state.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+
+    let calls = stage.calls();
+
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with(&format!(
+            "start 2 [4thlabs/flow #12 advise] Advise.\n\n{QUESTIONED}"
+        )),
+        "{calls:?}"
+    );
+    assert!(calls[0].contains("Which one?"), "{calls:?}");
+    assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
+    assert_eq!(*run.at_work().borrow(), Some(2));
+
+    // Its report is the answer: the agent that asked gets it, and the one that answered keeps its conversation.
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(stage.calls(), [ADVICE]);
+    assert!(matches!(
+        &run.entries()[1].what,
+        What::Report { answers: Some(asker), .. } if asker == "writer"
+    ));
+    assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
+    assert_eq!(*run.at_work().borrow(), Some(1));
+
+    // Once in a turn of the task, and only the tasks that it names.
+    let again = place.report("write", Outcome::NeedsAnswer, asks("advise"));
+    let refused = run.report(again).await.expect_err("it has asked once");
+
+    assert!(
+        refused.to_string().contains("has asked advise 1 times"),
+        "{refused}"
+    );
+
+    let itself = place.report("write", Outcome::NeedsAnswer, asks("write"));
+    let refused = run.report(itself).await.expect_err("it may not ask it");
+
+    assert!(
+        refused.to_string().contains("it may ask advise, read"),
+        "{refused}"
+    );
+
+    // One that has a new conversation for each task is stopped after its answer, which gives its points.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("read"),
+    )
+    .await;
+    assert!(stage.calls()[0].starts_with(&format!(
+        "start 3 [4thlabs/flow #12 read] Read.\n\n{QUESTIONED}"
+    )));
+    give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
+
+    let calls = stage.calls();
+
+    assert_eq!(calls[0], "stop 3");
+    assert!(
+        calls[1].starts_with(
+            "send 1 The task `read` answers your question:\n\nIt is so.\n\n[{\"kind\":\"finding\""
+        ),
+        "{calls:?}"
+    );
+
+    // The task of the state goes on: its report is the one that the guards read.
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!(stage.calls(), ["start 4 [4thlabs/flow #12 read] Read."]);
+    assert_eq!(run.state(), "Read");
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
+}
+
+#[tokio::test]
+async fn the_task_asked_asks_the_maintainer_and_has_the_run_after_a_stop() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    give(
+        &mut run,
+        &place,
+        "advise",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    assert_eq!(run.status(), &Status::Asking);
+    stage.calls();
+
+    // The maintainer answers the agent that asked them.
+    run.say("a").await.expect("it is an answer");
+    assert_eq!(stage.calls(), ["send 2 a"]);
+    assert!(matches!(
+        &run.entries()[2].what,
+        What::Answer { answers, .. } if answers == "sage"
+    ));
+
+    // It asks nobody else, and its words go to it.
+    let other = place.report("advise", Outcome::NeedsAnswer, asks("read"));
+
+    run.report(other).await.expect_err("it is asked itself");
+    run.say("b").await.expect("it is a message");
+    assert_eq!(stage.calls(), ["send 2 b"]);
+
+    // After a stop of flow, the journal tells who has the run.
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    assert_eq!(run.conversation(), Some("2-advise"));
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(stage.calls(), [ADVICE]);
+}
+
+/// flow stops after a report that asks, or answers, and before it acts on it: the run goes on from it.
+#[tokio::test]
+async fn a_question_or_an_answer_is_acted_on_after_a_stop() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let asks = place.report("write", Outcome::NeedsAnswer, asks("advise"));
+
+    run.report(asks).await.expect("it is taken");
+    drop(run);
+
+    // The turn of the agent that reported is still under way.
+    let mut run = place.reopen(&stage).await;
+
+    assert!(run.turns().end("1-write"), "the writer has reported");
+    run.advance().await.expect("it goes on");
+    assert!(
+        stage
+            .calls()
+            .last()
+            .expect("a start")
+            .starts_with("start 2 [4thlabs/flow #12 advise]")
+    );
+
+    let answer = place.report("advise", Outcome::Done, vec![]);
+
+    run.report(answer).await.expect("it is taken");
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    assert!(run.turns().end("2-advise"), "the sage has reported");
+    run.advance().await.expect("it goes on");
+    assert_eq!(stage.calls(), [ADVICE]);
+}
+
+#[tokio::test]
+async fn a_task_asked_that_ends_is_started_again_with_the_question() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    stage.calls();
+    stage.crash(2);
+    run.look().await.expect("it looks");
+    assert_eq!(
+        run.status(),
+        &paused("the agent of advise ended with no report")
+    );
+
+    run.restart().await.expect("it restarts");
+    assert!(stage.calls()[0].starts_with(&format!(
+        "start 3 [4thlabs/flow #12 advise] Advise.\n\n{QUESTIONED}"
+    )));
+
+    // One that fails pauses the run too, and is started again.
+    give(&mut run, &place, "advise", Outcome::Failed, vec![]).await;
+    assert_eq!(run.status(), &paused("It is so."));
+    run.restart().await.expect("it restarts");
+
+    let calls = stage.calls();
+
+    assert_eq!(calls[0], "stop 3");
+    assert!(calls[1].starts_with(&format!(
+        "start 4 [4thlabs/flow #12 advise] Advise.\n\n{QUESTIONED}"
+    )));
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(stage.calls(), [ADVICE]);
+}
+
+/// The agent that asked ends before the answer: its task starts again, and reads the answer in the memory.
+#[tokio::test]
+async fn the_task_that_asked_starts_again_with_the_answer() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    stage.calls();
+    stage.crash(1);
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(
+        run.status(),
+        &paused("the agent of write ended before the answer to its question: restart its task")
+    );
+
+    run.restart().await.expect("it restarts");
+    assert_eq!(
+        stage.calls(),
+        ["start 3 [4thlabs/flow #12 write] (Be brief.) Write, with 1 advice."]
+    );
+    assert_eq!(run.conversation(), Some("3-write"));
+}
+
+#[tokio::test]
+async fn a_run_sent_to_a_state_leaves_its_question() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    stage.calls();
+
+    // Both are stopped: the one that answers, and the one that waits for the answer.
+    run.restart_at("Write", "Again.").await.expect("it is sent");
+
+    let calls = stage.calls();
+
+    assert_eq!(calls[..2], ["stop 1", "stop 2"], "{calls:?}");
+    assert!(
+        calls[2].starts_with("start 3 [4thlabs/flow #12 write] (Be brief.) Write, with 0 advice.\n\nThe maintainer sent"),
+        "{calls:?}"
+    );
+    assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
+
+    // The count of the questions starts again.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    assert!(stage.calls()[0].starts_with(&format!(
+        "start 4 [4thlabs/flow #12 advise] Advise.\n\n{QUESTIONED}"
+    )));
+}

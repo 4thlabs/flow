@@ -39,6 +39,9 @@ struct Numbered<'a> {
     n: i64,
     #[serde(flatten)]
     report: &'a Report,
+    /// Whether it answers the question of an agent, and so led the run nowhere.
+    #[serde(skip)]
+    is_answer: bool,
 }
 
 /// A report that has not come, or a task that has none yet: the keys of a report, with `n` 0 and no point.
@@ -89,9 +92,10 @@ impl<'a> Values<'a> {
     /// The values of a run of `workflow` whose journal is `journal`, for an expression read at `at`.
     pub(super) fn new(workflow: &'a Workflow, journal: &[Entry], at: At<'_>) -> Self {
         let remembered = remembered(journal);
+        // An answer to the agent of a task is no step of the run: it is neither `report` nor `previous`.
         let mut reports = remembered.iter().filter_map(|entry| match entry {
-            Remembered::Report(report) => Some(report),
-            Remembered::Message(_) => None,
+            Remembered::Report(report) if !report.is_answer => Some(report),
+            Remembered::Report(_) | Remembered::Message(_) => None,
         });
         // No report led the run to its state when the maintainer sent it there after the last one.
         let sent = journal
@@ -108,7 +112,11 @@ impl<'a> Values<'a> {
                 let n = journal.last().map_or(1, |entry| entry.n + 1);
 
                 (
-                    Some(value_of(Numbered { n, report })),
+                    Some(value_of(Numbered {
+                        n,
+                        report,
+                        is_answer: false,
+                    })),
                     led(reports.next_back()),
                 )
             }
@@ -194,8 +202,12 @@ impl<'a> Values<'a> {
 /// do, and the messages of the maintainer.
 fn remembered(journal: &[Entry]) -> Vec<Remembered<'_>> {
     let remembered = journal.iter().filter_map(|entry| match &entry.what {
-        What::Report { report } if is_finished(report.outcome) => {
-            Some(Remembered::Report(Numbered { n: entry.n, report }))
+        What::Report { report, answers } if is_finished(report.outcome) => {
+            Some(Remembered::Report(Numbered {
+                n: entry.n,
+                report,
+                is_answer: answers.is_some(),
+            }))
         }
         What::Report { .. } => None,
         What::Message { .. } | What::Answer { .. } | What::Restart { .. } => {

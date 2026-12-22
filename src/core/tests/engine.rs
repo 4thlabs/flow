@@ -5,7 +5,7 @@ use flow_api::{Outcome, Point, Said};
 
 use flow_core::journal::{Entry, What};
 use flow_core::{Prompt, Workflow};
-use made_up::{finding, push, report, run, step, words};
+use made_up::{answer, finding, push, question, report, run, step, words};
 use workflows::{POINTS, TRANSLATION, parse};
 
 #[path = "fixtures/reports.rs"]
@@ -329,4 +329,106 @@ fn a_prompt_with_no_report_yet_is_told() {
         ),
         "[] [] ."
     );
+}
+
+/// `TRANSLATION`, where `proofread` may ask `advise`, and at `Proofread` a guard tells what `report` and `previous` are.
+fn advised() -> Workflow {
+    let guarded = TRANSLATION.replace(
+        "size(wrong) > 0 && size(all.proofread) < 10",
+        "report.task == 'proofread' && previous.task == 'translate'",
+    );
+    let tasks = guarded.replace(
+        r#"proofread = { prompt = "proofread.md", agent = "writer" }"#,
+        r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 2 } }
+advise = { prompt = "advise.md", agent = "sage" }"#,
+    );
+
+    parse(&format!(
+        "{tasks}{POINTS}\n[agents.sage]\ncli = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\n"
+    ))
+}
+
+/// The answer to a question of an agent is a report of its task, in `last` and `all`, and no step of the run.
+#[test]
+fn an_answer_is_no_step_of_the_run() {
+    let workflow = advised();
+    let mut journal = Vec::new();
+
+    push(&mut journal, report("translate", Done, 1, vec![]));
+    push(&mut journal, question("proofread", "advise", 1));
+    push(
+        &mut journal,
+        answer(
+            report("advise", Done, 1, vec![finding("F1", "low", None)]),
+            "writer",
+        ),
+    );
+    assert_eq!(
+        fill(
+            &workflow,
+            "{{previous.task}} {{last.advise.n}} {{size(all.advise)}} {{size(last.advise.points('finding'))}}",
+            &journal
+        ),
+        "translate 3 1 1"
+    );
+
+    push(&mut journal, report("proofread", Done, 2, vec![]));
+    assert_eq!(step(&workflow, "Proofread", &journal).0, "T2");
+}
+
+/// The prompt of the task asked says who asks, and the questions: that one only, and until its answer.
+#[test]
+fn the_prompt_of_a_task_asked_gives_the_questions() {
+    let workflow = advised();
+    let prompt = |task: &str, journal: &[Entry]| {
+        let prompt = Prompt::parse("Do it.", &workflow)
+            .expect("a prompt")
+            .of(task);
+
+        prompt
+            .fill(&workflow, journal, &run())
+            .unwrap_or_else(|error| panic!("{error}"))
+    };
+    let mut journal = Vec::new();
+
+    push(
+        &mut journal,
+        What::Restart {
+            state: "Proofread".to_owned(),
+            words: "Look again.".to_owned(),
+        },
+    );
+    push(&mut journal, question("proofread", "advise", 1));
+
+    let asked = prompt("advise", &journal);
+
+    assert!(
+        asked.starts_with("Do it.\n\nThe agent of the task `proofread` asks you this"),
+        "{asked}"
+    );
+    assert!(asked.contains(r#""to":"advise""#), "{asked}");
+    assert!(!asked.contains("Look again."), "{asked}");
+    assert!(prompt("translate", &journal).ends_with("said: Look again.\n"));
+
+    // The answer is no end of the task that asked: the words of the send are still for it.
+    push(
+        &mut journal,
+        answer(report("advise", Done, 1, vec![]), "writer"),
+    );
+    assert!(!prompt("advise", &journal).contains("asks you this"));
+    assert!(prompt("proofread", &journal).ends_with("said: Look again.\n"));
+
+    push(&mut journal, question("proofread", "advise", 1));
+    push(&mut journal, words());
+    assert!(prompt("advise", &journal).contains("asks you this"));
+
+    // The maintainer sends the run to a state: the question is over.
+    push(
+        &mut journal,
+        What::Restart {
+            state: "Proofread".to_owned(),
+            words: String::new(),
+        },
+    );
+    assert!(!prompt("advise", &journal).contains("asks you this"));
 }

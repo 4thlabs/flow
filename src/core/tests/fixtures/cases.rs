@@ -279,7 +279,7 @@ impl Cases {
         for (i, checked) in self.reports.iter().enumerate() {
             let place = format!("{name}, report {}", i + 1);
             let problems = journal(&checked.journal, workflow).and_then(|journal| {
-                let What::Report { report } = checked.report.what(&workflow.points)? else {
+                let What::Report { report, .. } = checked.report.what(&workflow.points)? else {
                     return Err("`report` is a report of `task`".to_owned());
                 };
 

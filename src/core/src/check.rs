@@ -1,12 +1,13 @@
 //! The check of the report that ends a task.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fmt;
 
 use flow_api::{Outcome, Report};
 
-use crate::journal::Entry;
-use crate::workflow::{EvalError, QUESTION, Workflow};
+use crate::journal::{Entry, times_asked};
+use crate::workflow::{EvalError, QUESTION, TO, Workflow};
 
 /// Why a report is refused: every problem, one or more, for the agent to mend.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,7 @@ pub fn check(
     }
 
     check_questions(report, &mut problems);
+    check_addressee(report, task, journal, workflow, &mut problems);
     problems.extend(workflow.points.problems(&report.points));
 
     // Only a report that a guard reads: one that asks or fails reaches the maintainer as it is.
@@ -71,17 +73,95 @@ pub fn check(
     }
 }
 
-/// A question reaches the maintainer only by a report that waits for the answer.
+/// A question reaches the maintainer or another task only by a report that waits for the answer.
 fn check_questions(report: &Report, problems: &mut Vec<String>) {
-    let asks = report.outcome == Outcome::NeedsDecision;
     let has_question = report.points.iter().any(|point| point.kind == QUESTION);
+    let outcome = match report.outcome {
+        Outcome::NeedsDecision => "needs_decision",
+        Outcome::NeedsAnswer => "needs_answer",
+        _ if has_question => {
+            problems.push(
+                "a `question` point needs the outcome \"needs_decision\" or \"needs_answer\""
+                    .to_owned(),
+            );
+            return;
+        }
+        _ => return,
+    };
 
-    if asks && !has_question {
-        problems.push("outcome is \"needs_decision\", with no `question` point".to_owned());
+    if !has_question {
+        problems.push(format!(
+            "outcome is \"{outcome}\", with no `question` point"
+        ));
+    }
+}
+
+/// A question goes to the maintainer, with no `to`, or to one task that the task of the report may ask, all of them
+/// with its `to`, as many times as it says in one of its turns.
+fn check_addressee(
+    report: &Report,
+    task: &str,
+    journal: &[Entry],
+    workflow: &Workflow,
+    problems: &mut Vec<String>,
+) {
+    let questions = report.points.iter().filter(|point| point.kind == QUESTION);
+    let addressees: BTreeSet<Option<&str>> = questions.map(|point| point.text(TO)).collect();
+
+    if report.outcome == Outcome::NeedsDecision {
+        if addressees.iter().any(Option::is_some) {
+            problems.push(
+                "a question to the maintainer has no `to`: the outcome \"needs_answer\" asks another task"
+                    .to_owned(),
+            );
+        }
+
+        return;
     }
 
-    if has_question && !asks {
-        problems.push("a `question` point needs the outcome \"needs_decision\"".to_owned());
+    if report.outcome != Outcome::NeedsAnswer {
+        return;
+    }
+
+    if addressees.contains(&None) {
+        problems.push(
+            "each question of a report \"needs_answer\" names with `to` the task that answers it"
+                .to_owned(),
+        );
+        return;
+    }
+
+    let to = match Vec::from_iter(addressees.into_iter().flatten()).as_slice() {
+        [] => return,
+        [to] => *to,
+        _ => {
+            problems
+                .push("the questions of a report \"needs_answer\" are all for one task".to_owned());
+            return;
+        }
+    };
+    let asks = workflow.tasks.get(task).map(|task| &task.asks);
+
+    let Some(&most) = asks.and_then(|asks| asks.get(to)) else {
+        let may: Vec<&str> = asks
+            .into_iter()
+            .flatten()
+            .map(|(to, _)| to.as_str())
+            .collect();
+        let may = match may.as_slice() {
+            [] => "no task: ask the maintainer, with the outcome \"needs_decision\"".to_owned(),
+            may => may.join(", "),
+        };
+
+        problems.push(format!("{task} cannot ask {to:?}: it may ask {may}"));
+        return;
+    };
+
+    if times_asked(journal, to) >= most {
+        problems.push(format!(
+            "{task} has asked {to} {most} times in this turn, which is the most: go on with what you have, or ask \
+             the maintainer, with the outcome \"needs_decision\""
+        ));
     }
 }
 

@@ -73,7 +73,7 @@ fn mended(
     loop {
         let what = random_report(task, head, journal, is_hard, draw, &workflow.points);
 
-        let What::Report { report } = &what else {
+        let What::Report { report, .. } = &what else {
             return Ok(what);
         };
 

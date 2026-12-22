@@ -117,7 +117,7 @@ impl Loaded {
             });
 
             match prompt {
-                Ok(prompt) => drop(prompts.insert(name.clone(), prompt)),
+                Ok(prompt) => drop(prompts.insert(name.clone(), prompt.of(name))),
                 Err(problems) => wrong.extend(problems),
             }
         }

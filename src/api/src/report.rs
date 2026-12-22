@@ -31,8 +31,11 @@ pub enum Outcome {
     Done,
     /// What the task asks was already so, and nothing changed.
     NothingToDo,
-    /// The agent cannot go on without the maintainer, and asks in its `question` points.
+    /// The agent cannot go on without the maintainer, and asks them in its `question` points.
     NeedsDecision,
+    /// The agent asks another task of its workflow, one that its task may ask, in its `question` points: each names
+    /// that task with `to`.
+    NeedsAnswer,
     /// The task cannot be done: the summary says why.
     Failed,
 }

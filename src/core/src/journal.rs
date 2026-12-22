@@ -8,6 +8,8 @@ use std::path::Path;
 use flow_api::{Outcome, Report};
 use serde::{Deserialize, Serialize};
 
+use crate::workflow::{QUESTION, TO};
+
 /// The name that an entry of the maintainer is from.
 pub const MAINTAINER: &str = "maintainer";
 
@@ -40,6 +42,10 @@ pub enum What {
     Report {
         /// The report, as the agent gave it.
         report: Report,
+        /// The agent whose question it answers, when its task was asked by another one: it is then no step of the
+        /// run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<String>,
     },
     /// What the maintainer says to an agent that asked nothing.
     Message {
@@ -175,7 +181,7 @@ impl Drop for Journal {
 /// or had nothing to do.
 pub fn reports(entries: &[Entry]) -> impl DoubleEndedIterator<Item = (i64, &Report)> {
     entries.iter().filter_map(|entry| match &entry.what {
-        What::Report { report } if is_finished(report.outcome) => Some((entry.n, report)),
+        What::Report { report, .. } if is_finished(report.outcome) => Some((entry.n, report)),
         _ => None,
     })
 }
@@ -185,13 +191,64 @@ pub fn reports(entries: &[Entry]) -> impl DoubleEndedIterator<Item = (i64, &Repo
 pub(crate) fn words_of_restart(entries: &[Entry]) -> Option<&str> {
     for entry in entries.iter().rev() {
         match &entry.what {
-            What::Report { report } if is_finished(report.outcome) => return None,
+            // An answer to the agent of the task is no end of that task.
+            What::Report {
+                report,
+                answers: None,
+            } if is_finished(report.outcome) => return None,
             What::Restart { words, .. } => return Some(words.as_str()),
             _ => {}
         }
     }
 
     None
+}
+
+/// The question under way that an agent asked another task, and not the maintainer: the task asked, and the report
+/// that asks. There is none once a task has reported its end, such as the answer, or the maintainer sent the run to a
+/// state.
+pub fn asked(entries: &[Entry]) -> Option<(&str, &Report)> {
+    for entry in entries.iter().rev() {
+        match &entry.what {
+            What::Restart { .. } => return None,
+            What::Report { report, .. } if is_finished(report.outcome) => return None,
+            What::Report { report, .. } if report.outcome == Outcome::NeedsAnswer => {
+                return addressee(report).map(|to| (to, report));
+            }
+            _ => {}
+        }
+    }
+
+    None
+}
+
+/// The task that the questions of `report` are for, with `to`: `None` when they are for the maintainer.
+pub fn addressee(report: &Report) -> Option<&str> {
+    let mut questions = report.points.iter().filter(|point| point.kind == QUESTION);
+
+    questions.find_map(|point| point.text(TO))
+}
+
+/// How many times the agent of the task under way asked the task `to`: since that task began, after the last report
+/// that ended a task of a state, or since the maintainer last sent the run to a state.
+pub fn times_asked(entries: &[Entry], to: &str) -> u32 {
+    let mut times = 0;
+
+    for entry in entries.iter().rev() {
+        match &entry.what {
+            What::Restart { .. } => break,
+            What::Report {
+                report,
+                answers: None,
+            } if is_finished(report.outcome) => break,
+            What::Report { report, .. } if report.outcome == Outcome::NeedsAnswer => {
+                times += u32::from(addressee(report) == Some(to));
+            }
+            _ => {}
+        }
+    }
+
+    times
 }
 
 /// Whether a task that ended so is over, and a guard sees its report. The other outcomes are flow's to handle.

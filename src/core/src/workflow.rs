@@ -22,7 +22,7 @@ use values::{At, Values};
 pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
 pub use loaded::{LoadError, Loaded, find, list};
-pub use points::{Form, Key, Kind, Points, QUESTION};
+pub use points::{Form, Key, Kind, Points, QUESTION, TO};
 pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
 
@@ -100,6 +100,8 @@ struct WorkflowFile {
 struct TaskFile {
     prompt: String,
     agent: Spanned<String>,
+    #[serde(default)]
+    asks: BTreeMap<String, Spanned<u32>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -401,15 +403,24 @@ fn compile_check(
     })
 }
 
-/// The tasks of `files`, each done by one of `agents`.
+/// The tasks of `files`, each done by one of `agents`, and asking those that it names.
 fn tasks(
     files: BTreeMap<String, TaskFile>,
     agents: &BTreeMap<String, Agent>,
     finder: &mut Finder<'_>,
 ) -> BTreeMap<String, Task> {
     let mut tasks = BTreeMap::new();
+    let mut asked = Vec::new();
 
-    for (name, TaskFile { prompt, agent }) in files {
+    for (
+        name,
+        TaskFile {
+            prompt,
+            agent,
+            asks,
+        },
+    ) in files
+    {
         let at = agent.span().start;
         let agent = agent.into_inner();
 
@@ -424,7 +435,53 @@ fn tasks(
             );
         }
 
-        tasks.insert(name, Task { prompt, agent });
+        let mut most = BTreeMap::new();
+
+        for (to, times) in asks {
+            let at = times.span().start;
+            let times = times.into_inner();
+
+            if times == 0 {
+                finder.add(at, format!("{name:?} asks {to:?} 0 times: leave it out"));
+            }
+
+            asked.push((name.clone(), to.clone(), at));
+            most.insert(to, times);
+        }
+
+        let task = Task {
+            prompt,
+            agent,
+            asks: most,
+        };
+
+        tasks.insert(name, task);
+    }
+
+    for (name, to, at) in asked {
+        let Some(task) = tasks.get(&to) else {
+            finder.add(
+                at,
+                format!("the task {to:?}, which {name:?} asks, does not exist"),
+            );
+            continue;
+        };
+
+        // Its answer goes back to the one that asked: a task that is asked asks nobody but the maintainer.
+        if !task.asks.is_empty() {
+            finder.add(
+                at,
+                format!("the task {to:?}, which {name:?} asks, asks another one itself"),
+            );
+        }
+
+        // The agent would ask itself, and wait for its own answer.
+        if task.agent == tasks[&name].agent {
+            finder.add(
+                at,
+                format!("the task {to:?}, which {name:?} asks, has its agent"),
+            );
+        }
     }
 
     tasks

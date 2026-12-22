@@ -5,7 +5,7 @@ use serde::Serialize;
 use super::Workflow;
 use super::expression::{Checker, Expression};
 use super::values::{At, EvalError, Values};
-use crate::journal::{Entry, words_of_restart};
+use crate::journal::{Entry, asked, words_of_restart};
 use crate::problems::{Finder, Problems};
 
 const OPEN: &str = "{{";
@@ -39,6 +39,8 @@ pub struct Facts {
 #[derive(Debug)]
 pub struct Prompt {
     pieces: Vec<Piece>,
+    /// The task that it is the prompt of, in its workflow: flow tells it the question that it is asked.
+    task: Option<String>,
 }
 
 #[derive(Debug)]
@@ -78,12 +80,20 @@ impl Prompt {
         }
 
         pieces.push(Piece::Text(rest.to_owned()));
-        finder.finish(Self { pieces })
+        finder.finish(Self { pieces, task: None })
+    }
+
+    /// The prompt as the one of the task `task` of its workflow.
+    #[must_use]
+    pub fn of(mut self, task: &str) -> Self {
+        self.task = Some(task.to_owned());
+        self
     }
 
     /// The text to send, for a run of `workflow` at the end of `journal`. A text goes in as it is, and anything else as
-    /// JSON. What goes in is never read again for a `{{`. When the maintainer sent the run to its state, flow says it
-    /// after it, with their words, whatever the prompt says: the agent must know why it is there.
+    /// JSON. What goes in is never read again for a `{{`. Whatever the prompt says, flow says after it what the agent must
+    /// know of why it is there: the questions that the agent of another task asks its task, or else, when the maintainer
+    /// sent the run to its state, their words.
     ///
     /// # Errors
     ///
@@ -104,6 +114,10 @@ impl Prompt {
             }
         }
 
+        if let Some(question) = self.question(journal) {
+            return Ok(format!("{}\n\n{question}", filled.trim_end()));
+        }
+
         if let Some(words) = words_of_restart(journal) {
             let said = match words {
                 "" => "They said nothing.".to_owned(),
@@ -118,6 +132,25 @@ impl Prompt {
         }
 
         Ok(filled)
+    }
+
+    /// What flow adds for the task that another one asks: which one asks, and its questions. `None` when no question
+    /// under way is for the task of the prompt.
+    fn question(&self, journal: &[Entry]) -> Option<String> {
+        let (to, report) = asked(journal)?;
+
+        if self.task.as_deref() != Some(to) {
+            return None;
+        }
+
+        let questions = serde_json::to_string(&report.points).expect("points are texts");
+
+        Some(format!(
+            "The agent of the task `{}` asks you this while it does it: no step of the run led here. Your report is \
+             your answer, and flow gives it to that agent, which goes on with its task. Its `summary` answers, and \
+             its points go with it.\n\n{questions}\n",
+            report.task
+        ))
     }
 }
 

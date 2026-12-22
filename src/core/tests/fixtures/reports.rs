@@ -31,7 +31,35 @@ pub fn report(task: &str, outcome: Outcome, head: u64, points: Vec<Point>) -> Wh
             summary: "x".to_owned(),
             points,
         },
+        answers: None,
     }
+}
+
+/// The report `what` as the answer to a question of the agent `asker`.
+pub fn answer(what: What, asker: &str) -> What {
+    match what {
+        What::Report { report, .. } => What::Report {
+            report,
+            answers: Some(asker.to_owned()),
+        },
+        what => what,
+    }
+}
+
+/// A question of the agent of `task` to the task `to`.
+pub fn question(task: &str, to: &str, head: u64) -> What {
+    let keys = [
+        ("text", Said::from("x")),
+        ("options", Said::Texts(vec!["x".to_owned()])),
+        ("to", to.into()),
+    ];
+
+    report(
+        task,
+        Outcome::NeedsAnswer,
+        head,
+        vec![Point::new("question", keys)],
+    )
 }
 
 /// The maintainer speaks first.
