@@ -105,7 +105,11 @@ impl Prompt {
         journal: &[Entry],
         facts: &Facts,
     ) -> Result<String, EvalError> {
-        let mut values = Values::new(workflow, journal, At::Prompt).with_run(facts);
+        let mut memory = workflow.memory();
+
+        memory.follow(journal);
+
+        let mut values = Values::new(workflow, &memory, At::Prompt).with_run(facts);
         let mut filled = String::new();
 
         for piece in &self.pieces {
