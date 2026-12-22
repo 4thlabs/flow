@@ -10,8 +10,11 @@ use toml::Spanned;
 
 use crate::problems::Finder;
 
-/// The kind that flow asks the maintainer with: a workflow does not declare it.
+/// The kind that an agent asks the maintainer or another task with: a workflow does not declare it.
 pub const QUESTION: &str = "question";
+
+/// The key of a `question` that names the task that answers it.
+pub const TO: &str = "to";
 
 /// The kinds of points of a workflow, by name, `question` with them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -298,7 +301,7 @@ impl Form {
     }
 }
 
-/// `question`, flow's own: it asks the maintainer with it.
+/// `question`, flow's own: an agent asks the maintainer with it, or another task.
 fn question() -> Kind {
     let key = |form, is_required, about: &str| Key {
         form,
@@ -307,9 +310,16 @@ fn question() -> Kind {
     };
 
     Kind {
-        about: "What only the maintainer can settle. Only in a report whose outcome is `needs_decision`.".to_owned(),
+        about: "What you cannot settle alone. To the maintainer, only in a report whose outcome is \
+                `needs_decision`. To another task, one that your task may ask, only in a report whose outcome is \
+                `needs_answer`, where each question names that task in `to`."
+            .to_owned(),
         keys: BTreeMap::from([
             ("text".to_owned(), key(Form::Text, true, "The question, which stands on its own.")),
+            (
+                TO.to_owned(),
+                key(Form::Text, false, "The task that answers, in a report `needs_answer` only."),
+            ),
             ("options".to_owned(), key(Form::Texts, true, "The choices, the recommended one first.")),
             (
                 "detail".to_owned(),

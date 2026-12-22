@@ -1,5 +1,7 @@
 //! Reads workflows, right and wrong.
 
+use std::collections::BTreeMap;
+
 use flow_core::Workflow;
 use workflows::{POINTS, TRANSLATION, parse};
 
@@ -410,6 +412,53 @@ fn a_wrong_rule_is_refused() {
     parse(&rule(
         "!has(point.again) || all.proofread.exists(r, r.points('finding').exists(q, q.id == point.again))",
     ));
+}
+
+/// A task asks others of its workflow, as many times as it says, and those ask nobody.
+#[test]
+fn a_wrong_task_to_ask_is_refused() {
+    let with = |tasks: &str| {
+        let text = TRANSLATION.replacen(
+            r#"proofread = { prompt = "proofread.md", agent = "writer" }"#,
+            tasks,
+            1,
+        );
+
+        format!("{text}\n[agents.sage]\ncli = \"claude\"\nmodel = \"opus\"\neffort = \"high\"\n")
+    };
+    let right = parse(&with(
+        r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 2 } }
+advise = { prompt = "advise.md", agent = "sage" }"#,
+    ));
+
+    assert_eq!(
+        right.tasks["proofread"].asks,
+        BTreeMap::from([("advise".to_owned(), 2)])
+    );
+    assert!(right.tasks["advise"].asks.is_empty());
+
+    for (tasks, expected) in [
+        (
+            r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 1 } }"#,
+            "28: the task \"advise\", which \"proofread\" asks, does not exist",
+        ),
+        (
+            r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 0 } }
+advise = { prompt = "advise.md", agent = "sage" }"#,
+            "28: \"proofread\" asks \"advise\" 0 times: leave it out",
+        ),
+        (
+            r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 1 } }
+advise = { prompt = "advise.md", agent = "sage", asks = { translate = 1 } }"#,
+            "28: the task \"advise\", which \"proofread\" asks, asks another one itself",
+        ),
+        (
+            r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { translate = 1 } }"#,
+            "28: the task \"translate\", which \"proofread\" asks, has its agent",
+        ),
+    ] {
+        assert_eq!(problems(&with(tasks)), expected, "{tasks}");
+    }
 }
 
 /// `maintainer` is not a task: `last.maintainer` is theirs.

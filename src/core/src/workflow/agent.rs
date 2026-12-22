@@ -1,5 +1,6 @@
 //! Who does the tasks of a workflow.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::Deserialize;
@@ -55,6 +56,8 @@ pub struct Task {
     pub prompt: String,
     /// The name of the agent that does it.
     pub agent: String,
+    /// The tasks that its agent may ask while it does it, each with the most times in one of its turns.
+    pub asks: BTreeMap<String, u32>,
 }
 
 impl fmt::Display for Effort {

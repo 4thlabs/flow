@@ -23,8 +23,9 @@ state, task or guard.
    the rules of its kinds: see "The rules of a point".
 6. **flow knows no forge.** A push, a pull request, the wait for its CI and a merge are tasks of a workflow, or the
    maintainer's: an agent does them, and its report says what it found.
-7. **Only an agent asks a question**, with a `needs_decision` report. flow writes none: it passes the question to the
-   maintainer, and the answer to the agent. See "The maintainer".
+7. **Only an agent asks a question**, with a `needs_decision` report to the maintainer, or a `needs_answer` report to
+   another task of its workflow. flow writes none: it passes the question, and the answer to the agent. See "The
+   maintainer" and "A question to another task".
 8. **flow fills the prompts**, and what is between `{{` and `}}` is CEL too: see "The prompts".
 9. **There is no judge.** A choice that takes a model is a task like another: an agent reads, and its report says. A
    guard then reads its outcome or its points.
@@ -53,7 +54,7 @@ The paths of `prompt` and of `system` start from the folder of the workflow.
 | `description` | what the workflow is for, in a sentence: the maintainer's session chooses by it |
 | `first` | the state where a run starts |
 | `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `stateless`, a new conversation for each task, is true when left out. `system`, the files added to its system prompt, can be left out |
-| `[tasks]` | for each one, `prompt`, its file, and `agent` |
+| `[tasks]` | for each one, `prompt`, its file, and `agent`. `asks`, the tasks that its agent may ask and how many times in one of its turns, as `{ check = 2 }`, can be left out: see "A question to another task" |
 | `[let]` | a name for each expression. It can be left out |
 | `[points.X]` | a kind of point of its reports: `about`, what it is, `keys`, and `check`, its rules. See "The kinds of points". It can be left out, for a workflow whose reports have none but `question` |
 | `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run |
@@ -66,6 +67,7 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a last line of `next` with an `if`, and another line without one;
 - a `let` that uses itself, or has the name of something else, such as `report`;
 - a task called `maintainer`: `last.maintainer` is theirs;
+- in `asks`, a task that does not exist, one that has `asks` itself, one of the same agent, and 0 times;
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
 - a kind of `r.points(kind)` that the workflow does not declare;
@@ -93,11 +95,14 @@ One entry per report of an agent and per message of the maintainer, numbered by 
 {"n": 3, "from": "maintainer", "to": "writer", "words": "Drop this paragraph."}
 {"n": 4, "from": "maintainer", "answers": "reader", "words": "Keep the old title."}
 {"n": 5, "from": "maintainer", "state": "Check", "words": "Check it again, the last change missed the point."}
+{"n": 6, "from": "writer", "report": {"task": "write", "outcome": "needs_answer", "head": "3e03...", "points": [{"kind": "question", "to": "check", "text": "..."}]}}
+{"n": 7, "from": "reader", "answers": "writer", "report": {"task": "check", "outcome": "done", "head": "3e03...", "points": []}}
 ```
 
 An entry has `n`, `from`, the name of an agent or `maintainer`, then a `report` or `words`. A message has `to` when the
 maintainer speaks first, `answers` when it answers the question of an agent, or `state` when it sends the run to that
-state. Its `words` are then empty when the maintainer said none.
+state. Its `words` are then empty when the maintainer said none. A report has `answers` too when it answers the question
+of an agent: see "A question to another task".
 
 No expression reads it: flow rebuilds from it the memory of the run, which they read.
 
@@ -132,6 +137,8 @@ which take far less time to read than a task. Expressions read it under these na
   sent the run there, until the task of the state reports. A guard of that state then reads an empty `previous`, as its
   prompt did.
 - **Only a report that is `done` or `nothing_to_do` is in it**: flow handles the others itself.
+- **An answer is no step of the run**: the report of a task that another one asked is in `last.<task>` and `all.<task>`,
+  but it is neither `report` nor `previous`. See "A question to another task".
 - **A rule reads the memory before the report that comes**, which is `report`: `last` and `all` do not have it yet. A
   guard reads it once the report is there.
 
@@ -170,6 +177,7 @@ The outcomes. The memory has the first two only: flow handles the others itself,
 | `done` | the task is done | takes a line of `next` |
 | `nothing_to_do` | what the task asks was already so, and nothing changed | takes a line of `next` |
 | `needs_decision` | the agent cannot go on without the maintainer | asks its `question` points, gives the answer to the same agent, and waits for its next report |
+| `needs_answer` | the agent asks another task of its workflow | starts that task with its `question` points, gives its report to the same agent, and waits for its next report: see "A question to another task" |
 | `failed` | the task cannot be done, `summary` says why | pauses the run: see "An agent that stops" |
 
 A point has `kind`, and the keys of its kind: see "The kinds of points".
@@ -180,7 +188,10 @@ What flow refuses, beyond a wrong form:
 - a kind, a key or a value of a point that the workflow does not declare, a key that is not of its form, and a required
   key left out;
 - a `task` that is not the one sent;
-- a `question` in a report that is not `needs_decision`, and a `needs_decision` with no `question`;
+- a `question` in a report that is neither `needs_decision` nor `needs_answer`, and one of these with no `question`;
+- a `to` in a report `needs_decision`, and a report `needs_answer` whose questions do not all have the same `to`;
+- a `needs_answer` to a task that the task of the report may not ask, or has asked as many times as its `asks` says in
+  this turn;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and a guard that
   compares two `head` would see no change;
 - a point that breaks a rule of its kind.
@@ -211,8 +222,9 @@ keys.detail   = "text?: What shows it, and how to fix it."
   reads. A guard names a point by it. flow gives it with the place of a problem of the point, as
   `point 2, a finding "F1"`.
 - **A form that ends with `?` can be left out**: a guard reads it with `has`. The others are required.
-- **`question` is flow's own**: it asks the maintainer with it. Its keys are `text`; `options`, a list of texts, the
-  recommended first; and `detail`, which can be left out. A workflow does not declare it.
+- **`question` is flow's own**: it asks the maintainer with it, or another task. Its keys are `text`; `options`, a list
+  of texts, the recommended first; `detail`, which can be left out; and `to`, the task that answers, in a report
+  `needs_answer` only. A workflow does not declare it.
 - **What a key names is the workflow's**: flow does not know that the `id` of a point of one kind names a point of
   another, such as an answer and the finding that it answers. The rules of a kind hold what the guards count on.
 
@@ -268,6 +280,8 @@ What the maintainer said: {{all.maintainer}}
   prompt of the first task, and when the maintainer sent the run there.
 - When the maintainer sent the run to the state, flow says it after the prompt, with their words: see "A run sent to a
   state".
+- When another task asks the task, flow says after its prompt which one asks, and the questions: see "A question to
+  another task".
 
 ## The agents
 
@@ -549,6 +563,51 @@ A question ends the agent's turn, not its task:
 4. The agent goes on with its task, and can ask again. Its `done` report is the one that the guards read.
 
 So an agent stays open until its task is finished, even one that is new for each task.
+
+### A question to another task
+
+A task may ask another task of its workflow, rather than the maintainer: a team whose agents call on each other when
+they see fit, under flow's control. The other may advise, or do a part of the work. The form of the team is the
+workflow's: flow supposes no lead.
+
+```toml
+[tasks]
+write = { prompt = "prompts/write.md", agent = "writer", asks = { check = 2 } }
+check = { prompt = "prompts/check.md", agent = "reader" }
+```
+
+- **`asks` names the tasks that the agent may ask while it does its task, each with how many times in one of its
+  turns.** The count starts again when the task starts again from a state, and when the maintainer sends the run to a
+  state. It is a number, not CEL: a question takes no line of `next`, so a run that asks still ends.
+- **A task asked asks nobody but the maintainer**, and has another agent than the one that asks it, which would wait
+  for itself.
+- **The agent reports `needs_answer`**, with `question` points that all name the task with `to`, and stops. flow
+  refuses one to a task that it may not ask, or has asked as many times as `asks` says in this turn: the agent goes on
+  with what it has, or asks the maintainer. `needs_decision` stays the maintainer's, with no `to`.
+- **flow starts the task asked**, or sends it to the conversation that its agent kept, with its prompt, then which task
+  asks and the questions. The run stays at its state, `working`, and no guard is read.
+- **Its report is the answer.** The journal keeps it with `answers`, the agent that asked, as it keeps the answer of the
+  maintainer, and flow types it to that agent, which goes on with its task. Its own report that ends the task is the
+  one that the guards read. A `stateless` agent is stopped once it answered.
+- **The answer is a report of its task**: in `last.<task>` and `all.<task>`, with its `head` and its points, which the
+  guards, the rules and the prompts read. "The check read the last commit and found no high" is
+  `last.check.head == report.head && !last.check.points('finding').exists(p, p.severity == 'high')`. It is no step of
+  the run: neither `report` nor `previous`.
+- **Who has the run is read from the journal only**: the last question to a task, while no report that ends a task nor a
+  send to a state follows it. One agent works at a time, as the one that asked has ended its turn.
+
+While a task answers:
+
+| What happens | What flow does |
+| --- | --- |
+| it asks the maintainer | the run is `asking`, and the answer goes to it |
+| `runs_say` | goes to it, the agent at work |
+| it crashes, stops with no report, or reports `failed` | pauses the run, as for any task. `runs_restart` starts it again, with the question |
+| `runs_restart` with a state | stops it and the agent that waits. The entry `state` ends the question, and the counts of `asks` start again |
+| flow stops, then starts | reads the journal: the task asked has the run, and its answer goes to the agent that asked |
+| flow stops while it gives the answer | pauses the run, as the agent that asked may have it: its next report goes on, or `runs_restart` starts its task again |
+| the answer cannot be given, as the runner fails | pauses the run. `runs_restart` gives the answer |
+| the agent that asked has ended when the answer comes | pauses the run. `runs_restart` starts its task again in a new conversation, which reads the answer in `all.<task>` |
 
 ### An agent that stops
 

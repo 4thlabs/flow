@@ -25,6 +25,7 @@ fn report(task: &str, outcome: Outcome) -> What {
             summary: "x".to_owned(),
             points: Vec::new(),
         },
+        answers: None,
     }
 }
 
@@ -220,7 +221,13 @@ fn a_null_of_an_agent_is_not_there_for_a_guard() {
         let report = serde_json::from_str(&with(again)).expect("a report");
 
         journal
-            .push("reviewer", What::Report { report })
+            .push(
+                "reviewer",
+                What::Report {
+                    report,
+                    answers: None,
+                },
+            )
             .expect("it is written");
 
         for _ in 0..2 {
