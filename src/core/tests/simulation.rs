@@ -3,8 +3,8 @@
 //! that has ended. Before its report, the agent of a task asks the tasks of its `asks`.
 //!
 //! It goes through them only when one of the variables below is given, as their runs take minutes: else it prints that
-//! it took none. `cargo test --workspace` leaves them to a job of the CI of their own, which runs when `workflows/`, the
-//! engine or `Cargo.lock` change. The tests of the simulation on their own workflows, written here, always run.
+//! it took none. `cargo test --workspace` leaves them to a job of the CI of their own, which runs when `workflows/`,
+//! `src/core/`, `src/api/`, the root `Cargo.toml`, `Cargo.lock` or the file of the CI change. The tests of the simulation on their own workflows, written here, always run.
 //!
 //! ```bash
 //! FLOW_RUNS=300 cargo test --release -p flow-core --test simulation

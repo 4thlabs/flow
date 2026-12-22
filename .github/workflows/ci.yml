@@ -21,7 +21,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       - run: cargo test --workspace --all-features --locked
 
-  # Whether the commit changes what the simulation of `workflows/` reads: the workflows, or the engine that runs them.
+  # Whether the commit changes what the simulation of `workflows/` reads: the workflows, the engine that runs them, the
+  # contract of its reports, their dependencies, or this file.
   changes:
     name: what changes
     runs-on: ubuntu-latest
@@ -39,7 +40,10 @@ jobs:
             simulation:
               - 'workflows/**'
               - 'src/core/**'
+              - 'src/api/**'
+              - 'Cargo.toml'
               - 'Cargo.lock'
+              - '.github/workflows/ci.yml'
 
   # The workflows of `workflows/` on random runs, which `cargo test` leaves out: they are examples, not the engine, and
   # take minutes. A change of the engine can break one, so it runs when either changes.

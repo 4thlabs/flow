@@ -507,7 +507,7 @@ then, the maintainer sends a run to a state, even one that has ended. With
 takes. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one workflow only. The
 simulation goes through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS` is given, as its runs
 take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 in a job of their own, when a commit
-changes `workflows/`, `src/core/` or `Cargo.lock`.
+changes `workflows/`, `src/core/`, `src/api/`, the root `Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`.
 
 ## The maintainer
 
