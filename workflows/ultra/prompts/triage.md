@@ -1,11 +1,13 @@
-The review of the branch {{run.branch}} of {{run.repo}} found these `high` findings:
+The last look at the branch {{run.branch}} of {{run.repo}}, a review or its pull request, found these `high` findings:
 
-{{open_highs}}
+{{to_fix.filter(p, p.severity == 'high')}}
 
-Say whether one of them is of the family of a `high` of an earlier review: the same bug, still there or back, or another
-bug of the same root. Read the code in {{run.worktree}}, and change nothing there.
+Say whether one of them is of the family of a `high` found before, by a review or by the pull request: the same bug,
+still there or back, or another bug of the same root. Read the code in {{run.worktree}}, and change nothing there.
 
-The reviews so far, the last one included: {{all.review}}
+The reviews so far: {{all.review}}
+
+What the looks at the pull request found, such as its red jobs: {{all.pr.points('finding')}}
 
 What the fixes did, and the advice they followed: {{all.fix + all.study + all.stuck}}
 
@@ -15,6 +17,7 @@ earlier `high`, and with what the earlier fixes changed:
 
 - the same root is a family, even in another file and with another symptom, and so is a bug that the fix of an earlier
   one caused;
+- a job that is red again is a family when it fails for the same root, not because it is the same job;
 - two bugs that look alike, such as two missing tests, do not share a root by that alone.
 
 Give a `family` point for each family, with its root and the `id` of each finding of it, the earlier ones too. Give

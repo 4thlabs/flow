@@ -2,8 +2,9 @@
 
 stuck = "stuck"
 # Its longest way: `code`, a review and its fix, two more with a triage and a study before their fix, then a fourth
-# review. Then 4 looks at the pull request, with a fix and its review between two of them: 1 + 2 + 4 + 4 + 1 + 4 + 3 * 2.
-most = 22
+# review. Then 4 looks at the pull request, with a triage, a study, a fix and its review between two of them, as a
+# review found a high before: 1 + 2 + 4 + 4 + 1 + 4 + 3 * 4.
+most = 28
 
 [[case]]
 state = "Dev"
@@ -35,6 +36,17 @@ state = "Review"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }, { kind = "finding", id = "F1", severity = "high" }] }]
 expect = "R5"
 
+# A medium is fixed as a low is.
+[[case]]
+state = "Review"
+journal = [{ task = "review", points = [{ kind = "finding", id = "F8", severity = "medium" }, { kind = "finding", id = "F9", severity = "low" }] }]
+expect = "R1"
+
+[[case]]
+state = "Fix"
+journal = [{ task = "review", points = [{ kind = "finding", id = "F8", severity = "medium" }] }, { task = "fix", head = 2 }]
+expect = "F1"
+
 # A third review with only lows.
 [[case]]
 state = "Review"
@@ -47,7 +59,7 @@ journal = [
 ]
 expect = "R1"
 
-# From the second review, a high is triaged: an earlier review may have found its family.
+# A high is triaged once an earlier look found one, a review or the pull request: it may be of its family.
 [[case]]
 state = "Review"
 journal = [
@@ -65,6 +77,39 @@ journal = [
   { task = "review", points = [{ kind = "finding", id = "F3", severity = "high" }] },
 ]
 expect = "R3"
+
+[[case]]
+state = "Review"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "R3"
+
+# A third review whose high is the first of the run: no family, and it is fixed no more.
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F8", severity = "medium" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F7", severity = "low" }] },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "R4"
+
+# An earlier look with only lows found no family.
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F8", severity = "medium" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "R5"
 
 # A review after the third one only checks: the pull request lists its high, with no triage.
 [[case]]
@@ -121,6 +166,22 @@ journal = [
   { task = "triage" },
 ]
 expect = "T2"
+
+# A high of the pull request is still fixed after three reviews: else its CI stays red.
+[[case]]
+state = "Triage"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F3", severity = "high" }] },
+  { task = "triage" },
+  { task = "pr", points = [{ kind = "finding", id = "F5", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F5", severity = "high" }] },
+  { task = "triage", head = 2 },
+]
+expect = "T3"
 
 [[case]]
 state = "Study"
@@ -236,12 +297,70 @@ journal = [
 ]
 expect = "P3"
 
+# A high again at the pull request is triaged: a red job may come back from the CI round after round.
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "P2"
+
+[[case]]
+state = "PR"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "P2"
+
+# A high after a look with only lows is the first.
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "fix", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "P1"
+
+# A conflict with main is a medium: a rebase mends it, with no triage.
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F2", severity = "medium" }] },
+]
+expect = "P1"
+
+# Only lows again: no triage.
+[[case]]
+state = "PR"
+journal = [
+  { task = "review" },
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F9", severity = "low" }] },
+]
+expect = "P1"
+
 # Those with no finding do not count, nor those before the maintainer was told.
 [[case]]
 state = "PR"
 journal = [{ task = "pr" }, { task = "pr" }, { task = "pr" }, { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
 expect = "P1"
 
+# After `stuck`, the maintainer is not told again at once, and a high that comes back is triaged.
 [[case]]
 state = "PR"
 journal = [
@@ -253,7 +372,7 @@ journal = [
   { task = "fix", head = 2 },
   { task = "pr", points = [{ kind = "finding", id = "F1", severity = "high" }] },
 ]
-expect = "P1"
+expect = "P2"
 
 [[case]]
 state = "PR"
@@ -290,17 +409,6 @@ journal = [
 ]
 has = ["F1"]
 
-# The maintainer may send the run to the triage or to the study after any task: they read the last review, without
-# what was fixed since.
-[[value]]
-of = "open_highs"
-journal = [
-  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }, { kind = "finding", id = "F2", severity = "high" }, { kind = "finding", id = "F4", severity = "low" }] },
-  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F2" }] },
-]
-has = ["F1"]
-lacks = ["F2", "F4"]
-
 # A high left to the maintainer after the third review is still told to the fix and to the next review, once the pull
 # request is green: its last look has no finding.
 [[value]]
@@ -329,3 +437,91 @@ has = ["F1"]
 [[report]]
 journal = []
 report = { task = "fix", points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F1" }] }
+
+# After a look at the pull request, the fix and the triage read its findings, and not those of the review before it.
+[[value]]
+of = "to_fix"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "fix", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F5", severity = "high" }, { kind = "finding", id = "F6", severity = "low" }] },
+]
+has = ["F5"]
+lacks = ["F1"]
+
+# With no family, a triage that the maintainer sent the run to goes to the fix, after the third review too: no review
+# led there, and the maintainer's words say what to fix.
+[[case]]
+state = "Triage"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F7", severity = "high" }] },
+  { task = "triage" },
+  { task = "pr", points = [{ kind = "finding", id = "F5", severity = "high" }] },
+  { task = "fix", head = 2, points = [{ kind = "fixed", id = "F5" }] },
+  { sent = "Triage", says = "Look again." },
+  { task = "triage", head = 2 },
+]
+expect = "T3"
+
+# A run sent back after its end goes round again: the looks of before do not count.
+[[case]]
+state = "PR"
+journal = [
+  { task = "pr", points = [{ kind = "finding", id = "F1", severity = "low" }] },
+  { task = "fix", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "low" }] },
+  { task = "fix", head = 3 },
+  { task = "pr", head = 3, points = [{ kind = "finding", id = "F1", severity = "low" }] },
+  { task = "fix", head = 4 },
+  { task = "pr", head = 4 },
+  { sent = "Fix", says = "Also rename it." },
+  { task = "fix", head = 5 },
+  { task = "pr", head = 5, points = [{ kind = "finding", id = "F2", severity = "low" }] },
+]
+expect = "P1"
+
+# And so do its reviews: those of a new work are fixed, after three reviews and the end.
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F3", severity = "high" }] },
+  { task = "triage" },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F4", severity = "high" }] },
+  { task = "pr", head = 2 },
+  { sent = "Fix", says = "Also rename it." },
+  { task = "fix", head = 3 },
+  { task = "review", head = 3, points = [{ kind = "finding", id = "F5", severity = "high" }] },
+]
+expect = "R3"
+
+[[case]]
+state = "Triage"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "review", points = [{ kind = "finding", id = "F3", severity = "high" }] },
+  { task = "triage" },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F4", severity = "high" }] },
+  { task = "pr", head = 2 },
+  { sent = "Fix", says = "Also rename it." },
+  { task = "fix", head = 3 },
+  { task = "review", head = 3, points = [{ kind = "finding", id = "F5", severity = "high" }] },
+  { task = "triage", head = 3 },
+]
+expect = "T3"
+
+# A study that the maintainer sent the run to is followed by the fix.
+[[value]]
+of = "advice"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "study" },
+  { sent = "Fix", says = "Do as the study says." },
+]
+has = ["\"task\":\"study\""]

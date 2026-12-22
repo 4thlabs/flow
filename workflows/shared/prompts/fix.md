@@ -6,11 +6,11 @@ What the last review found and nobody fixed since: {{left}}
 
 Those that are not in the list above are left to the maintainer: fix one only when they ask for it.
 
-What you did before, as your conversation may be new: {{all.code + all.fix}}
+What you did before: {{run.stateless ? all.code + all.fix : 'it is in your conversation'}}
 
 What to do about them, from a study or from the maintainer, if any: {{advice}}
 
-What the maintainer said: {{all.maintainer}}
+What the maintainer said{{run.stateless ? '' : ' since your last report'}}: {{run.stateless ? all.maintainer : all.maintainer.since(latest(last.code, last.fix))}}
 
 - Give each finding a `fixed` point, or a `departure` with its `id` when you do not take it.
 - `conflict`: rebase on main.
