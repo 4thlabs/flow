@@ -14,17 +14,23 @@ state = "Dev"
 journal = [{ task = "code", outcome = "nothing_to_do" }]
 expect = "D2"
 
-# The pull request lists the lows.
+# Nothing to fix.
+[[case]]
+state = "Review"
+journal = [{ task = "review" }]
+expect = "R1"
+
+# A low is fixed, as a high is: the fix goes to the pull request, with no review after it.
 [[case]]
 state = "Review"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] }]
-expect = "R1"
+expect = "R2"
 
-# And the mediums, as the lows.
+# And a medium.
 [[case]]
 state = "Review"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F8", severity = "medium" }] }]
-expect = "R1"
+expect = "R2"
 
 [[case]]
 state = "Review"

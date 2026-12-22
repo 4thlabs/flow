@@ -75,8 +75,8 @@ next = [
 [state.Review]
 do   = "review"
 next = [
-  { id = "R1", if = "size(highs) == 0", to = "PR" },  # the pull request lists the lows
-  { id = "R2", to = "Fix" },
+  { id = "R1", if = "size(findings) == 0", to = "PR" },
+  { id = "R2", to = "Fix" },  # a high, a medium or a low
 ]
 
 [state.Fix]

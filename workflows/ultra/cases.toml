@@ -24,7 +24,7 @@ expect = "R1"
 [[case]]
 state = "Review"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] }]
-expect = "R1"
+expect = "R6"
 
 [[case]]
 state = "Review"
@@ -36,18 +36,18 @@ state = "Review"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }, { kind = "finding", id = "F1", severity = "high" }] }]
 expect = "R5"
 
-# A medium is fixed as a low is.
+# A medium is fixed as a low is: with no review after its fix.
 [[case]]
 state = "Review"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F8", severity = "medium" }, { kind = "finding", id = "F9", severity = "low" }] }]
-expect = "R1"
+expect = "R6"
 
 [[case]]
 state = "Fix"
 journal = [{ task = "review", points = [{ kind = "finding", id = "F8", severity = "medium" }] }, { task = "fix", head = 2 }]
 expect = "F1"
 
-# A third review with only lows.
+# A third review with only lows: they are fixed too.
 [[case]]
 state = "Review"
 journal = [
@@ -57,7 +57,7 @@ journal = [
   { task = "fix", head = 2 },
   { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
 ]
-expect = "R1"
+expect = "R6"
 
 # A high is triaged once an earlier look found one, a review or the pull request: it may be of its family.
 [[case]]

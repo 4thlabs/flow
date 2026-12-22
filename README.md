@@ -124,7 +124,7 @@ workflow, with the guards of its ways out.
 flowchart LR
   Dev --> Review
   Dev -->|already done| End
-  Review -->|nothing serious| PR
+  Review -->|nothing to fix| PR
   Review -->|to fix| Fix
   Fix --> PR
   PR -->|conflict, red CI, open thread| Fix
@@ -132,7 +132,7 @@ flowchart LR
   You([you]) -.->|runs_restart, with your words| Fix
 ```
 
-**`ultra`, for the rest**: it reviews again after each serious fix. Once something serious was found, by a review or
+**`ultra`, for the rest**: it reviews again after each serious fix, and fixes what is minor with no review after it. Once something serious was found, by a review or
 by the pull request, such as a red job, a triage says whether what is serious again is of the family of an earlier
 bug: a type of bug that comes back is studied before its next fix. From the third review, what else it finds serious
 is fixed no more: the pull request lists it, for you to decide. What is serious at the pull request is always fixed,
@@ -143,7 +143,8 @@ When you send the run to a state, the reviews count from there: a new work has i
 flowchart LR
   Dev --> Review
   Dev -->|already done| End
-  Review -->|nothing serious| PR
+  Review -->|nothing to fix| PR
+  Review -->|minor| Fix
   Review -->|serious, the first time| Fix
   Review -->|serious again, until the third review| Triage
   Review -->|serious, after the third time| PR
