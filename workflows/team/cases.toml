@@ -1,0 +1,337 @@
+# The cases of `team`, which `cargo test -p flow-core --test cases` goes through, and what the simulation needs.
+
+stuck = "stuck"
+# 4 turns of the lead, each with 1 + 6 + 2 + 3 tasks, as it asks each task as many times as it may, then a review and
+# a look at the pull request after each one: 4 * (12 + 2).
+most = 56
+
+[[case]]
+state = "Lead"
+journal = [{ task = "lead", outcome = "nothing_to_do" }]
+expect = "L1"
+
+# Nothing to do, once the developer coded a part: the commit is reviewed.
+[[case]]
+state = "Lead"
+journal = [{ task = "code", head = 2, answers = "lead" }, { task = "lead", head = 2, outcome = "nothing_to_do" }]
+expect = "L3"
+
+# No review read the last commit.
+[[case]]
+state = "Lead"
+journal = [{ task = "code", head = 2, answers = "lead" }, { task = "lead", head = 2 }]
+expect = "L3"
+
+# The review that the lead asked for read its last commit, and found no high: no second one.
+[[case]]
+state = "Lead"
+journal = [
+  { task = "code", head = 2, answers = "lead" },
+  { task = "review", head = 2, answers = "lead", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "lead", head = 2 },
+]
+expect = "L2"
+
+# The lead had more coded after it.
+[[case]]
+state = "Lead"
+journal = [
+  { task = "code", head = 2, answers = "lead" },
+  { task = "review", head = 2, answers = "lead" },
+  { task = "code", head = 3, answers = "lead" },
+  { task = "lead", head = 3 },
+]
+expect = "L3"
+
+# It found a high, which the lead did not have fixed.
+[[case]]
+state = "Lead"
+journal = [
+  { task = "code", head = 2, answers = "lead" },
+  { task = "review", head = 2, answers = "lead", points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 2 },
+]
+expect = "L3"
+
+[[case]]
+state = "Lead"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 2 },
+]
+expect = "L3"
+
+# A review at its state counts too: the lead changed nothing after the pull request.
+[[case]]
+state = "Lead"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "low" }] },
+  { task = "lead", head = 2 },
+]
+expect = "L2"
+
+[[case]]
+state = "Review"
+journal = [{ task = "lead", head = 2 }, { task = "review", head = 2 }]
+expect = "R1"
+
+# The pull request lists a medium and a low.
+[[case]]
+state = "Review"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F8", severity = "medium" }, { kind = "finding", id = "F9", severity = "low" }] },
+]
+expect = "R1"
+
+[[case]]
+state = "Review"
+journal = [{ task = "lead", head = 2 }, { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] }]
+expect = "R3"
+
+# The third turn of the lead goes round once more, and the fourth asks the maintainer.
+[[case]]
+state = "Review"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 3 },
+  { task = "review", head = 3, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 4 },
+  { task = "review", head = 4, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "R3"
+
+[[case]]
+state = "Review"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 3 },
+  { task = "review", head = 3, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 4 },
+  { task = "review", head = 4, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 5 },
+  { task = "review", head = 5, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "R2"
+
+# The answers do not count: only the turns of the lead.
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", head = 2, answers = "lead" },
+  { task = "review", head = 2, answers = "lead" },
+  { task = "review", head = 2, answers = "lead" },
+  { task = "lead", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "R3"
+
+# The turns that the pull request sent back count too.
+[[case]]
+state = "Review"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 3 },
+  { task = "pr", head = 3, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 4 },
+  { task = "pr", head = 4, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 5 },
+  { task = "review", head = 5, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "R2"
+
+# After `stuck`, the lead has its 4 turns again.
+[[case]]
+state = "Review"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "lead", head = 3 },
+  { task = "lead", head = 4 },
+  { task = "lead", head = 5 },
+  { task = "review", head = 5, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "stuck", head = 5 },
+  { task = "lead", head = 6 },
+  { task = "review", head = 6, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "R3"
+
+# And after the maintainer sent the run to a state.
+[[case]]
+state = "Review"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "lead", head = 3 },
+  { task = "lead", head = 4 },
+  { task = "lead", head = 5 },
+  { task = "review", head = 5 },
+  { task = "pr", head = 5 },
+  { sent = "Lead", says = "Also rename it." },
+  { task = "lead", head = 6 },
+  { task = "review", head = 6, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "R3"
+
+[[case]]
+state = "Review"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "lead", head = 3 },
+  { task = "lead", head = 4 },
+  { task = "lead", head = 5 },
+  { sent = "Review" },
+  { task = "review", head = 5, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "R3"
+
+[[case]]
+state = "PR"
+journal = [{ task = "lead", head = 2 }, { task = "review", head = 2 }, { task = "pr", head = 2 }]
+expect = "P1"
+
+# A conflict, a red job or an open thread.
+[[case]]
+state = "PR"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "medium" }] },
+]
+expect = "P3"
+
+[[case]]
+state = "PR"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 3 },
+  { task = "pr", head = 3, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 4 },
+  { task = "pr", head = 4, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "P3"
+
+[[case]]
+state = "PR"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 3 },
+  { task = "pr", head = 3, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 4 },
+  { task = "pr", head = 4, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "lead", head = 5 },
+  { task = "pr", head = 5, points = [{ kind = "finding", id = "F1", severity = "low" }] },
+]
+expect = "P2"
+
+# A green pull request ends the run at the limit too.
+[[case]]
+state = "PR"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "lead", head = 3 },
+  { task = "lead", head = 4 },
+  { task = "lead", head = 5 },
+  { task = "pr", head = 5 },
+]
+expect = "P1"
+
+[[case]]
+state = "PR"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "lead", head = 3 },
+  { task = "lead", head = 4 },
+  { task = "lead", head = 5 },
+  { task = "pr", head = 5, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "stuck", head = 5 },
+  { task = "lead", head = 6 },
+  { task = "pr", head = 6, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+]
+expect = "P3"
+
+# A run sent back after its end goes round again: the turns of before do not count.
+[[case]]
+state = "PR"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "lead", head = 3 },
+  { task = "lead", head = 4 },
+  { task = "lead", head = 5 },
+  { task = "pr", head = 5 },
+  { sent = "Lead", says = "Also rename it." },
+  { task = "lead", head = 6 },
+  { task = "review", head = 6 },
+  { task = "pr", head = 6, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "P3"
+
+[[case]]
+state = "Stuck"
+journal = [{ task = "stuck" }]
+expect = "Q1"
+
+# The lead works on the last look, a review that it asked for too.
+[[value]]
+of = "look.points('finding')"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "code", head = 3, answers = "lead" },
+  { task = "review", head = 3, answers = "lead", points = [{ kind = "finding", id = "F2", severity = "high" }] },
+  { task = "lead", head = 3 },
+  { task = "review", head = 3, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+has = ["F2"]
+lacks = ["F1"]
+
+# What the maintainer answered `stuck` goes to the lead, until the next look.
+[[value]]
+of = "advice"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "stuck", head = 2 },
+]
+has = ["\"task\":\"stuck\""]
+
+[[value]]
+of = "advice"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "stuck", head = 2 },
+  { task = "lead", head = 3 },
+  { task = "review", head = 3, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+lacks = ["\"task\":\"stuck\""]
+
+# A lead that lost its conversation, after it asked a review, reads the red job and what `stuck` said in `all`: the
+# review that it asked is the last look.
+[[value]]
+of = "look.points('finding')"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "ci-test", severity = "high" }] },
+  { task = "stuck", head = 2 },
+  { task = "review", head = 2, answers = "lead" },
+]
+lacks = ["ci-test"]
+
+[[value]]
+of = "all"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "ci-test", severity = "high" }] },
+  { task = "stuck", head = 2 },
+  { task = "review", head = 2, answers = "lead" },
+]
+has = ["ci-test", "\"task\":\"stuck\""]

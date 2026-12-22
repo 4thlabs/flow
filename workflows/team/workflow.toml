@@ -1,0 +1,98 @@
+description = "Takes an issue to a green pull request with a team: a lead splits it and decides, and asks a developer to code each part, an architect for a choice of design, and a review before it builds more on a part. No commit reaches the pull request before a review that found no high: for a large work, to split into parts."
+first       = "Lead"
+
+# `stateless = false`: one conversation for all its tasks of the run. Else each task has a new one, such as a review,
+# which must not read its own code.
+[agents]
+lead      = { cli = "claude", model = "claude-opus-5-5", effort = "high", stateless = false, system = ["../shared/rules.md"] }
+dev       = { cli = "claude", model = "claude-opus-5-5", effort = "high", stateless = false, system = ["../shared/rules.md"] }
+architect = { cli = "claude", model = "claude-opus-5-5", effort = "high", stateless = false, system = ["../shared/rules.md"] }
+general   = { cli = "claude", model = "claude-opus-5-5", effort = "high", system = ["../shared/rules.md"] }
+forge     = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", system = ["../shared/rules.md"] }
+
+# The lead codes nothing: it asks. `asks` is how many times in one of its turns, and `about` tells it what each task
+# is for. A task asked asks nobody but the maintainer.
+[tasks]
+lead      = { prompt = "prompts/lead.md", agent = "lead", asks = { code = 6, architect = 2, review = 3 } }
+code      = { prompt = "prompts/code.md", agent = "dev", about = "The developer: it codes the part of the work that you give it, as you decided, runs the checks and commits it." }
+architect = { prompt = "../shared/prompts/architect.md", agent = "architect", about = "A choice of design that the issue and the code do not settle, before the part that depends on it." }
+review    = { prompt = "prompts/review.md", agent = "general", about = "A review of what is committed, before you build more on a part." }
+stuck     = { prompt = "prompts/stuck.md", agent = "general" }
+pr        = { prompt = "prompts/pr.md", agent = "forge" }
+
+# flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one that led there,
+# `last.<task>` and `all.<task>` the last report of a task and all of them, an answer to the lead too, and
+# `last.maintainer` and `all.maintainer` the messages of the maintainer. `xs.since(r)` gives those of `xs` that came
+# after `r`, and `latest` the one that came last.
+[let]
+findings = "report.points('finding')"
+highs    = "findings.filter(p, p.severity == 'high')"
+# The last look at the branch, a review, at its state or asked by the lead, or the pull request: the lead works on
+# its findings.
+look     = "latest(last.review, last.pr)"
+advice   = "all.stuck.since(look)"  # what to do about them, from the maintainer
+# A review read the commit that the lead ends on, and found no high: the one that the lead asked counts as any other.
+reviewed = "last.review.head == report.head && !last.review.points('finding').exists(p, p.severity == 'high')"
+# The ids that a finding took, for a new one to take another.
+taken    = "(all.review + all.pr).points('finding').map(p, p.id)"
+# The turns of the lead since the maintainer said where the run goes: they sent it to a state, or answered `stuck`.
+# Each look that sends the work back to the lead comes after one.
+told     = "latest(last.stuck, all.maintainer.filter(m, has(m.state)))"
+rounds   = "size(all.lead.since(told))"
+
+# The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
+[points.finding]
+about = "Something to fix."
+keys.text     = "text: What is wrong."
+keys.id       = "id: Its name, kept when the same one is found again."
+keys.severity = "high | medium | low: How much it weighs."
+keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
+keys.detail   = "text?: What shows it, and how to fix it."
+
+[points.departure]
+about = "What the issue, the lead or a finding says, what was done instead, and why."
+keys.text   = "text: What was done instead."
+keys.id     = "text?: The `id` of the finding, when it is about one."
+keys.detail = "text?: Why."
+
+[points.follow_up]
+about = "Something seen outside the task, and left alone."
+keys.text   = "text: What was seen."
+keys.where  = "text: A file and its line."
+keys.detail = "text?: What shows it."
+
+[points.answer]
+about = "The answer to a review thread."
+keys.text   = "text: The answer."
+keys.where  = "text: The id of the thread."
+keys.detail = "text?: What shows it."
+
+[state.Lead]
+do   = "lead"
+next = [
+  { id = "L1", if = "report.outcome == 'nothing_to_do' && size(all.code) == 0", to = "End" },  # already done
+  { id = "L2", if = "reviewed", to = "PR" },
+  { id = "L3", to = "Review" },  # the lead does not end without a review of its last commit
+]
+
+[state.Review]
+do   = "review"
+next = [
+  { id = "R1", if = "size(highs) == 0", to = "PR" },  # the pull request lists the rest
+  { id = "R2", if = "rounds >= 4", to = "Stuck" },
+  { id = "R3", to = "Lead" },
+]
+
+[state.PR]
+do   = "pr"  # push, open or update the pull request, wait for the CI to end, report
+next = [
+  { id = "P1", if = "size(findings) == 0", to = "End" },  # ready: its CI is green and no thread is open. The merge is the maintainer's
+  { id = "P2", if = "rounds >= 4", to = "Stuck" },
+  { id = "P3", to = "Lead" },  # a conflict, a red job, an open thread
+]
+
+[state.Stuck]
+do   = "stuck"  # says what does not work, and asks the maintainer
+next = [{ id = "Q1", to = "Lead" }]
+
+[state.End]

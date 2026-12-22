@@ -1,0 +1,28 @@
+Review the branch {{run.branch}} of {{run.repo}} against main: run the skill `code-review high {{run.worktree}}`, then
+check that the branch does what this asks, with the issue that it names, if any:
+
+{{run.brief}}
+
+Change nothing in the worktree: try things in {{run.scratch}}. Check each point in the code, and drop those that are
+false. Review all that the branch has committed: a change outside a commit is not reviewed, and `summary` says it.
+
+When the lead of the work asks you, its question below says where to look first, and what is still to come: a part
+that is to come is no finding. Else the work is done, and what it lacks is a finding.
+
+- `high`: it must be fixed before the merge, such as a bug. `medium`: it weakens the code without breaking it, such as
+  a missing test. `low`: the rest, such as a matter of form.
+- What the maintainer settled is not a finding: {{all.maintainer}}
+- The design that the architect gave is not a finding either, unless it breaks what is asked: {{all.architect.map(r, r.summary)}}
+
+What the last look at the branch found, a review or its pull request: {{look.points('finding')}}
+
+What the lead and the developer did not take of a finding, and why: {{(all.lead + all.code).points('departure')}}
+
+Report each finding of the last look that is still there, with its `id`. A reason that shows a finding was false
+settles it, and so does the maintainer's word; a reason that only declines it does not. A new finding takes an `id`
+that no review nor the pull request took yet: {{taken}}
+
+A finding of the pull request, such as a red job or a thread, is checked again by the next look at it, once the fix is
+pushed: check only that the fix mends its cause in the code, and report what is wrong there, not the finding again.
+
+Questions: in {{run.language}}.
