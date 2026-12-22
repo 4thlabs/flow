@@ -3019,10 +3019,125 @@ async fn an_answer_that_cannot_be_given_pauses_the_run() {
     assert_eq!(stage.calls(), ["stop 2"]);
     assert_eq!(run.status(), &paused("it cannot tell"));
 
+    // It waits for the maintainer after a stop of flow too.
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    assert_eq!(run.status(), &paused("it cannot tell"));
+    run.advance().await.expect("it waits");
+    assert_eq!(stage.calls(), Vec::<String>::new());
+
     run.restart().await.expect("it restarts");
     assert_eq!(
         stage.calls(),
         ["send 1 The task `read` answers your question:\n\nIt is so.\n\nGo on with your task."]
     );
     assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
+}
+
+/// flow stops while it gives the answer: the agent that asked may have it, and does not get it twice.
+#[tokio::test]
+async fn an_answer_is_given_once_when_flow_stops_during_it() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    run.report(place.report("advise", Outcome::Done, vec![]))
+        .await
+        .expect("it is taken");
+    stage.calls();
+    stage.scene.lock().expect("the scene").is_slow = true;
+
+    tokio::select! {
+        _ = run.advance() => panic!("the send waits"),
+        () = stage.sends.notified() => {}
+    }
+
+    drop(run);
+    stage.scene.lock().expect("the scene").is_slow = false;
+    assert_eq!(stage.calls(), [ADVICE]);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.advance().await.expect("it waits");
+    assert_eq!(stage.calls(), Vec::<String>::new());
+    assert_eq!(
+        run.status(),
+        &paused(
+            "flow stopped while it gave the agent of write the answer to its question, which it may have: tell it to \
+             go on, or restart its task"
+        )
+    );
+
+    // The agent had it, and goes on.
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!(run.state(), "Read");
+}
+
+/// The report of the task asked is in, and flow has not acted on it: both agents are stopped all the same.
+#[tokio::test]
+async fn a_run_sent_to_a_state_stops_the_task_asked_whose_report_is_in() {
+    for outcome in [Outcome::NeedsDecision, Outcome::Failed] {
+        let (place, stage) = (team(), Stage::default());
+        let mut run = place.start(&stage).await.expect("it starts");
+        let points = match outcome {
+            Outcome::NeedsDecision => vec![question()],
+            _ => Vec::new(),
+        };
+
+        give(
+            &mut run,
+            &place,
+            "write",
+            Outcome::NeedsAnswer,
+            asks("advise"),
+        )
+        .await;
+        run.report(place.report("advise", outcome, points))
+            .await
+            .expect("it is taken");
+        stage.calls();
+        run.restart_at("Write", "Again.").await.expect("it is sent");
+
+        let calls = stage.calls();
+
+        assert_eq!(calls[..2], ["stop 1", "stop 2"], "{outcome:?}: {calls:?}");
+        run.stop().await.expect("it stops");
+    }
+}
+
+/// The task asked keeps its conversation, and the answer cannot be given: after a stop of flow, the run waits for the
+/// maintainer still.
+#[tokio::test]
+async fn a_run_paused_with_an_answer_to_give_stays_paused_after_a_stop() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    stage.scene.lock().expect("the scene").running_fails = true;
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(run.status(), &paused("it cannot tell"));
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    assert_eq!(run.status(), &paused("it cannot tell"));
+    run.restart().await.expect("it restarts");
+    assert_eq!(stage.calls().last().expect("a send"), ADVICE);
+    assert_eq!(run.status(), &Status::Working);
 }

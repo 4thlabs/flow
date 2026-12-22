@@ -594,15 +594,13 @@ impl<R: Runner> Run<R> {
             .is_some_and(|agent| !agent.stateless);
 
         if !is_kept && let Err(error) = self.dismiss(vec![from]).await {
-            return self.pause(error.to_string()).await;
+            return self.hold_answer(error.to_string()).await;
         }
 
         let (task, asker) = self.task()?;
-
-        // The answer stays to give: a restart acts on it again.
         let is_there = match self.is_there(&asker).await {
             Ok(is_there) => is_there,
-            Err(error) => return self.pause(error.to_string()).await,
+            Err(error) => return self.hold_answer(error.to_string()).await,
         };
 
         // Its task starts again in a new conversation, which reads the answer in the memory.
@@ -618,15 +616,34 @@ impl<R: Runner> Run<R> {
                 .await;
         }
 
+        // What the run is when flow stops during the send: the agent may have the answer, and must not get it twice. Its
+        // report goes on from there, as for any agent of a paused run.
+        let before = self.kept.seen;
+
+        self.kept.seen = n;
+        self.kept.given = true;
+        self.pause(format!(
+            "flow stopped while it gave the agent of {task} the answer to its question, which it may have: tell it to \
+             go on, or restart its task"
+        ))
+        .await?;
+
         if let Err(error) = self.send(&self.kept.sessions[&asker], &text).await {
-            return self.pause(error.to_string()).await;
+            self.kept.seen = before;
+
+            return self.hold_answer(error.to_string()).await;
         }
 
         self.reminders = 0;
         self.looks = 0;
-        self.kept.seen = n;
-        self.kept.given = true;
         self.set(Status::Working).await
+    }
+
+    /// Pauses the run with the answer still to give, which a restart gives. Until then, no report starts the run again,
+    /// as one of an agent of a paused run does: the agent that answered may still be there.
+    async fn hold_answer(&mut self, why: String) -> Result<(), RunError> {
+        self.kept.given = false;
+        self.pause(why).await
     }
 
     /// Gives the words of the maintainer to the agent: the answer to its question, or a message while it works. A paused run
@@ -842,19 +859,25 @@ impl<R: Runner> Run<R> {
         let mut over = self.over_at(state);
 
         // Its agent is at work on the task, or may be: one whose report is in has done it, unless it asked another task,
-        // and waits for the answer. The agent of a task that it asked is at work on it until its report. One that is over
-        // has no task.
+        // and waits for the answer. The agent of a task that it asked is at work on it while the journal has the question,
+        // once the run gave it. One that is over has no task.
         if !self.is_over() {
             let unseen = self.unseen();
-            let waits = unseen
+            let question = asked(self.journal().entries()).map(|(to, _)| to.to_owned());
+            let waits = question.is_some() || unseen.as_ref().is_none_or(|unseen| unseen.is_answer);
+            let is_given = unseen
                 .as_ref()
-                .is_none_or(|unseen| unseen.is_answer || unseen.outcome == Outcome::NeedsAnswer);
+                .is_none_or(|unseen| unseen.outcome != Outcome::NeedsAnswer);
+            let workflow = &self.loaded().workflow;
+            let answers = question
+                .filter(|_| is_given)
+                .and_then(|to| Some(workflow.tasks.get(&to)?.agent.clone()));
             let at_work = [
-                self.task().ok().filter(|_| waits),
-                self.floor().ok().filter(|_| unseen.is_none()),
+                self.task().ok().filter(|_| waits).map(|(_, agent)| agent),
+                answers,
             ];
 
-            for (_, agent) in at_work.into_iter().flatten() {
+            for agent in at_work.into_iter().flatten() {
                 if !over.contains(&agent) {
                     over.push(agent);
                 }

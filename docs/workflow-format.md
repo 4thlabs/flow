@@ -605,6 +605,8 @@ While a task answers:
 | it crashes, stops with no report, or reports `failed` | pauses the run, as for any task. `runs_restart` starts it again, with the question |
 | `runs_restart` with a state | stops it and the agent that waits. The entry `state` ends the question, and the counts of `asks` start again |
 | flow stops, then starts | reads the journal: the task asked has the run, and its answer goes to the agent that asked |
+| flow stops while it gives the answer | pauses the run, as the agent that asked may have it: its next report goes on, or `runs_restart` starts its task again |
+| the answer cannot be given, as the runner fails | pauses the run. `runs_restart` gives the answer |
 | the agent that asked has ended when the answer comes | pauses the run. `runs_restart` starts its task again in a new conversation, which reads the answer in `all.<task>` |
 
 ### An agent that stops
