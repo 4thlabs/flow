@@ -183,8 +183,9 @@ The outcomes. The memory has the first two only: flow handles the others itself,
 | `needs_answer` | the agent asks another task of its workflow | starts that task with its `question` points, gives its report to the same agent, and waits for its next report: see "A question to another task" |
 | `failed` | the task cannot be done, `summary` says why | pauses the run: see "An agent that stops" |
 
-A point has `kind`, and the keys of its kind: see "The kinds of points". A point that leaves out its key of the form
-`id` is new, and flow gives it its id, as `F2` for the first one above, in a run where the greatest id of a finding is `F1`.
+A point has `kind`, and the keys of its kind: see "The kinds of points". In a report `done` or `nothing_to_do`, a point
+that leaves out its key of the form `id` is new, and flow gives it its id, as `F2` for the first one above, in a run
+where the greatest id of a finding is `F1`.
 
 A report comes only from the conversation that has the run: the one of the task under way, which is the task of the
 state, or the task that its agent asked, until its answer. flow writes the name of each conversation in the settings of
@@ -203,8 +204,8 @@ What flow refuses, beyond a wrong form:
   this turn;
 - a `head` that is not the worktree's `HEAD`. A `null` is refused too: two of them would be equal, and a guard that
   compares two `head` would see no change;
-- an `id` that is not that of a point of its kind in the memory, in a report of any outcome: the refusal says to leave
-  it out for a new point;
+- an `id` that is not that of a point of its kind in the memory, in a report `done` or `nothing_to_do`: the refusal says
+  to leave it out for a new point;
 - a point that breaks a rule of its kind.
 
 It does not check that a task answers each point that it was sent. A workflow that wants it has a kind of point for the
@@ -215,7 +216,9 @@ a key that is neither a text nor a list of texts. The rest is given all at once,
 
 The report that flow takes is kept with the ids that it gave, and the rules of the kinds read it with them. The answer
 of `task_report` says them after its sentence, each with the place of its point, as
-`flow gave the ids: F8 (point 2), F9 (point 3).`, and says nothing of ids when flow gave none.
+`flow gave the ids: F8 (point 2), F9 (point 3).`, and says nothing of ids when flow gave none. flow gives and checks
+the ids only in a report that a guard reads, `done` or `nothing_to_do`, as the rules of the kinds: a report that asks
+or fails is kept as the agent gave it, so that an agent can always ask.
 
 ### The kinds of points
 
@@ -234,9 +237,10 @@ keys.detail   = "text?: What shows it, and how to fix it."
 - **A form is `text`, `id`, `texts`**, a list of texts, **or the values that the key takes**, two or more, as
   `high | low`. Then `:`, and what the key means, for the agent.
 - **An `id` is the name of a point**, which a guard names it by. A kind has one key of the form `id` at most, which
-  flow refuses with a `?`: it can always be left out. **flow gives it to a new point**, which leaves it out: the prefix
-  of its kind, then 1 and the greatest number of the ids of that form of its kind in every report of the run, whatever
-  its outcome, so that an id shown in a question is never given again. Given by the agent, it is that of a point of its
+  flow refuses with a `?`: it can always be left out. **flow gives it to a new point**, which leaves it out, in a report
+  `done` or `nothing_to_do`: the prefix of its kind, then 1 and the greatest number of the ids of that form of its kind
+  in every report of the run, whatever its outcome, so that an id that an agent wrote in a question is never given
+  again. With no number left, the point is refused. Given by the agent in such a report, it is that of a point of its
   kind in the memory, the same one found again, else the report is refused. No other point of its kind has it in the
   report, as a rule checks it: in a report that a guard reads. flow gives it with the place of a problem of the point,
   as `point 2, a finding "F1"`.
@@ -494,7 +498,7 @@ it, and no test of the engine reads a workflow of `workflows/`: a change of a wo
 | `[[value]]` | `of`, an expression, `journal`, then `has` and `lacks`, the texts that it gives and those that it does not |
 | `[[report]]` | `journal`, `report`, a report that comes after it, and `refused`, every point that breaks a rule of the workflow, in their order: none when it is taken |
 | an entry of `journal` | a report, `{ task = "check" }`, with `outcome` (`done` when left out), `head` (1), `points`, and `answers`, the agent whose question it answers: the agent of a task whose `asks` names it, with a report `done` or `nothing_to_do`; or `{ sent = "Write" }`, the maintainer sending the run to a state, with `says`, their words; or `{ says = "x" }` alone |
-| a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong. In a `journal`, which is as flow kept it, an `id` written is taken as it is, and one left out is the one that flow would give. The `report` of a `[[report]]` has its ids given and checked first, as flow does: an `id` that names no point makes the case wrong |
+| a point | a point of a kind of the workflow, `{ kind = "finding", id = "F1" }`. A required key left out takes `x`, `[]`, or the first of its values. A point that the kinds refuse makes the case wrong. In a `journal`, which is as flow kept it, an `id` written is taken as it is, and one left out of a report `done` or `nothing_to_do` is the one that flow would give. The `report` of a `[[report]]` has its ids given and checked first, as flow does: an `id` that names no point makes the case wrong |
 
 ```toml
 most = 6

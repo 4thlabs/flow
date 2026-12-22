@@ -40,7 +40,7 @@ pub struct Entry {
 pub enum What {
     /// The report of an agent.
     Report {
-        /// The report, as the agent gave it.
+        /// The report, as the agent gave it, with the ids that flow gave to the points that left theirs out.
         report: Report,
         /// The agent whose question it answers, when its task was asked by another one: it is then no step of the
         /// run.

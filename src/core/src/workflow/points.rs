@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use flow_api::{Point, Said};
+use flow_api::{Point, Report, Said};
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::journal::{Entry, What, reports};
+use crate::journal::{Entry, What, is_finished, reports};
 use crate::problems::Finder;
 
 /// The kind that an agent asks the maintainer or another task with: a workflow does not declare it.
@@ -209,18 +209,26 @@ impl Points {
         problems
     }
 
-    /// Gives its id to each point of `points`, a report that comes after `journal`, whose kind has a key of the form
-    /// `id` that it leaves out: the prefix of its kind, then 1 and the greatest number of the ids of that form of its
-    /// kind, in every report of `journal`, whatever its outcome, so that an id once shown is never given again, and
-    /// in those given before it. An id that a point gives must be that of a point of its kind that a guard reads: one
-    /// of the reports of `journal` that are done or had nothing to do.
+    /// Gives its id to each point of `report`, which comes after `journal`, whose kind has a key of the form `id` that
+    /// it leaves out: the prefix of its kind, then 1 and the greatest number of the ids of that form of its kind, in
+    /// every report of `journal`, whatever its outcome, so that an id once shown is never given again, and in those
+    /// given before it. An id that a point gives must be that of a point of its kind that a guard reads: one of the
+    /// reports of `journal` that are done or had nothing to do.
     ///
-    /// Gives the ids given, in the order of the points, and the problem of each id given that names no point.
-    pub fn give_ids(&self, points: &mut [Point], journal: &[Entry]) -> (Vec<Given>, Vec<String>) {
+    /// Only in a report that a guard reads, done or that had nothing to do, as the rules of the kinds: one that asks or
+    /// fails is kept as the agent gave it, so that an agent can always ask.
+    ///
+    /// Gives the ids given, in the order of the points, and every problem: an id given that names no point, and a new
+    /// point when no number is left.
+    pub fn give_ids(&self, report: &mut Report, journal: &[Entry]) -> (Vec<Given>, Vec<String>) {
         let (mut given, mut problems) = (Vec::new(), Vec::new());
         let mut greatest: BTreeMap<String, u64> = BTreeMap::new();
 
-        for (i, point) in points.iter_mut().enumerate() {
+        if !is_finished(report.outcome) {
+            return (given, problems);
+        }
+
+        for (i, point) in report.points.iter_mut().enumerate() {
             let Some(kind) = self.0.get(&point.kind) else {
                 continue;
             };
@@ -234,10 +242,19 @@ impl Points {
                         .entry(point.kind.clone())
                         .or_insert_with(|| greatest_id(journal, &point.kind, key, prefix));
 
-                    // A journal written before flow gave the ids may hold any number: none of them panics.
-                    *n = n.saturating_add(1);
+                    // An id of the greatest number would be taken again.
+                    let Some(next) = n.checked_add(1) else {
+                        problems.push(format!(
+                            "{}: no number is left for a new {}",
+                            self.place(i, point),
+                            point.kind
+                        ));
+                        continue;
+                    };
 
-                    let id = format!("{prefix}{n}");
+                    *n = next;
+
+                    let id = format!("{prefix}{next}");
 
                     point.keys.insert(key.to_owned(), Said::Text(id.clone()));
                     given.push(Given { point: i, id });
@@ -305,7 +322,7 @@ impl Points {
                     Form::Text => "a text".to_owned(),
                     Form::Id => format!(
                         "optional: leave it out for a new `{name}`, and flow gives it; or the id of a `{name}` \
-                         already reported, when it is the same one"
+                         already reported in a report that ended its task, when it is the same one"
                     ),
                     Form::Texts => "a list of texts".to_owned(),
                     Form::OneOf(values) => {

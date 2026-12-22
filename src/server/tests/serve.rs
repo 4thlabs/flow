@@ -392,19 +392,17 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     assert!(error.contains("no header `X-Flow-Run`"), "{error}");
 
-    // A question, and its answer. flow gives the ids of the new findings, and says them.
+    // A question, and its answer. A report that asks is kept as the agent gave it: flow gives no id in it.
     let points = json!([
         {"kind": "question", "text": "Which one?", "options": ["a", "b"]},
         {"kind": "finding", "text": "x"},
-        {"kind": "finding", "text": "y"},
     ]);
     let asks = place.report("write", "needs_decision", points);
 
     assert_eq!(
         flow.call(agent, "task_report", asks).await,
         Ok(json!(
-            "flow has your report. Stop here: a message comes if there is more to do. flow gave the ids: F1 \
-             (point 2), F2 (point 3)."
+            "flow has your report. Stop here: a message comes if there is more to do."
         ))
     );
 
@@ -412,7 +410,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     assert_eq!(shown["run"]["status"], "asking");
     assert_eq!(shown["last_report"]["points"][0]["text"], "Which one?");
-    assert_eq!(shown["last_report"]["points"][2]["id"], "F2");
+    assert_eq!(shown["last_report"]["points"][1]["id"], Value::Null);
 
     // A session that joins gets the question that waits.
     let session = json!({"body": place.path("session")});
@@ -464,15 +462,21 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         "{told}"
     );
 
-    let done = place.report("write", "done", json!([]));
+    // flow gives the ids of the new findings of the report that ends the task, and says them.
+    let points = json!([
+        {"kind": "finding", "text": "x"},
+        {"kind": "finding", "text": "y"},
+    ]);
+    let done = place.report("write", "done", points);
 
-    // With no id given, the answer says none.
     assert_eq!(
         flow.call(agent, "task_report", done).await,
         Ok(json!(
-            "flow has your report. Stop here: a message comes if there is more to do."
+            "flow has your report. Stop here: a message comes if there is more to do. flow gave the ids: F1 \
+             (point 1), F2 (point 2)."
         ))
     );
+    assert_eq!(flow.show().await["last_report"]["points"][1]["id"], "F2");
     assert_eq!(flow.show().await["run"]["state"], "Read");
 
     // flow stops, and finds its run again. Its agent ended its turn meanwhile, and is asked for its report.

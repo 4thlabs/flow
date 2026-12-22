@@ -744,7 +744,7 @@ fn the_prompt_says_that_flow_gives_the_id() {
     assert!(
         workflow.points.prompt().contains(
             "  - `id` (optional: leave it out for a new `finding`, and flow gives it; or the id of a `finding` \
-             already reported, when it is the same one): Its name.\n"
+             already reported in a report that ended its task, when it is the same one): Its name.\n"
         ),
         "{}",
         workflow.points.prompt()

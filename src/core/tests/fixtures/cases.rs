@@ -207,7 +207,7 @@ fn journal(made: &[Made], workflow: &Workflow) -> Result<Vec<Entry>, String> {
 
         if let What::Report { report, .. } = &mut what {
             // An id that the case gives is taken as it is: the case writes the journal as flow kept it.
-            let _ = workflow.points.give_ids(&mut report.points, &journal);
+            let _ = workflow.points.give_ids(report, &journal);
         }
 
         push(&mut journal, what);
@@ -317,7 +317,7 @@ impl Cases {
                 let What::Report { mut report, .. } = checked.report.what(workflow)? else {
                     return Err("`report` is a report of `task`".to_owned());
                 };
-                let (_, unknown) = workflow.points.give_ids(&mut report.points, &journal);
+                let (_, unknown) = workflow.points.give_ids(&mut report, &journal);
 
                 if !unknown.is_empty() {
                     return Err(unknown.join("; "));

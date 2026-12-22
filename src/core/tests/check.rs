@@ -576,7 +576,7 @@ fn flow_gives_the_id_of_a_new_point() {
     assert_eq!(ids, [(0, "F6"), (2, "F7")]);
     assert_eq!(kept, [Some("F6"), Some("F2"), Some("F7"), None]);
 
-    // A report that asks has its ids too, as the maintainer reads them.
+    // A report that asks is kept as the agent gave it, and the one that ends the task has the ids.
     let asks = report(Outcome::NeedsDecision, vec![question(), new_finding("low")]);
     let checked = check(
         &asks,
@@ -588,7 +588,52 @@ fn flow_gives_the_id_of_a_new_point() {
     )
     .unwrap_or_else(|error| panic!("{error}"));
 
-    assert_eq!(checked.report.points[1].text("id"), Some("F6"));
+    assert_eq!(checked.report, asks);
+    assert_eq!(checked.given, []);
+
+    let mut journal = journal;
+
+    add(&mut journal, checked.report, None);
+
+    let checked = check(
+        &report(Outcome::Done, vec![new_finding("low")]),
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+
+    assert_eq!(checked.report.points[0].text("id"), Some("F6"));
+}
+
+/// With no number left after the greatest one, a new point has a problem, rather than an id that a point has.
+#[test]
+fn a_new_point_with_no_number_left_is_refused() {
+    let workflow = with_ids("");
+    let journal = journal_of(vec![(
+        Outcome::Done,
+        vec![finding(&format!("F{}", u64::MAX), "low", None)],
+    )]);
+    let refused = check(
+        &report(
+            Outcome::Done,
+            vec![finding("F1", "low", None), new_finding("low")],
+        ),
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .expect_err("no number left");
+
+    assert_eq!(
+        refused.to_string(),
+        "point 1, a finding \"F1\": no finding has the id \"F1\": leave `id` out for a new one, and flow gives it\n\
+         point 2, a finding: no number is left for a new finding"
+    );
 }
 
 /// An id that a point gives is that of a point of its kind that a guard reads: not of a report that asked or failed.
@@ -623,25 +668,21 @@ fn an_id_given_names_a_point_of_its_kind() {
          point 3, a finding \"F01\": no finding has the id \"F01\": leave `id` out for a new one, and flow gives it"
     );
 
-    // So in a report that asks too.
+    // A report that asks is not checked so: an agent can always ask.
     let asks = report(
         Outcome::NeedsDecision,
         vec![question(), finding("F3", "low", None)],
     );
-    let refused = check(
+    let checked = check(
         &asks,
         "proofread",
         HEAD,
         &journal,
         &mut workflow.memory(),
         &workflow,
-    )
-    .expect_err("an unknown id");
-
-    assert_eq!(
-        refused.to_string(),
-        "point 2, a finding \"F3\": no finding has the id \"F3\": leave `id` out for a new one, and flow gives it"
     );
+
+    assert!(checked.is_ok(), "{checked:?}");
 }
 
 /// The rules of a kind read the report with its ids: `point.id` is there, even for a point that left it out.
