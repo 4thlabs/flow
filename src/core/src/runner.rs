@@ -112,7 +112,7 @@ pub struct Start<'a> {
     pub title: &'a str,
     /// The folder it works in.
     pub worktree: &'a Path,
-    /// The name of this conversation, under which its program tells flow the end of its turns.
+    /// The name of this conversation, under which its program tells flow the end of its turns, and gives its reports.
     pub conversation: &'a str,
     /// The agent, from the workflow.
     pub agent: &'a Agent,

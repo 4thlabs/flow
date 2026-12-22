@@ -408,7 +408,7 @@ async fn give(
 
     let name = conversation(run);
 
-    run.report(report)
+    run.report(&name, report)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     assert!(run.turns().end(&name), "{name} has reported");
@@ -485,6 +485,26 @@ async fn an_agent_that_lost_its_conversation_starts_a_new_one() {
     assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
 }
 
+/// What a report from another conversation than the one that has the run is told.
+const NOT_ITS_TASK: &str = "the run is not at the task of this conversation";
+
+#[tokio::test]
+async fn a_report_from_a_conversation_that_has_not_the_run_is_refused() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let report = place.report("write", Outcome::Done, vec![]);
+
+    let error = run
+        .report("9-nobody", report)
+        .await
+        .expect_err("not its run");
+
+    assert!(error.to_string().contains(NOT_ITS_TASK), "{error}");
+    assert!(run.entries().is_empty());
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!(run.state(), "Read");
+}
+
 #[tokio::test]
 async fn a_wrong_report_is_refused_and_given_again() {
     let (place, stage) = (Place::new(), Stage::default());
@@ -494,7 +514,10 @@ async fn a_wrong_report_is_refused_and_given_again() {
     // The agent committed after it wrote its report.
     commit(&place.path("worktree"));
 
-    let error = run.report(report).await.expect_err("an old head");
+    let error = run
+        .report(&conversation(&run), report)
+        .await
+        .expect_err("an old head");
 
     assert!(matches!(error, RunError::Report(_)), "{error}");
     run.advance().await.expect("there is nothing to do");
@@ -518,7 +541,10 @@ async fn a_check_with_no_value_pauses_the_run() {
     let mut run = place.start(&stage).await.expect("it starts");
     let point = Point::new("follow_up", [("text", Said::from("x"))]);
     let report = place.report("write", Outcome::Done, vec![point]);
-    let error = run.report(report).await.expect_err("no value");
+    let error = run
+        .report(&conversation(&run), report)
+        .await
+        .expect_err("no value");
 
     assert!(matches!(error, RunError::NotNow(_)), "{error}");
     assert!(
@@ -549,9 +575,14 @@ async fn one_report_is_taken_for_a_task() {
     let mut run = place.start(&stage).await.expect("it starts");
     let report = place.report("write", Outcome::Done, vec![]);
 
-    run.report(report.clone()).await.expect("it is right");
+    run.report(&conversation(&run), report.clone())
+        .await
+        .expect("it is right");
 
-    let error = run.report(report).await.expect_err("the second one");
+    let error = run
+        .report(&conversation(&run), report)
+        .await
+        .expect_err("the second one");
 
     assert_eq!(
         error.to_string(),
@@ -653,9 +684,12 @@ async fn a_run_goes_on_after_flow_stopped() {
     let (place, stage) = (Place::new(), Stage::default());
     let mut run = place.start(&stage).await.expect("it starts");
 
-    run.report(place.report("write", Outcome::Done, vec![]))
-        .await
-        .expect("it is right");
+    run.report(
+        &conversation(&run),
+        place.report("write", Outcome::Done, vec![]),
+    )
+    .await
+    .expect("it is right");
     // flow stops before it acts on the report.
     drop(run);
     stage.calls();
@@ -684,11 +718,14 @@ async fn the_maintainer_stops_a_run() {
 
     give(&mut run, &place, "write", Outcome::Done, vec![]).await;
     stage.calls();
+
+    let name = conversation(&run);
+
     run.stop().await.expect("it stops");
 
     assert_eq!(stage.calls(), ["stop 2", "stop 1"]);
     assert_eq!(run.status(), &Status::Stopped);
-    run.report(place.report("read", Outcome::Done, vec![]))
+    run.report(&name, place.report("read", Outcome::Done, vec![]))
         .await
         .expect_err("it is stopped");
 }
@@ -699,7 +736,9 @@ async fn a_stopped_run_does_not_come_back() {
     let mut run = place.start(&stage).await.expect("it starts");
     let report = place.report("write", Outcome::Done, vec![]);
 
-    run.report(report).await.expect("it is right");
+    run.report(&conversation(&run), report)
+        .await
+        .expect("it is right");
     run.stop().await.expect("it stops");
     stage.calls();
     run.advance().await.expect("there is nothing to do");
@@ -1202,9 +1241,12 @@ async fn an_agent_that_owes_no_report_is_not_asked_for_it() {
     assert!(stage.calls().is_empty());
 
     // It gave its report, which flow had no time to act on.
-    run.report(place.report("write", Outcome::Done, vec![]))
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
+    run.report(
+        &conversation(&run),
+        place.report("write", Outcome::Done, vec![]),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("{error}"));
     drop(run);
 
     let run = look().await;
@@ -1405,9 +1447,12 @@ async fn a_paused_run_goes_on_with_its_agent() {
     let name = conversation(&run);
 
     run.turn_ended(&name, cut()).await.expect("it is taken");
-    run.report(place.report("read", Outcome::Done, vec![finding()]))
-        .await
-        .unwrap_or_else(|error| panic!("{error}"));
+    run.report(
+        &conversation(&run),
+        place.report("read", Outcome::Done, vec![finding()]),
+    )
+    .await
+    .unwrap_or_else(|error| panic!("{error}"));
     drop(run);
 
     let mut run = place.reopen(&stage).await;
@@ -1426,8 +1471,11 @@ async fn a_paused_run_goes_on_with_its_agent() {
     // One that cannot be stopped does not start the run again.
     run.restart().await.expect("it restarts");
     stage.hold(&[3]);
+
+    let name = conversation(&run);
+
     run.stop().await.expect_err("it holds on");
-    run.report(place.report("read", Outcome::Done, vec![]))
+    run.report(&name, place.report("read", Outcome::Done, vec![]))
         .await
         .expect_err("the maintainer stopped the run");
     stage.hold(&[]);
@@ -1451,7 +1499,7 @@ async fn flow_writes_to_an_agent_once_the_turn_of_its_report_is_over() {
     let (name, turns) = (conversation(&run), run.turns());
     let asks = place.report("write", Outcome::NeedsDecision, vec![question()]);
 
-    run.report(asks)
+    run.report(&conversation(&run), asks)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     run.advance().await.expect("it asks");
@@ -1473,7 +1521,7 @@ async fn flow_writes_to_an_agent_once_the_turn_of_its_report_is_over() {
     // After flow stopped, the turn of the last report may still be under way.
     let report = place.report("write", Outcome::Done, vec![]);
 
-    run.report(report)
+    run.report(&conversation(&run), report)
         .await
         .unwrap_or_else(|error| panic!("{error}"));
     drop(run);
@@ -2019,8 +2067,9 @@ async fn a_report_waits_for_the_start_of_its_run() {
         stage.goes_on.notify_one();
 
         let mut run = runs.run("flow-12").await.expect("it is there");
+        let name = run.conversation().expect("an agent").to_owned();
 
-        run.report(place.report("write", Outcome::Done, vec![]))
+        run.report(&name, place.report("write", Outcome::Done, vec![]))
             .await
     };
 
@@ -2170,9 +2219,12 @@ async fn the_maintainer_sends_a_run_to_a_state() {
     // Unless its report is in: the run does not act on that report.
     let name = conversation(&run);
 
-    run.report(place.report("write", Outcome::Done, vec![]))
-        .await
-        .expect("it is right");
+    run.report(
+        &conversation(&run),
+        place.report("write", Outcome::Done, vec![]),
+    )
+    .await
+    .expect("it is right");
     assert!(run.turns().end(&name), "{name} has reported");
     run.restart_at("Mend", "").await.expect("it goes on");
     assert_eq!(
@@ -2366,7 +2418,9 @@ async fn a_run_whose_worktree_is_gone_pauses() {
 
     let report = place.report("write", Outcome::Done, vec![]);
 
-    run.report(report).await.expect("it is taken");
+    run.report(&conversation(&run), report)
+        .await
+        .expect("it is taken");
     fs::remove_dir_all(place.path("worktree")).expect("it is removed");
     run.advance().await.expect("it pauses");
 
@@ -2755,7 +2809,10 @@ async fn an_agent_asks_the_tasks_that_it_may() {
 
     // Once in a turn of the task, and only the tasks that it names.
     let again = place.report("write", Outcome::NeedsAnswer, asks("advise"));
-    let refused = run.report(again).await.expect_err("it has asked once");
+    let refused = run
+        .report(&conversation(&run), again)
+        .await
+        .expect_err("it has asked once");
 
     assert!(
         refused.to_string().contains("has asked advise 1 times"),
@@ -2763,7 +2820,10 @@ async fn an_agent_asks_the_tasks_that_it_may() {
     );
 
     let itself = place.report("write", Outcome::NeedsAnswer, asks("write"));
-    let refused = run.report(itself).await.expect_err("it may not ask it");
+    let refused = run
+        .report(&conversation(&run), itself)
+        .await
+        .expect_err("it may not ask it");
 
     assert!(
         refused.to_string().contains("it may ask advise, read"),
@@ -2802,6 +2862,48 @@ async fn an_agent_asks_the_tasks_that_it_may() {
     assert_eq!((run.state(), run.status()), ("End", &Status::Ended));
 }
 
+/// The agent that asked is still there while the task asked works: a command that it started may wake it.
+#[tokio::test]
+async fn the_agent_that_asked_does_not_report_for_the_task_asked() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let writer = conversation(&run);
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    stage.calls();
+
+    let entries = run.entries().len();
+
+    for task in ["advise", "write"] {
+        let report = place.report(task, Outcome::Done, vec![]);
+        let error = run.report(&writer, report).await.expect_err("not its task");
+
+        assert!(error.to_string().contains(NOT_ITS_TASK), "{task}: {error}");
+        assert_eq!(run.entries().len(), entries, "{task}");
+        assert_eq!(run.conversation(), Some("2-advise"), "{task}");
+        assert_eq!(*run.at_work().borrow(), Some(2), "{task}");
+    }
+
+    run.advance().await.expect("there is nothing to do");
+    assert!(stage.calls().is_empty());
+
+    // The task asked reports from its own conversation: its report is the answer.
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(stage.calls(), [ADVICE]);
+    assert!(matches!(
+        &run.entries()[entries].what,
+        What::Report { answers: Some(asker), .. } if asker == "writer"
+    ));
+    assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
+}
+
 #[tokio::test]
 async fn the_task_asked_asks_the_maintainer_and_has_the_run_after_a_stop() {
     let (place, stage) = (team(), Stage::default());
@@ -2837,7 +2939,9 @@ async fn the_task_asked_asks_the_maintainer_and_has_the_run_after_a_stop() {
     // It asks nobody else, and its words go to it.
     let other = place.report("advise", Outcome::NeedsAnswer, asks("read"));
 
-    run.report(other).await.expect_err("it is asked itself");
+    run.report(&conversation(&run), other)
+        .await
+        .expect_err("it is asked itself");
     run.say("b").await.expect("it is a message");
     assert_eq!(stage.calls(), ["send 2 b"]);
 
@@ -2858,7 +2962,9 @@ async fn a_question_or_an_answer_is_acted_on_after_a_stop() {
     let mut run = place.start(&stage).await.expect("it starts");
     let asks = place.report("write", Outcome::NeedsAnswer, asks("advise"));
 
-    run.report(asks).await.expect("it is taken");
+    run.report(&conversation(&run), asks)
+        .await
+        .expect("it is taken");
     drop(run);
 
     // The turn of the agent that reported is still under way.
@@ -2876,7 +2982,9 @@ async fn a_question_or_an_answer_is_acted_on_after_a_stop() {
 
     let answer = place.report("advise", Outcome::Done, vec![]);
 
-    run.report(answer).await.expect("it is taken");
+    run.report(&conversation(&run), answer)
+        .await
+        .expect("it is taken");
     drop(run);
 
     let mut run = place.reopen(&stage).await;
@@ -3061,9 +3169,12 @@ async fn an_answer_is_given_once_when_flow_stops_during_it() {
         asks("advise"),
     )
     .await;
-    run.report(place.report("advise", Outcome::Done, vec![]))
-        .await
-        .expect("it is taken");
+    run.report(
+        &conversation(&run),
+        place.report("advise", Outcome::Done, vec![]),
+    )
+    .await
+    .expect("it is taken");
     stage.calls();
     stage.scene.lock().expect("the scene").is_slow = true;
 
@@ -3112,7 +3223,7 @@ async fn a_run_sent_to_a_state_stops_the_task_asked_whose_report_is_in() {
             asks("advise"),
         )
         .await;
-        run.report(place.report("advise", outcome, points))
+        run.report(&conversation(&run), place.report("advise", outcome, points))
             .await
             .expect("it is taken");
         stage.calls();

@@ -7,13 +7,18 @@ use crate::App;
 use crate::utils::{refused, to_its_end};
 
 impl TaskServer for App {
-    async fn report(&self, name: String, report: Report) -> Result<Response<String>> {
+    async fn report(
+        &self,
+        name: String,
+        conversation: String,
+        report: Report,
+    ) -> Result<Response<String>> {
         let app = self.clone();
 
         to_its_end(async move {
             let mut run = app.run(&name).await?;
 
-            run.report(report).await.map_err(refused)?;
+            run.report(&conversation, report).await.map_err(refused)?;
 
             // The agent does not wait for what comes next. It may be stopped before it reads the answer, which loses
             // nothing: its report is kept.

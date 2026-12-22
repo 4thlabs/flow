@@ -458,16 +458,26 @@ impl<R: Runner> Run<R> {
         self.journal().entries().to_vec()
     }
 
-    /// Takes the report of the agent at work. The run does not act on it yet: [`Run::advance`] does, which may take
-    /// a while, and the agent need not wait for it.
+    /// Takes the report of the agent at work, from its conversation `conversation`. The run does not act on it yet:
+    /// [`Run::advance`] does, which may take a while, and the agent need not wait for it.
     ///
-    /// An agent that asked may report too: flow may have stopped after it sent the answer, and before it kept it. So may
-    /// one that is still there in a paused run, such as after the end of a command that it had started.
+    /// Only the conversation that has the run reports: another one, such as the agent that asked while the task asked
+    /// works, would give its report under a task that is not its own. An agent that asked may report too, from the
+    /// conversation that has the run: flow may have stopped after it sent the answer, and before it kept it. So may one
+    /// that is still there in a paused run, such as after the end of a command that it had started.
     ///
     /// # Errors
     ///
-    /// [`RunError::Report`] when the report is wrong: the agent mends it and gives it again.
-    pub async fn report(&mut self, report: Report) -> Result<(), RunError> {
+    /// [`RunError::Report`] when the report is wrong: the agent mends it and gives it again. [`RunError::NotNow`] when
+    /// the run waits for no report from `conversation`.
+    pub async fn report(&mut self, conversation: &str, report: Report) -> Result<(), RunError> {
+        // Nothing invites it to mend its report: under another task, it would be taken as the report of that task.
+        if self.conversation() != Some(conversation) {
+            return Err(RunError::NotNow(
+                "the run is not at the task of this conversation: end your turn, and send no other report".to_owned(),
+            ));
+        }
+
         self.refuse_unless_waiting("no task waits for a report")?;
 
         let (task, agent) = self.floor()?;

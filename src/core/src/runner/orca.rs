@@ -4,7 +4,7 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use flow_api::RUN;
+use flow_api::{CONVERSATION, RUN};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
@@ -379,8 +379,10 @@ fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerE
         None => String::new(),
     };
     // Alone: the other servers of the maintainer may hold the tools that answer an agent.
+    // The hook has its conversation in its URL.
     let headers = json!({RUN: start.run});
-    let tools = json!({"mcpServers": {"flow": {"type": "http", "url": tools, "headers": headers}}});
+    let named = json!({RUN: start.run, CONVERSATION: start.conversation});
+    let tools = json!({"mcpServers": {"flow": {"type": "http", "url": tools, "headers": named}}});
     let hook = json!([{"hooks": [{
         "type": "http",
         "url": format!("{turns}/{}", in_url(start.conversation)),

@@ -4,7 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use flow_api::{Api, Page, RUN};
+use flow_api::{Api, CONVERSATION, Page, RUN};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -49,8 +49,8 @@ struct Place(TempDir);
 #[derive(Debug, Clone, Copy)]
 enum Caller<'a> {
     Maintainer,
-    /// An agent, which says its run if it is given.
-    Agent(Option<&'a str>),
+    /// An agent, which says its run and its conversation if they are given.
+    Agent(Option<(&'a str, &'a str)>),
 }
 
 /// The program, which ends with the test.
@@ -162,8 +162,8 @@ impl Flow {
             .header("content-type", "application/json")
             .body(body.to_string());
 
-        if let Caller::Agent(Some(run)) = caller {
-            request = request.header(RUN, run);
+        if let Caller::Agent(Some((run, conversation))) = caller {
+            request = request.header(RUN, run).header(CONVERSATION, conversation);
         }
 
         let answer = request.send().await.expect("it answers");
@@ -233,7 +233,7 @@ impl Flow {
 async fn an_issue_goes_through_its_workflow_by_the_tools() {
     let place = Place::new();
     let mut flow = place.serve().await;
-    let agent = Caller::Agent(Some("flow-12"));
+    let agent = Caller::Agent(Some(("flow-12", "1-write")));
     let run = json!({"run": "flow-12"});
     let new = json!({"body": {
         "workflow": "small", "repo": "4thlabs/flow", "subject": "#12", "brief": "#12", "worktree": place.path("worktree"),
@@ -320,6 +320,10 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         "{calls}"
     );
     assert!(calls.contains(r#""X-Flow-Run":"flow-12""#), "{calls}");
+    assert!(
+        calls.contains(r#""X-Flow-Conversation":"1-write""#),
+        "{calls}"
+    );
     assert_eq!(prompt.expect("the prompt"), "Write #12 in French.");
 
     // No second run in the same worktree.
@@ -345,12 +349,26 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     let nobody = place.report("write", "done", json!([]));
 
     flow.call(
-        Caller::Agent(Some("flow-13")),
+        Caller::Agent(Some(("flow-13", "1-write"))),
         "task_report",
         nobody.clone(),
     )
     .await
     .expect_err("no such run");
+
+    let error = flow
+        .call(
+            Caller::Agent(Some(("flow-12", "2-read"))),
+            "task_report",
+            nobody.clone(),
+        )
+        .await
+        .expect_err("another conversation");
+
+    assert!(
+        error.contains("the run is not at the task of this conversation"),
+        "{error}"
+    );
 
     // The run is no argument of the tool: the model cannot say it, even by mistake.
     let list = flow.ask(agent, "tools/list", json!({})).await;
