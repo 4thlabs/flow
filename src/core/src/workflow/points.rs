@@ -62,6 +62,10 @@ pub enum Form {
     Id,
     /// A list of texts.
     Texts,
+    /// The id of a point of this kind, which a report that ended its task gave before.
+    Ref(String),
+    /// A list of ids of points of this kind, which reports that ended their task gave before.
+    Refs(String),
     /// One of these texts, two or more.
     OneOf(Vec<String>),
 }
@@ -82,8 +86,8 @@ pub(super) struct KindFile {
 pub(super) type CheckFile = (String, String, Spanned<String>);
 
 /// What a form must be, for the workflow to mend it.
-const FORM: &str = "the form of a key is `text`, `id`, `texts`, or its values, as `high | low`, with `?` when it can \
-                    be left out, then `:` and what it means";
+const FORM: &str = "the form of a key is `text`, `id`, `texts`, `ref <kind>`, `refs <kind>`, or its values, as \
+                    `high | low`, with `?` when it can be left out, then `:` and what it means";
 
 impl Points {
     /// The kinds of `file`, whose problems go to `finder`, and `question`, then the rules of their points.
@@ -93,6 +97,8 @@ impl Points {
     ) -> (Self, Vec<CheckFile>) {
         let mut kinds = BTreeMap::from([(QUESTION.to_owned(), question())]);
         let mut checks = Vec::new();
+        // The keys that name a point, each with its place and its name, checked once every kind is read.
+        let mut refs = Vec::new();
 
         for (name, kind) in file {
             let at = kind.span().start;
@@ -124,7 +130,13 @@ impl Points {
                         );
                         None
                     }
-                    Some(spec) => Some((key, spec)),
+                    Some(spec) => {
+                        if let Form::Ref(named) | Form::Refs(named) = &spec.form {
+                            refs.push((at, key.clone(), named.clone()));
+                        }
+
+                        Some((key, spec))
+                    }
                     None => {
                         finder.add(at, format!("{key:?}: {FORM}"));
                         None
@@ -155,6 +167,15 @@ impl Points {
                     prefix: None,
                 },
             );
+        }
+
+        for (at, key, named) in refs {
+            if kinds.get(&named).and_then(Kind::id_key).is_none() {
+                finder.add(
+                    at,
+                    format!("{key:?}: no kind {named:?} with a key of the form `id`"),
+                );
+            }
         }
 
         give_prefixes(&mut kinds);
@@ -259,7 +280,9 @@ impl Points {
                     point.keys.insert(key.to_owned(), Said::Text(id.clone()));
                     given.push(Given { point: i, id });
                 }
-                Some(Said::Text(id)) if !is_known(journal, &point.kind, key, id) => {
+                Some(Said::Text(id))
+                    if !known_ids(journal, &point.kind, key).contains(&id.as_str()) =>
+                {
                     problems.push(format!(
                         "{}: no {} has the id {id:?}: leave `{key}` out for a new one, and flow gives it",
                         self.place(i, point),
@@ -272,6 +295,56 @@ impl Points {
         }
 
         (given, problems)
+    }
+
+    /// Every problem of the keys `ref <kind>` and `refs <kind>` of `report`, which comes after `journal`: each value
+    /// must be the id of a point of that kind in a report of `journal` that a guard reads, not of `report`, whose new
+    /// ids exist only by it. flow never decides that two points are the same thing: it checks only that the name
+    /// exists.
+    ///
+    /// Only in a report that a guard reads, done or that had nothing to do, as [`Points::give_ids`].
+    pub fn check_refs(&self, report: &Report, journal: &[Entry]) -> Vec<String> {
+        let mut problems = Vec::new();
+
+        if !is_finished(report.outcome) {
+            return problems;
+        }
+
+        for (i, point) in report.points.iter().enumerate() {
+            let Some(kind) = self.0.get(&point.kind) else {
+                continue;
+            };
+
+            for (key, declared) in &kind.keys {
+                let (Form::Ref(named) | Form::Refs(named)) = &declared.form else {
+                    continue;
+                };
+                let values = match point.keys.get(key) {
+                    Some(Said::Text(value)) => std::slice::from_ref(value),
+                    Some(Said::Texts(values)) => values.as_slice(),
+                    None => continue,
+                };
+                // The workflow is read: a kind that a key names exists, and has a key `id`.
+                let Some(id_key) = self.0.get(named).and_then(Kind::id_key) else {
+                    continue;
+                };
+                let ids = known_ids(journal, named, id_key);
+
+                for value in values.iter().filter(|value| !ids.contains(&value.as_str())) {
+                    let known = match ids.as_slice() {
+                        [] => "as there is none".to_owned(),
+                        ids => format!("as their ids are {}", ids.join(", ")),
+                    };
+
+                    problems.push(format!(
+                        "{}: {key:?} names no {named} {value:?}, {known}",
+                        self.place(i, point)
+                    ));
+                }
+            }
+        }
+
+        problems
     }
 
     /// What tells that the point `i` of `points`, from 0, has a key of the form `id` that a point of its kind before it
@@ -325,6 +398,12 @@ impl Points {
                          already reported in a report that ended its task, when it is the same one"
                     ),
                     Form::Texts => "a list of texts".to_owned(),
+                    Form::Ref(named) => format!(
+                        "the id of a `{named}` already reported in a report that ended its task"
+                    ),
+                    Form::Refs(named) => format!(
+                        "a list of ids of `{named}` points already reported in reports that ended their task"
+                    ),
                     Form::OneOf(values) => {
                         let values: Vec<String> =
                             values.iter().map(|value| format!("`{value}`")).collect();
@@ -404,13 +483,22 @@ fn greatest_id(journal: &[Entry], kind: &str, key: &str, prefix: &str) -> u64 {
     numbers.max().unwrap_or(0)
 }
 
-/// Whether a point of `kind` gives `id` in `key`, in a report of `journal` that a guard reads.
-fn is_known(journal: &[Entry], kind: &str, key: &str, id: &str) -> bool {
+/// The ids that the points of `kind` give in `key`, in the reports of `journal` that a guard reads, each once, in the
+/// order they came.
+fn known_ids<'a>(journal: &'a [Entry], kind: &str, key: &str) -> Vec<&'a str> {
     let points = reports(journal).flat_map(|(_, report)| &report.points);
+    let mut ids = Vec::new();
 
-    points
+    for id in points
         .filter(|point| point.kind == kind)
-        .any(|point| point.text(key) == Some(id))
+        .filter_map(|point| point.text(key))
+    {
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+
+    ids
 }
 
 impl Key {
@@ -426,6 +514,8 @@ impl Key {
             "text" => Form::Text,
             "id" => Form::Id,
             "texts" => Form::Texts,
+            form if let Some(named) = form.strip_prefix("ref ") => Form::Ref(kind_named(named)?),
+            form if let Some(named) = form.strip_prefix("refs ") => Form::Refs(kind_named(named)?),
             values => {
                 let values: Vec<String> = values
                     .split('|')
@@ -453,13 +543,24 @@ impl Key {
     }
 }
 
+/// The kind that a form `ref <kind>` or `refs <kind>` names, a single word, or `None` when it is wrong.
+fn kind_named(named: &str) -> Option<String> {
+    let named = named.trim();
+    let is_word = !named.is_empty() && !named.contains(char::is_whitespace) && !named.contains('|');
+
+    is_word.then(|| named.to_owned())
+}
+
 impl Form {
     /// What is wrong with `said` for a key of this form, or `None`.
     fn problem(&self, said: &Said) -> Option<String> {
         match (self, said) {
-            (Self::Text | Self::Id, Said::Text(_)) | (Self::Texts, Said::Texts(_)) => None,
-            (Self::Text | Self::Id, Said::Texts(_)) => Some("is a text, not a list".to_owned()),
-            (Self::Texts, Said::Text(_)) => Some("is a list of texts".to_owned()),
+            (Self::Text | Self::Id | Self::Ref(_), Said::Text(_))
+            | (Self::Texts | Self::Refs(_), Said::Texts(_)) => None,
+            (Self::Text | Self::Id | Self::Ref(_), Said::Texts(_)) => {
+                Some("is a text, not a list".to_owned())
+            }
+            (Self::Texts | Self::Refs(_), Said::Text(_)) => Some("is a list of texts".to_owned()),
             (Self::OneOf(values), Said::Text(text)) if values.contains(text) => None,
             (Self::OneOf(values), _) => Some(format!("is one of {}", values.join(" | "))),
         }

@@ -114,7 +114,8 @@ struct Made {
 
 /// A point of a kind of the workflow, such as `{ kind = "finding", id = "F1", severity = "high" }`. A required key
 /// left out takes `x`, `[]`, or the first of its values: a case gives only what it tests. A key of the form `id` stays
-/// left out, for flow to give it.
+/// left out, for flow to give it, and so does a `ref <kind>`, which the case writes, as only it knows which point it
+/// names: the kinds refuse it then.
 fn point(made: &Point, points: &Points) -> Point {
     let mut point = made.clone();
     let Some(kind) = points.kinds().get(&point.kind) else {
@@ -124,9 +125,9 @@ fn point(made: &Point, points: &Points) -> Point {
     for (key, declared) in &kind.keys {
         let said = match &declared.form {
             _ if !declared.is_required || point.keys.contains_key(key) => continue,
-            Form::Id => continue,
+            Form::Id | Form::Ref(_) => continue,
             Form::Text => Said::from("x"),
-            Form::Texts => Said::Texts(Vec::new()),
+            Form::Texts | Form::Refs(_) => Said::Texts(Vec::new()),
             Form::OneOf(values) => Said::Text(values[0].clone()),
         };
 
@@ -198,7 +199,8 @@ impl Made {
 }
 
 /// The journal of `made`, with the points of `workflow`, or why an entry of it is wrong. It is the journal as flow kept
-/// it: an id that a point gives is taken as it is, and one left out is the one that flow would give.
+/// it: an id that a point gives is taken as it is, and one left out is the one that flow would give. A `ref` or a
+/// `refs` names a point of an entry before it, else the entry is wrong.
 fn journal(made: &[Made], workflow: &Workflow) -> Result<Vec<Entry>, String> {
     let mut journal = Vec::new();
 
@@ -208,6 +210,11 @@ fn journal(made: &[Made], workflow: &Workflow) -> Result<Vec<Entry>, String> {
         if let What::Report { report, .. } = &mut what {
             // An id that the case gives is taken as it is: the case writes the journal as flow kept it.
             let _ = workflow.points.give_ids(report, &journal);
+            let unknown = workflow.points.check_refs(report, &journal);
+
+            if !unknown.is_empty() {
+                return Err(unknown.join("; "));
+            }
         }
 
         push(&mut journal, what);
@@ -317,7 +324,9 @@ impl Cases {
                 let What::Report { mut report, .. } = checked.report.what(workflow)? else {
                     return Err("`report` is a report of `task`".to_owned());
                 };
-                let (_, unknown) = workflow.points.give_ids(&mut report, &journal);
+                let (_, mut unknown) = workflow.points.give_ids(&mut report, &journal);
+
+                unknown.extend(workflow.points.check_refs(&report, &journal));
 
                 if !unknown.is_empty() {
                     return Err(unknown.join("; "));

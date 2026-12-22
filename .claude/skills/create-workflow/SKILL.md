@@ -70,10 +70,12 @@ In `workflow.toml`:
   memory: when a rule needs one, write the rule another way, such as a state of its own.
 - **A guard reads facts of a report**: its `outcome`, the `kind` of its points, and a key whose values are declared, as
   `high | low`. Never the words of a text. The prompt tells the agent which fact to give in which case.
-- **`[points]` declares each kind of point** that a guard or a prompt reads, with its keys: `text`, `id`, `texts` or
-  the values, as `high | low`, with `?` when it can be left out, then what it means. A guard names a point by a key of
+- **`[points]` declares each kind of point** that a guard or a prompt reads, with its keys: `text`, `id`, `texts`,
+  `ref <kind>`, `refs <kind>` or the values, as `high | low`, with `?` when it can be left out, then what it means. A guard names a point by a key of
   the form `id`, one at most in a kind and never with `?`: flow gives it to a new point, which leaves it out, as `F8`,
-  and an agent gives it only for a point of that kind already reported. `r.points('finding')` gives the points
+  and an agent gives it only for a point of that kind already reported. A key `ref <kind>` names one point of that
+  kind by its id, `refs <kind>` several: flow checks that each name exists, never that two points are the same thing,
+  which is a task's to judge. `r.points('finding')` gives the points
   of a kind. The agent reads them as they are
   written: say what it would get wrong. flow refuses any other kind, key or value. `question` is flow's own.
 - **A rule of a point that a guard counts on goes under `[points.<kind>.check]`**: a CEL expression on `point` that must

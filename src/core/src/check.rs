@@ -66,6 +66,7 @@ pub fn check(
     let (given, unknown) = workflow.points.give_ids(&mut report, journal);
 
     problems.extend(unknown);
+    problems.extend(workflow.points.check_refs(&report, journal));
 
     // Only a report that a guard reads: one that asks or fails reaches the maintainer as it is.
     let is_read = is_finished(report.outcome);

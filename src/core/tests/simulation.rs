@@ -16,7 +16,7 @@
 //!   40 runs of the default may not try a line that only a long way takes;
 //! - `FLOW_SEED=12` goes only through the runs of one seed, such as the one of a failure.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::{env, thread};
 
@@ -111,6 +111,7 @@ fn random_report(
         false => Outcome::Done,
     };
     let earlier = named(journal, points);
+    let existing = existing(journal, points);
     let mut made = Vec::new();
 
     // A guard may read any kind of point. There is no `question`: flow handles it before the guards.
@@ -126,19 +127,12 @@ fn random_report(
         };
 
         // The ids of the points of this kind that exist: each point that names one takes it, so none names it again.
-        let mut ids: Vec<&str> = match kind.id_key() {
-            Some(key) => reports(journal)
-                .flat_map(|(_, report)| &report.points)
-                .filter(|point| point.kind == *name)
-                .filter_map(|point| point.text(key))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect(),
-            None => Vec::new(),
-        };
+        let mut ids = existing.get(name.as_str()).cloned().unwrap_or_default();
 
         for _ in 0..count {
-            made.push(random_point(name, kind, &mut ids, &earlier, draw));
+            made.extend(random_point(
+                name, kind, &mut ids, &existing, &earlier, draw,
+            ));
         }
     }
 
@@ -148,14 +142,17 @@ fn random_report(
 /// A point of `kind`, with each of its keys that can be left out a third of the time, as a rule of the workflow may ask
 /// for one: more often, the rules refuse most reports, and the runs are slow. A text names an earlier one, as `again` or
 /// a `fixed` does. A key of the form `id` is left out 3 times out of 4, for flow to give it, and else takes one of
-/// `ids`, those of the points of its kind that the report does not name yet, which it leaves.
+/// `ids`, those of the points of its kind that the report does not name yet, which it leaves. A `ref <kind>` names one
+/// of the `existing` points of its kind, and a `refs <kind>` some of them, none maybe. With none to name, a `ref` that
+/// can be left out is, and else the point is: there is nothing for it to name.
 fn random_point(
     name: &str,
     kind: &Kind,
     ids: &mut Vec<&str>,
+    existing: &BTreeMap<&str, Vec<&str>>,
     earlier: &[&str],
     draw: &mut Draw,
-) -> Point {
+) -> Option<Point> {
     let mut point = Point::new(name, []);
 
     for (key, declared) in &kind.keys {
@@ -173,6 +170,23 @@ fn random_point(
             continue;
         }
 
+        if let Form::Ref(of) | Form::Refs(of) = &declared.form {
+            let named = existing.get(of.as_str()).map_or(&[][..], Vec::as_slice);
+            let said = match &declared.form {
+                Form::Refs(_) => {
+                    let some = named.iter().filter(|_| draw.under(2) == 0);
+
+                    Said::Texts(some.map(|id| (*id).to_owned()).collect())
+                }
+                _ if named.is_empty() && declared.is_required => return None,
+                _ if named.is_empty() => continue,
+                _ => Said::from(named[draw.under(named.len() as u64) as usize]),
+            };
+
+            point.keys.insert(key.clone(), said);
+            continue;
+        }
+
         // Another text always names an earlier one, as `again` does: `text` or `where` are read by no guard.
         let named = match earlier.is_empty() {
             true => None,
@@ -184,12 +198,35 @@ fn random_point(
             }
             Form::Texts => Said::Texts(vec!["x".to_owned()]),
             Form::Text | Form::Id => Said::from(named.unwrap_or("x")),
+            Form::Ref(_) | Form::Refs(_) => unreachable!("a key that names a point is drawn above"),
         };
 
         point.keys.insert(key.clone(), said);
     }
 
-    point
+    Some(point)
+}
+
+/// The ids of the points of each kind with a key of the form `id`, in the reports of `journal` that a guard reads,
+/// each once: those that a point may name.
+fn existing<'a>(journal: &'a [Entry], kinds: &Points) -> BTreeMap<&'a str, Vec<&'a str>> {
+    let mut existing: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+
+    for point in reports(journal).flat_map(|(_, report)| &report.points) {
+        let Some(key) = kinds.kinds().get(&point.kind).and_then(Kind::id_key) else {
+            continue;
+        };
+        let Some(id) = point.text(key) else {
+            continue;
+        };
+        let ids = existing.entry(point.kind.as_str()).or_default();
+
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+
+    existing
 }
 
 /// The last texts that the points of `journal` named, such as their `id` and their `again`, which a made-up agent may
@@ -661,5 +698,62 @@ fn an_agent_asks_and_each_answer_counts() {
         // 3 writes, and 2 answers before each.
         assert_eq!(hard.quiet, 9);
         assert!(usual.taken.contains("W2"));
+    }
+}
+
+/// A workflow whose findings are fixed by replies that name them, and fixed again until none is open.
+const REPLIES: &str = r#"description = "Writes, then fixes what the check finds."
+first = "Check"
+
+[let]
+open = "all.check.points('finding').filter(f, !all.fix.points('reply').exists(r, r.fixes == f.id || f.id in r.also))"
+
+[state.Check]
+do = "check"
+next = [
+  { id = "C1", if = "size(open) > 0 && size(all.check) < 4", to = "Fix" },
+  { id = "C2", to = "End" },
+]
+
+[state.Fix]
+do = "fix"
+next = [{ id = "X1", to = "Check" }]
+
+[state.End]
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+check = { prompt = "check.md", agent = "writer" }
+fix = { prompt = "fix.md", agent = "writer" }
+
+[points.finding]
+about = "Something to fix."
+keys = { id = "id: Its name.", again = "ref finding?: The same one, found before." }
+
+[points.reply]
+about = "A fix."
+keys = { fixes = "ref finding: The finding fixed.", also = "refs finding: Others fixed with it." }
+"#;
+
+#[test]
+fn a_made_up_point_names_points_that_exist() {
+    let folder = tempfile::tempdir().expect("a folder");
+
+    for (file, text) in [
+        ("workflow.toml", REPLIES),
+        ("check.md", "Check."),
+        ("fix.md", "Fix {{ open.map(f, f.id) }}."),
+    ] {
+        std::fs::write(folder.path().join(file), text).expect("it writes");
+    }
+
+    let loaded = Loaded::open(folder.path()).unwrap_or_else(|error| panic!("{error}"));
+    let cases = Cases::parse("most = 9").expect("cases");
+
+    // Each made-up report is checked as a real one: a name that does not exist would be refused each time.
+    for (usual, hard) in walks("replies", &loaded, &cases, &(1..=40)) {
+        assert!(usual.taken.contains("C2") && hard.taken.contains("C2"));
     }
 }
