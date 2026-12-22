@@ -136,7 +136,7 @@ fn point(made: &Point, points: &Points) -> Point {
 
 impl Made {
     /// The entry, or why it mixes kinds: a case that says more than it makes would test something else. Its points
-    /// are of the kinds of `workflow`, and it answers one of its agents.
+    /// are of the kinds of `workflow`, and it answers an agent that may ask its task.
     fn what(&self, workflow: &Workflow) -> Result<What, String> {
         let is_report = self.outcome.is_some()
             || self.head.is_some()
@@ -151,11 +151,13 @@ impl Made {
 
                 let outcome = self.outcome.unwrap_or(Outcome::Done);
 
-                // flow keeps the answer with the report that ends the task asked, and no other.
+                // flow keeps the answer with the report that ends the task asked, for an agent that may ask it.
                 if let Some(asker) = &self.answers {
-                    if !workflow.agents.contains_key(asker) {
+                    let mut tasks = workflow.tasks.values();
+
+                    if !tasks.any(|of| of.agent == *asker && of.asks.contains_key(task)) {
                         problems.push(format!(
-                            "`answers` names no agent of the workflow: {asker:?}"
+                            "`answers` names {asker:?}, which is the agent of no task that may ask {task}"
                         ));
                     }
 

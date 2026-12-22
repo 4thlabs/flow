@@ -193,6 +193,11 @@ expect = "W1"
 
 [[case]]
 state = "Write"
+journal = [{ task = "check", head = 2, answers = "reader" }, { task = "write", head = 2 }]
+expect = "W1"
+
+[[case]]
+state = "Write"
 journal = [{ task = "check", outcome = "needs_decision", answers = "writer" }]
 expect = "W2"
 
@@ -205,18 +210,23 @@ expect = "W2"
     let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
     let wrong = cases.wrong("small", &workflow);
 
-    assert_eq!(wrong.len(), 3, "{}", wrong.join("\n"));
+    assert_eq!(wrong.len(), 4, "{}", wrong.join("\n"));
     assert_eq!(
         wrong[0],
-        "small, case 2 at Write: `answers` names no agent of the workflow: \"write\""
+        "small, case 2 at Write: `answers` names \"write\", which is the agent of no task that may ask check"
     );
+    // The agent of the task asked never asks it.
     assert_eq!(
         wrong[1],
-        "small, case 3 at Write: a report that `answers` is `done` or `nothing_to_do`"
+        "small, case 3 at Write: `answers` names \"reader\", which is the agent of no task that may ask check"
+    );
+    assert_eq!(
+        wrong[2],
+        "small, case 4 at Write: a report that `answers` is `done` or `nothing_to_do`"
     );
     assert!(
-        wrong[2].starts_with("small, case 4 at Write: an entry is a report of `task`"),
+        wrong[3].starts_with("small, case 5 at Write: an entry is a report of `task`"),
         "{}",
-        wrong[2]
+        wrong[3]
     );
 }
