@@ -180,13 +180,13 @@ pub fn reports(entries: &[Entry]) -> impl DoubleEndedIterator<Item = (i64, &Repo
     })
 }
 
-/// The words of the maintainer who sent the run to the state of the task under way, when they said some: those of the
-/// last entry with `state`, when no task is over since.
+/// The words of the maintainer who sent the run to the state of the task under way, empty when they said none: those of
+/// the last entry with `state`, when no task is over since.
 pub(crate) fn words_of_restart(entries: &[Entry]) -> Option<&str> {
     for entry in entries.iter().rev() {
         match &entry.what {
             What::Report { report } if is_finished(report.outcome) => return None,
-            What::Restart { words, .. } => return (!words.is_empty()).then_some(words.as_str()),
+            What::Restart { words, .. } => return Some(words.as_str()),
             _ => {}
         }
     }

@@ -44,12 +44,18 @@ In `workflow.toml`:
 - **Each loop has a limit**, counted in the memory, such as `size(all.check) >= 3`. Its guard comes before the one that goes round, as the first line that
   holds is taken. After the limit, the run goes on with what is left, or comes to a task that always asks the user what to
   do. Name it in `stuck`, in `cases.toml`: the simulation answers it as the user would. With no loop, there is none.
-- **The count starts again after `stuck`**, else the run is back there at once, such as
-  `size(all.check.since(last.stuck)) > 3`, for a task `stuck`. The simulation does not see it: write a case for it.
+- **The count of a limit starts again when the user decided**: they answered the task that asks them, else the run is
+  back there at once, or they sent the run to a state, else a run sent back after its end stops at its first turn.
+  `told = "latest(last.stuck, all.maintainer.filter(m, has(m.state)))"` and `size(all.check.since(told)) > 3`, for a
+  task `stuck`. A count of what happened, as whether there is an earlier check to compare with, reads all. The
+  simulation does not see it: write a case for each.
 - **The user can send a run to any state**, with their words, even after its end: a state that no line reaches is valid.
-  The journal has an entry with `state` for it, and flow adds their words to the prompt of that task. It may come before
-  the first report, where `previous` is empty, or after any task: a `let` that needs the report of a given task reads
-  `last.<task>`.
+  The journal has an entry with `state` for it, and flow tells the agent of that task, with their words. No report led
+  the run there, so `previous` is empty until that task reports: `previous` says how the run came to the state, and
+  `last.<task>` what a task found.
+- **A `let` names a fact, never a role**: "what the last check left", not "what the fix works on". After a send, the
+  run need not be right, only safe: it ends or comes to the task that asks the user, and each value that a prompt gives
+  is what the prompt says it is. The user's words say what to do with it.
 - **A guard reads the memory that flow keeps**: `report`, `previous`, `last.<task>`, `all.<task>` and
   `last.maintainer`. "Since" compares the `n` of reports, `last.maintainer.n > last.check.n`, and
   `all.write.since(last.check)` gives those of a list that came after one. `latest(last.check, last.write)` is the one
@@ -99,7 +105,7 @@ Write `cases.toml` next to `workflow.toml`: its form is in "The cases" of `docs/
 - **A case for each line of `next`**, with the shortest journal that takes it: `{ task = "check", points = [{ kind = "finding", id = "F1" }] }`
   is a report, `{ sent = "Check" }` the user sending the run to a state, `{ says = "x" }` their words.
 - **A case at each limit**: the last turn that goes round, and the first that stops, such as 3 checks and 4. And one
-  where the count starts again, after `stuck` or after the user spoke.
+  where the count starts again, after `stuck` and after the user sent the run to a state.
 - **A `[[report]]` for each rule**: a report that breaks it, with the texts `refused`, and one that keeps it, with none.
 - **A `[[value]]` for a `let` that a prompt gives**, such as what is left to fix: `has` what it must give, `lacks` what
   it must not.

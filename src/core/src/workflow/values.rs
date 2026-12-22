@@ -52,6 +52,15 @@ struct Empty {
     points: [Point; 0],
 }
 
+/// The latest of nothing: an entry with `n` 0, which has the keys of a report and those of a message, all empty.
+#[derive(Debug, Serialize)]
+struct Nothing {
+    #[serde(flatten)]
+    report: Empty,
+    from: &'static str,
+    words: &'static str,
+}
+
 /// A message of the maintainer before the first: `n` 0, and no words.
 #[derive(Debug, Serialize)]
 struct Silence {
@@ -84,19 +93,30 @@ impl<'a> Values<'a> {
             Remembered::Report(report) => Some(report),
             Remembered::Message(_) => None,
         });
+        // No report led the run to its state when the maintainer sent it there after the last one.
+        let sent = journal
+            .iter()
+            .rev()
+            .find(|entry| matches!(entry.what, What::Restart { .. }));
+        let sent = sent.map_or(0, |entry| entry.n);
+        let led =
+            |report: Option<&Numbered<'_>>| report.filter(|report| report.n > sent).map(value_of);
         let (report, previous) = match at {
-            At::Guard => (reports.next_back().map(value_of), reports.next_back()),
-            At::Prompt => (None, reports.next_back()),
+            At::Guard => (reports.next_back().map(value_of), led(reports.next_back())),
+            At::Prompt => (None, led(reports.next_back())),
             At::Check(report) => {
                 let n = journal.last().map_or(1, |entry| entry.n + 1);
 
-                (Some(value_of(Numbered { n, report })), reports.next_back())
+                (
+                    Some(value_of(Numbered { n, report })),
+                    led(reports.next_back()),
+                )
             }
         };
         let empty = || value_of(Empty::default());
         let known = HashMap::from([
             (REPORT, report.unwrap_or_else(empty)),
-            (PREVIOUS, previous.map_or_else(empty, value_of)),
+            (PREVIOUS, previous.unwrap_or_else(empty)),
             (LAST, last(workflow, &remembered)),
             (ALL, all(workflow, &remembered)),
         ]);
@@ -305,11 +325,16 @@ fn since(This(entries): This<Value>, after: Value) -> ResolveResult {
 }
 
 /// `latest(a, b)`: the one of these reports or messages that came last, and the first of them when two have the same
-/// `n`, as two empty ones do.
+/// `n`, as two empty ones do. A list gives each of its entries, and an empty one none: with no entry at all, it is an
+/// empty one.
 fn latest(Arguments(entries): Arguments) -> ResolveResult {
     let mut latest: Option<(i64, &Value)> = None;
+    let entries = entries.iter().flat_map(|entry| match entry {
+        Value::List(entries) => entries.iter().collect(),
+        entry => vec![entry],
+    });
 
-    for entry in entries.iter() {
+    for entry in entries {
         let n = n_of(entry, LATEST)?;
 
         if latest.is_none_or(|(most, _)| n > most) {
@@ -317,9 +342,15 @@ fn latest(Arguments(entries): Arguments) -> ResolveResult {
         }
     }
 
-    let (_, entry) = latest.ok_or_else(|| not_an_entry(LATEST))?;
+    let nothing = || {
+        value_of(Nothing {
+            report: Empty::default(),
+            from: MAINTAINER,
+            words: "",
+        })
+    };
 
-    Ok(entry.clone())
+    Ok(latest.map_or_else(nothing, |(_, entry)| entry.clone()))
 }
 
 /// The `n` of `entry`, a report or a message that `function` reads.
