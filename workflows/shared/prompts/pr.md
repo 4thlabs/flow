@@ -13,7 +13,7 @@ left open. The maintainer reads it before the merge. Open no issue for them.
 - What was fixed: {{all.fix.points('fixed')}}
 - What each fix did, as the maintainer may have asked for more than a finding: {{all.fix.map(r, r.summary)}}
 - Each `departure`: {{(all.code + all.fix).points('departure')}}
-- Each `follow_up`: {{(all.code + all.fix).points('follow_up')}}
+- Each `follow_up`: {{(all.code + all.review + all.fix).points('follow_up')}}
 - The points left open: {{left}}
 
 Also:
