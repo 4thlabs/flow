@@ -7,16 +7,26 @@ use crate::{NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSu
 /// so the model never writes it.
 pub const RUN: &str = "X-Flow-Run";
 
+/// The header that says the conversation of an agent, in its calls. flow writes it in the settings of the agent, as it
+/// writes [`RUN`]: a report from another conversation than the one that has the run is refused. Its value is the name
+/// encoded as in a URL, by `encode_conversation` of `flow_core::runner`.
+pub const CONVERSATION: &str = "X-Flow-Conversation";
+
 quoll::api! {
     /// flow takes issues through workflows, with a team of coding agents. The session of the maintainer starts with
     /// `runs_join`, which says how to use it.
     pub api Api = "/api" { Workflows };
 
-    /// What an agent does. The header `X-Flow-Run` is the name of its run, which flow writes in its settings: it is no
-    /// argument of the tool.
+    /// What an agent does. The header `X-Flow-Run` is the name of its run, and `X-Flow-Conversation` the name of its
+    /// conversation, which flow both writes in its settings: neither is an argument of the tool.
     pub group Task {
-        /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again.
-        POST "/report" => report(header("X-Flow-Run") run: String, report: Report) -> String;
+        /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again, unless the
+        /// refusal says to send no other.
+        POST "/report" => report(
+            header("X-Flow-Run") run: String,
+            header("X-Flow-Conversation") conversation: String,
+            report: Report,
+        ) -> String;
     }
 
     /// What the maintainer does.

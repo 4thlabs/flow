@@ -110,7 +110,7 @@ async fn an_agent_starts_with_its_prompt_as_it_is() {
     let printed = Command::new("sh").args(["-c", &words]).output();
     let printed = String::from_utf8(printed.expect("sh runs").stdout).expect("UTF-8");
 
-    let tools = r#"{"mcpServers":{"flow":{"headers":{"X-Flow-Run":"flow-12"},"type":"http","url":"http://127.0.0.1:9/mcp"}}}"#;
+    let tools = r#"{"mcpServers":{"flow":{"headers":{"X-Flow-Conversation":"1-the%20dev","X-Flow-Run":"flow-12"},"type":"http","url":"http://127.0.0.1:9/mcp"}}}"#;
     let hook = r#"[{"hooks":[{"headers":{"X-Flow-Run":"flow-12"},"timeout":600,"type":"http","url":"http://127.0.0.1:9/turns/1-the%20dev"}]}]"#;
     let settings = format!(r#"{{"hooks":{{"Stop":{hook},"StopFailure":{hook}}}}}"#);
 
