@@ -68,6 +68,7 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a `let` that uses itself, or has the name of something else, such as `report`;
 - a task called `maintainer`: `last.maintainer` is theirs;
 - in `asks`, a task that does not exist, one that has `asks` itself, one of the same agent, and 0 times;
+- an `about` on a task that no task asks, and an empty one;
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
 - a kind of `r.points(kind)` that the workflow does not declare;

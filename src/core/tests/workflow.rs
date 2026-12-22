@@ -461,6 +461,15 @@ advise = { prompt = "advise.md", agent = "sage", asks = { translate = 1 } }"#,
             r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { translate = 1 } }"#,
             "28: the task \"translate\", which \"proofread\" asks, has its agent",
         ),
+        (
+            r#"proofread = { prompt = "proofread.md", agent = "writer", about = "A reading." }"#,
+            "28: the task \"proofread\" has `about`, but no task asks it: leave it out",
+        ),
+        (
+            r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 1 } }
+advise = { prompt = "advise.md", agent = "sage", about = " " }"#,
+            "29: the `about` of \"advise\" is empty: leave it out",
+        ),
     ] {
         assert_eq!(problems(&with(tasks)), expected, "{tasks}");
     }
