@@ -25,7 +25,8 @@ What the maintainer said{{run.stateless ? '' : ' since your last report'}}: {{ru
 What you did before, and what you were answered: {{run.stateless ? all.lead + all.code + all.architect + all.review : 'it is in your conversation'}}
 
 Report once the work is done and committed: a review reads your last commit before the pull request, when none that
-you asked for read it and found no `high`.
+you asked for read it and found no `high`. A review that you ask about a part, with more to come, checks no more than
+that part: when you ask the last one, say that the work is done, else report and let the review of the end read it.
 
 The first line of `summary` is the title of the pull request, and the rest its description: the parts, and what was
 decided. Give each `departure`, the developer's too, and each `follow_up`.

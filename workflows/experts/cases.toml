@@ -187,3 +187,42 @@ journal = [
   { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
 ]
 lacks = ["\"task\":\"architect\""]
+
+# A flaw that the specialist of security finds during the fix reaches no review: the pull request lists it, unless the
+# fix fixed it.
+[[value]]
+of = "left"
+journal = [
+  { task = "code", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
+  { task = "fix", head = 3, points = [{ kind = "fixed", id = "F1" }] },
+]
+has = ["S1"]
+lacks = ["F1"]
+
+[[value]]
+of = "left"
+journal = [
+  { task = "code", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
+  { task = "fix", head = 3, points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "S1" }] },
+]
+lacks = ["S1", "F1"]
+
+# One found while the developer coded is the review's to read.
+[[value]]
+of = "left"
+journal = [
+  { task = "security", answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
+  { task = "code", head = 2 },
+  { task = "review", head = 2 },
+]
+lacks = ["S1"]
+
+# The specialist of security takes an id that no review took.
+[[value]]
+of = "taken"
+journal = [{ task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
+has = ["F1"]

@@ -11,6 +11,9 @@ false. It is the only review.
 - What the maintainer settled is not a finding: {{all.maintainer}}
 - What the developer was advised is not a finding either, unless the code does not do it, or it breaks what is asked:
   {{(all.architect + all.security).map(r, r.summary)}}
-- A flaw that the specialist of security found is still one when the code still has it: {{all.security.points('finding')}}
+- A flaw that the specialist of security found is still one when the code still has it, with its `id`:
+  {{all.security.points('finding')}}
+
+A new finding takes an `id` that no finding took yet: {{taken}}
 
 Questions: in {{run.language}}.

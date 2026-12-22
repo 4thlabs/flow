@@ -22,4 +22,7 @@ Report each finding of the last look that is still there, with its `id`. A reaso
 settles it, and so does the maintainer's word; a reason that only declines it does not. A new finding takes an `id`
 that no review nor the pull request took yet: {{taken}}
 
+A finding of the pull request, such as a red job or a thread, is checked again by the next look at it, once the fix is
+pushed: check only that the fix mends its cause in the code, and report what is wrong there, not the finding again.
+
 Questions: in {{run.language}}.

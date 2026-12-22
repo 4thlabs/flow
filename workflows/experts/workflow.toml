@@ -12,10 +12,10 @@ forge     = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", sy
 # The developer asks the experts: `asks` is how many times in one of its turns, and `about` tells it what each one is
 # for. An expert asks nobody but the maintainer.
 [tasks]
-code      = { prompt = "../shared/prompts/code.md", agent = "dev", asks = { architect = 2, security = 2 } }
+code      = { prompt = "prompts/code.md", agent = "dev", asks = { architect = 2, security = 2 } }
 fix       = { prompt = "../shared/prompts/fix.md", agent = "dev", asks = { architect = 1, security = 1 } }
 architect = { prompt = "../shared/prompts/architect.md", agent = "architect", about = "A choice of design that the issue and the code do not settle, before you build on it." }
-security  = { prompt = "prompts/security.md", agent = "general", about = "The specialist of security: how a change must stand an attack, or a check of what you have committed, when it takes input from outside, a secret, a permission or a sandbox." }
+security  = { prompt = "prompts/security.md", agent = "general", about = "The specialist of security: how a change must stand an attack, or a check of what you have committed, when it takes input from outside, a secret, a permission or a sandbox. A flaw that it finds and that you fix takes a `fixed` with its `id`, else the pull request lists it." }
 review    = { prompt = "prompts/review.md", agent = "general" }
 stuck     = { prompt = "../shared/prompts/stuck.md", agent = "general" }
 pr        = { prompt = "../shared/prompts/pr.md", agent = "forge" }
@@ -33,9 +33,12 @@ to_fix     = "look.points('finding')"
 # What to do about them, for the fix: the maintainer's answer to `stuck`, and the experts asked since, which the
 # developer reads again when it lost its conversation.
 advice     = "(all.stuck + all.architect + all.security).since(look)"
-# What the review found and no fix fixed since, high too, as no other review follows: the pull request lists it.
+# What the review found, and the flaws that the specialist of security found since, which no review reads, that no
+# fix fixed since, high too, as no other review follows: the pull request lists it.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
-left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
+left       = "(last.review.points('finding') + all.security.since(last.review).points('finding')).filter(p, !(p.id in fixed))"
+# The ids that a finding took, for a new one to take another: a `fixed` names its finding by its id alone.
+taken      = "(all.review + all.pr + all.security).points('finding').map(p, p.id)"
 # The pull request goes round: more than three looks at it found something since the maintainer said where the run
 # goes: they sent it to a state, or answered `stuck`.
 told       = "latest(last.stuck, all.maintainer.filter(m, has(m.state)))"
