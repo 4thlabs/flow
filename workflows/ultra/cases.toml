@@ -88,6 +88,18 @@ journal = [
 ]
 expect = "R3"
 
+# A third review whose high is the first of the run: no family, and it is fixed no more.
+[[case]]
+state = "Review"
+journal = [
+  { task = "review", points = [{ kind = "finding", id = "F9", severity = "low" }] },
+  { task = "pr", points = [{ kind = "finding", id = "F8", severity = "medium" }] },
+  { task = "fix", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F7", severity = "low" }] },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F2", severity = "high" }] },
+]
+expect = "R4"
+
 # An earlier look with only lows found no family.
 [[case]]
 state = "Review"

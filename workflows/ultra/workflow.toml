@@ -98,6 +98,7 @@ next = [
   # No endless loop of fixes: a review after the third only checks, and the pull request lists what it found.
   { id = "R2", if = "reviews > 3", to = "PR" },
   { id = "R3", if = "again", to = "Triage" },  # a high came before: is this one of its family?
+  { id = "R4", if = "reviews >= 3", to = "PR" },  # the first high of the run, at the third review: fixed no more
   { id = "R5", to = "Fix" },
 ]
 
