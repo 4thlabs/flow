@@ -12,7 +12,7 @@ false.
 
 What the last look at the branch found, a review or its pull request: {{to_fix}}
 
-What the fixes since did, which you check: {{all.fix.since(look)}}
+What the fixes since the last review did, which you check, a conflict with main too: {{all.fix.since(last.review)}}
 
 What the last review found, and nobody fixed since: {{left}}
 
