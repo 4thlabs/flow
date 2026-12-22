@@ -1,0 +1,107 @@
+description = "Takes an issue to a green pull request: a developer codes it, and asks an architect or a specialist of security when it sees fit, then one review. For a change of a moderate size whose design or security is delicate."
+first       = "Dev"
+
+# `stateless = false`: one conversation for all its tasks of the run. Else each task has a new one, such as a review,
+# which must not read its own code.
+[agents]
+dev       = { cli = "claude", model = "claude-opus-5-5", effort = "high", stateless = false, system = ["../shared/rules.md"] }
+architect = { cli = "claude", model = "claude-opus-5-5", effort = "high", stateless = false, system = ["../shared/rules.md"] }
+general   = { cli = "claude", model = "claude-opus-5-5", effort = "high", system = ["../shared/rules.md"] }
+forge     = { cli = "claude", model = "claude-sonnet-5-5", effort = "medium", system = ["../shared/rules.md"] }
+
+# The developer asks the experts: `asks` is how many times in one of its turns, and `about` tells it what each one is
+# for. An expert asks nobody but the maintainer.
+[tasks]
+code      = { prompt = "../shared/prompts/code.md", agent = "dev", asks = { architect = 2, security = 2 } }
+fix       = { prompt = "../shared/prompts/fix.md", agent = "dev", asks = { architect = 1, security = 1 } }
+architect = { prompt = "../shared/prompts/architect.md", agent = "architect", about = "A choice of design that the issue and the code do not settle, before you build on it." }
+security  = { prompt = "prompts/security.md", agent = "general", about = "The specialist of security: how a change must stand an attack, or a check of what you have committed, when it takes input from outside, a secret, a permission or a sandbox." }
+review    = { prompt = "prompts/review.md", agent = "general" }
+stuck     = { prompt = "../shared/prompts/stuck.md", agent = "general" }
+pr        = { prompt = "../shared/prompts/pr.md", agent = "forge" }
+
+# flow keeps the memory of a run: `report` is the report of the task of the state, `previous` the one that led there,
+# `last.<task>` and `all.<task>` the last report of a task and all of them, an answer to the developer too, and
+# `last.maintainer` and `all.maintainer` the messages of the maintainer. `xs.since(r)` gives those of `xs` that came
+# after `r`, and `latest` the one that came last.
+[let]
+findings   = "report.points('finding')"
+# The last look at the code. A fix works on its findings, from its head, after `stuck` too, and wherever the
+# maintainer sends the run.
+look       = "latest(last.review, last.pr)"
+to_fix     = "look.points('finding')"
+# What to do about them, for the fix: the maintainer's answer to `stuck`, and the experts asked since, which the
+# developer reads again when it lost its conversation.
+advice     = "(all.stuck + all.architect + all.security).since(look)"
+# What the review found and no fix fixed since, high too, as no other review follows: the pull request lists it.
+fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
+left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
+# The pull request goes round: more than three looks at it found something since the maintainer said where the run
+# goes: they sent it to a state, or answered `stuck`.
+told       = "latest(last.stuck, all.maintainer.filter(m, has(m.state)))"
+goes_round = "size(all.pr.since(told).filter(r, size(r.points('finding')) > 0)) > 3"
+
+# The points of a report: `question` is flow's own. A key whose form ends with `?` can be left out.
+[points.finding]
+about = "Something to fix."
+keys.text     = "text: What is wrong."
+keys.id       = "id: Its name, kept when the same one is found again."
+keys.severity = "high | medium | low: How much it weighs."
+keys.where    = "text: A file and its line, or what keeps a pull request from its merge."
+keys.detail   = "text?: What shows it, and how to fix it."
+
+[points.fixed]
+about = "A finding that the task was sent, and fixed."
+keys.text   = "text: What was done."
+keys.id     = "text: The `id` of the finding."
+keys.detail = "text?: Its test."
+
+[points.departure]
+about = "What the issue, a finding or an expert says, what was done instead, and why."
+keys.text   = "text: What was done instead."
+keys.id     = "text?: The `id` of the finding, when it is about one."
+keys.detail = "text?: Why."
+
+[points.follow_up]
+about = "Something seen outside the task, and left alone."
+keys.text   = "text: What was seen."
+keys.where  = "text: A file and its line."
+keys.detail = "text?: What shows it."
+
+[points.answer]
+about = "The answer to a review thread."
+keys.text   = "text: The answer."
+keys.where  = "text: The id of the thread."
+keys.detail = "text?: What shows it."
+
+[state.Dev]
+do   = "code"
+next = [
+  { id = "D2", if = "report.outcome == 'nothing_to_do'", to = "End" },  # already done
+  { id = "D1", to = "Review" },
+]
+
+[state.Review]
+do   = "review"
+next = [
+  { id = "R1", if = "size(findings) == 0", to = "PR" },
+  { id = "R2", to = "Fix" },  # a high, a medium or a low
+]
+
+[state.Fix]
+do   = "fix"
+next = [{ id = "F1", to = "PR" }]  # never a second review: the developer asks the specialist of security to check a fix
+
+[state.PR]
+do   = "pr"  # push, open or update the pull request, wait for the CI to end, report
+next = [
+  { id = "P3", if = "size(findings) > 0 && goes_round", to = "Stuck" },
+  { id = "P1", if = "size(findings) > 0", to = "Fix" },  # a conflict, a red job, an open thread
+  { id = "P2", to = "End" },  # ready: its CI is green and no thread is open. The merge is the maintainer's
+]
+
+[state.Stuck]
+do   = "stuck"  # says what does not work, and asks the maintainer
+next = [{ id = "Q1", to = "Fix" }]
+
+[state.End]

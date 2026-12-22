@@ -160,12 +160,53 @@ flowchart LR
   You([you]) -.->|runs_restart, with your words| Fix
 ```
 
-In both, the pull request and its fixes go round until its CI is green, with no conflict and no open thread: when the
+**`experts`, for a change whose design or security is delicate**: as `fast`, and the developer asks an architect or a
+specialist of security when it sees fit, twice each while it codes and once while it fixes. Their answers come back to
+it, with no state of their own.
+
+```mermaid
+flowchart LR
+  Dev --> Review
+  Dev -->|already done| End
+  Review -->|nothing to fix| PR
+  Review -->|to fix| Fix
+  Fix --> PR
+  PR -->|conflict, red CI, open thread| Fix
+  PR -->|ready| End
+  Dev -.->|asks| Architect([architect])
+  Dev -.->|asks| Security([security])
+  Fix -.->|asks| Architect
+  Fix -.->|asks| Security
+  You([you]) -.->|runs_restart, with your words| Fix
+```
+
+**`team`, for a large work to split**: a lead splits the issue and decides, and codes nothing. In each of its turns, it
+asks a developer to code each part, 6 times at most, an architect for a choice of design, twice, and a review before it
+builds more on a part, 3 times. No commit reaches the pull request before a review that read it and found nothing
+serious: when none that the lead asked for did, the run goes to one. What else a review finds, the lead fixes or the
+pull request lists. After 4 turns of the lead, what is still to fix is told to you, with options.
+
+```mermaid
+flowchart LR
+  Lead -->|a review read its last commit, nothing serious| PR
+  Lead -->|already done| End
+  Lead --> Review
+  Review -->|nothing serious| PR
+  Review -->|serious| Lead
+  PR -->|conflict, red CI, open thread| Lead
+  PR -->|ready| End
+  Lead -.->|asks| Code([developer])
+  Lead -.->|asks| Architect([architect])
+  Lead -.->|asks| Reviewer([review])
+  You([you]) -.->|runs_restart, with your words| Lead
+```
+
+In each, the pull request and its fixes go round until its CI is green, with no conflict and no open thread: when the
 fixes do not work, an agent says why and asks you what to do, and they count again from your answer, or from when you
 send the run to a state. A run ends at that pull request, and the merge is yours.
 You are then told what the agents did otherwise than asked, what they saw outside their task, and what is left open:
-no issue is opened for you. For a change that you want then, `runs_restart` with the state `Fix` and your words has
-the run go on, and it ends at the pull request again.
+no issue is opened for you. For a change that you want then, `runs_restart` with the state `Fix`, or `Lead` in `team`,
+and your words has the run go on, and it ends at the pull request again.
 
 ## Write a workflow
 
