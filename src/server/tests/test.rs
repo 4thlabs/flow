@@ -1,5 +1,5 @@
-//! Runs `flow test` on small workflows that it writes: one that passes, one with a wrong case, and one whose run goes
-//! round.
+//! Runs `flow test` on small workflows that it writes: one that passes, one with a wrong case, one whose `cases.toml`
+//! does not parse, and one whose run goes round.
 
 use std::fs;
 use std::path::Path;
@@ -85,6 +85,24 @@ expect = "W9"
     // The simulation runs even when a case is wrong.
     assert!(printed.contains("wrong: at most "), "{printed}");
     assert!(printed.contains("1 wrong case and 0 failures"), "{printed}");
+}
+
+#[test]
+fn a_cases_toml_that_does_not_parse_stops_it() {
+    let place = tempfile::tempdir().expect("a folder");
+    let folder = workflow(&place, "unread", "End", &[("cases.toml", "most = \n")]);
+    let (output, printed) = flow(&["test", &folder]);
+    let path = Path::new(&folder).join("cases.toml");
+
+    assert!(!output.status.success(), "{printed}");
+    assert!(
+        printed.contains(&format!("{}: ", path.display())),
+        "{printed}"
+    );
+    // Neither the cases nor the runs, which would fail with no `stuck` nor `most`.
+    assert!(!printed.contains("at most"), "{printed}");
+    assert!(!printed.contains("seed"), "{printed}");
+    assert!(printed.contains("0 wrong cases and 1 failure"), "{printed}");
 }
 
 #[test]

@@ -52,21 +52,25 @@ impl Error for TestError {
 
 /// Tests the workflow of `folder`, named by the last part of its path: each case of its `cases.toml`, then the runs of
 /// `seeds`, even when cases are wrong. It prints each case that is wrong, the summary of the runs and each failure,
-/// with its place and its seed. It blocks, on several cores.
+/// with its place and its seed. A `cases.toml` that cannot be read stops it: without its `stuck` and its `most`, the
+/// runs would fail for nothing. It blocks, on several cores.
 ///
 /// # Errors
 ///
-/// When the workflow cannot be read, or anything is wrong or fails.
+/// When the workflow or its `cases.toml` cannot be read, or anything is wrong or fails.
 pub fn test(folder: &Path, seeds: Seeds) -> Result<(), TestError> {
     let loaded = Loaded::open(folder).map_err(TestError::Load)?;
     let name = name_of(folder);
-    let mut failures = 0;
-
-    let cases = Cases::open(folder).unwrap_or_else(|failure| {
-        println!("{failure}");
-        failures += 1;
-        Cases::parse("").expect("an empty `cases.toml` gives the defaults")
-    });
+    let cases = match Cases::open(folder) {
+        Ok(cases) => cases,
+        Err(failure) => {
+            println!("{failure}");
+            return Err(TestError::Failed {
+                cases: 0,
+                failures: 1,
+            });
+        }
+    };
     let wrong = cases.wrong(&name, &loaded.workflow);
 
     for wrong in &wrong {
@@ -85,15 +89,13 @@ pub fn test(folder: &Path, seeds: Seeds) -> Result<(), TestError> {
         println!("{failure}");
     }
 
-    failures += failed.len();
-
-    if wrong.is_empty() && failures == 0 {
+    if wrong.is_empty() && failed.is_empty() {
         return Ok(());
     }
 
     Err(TestError::Failed {
         cases: wrong.len(),
-        failures,
+        failures: failed.len(),
     })
 }
 
