@@ -10,7 +10,7 @@ mod values;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flow_api::{Report, WorkflowDetail, WorkflowLet, WorkflowState, WorkflowTransition};
+use flow_api::{Point, Report, WorkflowDetail, WorkflowLet, WorkflowState, WorkflowTransition};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -24,7 +24,7 @@ pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
 pub use loaded::{LoadError, Loaded, find, list};
 pub use memory::Memory;
-pub use points::{Form, Key, Kind, Points, QUESTION, TO};
+pub use points::{Form, Given, Key, Kind, Points, QUESTION, TO};
 pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
 
@@ -273,12 +273,15 @@ impl Workflow {
     }
 
     /// The points of `report`, which comes after `journal`, that have the `id` of another point of their kind or do not
-    /// hold a rule of their kind, each with its message, and the first rule that has no value: one that cannot be evaluated, or gives neither true nor false.
-    /// `memory` follows `journal` first: a [`Memory`] follows one journal of one workflow, and a shorter journal makes it
-    /// start again.
+    /// hold a rule of their kind, each with its message, and the first rule that has no value: one that cannot be
+    /// evaluated, or gives neither true nor false. The rules read `report` with the ids that flow gave, and `written`
+    /// is its points as the agent wrote them, which name each point in its problems: an id given for the check alone
+    /// would be one that the agent cannot write back. `memory` follows `journal` first: a [`Memory`] follows one
+    /// journal of one workflow, and a shorter journal makes it start again.
     pub fn refusals(
         &self,
         report: &Report,
+        written: &[Point],
         journal: &[Entry],
         memory: &mut Memory,
     ) -> (Vec<String>, Option<EvalError>) {
@@ -290,7 +293,8 @@ impl Workflow {
         for (i, point) in report.points.iter().enumerate() {
             let checks = self.checks.iter().filter(|check| check.kind == point.kind);
 
-            problems.extend(self.points.taken(i, &report.points));
+            // An id that flow gave is new, so no other point has it: the points as written tell the same.
+            problems.extend(self.points.taken(i, written));
 
             for check in checks {
                 match values.holds_for(&check.rule, point) {
@@ -298,7 +302,7 @@ impl Workflow {
                     Ok(false) => {
                         problems.push(format!(
                             "{}: {}",
-                            self.points.place(i, point),
+                            self.points.place(i, &written[i]),
                             check.message
                         ));
                     }

@@ -142,8 +142,8 @@ fn point_keys(points: &Points) -> PointKeys {
 
     for (name, key) in declared {
         let shape = match key.form {
-            Form::Texts => Shape::List(Box::new(Shape::Value)),
-            Form::Text | Form::Id | Form::OneOf(_) => Shape::Value,
+            Form::Texts | Form::Refs(_) => Shape::List(Box::new(Shape::Value)),
+            Form::Text | Form::Id | Form::Ref(_) | Form::OneOf(_) => Shape::Value,
         };
         let shape = match keys.remove(name) {
             Some(known) if known != shape => Shape::Any,

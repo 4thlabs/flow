@@ -44,13 +44,13 @@ keys.detail   = "text?: What shows it, and how to fix it."
 [points.fixed]
 about = "A finding that the task was sent, and fixed."
 keys.text   = "text: What was done."
-keys.id     = "text: The `id` of the finding."
+keys.id     = "ref finding: The `id` of the finding."
 keys.detail = "text?: Its test."
 
 [points.departure]
 about = "What the issue or a finding says, what was done instead, and why."
 keys.text   = "text: What was done instead."
-keys.id     = "text?: The `id` of the finding, when it is about one."
+keys.id     = "ref finding?: The `id` of the finding, when it is about one."
 keys.detail = "text?: Why."
 
 [points.follow_up]

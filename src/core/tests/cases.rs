@@ -230,3 +230,94 @@ expect = "W2"
         wrong[3]
     );
 }
+
+/// In a journal, an id that the case writes is taken as it is, and one left out is the one that flow would give. The
+/// report of a `[[report]]` has its ids given and checked first, as flow does.
+#[test]
+fn a_case_has_the_ids_that_flow_gives() {
+    let workflow = WRITE.replace("id = \"text: Its name.\"", "id = \"id: Its name.\"")
+        + "\n[points.finding.check]\n\"its id is new\" = \"point.id == 'F8'\"\n";
+    let cases = r#"
+[[value]]
+of = "last.write.points('finding').map(p, p.id)"
+journal = [
+  { task = "write", points = [{ kind = "finding", id = "F7" }] },
+  { task = "write", points = [{ kind = "finding" }, { kind = "finding", id = "F01" }] },
+]
+has = ["F8", "F01"]
+
+[[report]]
+journal = [{ task = "write", points = [{ kind = "finding", id = "F7" }] }]
+report = { task = "write", points = [{ kind = "finding" }] }
+
+[[report]]
+journal = [{ task = "write", points = [{ kind = "finding", id = "F7" }] }]
+report = { task = "write", points = [{ kind = "finding", id = "F7" }] }
+refused = ["point 1, a finding \"F7\": its id is new"]
+
+[[report]]
+journal = []
+report = { task = "write", points = [{ kind = "finding", id = "F1" }] }
+
+# A new point is named by its place alone, not by the id that flow gives it.
+[[report]]
+journal = [{ task = "write", points = [{ kind = "finding", id = "F8" }] }]
+report = { task = "write", points = [{ kind = "finding" }] }
+refused = ["point 1, a finding: its id is new"]
+"#;
+    let workflow = Workflow::parse(&workflow).unwrap_or_else(|problems| panic!("{problems}"));
+    let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
+    let wrong = cases.wrong("small", &workflow);
+
+    assert_eq!(
+        wrong,
+        [
+            "small, report 3: point 1, a finding \"F1\": no finding has the id \"F1\": leave `id` out for a new one, \
+             and flow gives it"
+        ]
+    );
+}
+
+/// In a journal, a `ref` or a `refs` names a point of an entry before it, with the ids that flow gave, and the case
+/// writes a `ref` that is required. A `refs` that is required and left out is `[]`. The report of a `[[report]]` is
+/// checked so too.
+#[test]
+fn a_case_names_points_that_exist() {
+    let workflow = WRITE.replace("id = \"text: Its name.\"", "id = \"id: Its name.\"")
+        + "\n[points.reply]\nabout = \"x\"\nkeys = { fixes = \"ref finding: x\", also = \"refs finding: x\" }\n";
+    let cases = r#"
+[[value]]
+of = "last.write.points('reply').map(p, [p.fixes, p.also])"
+journal = [
+  { task = "write", points = [{ kind = "finding" }] },
+  { task = "write", points = [{ kind = "reply", fixes = "F1" }] },
+]
+has = ['[["F1",[]]]']
+
+[[value]]
+of = "size(all.write)"
+journal = [{ task = "write", points = [{ kind = "finding" }, { kind = "reply", fixes = "F1" }] }]
+has = ["1"]
+
+[[value]]
+of = "size(all.write)"
+journal = [{ task = "write", points = [{ kind = "reply" }] }]
+has = ["1"]
+
+[[report]]
+journal = [{ task = "write", points = [{ kind = "finding" }] }]
+report = { task = "write", points = [{ kind = "reply", fixes = "F1", also = ["F1", "F2"] }] }
+"#;
+    let workflow = Workflow::parse(&workflow).unwrap_or_else(|problems| panic!("{problems}"));
+    let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
+    let wrong = cases.wrong("small", &workflow);
+
+    assert_eq!(
+        wrong,
+        [
+            "small, value 2 of size(all.write): point 2, a reply: \"fixes\" names no finding \"F1\", as there is none",
+            "small, value 3 of size(all.write): point 1, a reply: \"fixes\" is left out",
+            "small, report 1: point 1, a reply: \"also\" names no finding \"F2\", as their ids are F1",
+        ]
+    );
+}

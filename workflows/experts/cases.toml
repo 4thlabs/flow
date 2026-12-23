@@ -139,7 +139,7 @@ lacks = ["F1"]
 
 # Two `fixed` may name the same finding.
 [[report]]
-journal = []
+journal = [{ task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
 report = { task = "fix", points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F1" }] }
 
 # The answers of the experts are no step of the run.
@@ -189,16 +189,16 @@ journal = [
 lacks = ["\"task\":\"architect\""]
 
 # A flaw that the specialist of security finds during the fix reaches no review: the pull request lists it, unless the
-# fix fixed it.
+# fix fixed it. flow numbers its findings as those of the review: it is F2.
 [[value]]
 of = "left"
 journal = [
   { task = "code", head = 2 },
   { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
-  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
+  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", severity = "high" }] },
   { task = "fix", head = 3, points = [{ kind = "fixed", id = "F1" }] },
 ]
-has = ["S1"]
+has = ["F2"]
 lacks = ["F1"]
 
 [[value]]
@@ -206,26 +206,20 @@ of = "left"
 journal = [
   { task = "code", head = 2 },
   { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
-  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
-  { task = "fix", head = 3, points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "S1" }] },
+  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", severity = "high" }] },
+  { task = "fix", head = 3, points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F2" }] },
 ]
-lacks = ["S1", "F1"]
+lacks = ["F2", "F1"]
 
 # One found while the developer coded is the review's to read.
 [[value]]
 of = "left"
 journal = [
-  { task = "security", answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
+  { task = "security", answers = "dev", points = [{ kind = "finding", severity = "high" }] },
   { task = "code", head = 2 },
   { task = "review", head = 2 },
 ]
-lacks = ["S1"]
-
-# The specialist of security takes an id that no review took.
-[[value]]
-of = "taken"
-journal = [{ task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
-has = ["F1"]
+lacks = ["F1"]
 
 # A flaw that a fix fixed, and that the specialist finds again during the next fix, is open again.
 [[value]]
@@ -233,11 +227,11 @@ of = "left"
 journal = [
   { task = "code", head = 2 },
   { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
-  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
-  { task = "fix", head = 3, points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "S1" }] },
-  { task = "pr", head = 3, points = [{ kind = "finding", id = "ci-test", severity = "high" }] },
-  { task = "security", head = 3, answers = "dev", points = [{ kind = "finding", id = "S1", severity = "high" }] },
-  { task = "fix", head = 4, points = [{ kind = "fixed", id = "ci-test" }] },
+  { task = "security", head = 2, answers = "dev", points = [{ kind = "finding", severity = "high" }] },
+  { task = "fix", head = 3, points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F2" }] },
+  { task = "pr", head = 3, points = [{ kind = "finding", severity = "high" }] },
+  { task = "security", head = 3, answers = "dev", points = [{ kind = "finding", id = "F2", severity = "high" }] },
+  { task = "fix", head = 4, points = [{ kind = "fixed", id = "F3" }] },
 ]
-has = ["S1"]
+has = ["F2"]
 lacks = ["F1"]

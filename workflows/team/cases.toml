@@ -319,19 +319,19 @@ of = "look.points('finding')"
 journal = [
   { task = "lead", head = 2 },
   { task = "review", head = 2 },
-  { task = "pr", head = 2, points = [{ kind = "finding", id = "ci-test", severity = "high" }] },
+  { task = "pr", head = 2, points = [{ kind = "finding", severity = "high" }] },
   { task = "stuck", head = 2 },
   { task = "review", head = 2, answers = "lead" },
 ]
-lacks = ["ci-test"]
+lacks = ["F1"]
 
 [[value]]
 of = "all"
 journal = [
   { task = "lead", head = 2 },
   { task = "review", head = 2 },
-  { task = "pr", head = 2, points = [{ kind = "finding", id = "ci-test", severity = "high" }] },
+  { task = "pr", head = 2, points = [{ kind = "finding", severity = "high" }] },
   { task = "stuck", head = 2 },
   { task = "review", head = 2, answers = "lead" },
 ]
-has = ["ci-test", "\"task\":\"stuck\""]
+has = ["F1", "\"task\":\"stuck\""]

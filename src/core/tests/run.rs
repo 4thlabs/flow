@@ -590,6 +590,38 @@ async fn one_report_is_taken_for_a_task() {
     );
 }
 
+/// flow gives the id of a new point, keeps the report with it, and says it.
+#[tokio::test]
+async fn the_journal_keeps_the_ids_that_flow_gave() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let file = place.path("workflow").join("workflow.toml");
+    let with_id = WORKFLOW.replace("id = \"text: Its name.\"", "id = \"id: Its name.\"");
+
+    assert_ne!(with_id, WORKFLOW);
+    fs::write(&file, with_id).expect("it writes");
+
+    let mut run = place.start(&stage).await.expect("it starts");
+    let finding = Point::new("finding", [("text", Said::from("x"))]);
+    let seen = Point::new("follow_up", [("text", Said::from("x"))]);
+    let report = place.report("write", Outcome::Done, vec![seen, finding]);
+    let given = run
+        .report(&conversation(&run), report)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    let given: Vec<(usize, &str)> = given
+        .iter()
+        .map(|given| (given.point, given.id.as_str()))
+        .collect();
+
+    assert_eq!(given, [(1, "F1")]);
+
+    let What::Report { report, .. } = &run.entries()[0].what else {
+        panic!("a report");
+    };
+
+    assert_eq!(report.points[1].text("id"), Some("F1"));
+}
+
 #[tokio::test]
 async fn the_maintainer_answers_and_speaks() {
     let (place, stage) = (Place::new(), Stage::default());

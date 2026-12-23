@@ -138,5 +138,5 @@ lacks = ["F1"]
 
 # Two `fixed` may name the same finding.
 [[report]]
-journal = []
+journal = [{ task = "review", points = [{ kind = "finding", id = "F1", severity = "high" }] }]
 report = { task = "fix", points = [{ kind = "fixed", id = "F1" }, { kind = "fixed", id = "F1" }] }
