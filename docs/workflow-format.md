@@ -43,7 +43,7 @@ workflow's. Any other folder of workflows works the same, and flow depends on no
 workflows/
   shared/               what several workflows use, as it has no `workflow.toml`: the rules of the agents, prompts
   <name>/workflow.toml  the workflow
-  <name>/cases.toml     its cases, for the tests
+  <name>/cases.toml     its cases, for `flow test`
   <name>/prompts/       its prompts
 ```
 
@@ -512,8 +512,9 @@ left out, and writes that type to the journal, never the agent's JSON.
 
 ## The cases
 
-`cases.toml`, next to `workflow.toml`, holds what the tests of `flow-core` check of a workflow. flow itself never reads
-it, and no test of the engine reads a workflow of `workflows/`: a change of a workflow changes its folder only.
+`cases.toml`, next to `workflow.toml`, holds what the crate `flow-test` checks of a workflow, which the tests of
+`flow-core` call. flow itself never reads it, and no test of the engine reads a workflow of `workflows/`: a change of a
+workflow changes its folder only.
 
 | Key | What it is |
 | --- | --- |
@@ -553,9 +554,11 @@ more, which flow must refuse. Each answer is a task in `most`. Now and then, the
 one that has ended. With `FLOW_RUNS`, each line of `next` is taken at least once: the 40 runs of the default may not try
 one that only a long way takes. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
 workflow only. The simulation goes through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS`
-is given, as its runs take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 in a job of
-their own, when a commit changes `workflows/`, `src/core/`, `src/api/`, the root `Cargo.toml`, `Cargo.lock` or
-`.github/workflows/ci.yml`.
+is given, as its runs take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 of each
+workflow with `flow test`, in a job of their own, when a commit changes `workflows/`, `src/core/`, `src/api/`,
+`src/test/`, `src/server/`, the root `Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`. `flow test <folder>`
+does the same as the two tests for the workflow of one folder, with `--runs` and `--seed` in place of `FLOW_RUNS` and
+`FLOW_SEED`: who has the binary needs neither the sources nor Rust.
 
 ## The maintainer
 

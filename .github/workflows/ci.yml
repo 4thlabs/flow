@@ -22,7 +22,7 @@ jobs:
       - run: cargo test --workspace --all-features --locked
 
   # Whether the commit changes what the simulation of `workflows/` reads: the workflows, the engine that runs them, the
-  # contract of its reports, their dependencies, or this file.
+  # contract of its reports, the crate that tests them, the program that calls it, their dependencies, or this file.
   changes:
     name: what changes
     runs-on: ubuntu-latest
@@ -41,12 +41,15 @@ jobs:
               - 'workflows/**'
               - 'src/core/**'
               - 'src/api/**'
+              - 'src/test/**'
+              - 'src/server/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - '.github/workflows/ci.yml'
 
   # The workflows of `workflows/` on random runs, which `cargo test` leaves out: they are examples, not the engine, and
-  # take minutes. A change of the engine can break one, so it runs when either changes.
+  # take minutes. A change of the engine can break one, so it runs when either changes. It goes through them with
+  # `flow test`, as who has the binary does.
   simulation:
     name: the simulation of the workflows
     needs: changes
@@ -59,9 +62,18 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
-      - run: cargo test --release --locked -p flow-core --test simulation
-        env:
-          FLOW_RUNS: 300
+      - run: cargo build --release --locked -p flow-server
+      # Each folder that has a `workflow.toml`, not `shared`: all are tested, then the job fails if one failed.
+      - run: |
+          failed=0
+
+          for folder in workflows/*/; do
+            if [ -f "$folder/workflow.toml" ]; then
+              target/release/flow test "$folder" --runs 300 || failed=1
+            fi
+          done
+
+          exit "$failed"
 
   # The page, in web/: the TypeScript written from the contract of the commit, type-checked and bundled, linted with its
   # types, then its tests. A change of the contract that breaks the page breaks the pull request. These are the steps of

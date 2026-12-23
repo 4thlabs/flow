@@ -294,10 +294,21 @@ journal = [{ task = "check", points = [{ kind = "finding", id = "F1" }] }, { tas
 expect  = "C1"
 ```
 
-Then have it go through random reports. Now and then, the test sends a run to a state, as you can: a state that no line
-reaches is valid. Each run must end, or come to the task that `stuck` names in `cases.toml`, which asks you what to do. With `FLOW_RUNS`, the number of runs, each line of `next` must be taken at least once too.
-More than `most` tasks before one or the other is a failure too. `FLOW_WORKFLOWS` gives the folder of your workflows,
-`workflows/` when left out:
+Then test it with `flow test`, from the program of a release or of a build:
+
+```bash
+flow/flow test flow/workflows/<name>
+target/release/flow test workflows/<name> --runs 300
+```
+
+It takes the cases of `cases.toml`, then 40 runs with random reports. Now and then, it sends a run to a state, as you
+can: a state that no line reaches is valid. Each run must end, or come to the task that `stuck` names in `cases.toml`,
+which asks you what to do. More than `most` tasks before one or the other is a failure too. `--runs N` takes N runs, and
+each line of `next` must then be taken at least once. `--seed S` takes again the run of one seed, the one that a failure
+names. It gives each failure with its place and its seed, and fails when one does.
+
+With the sources, the tests of `flow-core` do the same, with `FLOW_RUNS` and `FLOW_SEED` in place of `--runs` and
+`--seed`. `FLOW_WORKFLOWS` gives the folder of your workflows, `workflows/` when left out:
 
 ```bash
 FLOW_WORKFLOW=<its folder> cargo test -p flow-core --test cases

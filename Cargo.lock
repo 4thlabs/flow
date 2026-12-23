@@ -489,6 +489,7 @@ version = "0.1.0"
 dependencies = [
  "cel",
  "flow-api",
+ "flow-test",
  "jiff",
  "serde",
  "serde_json",
@@ -506,6 +507,7 @@ dependencies = [
  "axum",
  "flow-api",
  "flow-core",
+ "flow-test",
  "http",
  "quoll",
  "reqwest",
@@ -516,6 +518,17 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "flow-test"
+version = "0.1.0"
+dependencies = [
+ "flow-api",
+ "flow-core",
+ "serde",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]

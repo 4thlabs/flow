@@ -6,7 +6,8 @@ use flow_api::{Outcome, Point, Said};
 use flow_core::journal::{Entry, What};
 use flow_core::workflow::Memory;
 use flow_core::{Prompt, Workflow};
-use made_up::{answer, finding, push, question, report, run, step, words};
+use flow_test::{answer, push, question, report, run, step, words};
+use made_up::finding;
 use workflows::{POINTS, TRANSLATION, parse};
 
 #[path = "fixtures/reports.rs"]
@@ -35,7 +36,9 @@ fn another_workflow_takes_its_own_transitions() {
 
     push(&mut journal, report("translate", Done, 1, vec![]));
     assert_eq!(
-        step(&workflow, "Draft", &journal, &mut memory).1,
+        step(&workflow, "Draft", &journal, &mut memory)
+            .expect("each guard has a value")
+            .1,
         "Proofread"
     );
 
@@ -44,13 +47,17 @@ fn another_workflow_takes_its_own_transitions() {
         report("proofread", Done, 1, vec![finding("F1", "low", None)]),
     );
     assert_eq!(
-        step(&workflow, "Proofread", &journal, &mut memory).1,
+        step(&workflow, "Proofread", &journal, &mut memory)
+            .expect("each guard has a value")
+            .1,
         "Draft"
     );
 
     push(&mut journal, report("proofread", Done, 1, vec![]));
     assert_eq!(
-        step(&workflow, "Proofread", &journal, &mut memory).1,
+        step(&workflow, "Proofread", &journal, &mut memory)
+            .expect("each guard has a value")
+            .1,
         "Published"
     );
 
@@ -329,7 +336,9 @@ fn previous_is_empty_when_the_maintainer_sent_the_run() {
 
     push(&mut journal, report("proofread", Done, 1, vec![]));
     assert_eq!(
-        step(&workflow, "Proofread", &journal, &mut memory).1,
+        step(&workflow, "Proofread", &journal, &mut memory)
+            .expect("each guard has a value")
+            .1,
         "Draft"
     );
 
@@ -363,7 +372,9 @@ fn previous_is_empty_when_the_maintainer_sent_the_run() {
 
     push(&mut journal, report("proofread", Done, 2, vec![]));
     assert_eq!(
-        step(&workflow, "Proofread", &journal, &mut memory).1,
+        step(&workflow, "Proofread", &journal, &mut memory)
+            .expect("each guard has a value")
+            .1,
         "Published"
     );
     assert_eq!(
@@ -432,7 +443,12 @@ fn an_answer_is_no_step_of_the_run() {
     );
 
     push(&mut journal, report("proofread", Done, 2, vec![]));
-    assert_eq!(step(&workflow, "Proofread", &journal, &mut memory).0, "T2");
+    assert_eq!(
+        step(&workflow, "Proofread", &journal, &mut memory)
+            .expect("each guard has a value")
+            .0,
+        "T2"
+    );
 }
 
 /// The prompt "Do it." of `task`, filled.

@@ -1,5 +1,7 @@
-//! The program flow. `flow serve <settings.toml>` serves the runs.
+//! The program flow. `flow serve <settings.toml>` serves the runs, and `flow test <folder>` tests the workflow of a
+//! folder: its cases, then its random runs.
 
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,6 +10,7 @@ use flow_core::Runs;
 use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
 use flow_server::{App, Settings};
+use flow_test::Seeds;
 use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tracing_subscriber::filter::{LevelFilter, Targets};
@@ -21,7 +24,40 @@ async fn main() -> anyhow::Result<()> {
 
     match args.as_slice() {
         [command, file] if command.as_os_str() == "serve" => serve(file).await,
-        _ => bail!("usage: flow serve <settings.toml>"),
+        [command, folder, options @ ..] if command.as_os_str() == "test" => {
+            let seeds = seeds(options)?;
+            let folder = folder.clone();
+
+            tokio::task::spawn_blocking(move || flow_server::test(&folder, seeds)).await??;
+            Ok(())
+        }
+        _ => bail!("{USAGE}"),
+    }
+}
+
+/// How the program is called.
+const USAGE: &str = "usage: flow serve <settings.toml>
+       flow test <folder> [--runs N] [--seed S]";
+
+/// The seeds of `flow test`, from its options: `--runs N`, `--seed S`, or neither.
+fn seeds(options: &[PathBuf]) -> anyhow::Result<Seeds> {
+    let number = |text: &OsStr| match text.to_str().map(str::parse) {
+        Some(Ok(number)) => Ok(number),
+        _ => Err(anyhow::anyhow!(
+            "{} is not a number\n{USAGE}",
+            text.display()
+        )),
+    };
+
+    match options {
+        [] => Ok(Seeds::Default),
+        [option, runs] if option.as_os_str() == "--runs" => {
+            Ok(Seeds::Runs(number(runs.as_os_str())?))
+        }
+        [option, seed] if option.as_os_str() == "--seed" => {
+            Ok(Seeds::One(number(seed.as_os_str())?))
+        }
+        _ => bail!("{USAGE}"),
     }
 }
 

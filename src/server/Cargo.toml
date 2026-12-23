@@ -17,6 +17,8 @@ anyhow = "1"
 axum = { version = "0.8", default-features = false }
 flow-api = { path = "../api", features = ["server"] }
 flow-core = { path = "../core" }
+# `flow test`: the cases and the simulation of a workflow.
+flow-test = { path = "../test" }
 # The status of an error.
 http = "1"
 # `mcp` serves the routes of the contract as tools.
