@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { getWorkflowsShowMockHandler } from "#libs/api/mock";
 import { network } from "#mock/network.ts";
 import { renderAt } from "#mock/page.tsx";
-import { reviewed } from "#mock/workflows.ts";
+import { asking, reviewed } from "#mock/workflows.ts";
 
 describe("/workflows/:workflow", () => {
   it("draws each state, and gives the ways out of the first one in the order they are tried", async () => {
@@ -45,6 +45,44 @@ describe("/workflows/:workflow", () => {
 
     expect(await within(panel).findByText("F1")).toBeTruthy();
     expect(router.state.location.search).toEqual({ state: "Fix" });
+  });
+
+  it("draws the tasks asked, with how many times, and says what a question is", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+    renderAt("/workflows/asking");
+
+    await screen.findByRole("complementary");
+
+    const graph = screen.getByTestId("rf__wrapper");
+
+    expect(within(graph).getAllByText("asked")).toHaveLength(3);
+
+    for (const [task, times] of [
+      ["advise", 2],
+      ["check", 1],
+      ["code", 3],
+    ] as const) {
+      expect(within(graph).getByText(task)).toBeTruthy();
+      expect(within(graph).getByText(`×${times}`).title).toBe(
+        times === 1 ? `${task} may be asked once in one turn` : `${task} may be asked ${times} times in one turn`,
+      );
+    }
+
+    expect(within(graph).getByText("A question: goes and comes back, the run stays at its state")).toBeTruthy();
+    expect(within(graph).getByText("A way out: taken once, the run moves on")).toBeTruthy();
+  });
+
+  it("draws a workflow that asks no task as before: no legend, no count", async () => {
+    network.use(getWorkflowsShowMockHandler(reviewed));
+    renderAt("/workflows/reviewed");
+
+    await screen.findByRole("complementary");
+
+    const graph = screen.getByTestId("rf__wrapper");
+
+    expect(within(graph).queryByText("asked")).toBeNull();
+    expect(within(graph).queryByText(/^×/)).toBeNull();
+    expect(within(graph).queryByText(/A question/)).toBeNull();
   });
 
   it("reads a workflow whose name the URL would cut", async () => {

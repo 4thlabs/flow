@@ -18,5 +18,19 @@
   "workflows_panel_otherwise": "otherwise",
   "workflows_panel_to": "to {state}",
   "workflows_panel_lets": "Names",
-  "workflows_panel_no_lets": "This workflow names no expression."
+  "workflows_panel_no_lets": "This workflow names no expression.",
+  "workflows_asked_tag": "asked",
+  "workflows_question_times": "×{times}",
+  "workflows_question_title": [
+    {
+      "declarations": ["input task", "input times", "local timesPlural = times: plural"],
+      "selectors": ["timesPlural"],
+      "match": {
+        "timesPlural=one": "{task} may be asked once in one turn",
+        "timesPlural=other": "{task} may be asked {times} times in one turn"
+      }
+    }
+  ],
+  "workflows_legend_way": "A way out: taken once, the run moves on",
+  "workflows_legend_question": "A question: goes and comes back, the run stays at its state"
 }

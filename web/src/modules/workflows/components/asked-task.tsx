@@ -1,0 +1,30 @@
+import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
+import { askedSize, type PlacedTask } from "#modules/workflows/helpers/workflow-layout.ts";
+import { m } from "#paraglide/messages.js";
+
+/** A task asked on the drawing. */
+export type AskedTaskNode = Node<PlacedTask, "asked">;
+
+/**
+ * A task that a task asks: no state of the run, which stays where it is while it is asked, so it is dashed and muted.
+ * Its handle is hidden: a question is drawn along the line of the layout, not from a handle.
+ */
+export function AskedTaskView({ data }: NodeProps<AskedTaskNode>) {
+  const { task } = data;
+
+  return (
+    <div
+      style={askedSize}
+      className="flex flex-col justify-center gap-0.5 rounded-xl border-2 border-dashed border-border bg-muted px-3 text-card-foreground"
+    >
+      <Handle type="target" position={Position.Top} className="invisible" />
+      <div className="flex items-center gap-2">
+        <span className="truncate font-semibold">{task.name}</span>
+        <span className="rounded-sm border border-dashed border-primary px-1 text-xs text-primary">
+          {m.workflows_asked_tag()}
+        </span>
+      </div>
+      <span className="truncate text-xs text-muted-foreground">{m.workflows_state_agent({ agent: task.agent })}</span>
+    </div>
+  );
+}
