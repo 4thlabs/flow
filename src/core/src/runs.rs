@@ -2,18 +2,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use flow_api::{Parallel, WorkflowDetail, WorkflowSummary};
+use flow_api::{Entry, Parallel, WorkflowDetail, WorkflowSummary};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
+use crate::journal;
 use crate::news::News;
 use crate::run::{
-    Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file, new_folder,
+    JOURNAL, Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file,
     new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
@@ -160,7 +161,7 @@ impl<R: Runner> Runs<R> {
         // Never the name of a run that was cleaned: its branch, which is the name, may still be there.
         let cleaned = self.folder.join(CLEANED);
         let (name, folder) =
-            new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned)).await?;
+            new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned), None).await?;
         let created = Run::create(
             self.runner.clone(),
             &self.workflows,
@@ -381,6 +382,50 @@ impl<R: Runner> Runs<R> {
         Some(run.lock_owned().await)
     }
 
+    /// The journal of the run `name`: one of the list, else one cleaned, in `cleaned/`, named as its folder there. With
+    /// `points`, only the reports that hold points of that kind, each with those points only. `None` when there is no
+    /// such run: a name that is not one plain part of a path is none, so no file out of `cleaned/` is read.
+    ///
+    /// # Errors
+    ///
+    /// When the journal of a cleaned run cannot be read, or is wrong.
+    pub async fn journal(
+        &self,
+        name: &str,
+        points: Option<&str>,
+    ) -> Option<Result<Vec<Entry>, RunError>> {
+        let entries = match self.run(name).await {
+            Some(run) => Ok(run.entries()),
+            None => self.cleaned_journal(name).await?,
+        };
+
+        Some(entries.map(|entries| match points {
+            Some(kind) => journal::with_points(entries, kind),
+            None => entries,
+        }))
+    }
+
+    /// The journal of the cleaned run `name`, `None` when there is none.
+    async fn cleaned_journal(&self, name: &str) -> Option<Result<Vec<Entry>, RunError>> {
+        let mut parts = Path::new(name).components();
+        let is_plain = matches!(
+            (parts.next(), parts.next()),
+            (Some(Component::Normal(part)), None) if part == name
+        );
+
+        if !is_plain {
+            return None;
+        }
+
+        let file = self.folder.join(CLEANED).join(name).join(JOURNAL);
+        let path = file.clone();
+
+        match blocking(move || journal::read(&path)).await {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            read => Some(read.map_err(in_file(&file))),
+        }
+    }
+
     /// Takes the end of a turn of `conversation` in the run `name`, and gives what to tell its agent, if anything. `None`
     /// when there is no such run.
     pub async fn turn_ended(
@@ -449,8 +494,11 @@ impl<R: Runner> Runs<R> {
                     folder
                 }
             };
-            // Its folder may have the name of a run cleaned before.
-            let (_, put_away) = new_folder(&self.folder.join(CLEANED), name).await?;
+            // Its folder may have the name of a run cleaned before, and must not have the name of another run of the
+            // list: `runs_journal` reads the list first, so the journal put away under that name could never be read.
+            let cleaned = self.folder.join(CLEANED);
+            let put_away = new_folder_but(&cleaned, name, Some(&self.folder), Some(name));
+            let (_, put_away) = put_away.await?;
 
             tokio::fs::rename(&folder, &put_away)
                 .await

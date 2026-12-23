@@ -1435,14 +1435,16 @@ async fn load(workflows: &Path, name: &str) -> Result<Loaded, RunError> {
 
 /// Makes a folder that was never there in `parent`, named `name` or close to it, and gives its name.
 pub(crate) async fn new_folder(parent: &Path, name: &str) -> Result<(String, PathBuf), RunError> {
-    new_folder_but(parent, name, None).await
+    new_folder_but(parent, name, None, None).await
 }
 
-/// [`new_folder`], with a name that `other` has no folder of either.
+/// [`new_folder`], with a name that `other` has no folder of either, except `leaving`: the folder of `other` that goes
+/// to `parent`, and so is no other.
 pub(crate) async fn new_folder_but(
     parent: &Path,
     name: &str,
     other: Option<&Path>,
+    leaving: Option<&str>,
 ) -> Result<(String, PathBuf), RunError> {
     let mut free = name.to_owned();
     let mut tries = 1;
@@ -1454,6 +1456,7 @@ pub(crate) async fn new_folder_but(
     loop {
         let folder = parent.join(&free);
         let is_other = match other {
+            Some(_) if leaving == Some(free.as_str()) => false,
             Some(other) => {
                 let other = other.join(&free);
 
@@ -1482,8 +1485,11 @@ pub(crate) async fn new_folder_but(
     }
 }
 
+/// The file of the journal, in the folder of a run.
+pub(crate) const JOURNAL: &str = "journal.jsonl";
+
 async fn open_journal(folder: &Path) -> Result<Arc<Mutex<Journal>>, RunError> {
-    let file = folder.join("journal.jsonl");
+    let file = folder.join(JOURNAL);
     let path = file.clone();
     let journal = blocking(move || Journal::open(&path)).await;
 

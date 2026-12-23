@@ -79,6 +79,7 @@ pub fn push(journal: &mut Vec<Entry>, what: What) {
     journal.push(Entry {
         n: journal.len() as i64 + 1,
         from: from.to_owned(),
+        at: None,
         what,
     });
 }

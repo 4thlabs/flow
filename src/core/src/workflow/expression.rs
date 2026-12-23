@@ -753,6 +753,7 @@ points.finding = { about = "a", keys = { text = "text: t", severity = "high | lo
             let entry = Entry {
                 n: 1,
                 from: words(),
+                at: None,
                 what,
             };
             let entry = serde_json::to_value(entry).expect("JSON");

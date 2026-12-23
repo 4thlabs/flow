@@ -1,6 +1,6 @@
 //! What the maintainer does.
 
-use flow_api::{NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
+use flow_api::{Entry, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
 use flow_core::channel::ChannelError;
 use flow_core::run::Opening;
 use flow_core::{Channel, OpeningError, Run, Runner};
@@ -82,6 +82,13 @@ impl RunsServer for App {
             worktree: run.worktree().map(|path| path.display().to_string()),
             folder: run.folder().display().to_string(),
         }))
+    }
+
+    async fn journal(&self, name: String, points: Option<String>) -> Result<Response<Vec<Entry>>> {
+        let journal = self.runs.journal(&name, points.as_deref()).await;
+        let entries = journal.ok_or_else(|| no_run(&name))?.map_err(refused)?;
+
+        Ok(Response::new(entries))
     }
 
     async fn say(&self, name: String, words: String) -> Result<Response<RunView>> {
