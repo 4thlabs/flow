@@ -209,6 +209,96 @@ fn a_run_that_goes_round_gives_its_seed() {
     assert_eq!(seeds, first);
 }
 
+#[test]
+fn a_hard_run_over_most_gives_its_seed() {
+    let folder = tempfile::tempdir().expect("a folder");
+
+    write(
+        folder.path(),
+        &[
+            ("workflow.toml", ASKS),
+            (
+                "write.md",
+                "Write. The check said {{ last.check.summary }}.",
+            ),
+            ("check.md", "Check."),
+        ],
+    );
+
+    let loaded = Loaded::open(folder.path()).unwrap_or_else(|error| panic!("{error}"));
+    // The hard run does 9 tasks, with the maintainer told nothing: 3 writes, and 2 answers before each.
+    let cases = Cases::parse("most = 8").expect("cases");
+    let failures =
+        simulate("asks", &loaded, &cases, Seeds::One(5)).expect_err("the hard run does 9 tasks");
+
+    assert_eq!(failures.len(), 1);
+    assert!(
+        matches!(
+            &failures[0],
+            Failure::Run { seed: 5, wrong, .. } if matches!(**wrong, Wrong::Quiet(9))
+        ),
+        "{:?}",
+        failures[0]
+    );
+    assert_eq!(
+        failures[0].to_string(),
+        "asks, seed 5: 9 tasks with the maintainer told nothing"
+    );
+}
+
+/// A workflow whose guard parses, but divides by zero after the first write.
+const ZERO: &str = r#"description = "Writes, and divides by zero."
+first = "Write"
+
+[state.Write]
+do = "write"
+next = [
+  { id = "W1", if = "1 / (size(all.write) - 1) > 0", to = "End" },
+  { id = "W2", to = "End" },
+]
+
+[state.End]
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+"#;
+
+#[test]
+fn a_guard_with_no_value_gives_its_seed() {
+    let folder = tempfile::tempdir().expect("a folder");
+
+    write(
+        folder.path(),
+        &[("workflow.toml", ZERO), ("write.md", "Write.")],
+    );
+
+    let loaded = Loaded::open(folder.path()).unwrap_or_else(|error| panic!("{error}"));
+    let cases = Cases::parse("").expect("cases");
+    let failures =
+        simulate("zero", &loaded, &cases, Seeds::One(3)).expect_err("the guard has no value");
+
+    assert_eq!(failures.len(), 1);
+    assert!(
+        matches!(
+            &failures[0],
+            Failure::Run { seed: 3, wrong, .. }
+                if matches!(&**wrong, Wrong::Guard { state, .. } if state == "Write")
+        ),
+        "{:?}",
+        failures[0]
+    );
+
+    let text = failures[0].to_string();
+
+    assert!(
+        text.starts_with("zero, seed 3: Write: `1 / (size(all.write) - 1) > 0` has no value: "),
+        "{text}"
+    );
+}
+
 /// A workflow whose first line no run takes: the run has always written once.
 const NEVER: &str = r#"description = "Writes once."
 first = "Write"
