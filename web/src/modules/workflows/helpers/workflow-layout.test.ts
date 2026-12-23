@@ -3,26 +3,45 @@ import type { WorkflowDetail } from "#libs/api";
 import { asking, reviewed } from "#mock/workflows.ts";
 import {
   askedSize,
+  labelSize,
   layoutWorkflow,
   pathThrough,
   stateSize,
   type PlacedQuestion,
   type PlacedState,
   type Point,
+  type WorkflowLayout,
 } from "#modules/workflows/helpers/workflow-layout.ts";
+
+/** A box of the drawing: `x` and `y` are its top left corner. */
+type Box = { x: number; y: number; width: number; height: number };
+
+/** The box of a state. */
+function stateBox(placed: PlacedState): Box {
+  return { x: placed.x, y: placed.y, ...stateSize };
+}
+
+/** The boxes of the labels of the ways out, around the place the layout kept for each. */
+function labelBoxes(layout: WorkflowLayout): Box[] {
+  return layout.transitions.map(placed => {
+    const size = labelSize(placed.transition);
+
+    return { x: placed.label.x - size.width / 2, y: placed.label.y - size.height / 2, ...size };
+  });
+}
 
 /** The straight pieces of a question, from one of its points to the next. */
 function segments(question: PlacedQuestion): [Point, Point][] {
   return question.points.slice(1).map((point, index) => [question.points[index] ?? point, point]);
 }
 
-/** Whether a straight piece goes into the box of `placed`: along its border is not in it. */
-function meets([from, to]: [Point, Point], placed: PlacedState): boolean {
+/** Whether a straight piece goes into `box`: along its border is not in it. */
+function meets([from, to]: [Point, Point], box: Box): boolean {
   return (
-    Math.min(from.x, to.x) < placed.x + stateSize.width &&
-    Math.max(from.x, to.x) > placed.x &&
-    Math.min(from.y, to.y) < placed.y + stateSize.height &&
-    Math.max(from.y, to.y) > placed.y
+    Math.min(from.x, to.x) < box.x + box.width &&
+    Math.max(from.x, to.x) > box.x &&
+    Math.min(from.y, to.y) < box.y + box.height &&
+    Math.max(from.y, to.y) > box.y
   );
 }
 
@@ -46,6 +65,40 @@ function isOnBorder(point: Point | undefined, placed: PlacedState | undefined): 
 /** The x of each piece of `question` that goes down. */
 function downs(question: PlacedQuestion): number[] {
   return segments(question).flatMap(([from, to]) => (from.x === to.x && from.y !== to.y ? [from.x] : []));
+}
+
+/**
+ * A workflow whose `Start` goes to `Middle`, or past it to `End`, with a guard: the label of that way out is in the
+ * column of `Middle`, under it. Its task `task` asks `advise`.
+ */
+function skipping(task: string | undefined): WorkflowDetail {
+  const named = (name: string) => ({
+    name,
+    agent: "one",
+    asks: name === task ? [{ task: "advise", times: 1 }] : [],
+  });
+
+  return {
+    name: "skipping",
+    description: "A way out past a state.",
+    first: "Start",
+    states: [
+      { name: "End", next: [] },
+      { name: "Middle", task: "middle", agent: "one", next: [{ id: "M1", to: "End" }] },
+      {
+        name: "Start",
+        task: "start",
+        agent: "one",
+        next: [
+          { id: "S1", if: "a long guard here", to: "End" },
+          { id: "S2", to: "Middle" },
+        ],
+      },
+    ],
+    tasks: [{ ...named("advise"), agent: "sage" }, named("middle"), named("start")],
+    agents: [],
+    lets: [],
+  };
 }
 
 /** A workflow whose `Up` and `Down` are in one column, after `Start`, and whose task `task` asks `advise`. */
@@ -196,19 +249,46 @@ describe("layoutWorkflow, with the tasks asked", () => {
 
     for (const question of questions) {
       expect(isOnBorder(question.points[0], upper)).toBe(true);
-      expect(segments(question).filter(piece => lower !== undefined && meets(piece, lower))).toEqual([]);
+      expect(segments(question).filter(piece => lower !== undefined && meets(piece, stateBox(lower)))).toEqual([]);
     }
   });
 
-  it("crosses no state but its own", () => {
-    for (const workflow of [asking, column("up"), column("down"), column("start")]) {
-      const { states, questions } = layoutWorkflow(workflow);
+  it("crosses no state but its own, and passes under no label of a way out", () => {
+    const workflows = [asking, column("up"), column("down"), column("start"), skipping("middle"), skipping("start")];
 
-      for (const question of questions) {
-        const others = states.filter(placed => placed.state.name !== question.from);
+    for (const workflow of workflows) {
+      const layout = layoutWorkflow(workflow);
 
-        expect(others.filter(placed => segments(question).some(piece => meets(piece, placed)))).toEqual([]);
+      for (const question of layout.questions) {
+        const others = layout.states.filter(placed => placed.state.name !== question.from).map(stateBox);
+        const boxes = [...others, ...labelBoxes(layout)];
+
+        expect(boxes.filter(box => segments(question).some(piece => meets(piece, box)))).toEqual([]);
       }
+    }
+  });
+
+  it("goes round the label of a way out below the state that asks, by its side", () => {
+    const layout = layoutWorkflow(skipping(undefined));
+    const middle = layout.states.find(placed => placed.state.name === "Middle");
+    const skip = labelBoxes(layout)[layout.transitions.findIndex(placed => placed.transition.id === "S1")];
+
+    // The label of the way out from Start to End is under Middle: a line straight down from Middle would pass under it.
+    expect(middle).toBeDefined();
+    expect(skip).toBeDefined();
+    expect(skip?.y).toBeGreaterThan((middle?.y ?? Number.NaN) + stateSize.height);
+    expect(skip?.x).toBeLessThan((middle?.x ?? Number.NaN) + stateSize.width / 2);
+    expect((skip?.x ?? Number.NaN) + (skip?.width ?? Number.NaN)).toBeGreaterThan(
+      (middle?.x ?? Number.NaN) + stateSize.width / 2,
+    );
+
+    const { questions } = layoutWorkflow(skipping("middle"));
+
+    expect(questions.map(question => question.from)).toEqual(["Middle"]);
+
+    for (const question of questions) {
+      expect(isOnBorder(question.points[0], middle)).toBe(true);
+      expect(segments(question).filter(piece => skip !== undefined && meets(piece, skip))).toEqual([]);
     }
   });
 

@@ -79,7 +79,7 @@ const cornerRadius = 10;
 export const labelMaxWidth = 140;
 
 /** The size of a label: its id, and its guard on a second line. A rough measure, which only spaces the drawing. */
-function labelSize(transition: WorkflowTransition): { width: number; height: number } {
+export function labelSize(transition: WorkflowTransition): { width: number; height: number } {
   const characters = Math.max(transition.id.length, transition.if?.length ?? 0);
 
   return { width: Math.min(labelMaxWidth, 16 + characters * 6), height: transition.if == null ? 20 : 36 };
@@ -267,14 +267,14 @@ function layoutQuestions(
 
   const targetCentre = (line: Line) => line.target.x + askedSize.width / 2;
 
-  // A state with another below it: a line from its bottom would go through that one.
+  // A state with another state, or the label of a way out, below it: a line from its bottom would go through that one,
+  // or under that label, which hides it.
   const isAbove = (placed: PlacedState) =>
-    states.some(
-      other =>
-        other !== placed &&
-        other.y > placed.y &&
-        other.x < placed.x + stateSize.width &&
-        other.x + stateSize.width > placed.x,
+    [...states.filter(other => other !== placed).map(stateBox), ...labelBoxes].some(
+      box =>
+        box.y + box.height > placed.y + stateSize.height &&
+        box.x < placed.x + stateSize.width &&
+        box.x + box.width > placed.x,
     );
 
   const side = (line: Line) =>

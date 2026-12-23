@@ -464,8 +464,8 @@ are no tools: the agent does not see them.
 
 flow serves a page for a browser, in `web/`, when `page` names its folder. It draws each workflow: its states, the ways
 out of each one and their guards, and the tasks that are asked, with who asks them and how many times, as the files are
-now. flow does not start when that folder has no `index.html`, as
-before `cargo quoll build`: it says so before it opens the runs.
+now. flow does not start when that folder has no `index.html`, as before `cargo quoll build`: it says so before it opens
+the runs.
 
 - **It reads the routes of `Page`**, a second api of the contract, under `/api`. It lists the group `Workflows`, which
   `Api` lists too, so that a route of the page is a tool of the maintainer as well. The tools stay at `/mcp`, and refuse
