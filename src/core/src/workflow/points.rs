@@ -8,7 +8,7 @@ use flow_api::{Point, Report, Said};
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::journal::{Entry, What, is_finished, reports};
+use crate::journal::{Entry, is_finished, reports};
 use crate::problems::Finder;
 
 /// The kind that an agent asks the maintainer or another task with: a workflow does not declare it.
@@ -232,9 +232,9 @@ impl Points {
 
     /// Gives its id to each point of `report`, which comes after `journal`, whose kind has a key of the form `id` that
     /// it leaves out: the prefix of its kind, then 1 and the greatest number of the ids of that form of its kind, in
-    /// every report of `journal`, whatever its outcome, so that an id once shown is never given again, and in those
-    /// given before it. An id that a point gives must be that of a point of its kind that a guard reads: one of the
-    /// reports of `journal` that are done or had nothing to do.
+    /// the reports of `journal` that a guard reads, done or that had nothing to do, and in those given before it. An id
+    /// that a point gives must be that of a point of its kind in those reports too. A report that asks or fails keeps
+    /// the ids that its agent wrote, unchecked, so none of them counts: flow gives none in it, so none was shown.
     ///
     /// Only in a report that a guard reads, done or that had nothing to do, as the rules of the kinds: one that asks or
     /// fails is kept as the agent gave it, so that an agent can always ask.
@@ -319,10 +319,11 @@ impl Points {
                 let (Form::Ref(named) | Form::Refs(named)) = &declared.form else {
                     continue;
                 };
-                let values = match point.keys.get(key) {
-                    Some(Said::Text(value)) => std::slice::from_ref(value),
-                    Some(Said::Texts(values)) => values.as_slice(),
-                    None => continue,
+                // A value of the other shape is a problem of its form, which `problems` tells.
+                let values = match (&declared.form, point.keys.get(key)) {
+                    (Form::Ref(_), Some(Said::Text(value))) => std::slice::from_ref(value),
+                    (Form::Refs(_), Some(Said::Texts(values))) => values.as_slice(),
+                    _ => continue,
                 };
                 // The workflow is read: a kind that a key names exists, and has a key `id`.
                 let Some(id_key) = self.0.get(named).and_then(Kind::id_key) else {
@@ -465,15 +466,11 @@ fn give_prefixes(kinds: &mut BTreeMap<String, Kind>) {
     }
 }
 
-/// The greatest number of the ids of the form `<prefix><digits>` that the points of `kind` give in `key`, in every
-/// report of `journal`, or 0.
+/// The greatest number of the ids of the form `<prefix><digits>` that the points of `kind` give in `key`, in the
+/// reports of `journal` that a guard reads, or 0.
 fn greatest_id(journal: &[Entry], kind: &str, key: &str, prefix: &str) -> u64 {
-    let reported = journal.iter().filter_map(|entry| match &entry.what {
-        What::Report { report, .. } => Some(&report.points),
-        _ => None,
-    });
-    let ids = reported
-        .flatten()
+    let ids = reports(journal)
+        .flat_map(|(_, report)| &report.points)
         .filter(|point| point.kind == kind)
         .filter_map(|point| point.text(key)?.strip_prefix(prefix));
     let numbers = ids

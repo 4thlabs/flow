@@ -246,8 +246,8 @@ keys.also     = "refs finding?: The other findings that it answers."
 - **An `id` is the name of a point**, which a guard names it by. A kind has one key of the form `id` at most, which
   flow refuses with a `?`: it can always be left out. **flow gives it to a new point**, which leaves it out, in a report
   `done` or `nothing_to_do`: the prefix of its kind, then 1 and the greatest number of the ids of that form of its kind
-  in every report of the run, whatever its outcome, so that an id that an agent wrote in a question is never given
-  again. With no number left, the point is refused. Given by the agent in such a report, it is that of a point of its
+  in the memory, the reports `done` or `nothing_to_do` of the run. A report that asks or fails keeps the ids that its
+  agent wrote, unchecked, so they count for nothing: flow gives none in it. With no number left, the point is refused. Given by the agent in such a report, it is that of a point of its
   kind in the memory, the same one found again, else the report is refused. No other point of its kind has it in the
   report, as a rule checks it: in a report that a guard reads. flow gives it with the place of a problem of the point,
   as `point 2, a finding "F1"`.
@@ -259,7 +259,8 @@ keys.also     = "refs finding?: The other findings that it answers."
   `id`, as `question`; a key can name a point of its own kind. In a report `done` or `nothing_to_do`, each value is
   the id of a point of that kind in the memory before the report: not a new point of the same report, whose id exists
   only by it. Else the report is refused, with the ids that exist. A guard and a rule read a `ref` as a text, and a
-  `refs` as a list.- **A form that ends with `?` can be left out**: a guard reads it with `has`. The others are required.
+  `refs` as a list.
+- **A form that ends with `?` can be left out**: a guard reads it with `has`. The others are required.
 - **`question` is flow's own**: it asks the maintainer with it, or another task. Its keys are `text`; `options`, a list
   of texts, the recommended first; `detail`, which can be left out; and `to`, the task that answers, in a report
   `needs_answer` only. A workflow does not declare it.

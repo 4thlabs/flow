@@ -523,8 +523,9 @@ fn journal_of(entries: Vec<(Outcome, Vec<Point>)>) -> Vec<Entry> {
     journal
 }
 
-/// A new point takes the prefix of its kind and the number after every id of that form in the journal, even in a
-/// report that asked, and in the points before it. An id that is not of that form counts for nothing.
+/// A new point takes the prefix of its kind and the number after every id of that form in the memory, and in the
+/// points before it: not in a report that asked or failed, whose ids flow did not check. An id that is not of that
+/// form counts for nothing.
 #[test]
 fn flow_gives_the_id_of_a_new_point() {
     let workflow = with_ids("");
@@ -537,8 +538,9 @@ fn flow_gives_the_id_of_a_new_point() {
             Outcome::NeedsDecision,
             vec![question(), finding("F5", "low", None)],
         ),
+        (Outcome::Failed, vec![finding("F7", "low", None)]),
         (
-            Outcome::Failed,
+            Outcome::NothingToDo,
             vec![finding("G40", "low", None), finding("F", "low", None)],
         ),
     ]);
@@ -573,8 +575,8 @@ fn flow_gives_the_id_of_a_new_point() {
         .map(|point| point.text("id"))
         .collect();
 
-    assert_eq!(ids, [(0, "F6"), (2, "F7")]);
-    assert_eq!(kept, [Some("F6"), Some("F2"), Some("F7"), None]);
+    assert_eq!(ids, [(0, "F3"), (2, "F4")]);
+    assert_eq!(kept, [Some("F3"), Some("F2"), Some("F4"), None]);
 
     // A report that asks is kept as the agent gave it, and the one that ends the task has the ids.
     let asks = report(Outcome::NeedsDecision, vec![question(), new_finding("low")]);
@@ -605,7 +607,28 @@ fn flow_gives_the_id_of_a_new_point() {
     )
     .unwrap_or_else(|error| panic!("{error}"));
 
-    assert_eq!(checked.report.points[0].text("id"), Some("F6"));
+    assert_eq!(checked.report.points[0].text("id"), Some("F3"));
+}
+
+/// An id that an agent wrote in a report that asks, which flow keeps as it is, takes no number from the run.
+#[test]
+fn an_id_of_a_report_that_asks_takes_no_number() {
+    let workflow = with_ids("");
+    let journal = journal_of(vec![(
+        Outcome::NeedsDecision,
+        vec![question(), finding(&format!("F{}", u64::MAX), "low", None)],
+    )]);
+    let checked = check(
+        &report(Outcome::Done, vec![new_finding("low")]),
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+
+    assert_eq!(checked.report.points[0].text("id"), Some("F1"));
 }
 
 /// With no number left after the greatest one, a new point has a problem, rather than an id that a point has.
@@ -806,6 +829,16 @@ fn a_key_names_a_point_that_exists() {
             "{points:?}"
         );
     }
+
+    // A value of the other shape is a problem of its form only.
+    let listed = reply([("fixes", Said::Texts(vec!["F9".to_owned()]))]);
+    let alone = reply([("fixes", Said::from("F1")), ("also", Said::from("F9"))]);
+
+    assert_eq!(
+        named_in("", &journal, &report(Outcome::Done, vec![listed, alone])),
+        "point 1, a reply: \"fixes\" is a text, not a list\n\
+         point 2, a reply: \"also\" is a list of texts"
+    );
 
     // With no finding yet, there is none to name.
     assert_eq!(
