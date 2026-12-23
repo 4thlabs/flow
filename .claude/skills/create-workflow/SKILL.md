@@ -125,19 +125,21 @@ Write `cases.toml` next to `workflow.toml`: its form is in "The cases" of `docs/
   with `asks = { check = 2 }` that comes 3 times on that way adds 6.
 
 ```bash
+flow test <folder>
 FLOW_WORKFLOW=<name> cargo test -p flow-core --test cases
 FLOW_WORKFLOW=<name> cargo test --release -p flow-core --test simulation -- --nocapture
 ```
 
-The cases come first: each wrong one is given, with its number and its state. The simulation reads the files as flow
-does, then goes through random runs, which the user sends to a random state now and then. Before each report of a task
-with `asks`, its agent asks those tasks, and flow must refuse one question more than `asks` allows. Each run must end or
-come to `stuck`, within `most` tasks when each check finds something. With `FLOW_RUNS`, each transition must be taken too: the
-40 runs of the default may miss one that only a long way takes. It prints the most tasks done with the user told
-nothing, and the lines never taken: see that it is what you meant. `FLOW_RUNS=300` goes through more runs, and
-`FLOW_SEED=<seed>` takes again the one that a failure names. `FLOW_WORKFLOWS=<folder>` reads the workflows of another
-folder than `workflows/`. Mend the workflow or its cases, never a test of `flow-core`: no test of the engine reads a
-workflow of `workflows/`.
+`flow test`, the program of a release or of a build, does both for the workflow of one folder; with the sources, the two
+tests do the same. The cases come first: each wrong one is given, with its number and its state. The simulation reads
+the files as flow does, then goes through random runs, which the user sends to a random state now and then. Before each
+report of a task with `asks`, its agent asks those tasks, and flow must refuse one question more than `asks` allows.
+Each run must end or come to `stuck`, within `most` tasks when each check finds something. With `--runs` or `FLOW_RUNS`,
+each transition must be taken too: the 40 runs of the default may miss one that only a long way takes. It prints the
+most tasks done with the user told nothing, and the lines never taken: see that it is what you meant. `--runs 300` or
+`FLOW_RUNS=300` goes through more runs, and `--seed <seed>` or `FLOW_SEED=<seed>` takes again the one that a failure
+names. `FLOW_WORKFLOWS=<folder>` reads the workflows of another folder than `workflows/`. Mend the workflow or its
+cases, never `flow-test` nor a test of `flow-core`: no test of the engine reads a workflow of `workflows/`.
 
 Its reports are made up and it does not read what the prompts say, so go through one run by hand, from the first task to
 the end. For each task: does its prompt give all that it needs, and ask for each fact that the guards of its state read?

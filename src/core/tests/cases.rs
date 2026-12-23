@@ -1,5 +1,5 @@
 //! Goes through the cases of each workflow, given in its `cases.toml`: the transition that each takes, and what its
-//! `let` give. The crate flow-test checks them.
+//! `let` give. The crate flow-test checks them, as `flow test` does for one workflow.
 //!
 //! ```bash
 //! cargo test -p flow-core --test cases

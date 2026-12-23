@@ -43,7 +43,7 @@ workflow's. Any other folder of workflows works the same, and flow depends on no
 workflows/
   shared/               what several workflows use, as it has no `workflow.toml`: the rules of the agents, prompts
   <name>/workflow.toml  the workflow
-  <name>/cases.toml     its cases, for the tests
+  <name>/cases.toml     its cases, for `flow test`
   <name>/prompts/       its prompts
 ```
 
@@ -556,7 +556,9 @@ one that only a long way takes. Both read `workflows/`, or the folder of `FLOW_W
 workflow only. The simulation goes through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS`
 is given, as its runs take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 of each
 workflow with `flow test`, in a job of their own, when a commit changes `workflows/`, `src/core/`, `src/api/`,
-`src/test/`, `src/server/`, the root `Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`.
+`src/test/`, `src/server/`, the root `Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`. `flow test <folder>`
+does the same as the two tests for the workflow of one folder, with `--runs` and `--seed` in place of `FLOW_RUNS` and
+`FLOW_SEED`: who has the binary needs neither the sources nor Rust.
 
 ## The maintainer
 

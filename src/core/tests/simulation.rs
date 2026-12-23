@@ -1,5 +1,6 @@
 //! Goes through random runs of each workflow of `workflows/`, with made-up reports and no agent: each run must end, or
-//! come to the task that its `cases.toml` names `stuck`, which tells the maintainer. The crate flow-test makes the runs.
+//! come to the task that its `cases.toml` names `stuck`, which tells the maintainer. The crate flow-test makes the runs,
+//! as `flow test` does for one workflow.
 //!
 //! It goes through them only when one of the variables below is given, as their runs take minutes: else it prints that
 //! it took none. `cargo test --workspace` leaves them to a job of the CI of their own, which goes through them with

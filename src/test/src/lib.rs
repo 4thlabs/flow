@@ -2,7 +2,8 @@
 //! the value that an expression gives, or the problems that the checks find in a report; then random runs, with
 //! made-up reports, each checked as a real one, that must end or come to the task of `stuck`.
 //!
-//! The tests `cases` and `simulation` of flow-core call it on each workflow of `workflows/`.
+//! `flow test` calls it on the workflow of a folder, and the tests `cases` and `simulation` of flow-core on each workflow
+//! of `workflows/`.
 
 mod cases;
 mod failure;
