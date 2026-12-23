@@ -1,7 +1,7 @@
 //! The routes. Each one of `Api` is an MCP tool, whose description is its doc: the agents get those of `Task`, and the
 //! maintainer those of the other groups. The doc of the api goes to both. `Page` is what the page of a browser reads.
 
-use crate::{NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary};
+use crate::{Entry, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary};
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
 /// so the model never writes it.
@@ -51,6 +51,13 @@ quoll::api! {
         GET "/runs" => list() -> Vec<Run>;
         /// A run, with the last report of its agents and the questions that wait for the maintainer.
         GET "/runs/{run}" => show(run: String) -> RunDetail;
+        /// The journal of a run, under way, ended or cleaned: every report of its agents and every message of the
+        /// maintainer, in order, as flow wrote them, with `at`, the time flow wrote each one, when it has one. It
+        /// summarizes nothing. With `points`, a kind of point such as `question`, it gives only the reports that hold
+        /// points of that kind, each with those points only, over the whole run. A cleaned run is named as `runs_clean`
+        /// named its folder: the last part of the folder that it gave.
+        GET "/runs/{run}/journal?points={points}"
+            => journal(run: String, points: Option<String>) -> Vec<Entry>;
         /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
         /// works. `body` is the maintainer's words, as they are. A paused run goes on with them when its agent is still
         /// there. Else they are refused, and the run needs `runs_restart`.

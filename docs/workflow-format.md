@@ -102,12 +102,15 @@ One entry per report of an agent and per message of the maintainer, numbered by 
 
 An entry has `n`, `from`, the name of an agent or `maintainer`, `at`, then a `report` or `words`. `at` is the time flow
 wrote the entry, in UTC, to the second. An older journal has none. It is only shown: it is not in the memory, and no
-guard reads it. A message has `to` when the
-maintainer speaks first, `answers` when it answers the question of an agent, or `state` when it sends the run to that
-state. Its `words` are then empty when the maintainer said none. A report has `answers` too when it answers the question
-of an agent: see "A question to another task".
+guard reads it. A message has `to` when the maintainer speaks first, `answers` when it answers the question of an agent,
+or `state` when it sends the run to that state. Its `words` are then empty when the maintainer said none. A report has
+`answers` too when it answers the question of an agent: see "A question to another task".
 
 No expression reads it: flow rebuilds from it the memory of the run, which they read.
+
+`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a kind of point, it gives
+only the reports that hold points of that kind, each with those points only, over the whole run: the messages are left
+out.
 
 What flow needs to go on after a stop, such as the task under way and its terminal, is kept apart: no guard sees it.
 
@@ -410,7 +413,7 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 | Address | For | Tools |
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report` |
-| `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
+| `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_journal`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
 
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
 are no tools: the agent does not see them.
@@ -444,9 +447,10 @@ are no tools: the agent does not see them.
   changes in no commit stays, and so does the run: `runs_clean` says why, and is called again once they are in a
   commit. Its branch goes only when it is merged. After `runs_stop`, all stays, until `runs_clean` too.
 - **A cleaned run leaves every list**: `runs_join`, `runs_list` and the page. Its folder, with its journal, goes to
-  `cleaned/`, in the folder of the runs, where flow does not look for runs. A new run of its subject never takes its name,
-  which is the one of its branch: Orca keeps a branch that is not merged. `runs_clean` refuses a run that is not over:
-  `runs_stop` comes first. A stopped run keeps the worktree that flow made too: no other run has it until the clean.
+  `cleaned/`, in the folder of the runs, where flow does not look for runs. `runs_journal` still reads it, by the name
+  of its folder there. A new run of its subject never takes its name, which is the one of its branch: Orca keeps a
+  branch that is not merged. `runs_clean` refuses a run that is not over: `runs_stop` comes first. A stopped run keeps
+  the worktree that flow made too: no other run has it until the clean.
 - **A run that is over is opened without its workflow**, when its files are gone or wrong: it needs it only to go on,
   and `runs_restart` reads it again then, and says why when it cannot. It is listed, and keeps its worktree, until the
   clean. One whose own file cannot be read is left out, and told at each start of flow: `runs_clean` still removes the

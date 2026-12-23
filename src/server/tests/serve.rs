@@ -255,6 +255,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
             "runs_start",
             "runs_show",
             "runs_clean",
+            "runs_journal",
             "runs_restart",
             "runs_say",
             "runs_stop",
@@ -536,6 +537,23 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         json!({"n": last["n"], "from": "maintainer", "state": "Write", "words": "Write it again."})
     );
 
+    // Its journal, as flow wrote it, with the time of each entry.
+    let entries = flow
+        .call(Caller::Maintainer, "runs_journal", run.clone())
+        .await
+        .expect("the journal");
+    let written: Vec<Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect();
+    let entries = entries.as_array().expect("a list");
+
+    assert_eq!(*entries, written);
+    assert!(
+        entries.iter().all(|entry| entry["at"].is_string()),
+        "{entries:?}"
+    );
+
     let words = json!({"run": "flow-12", "body": "x"});
     let error = flow
         .call(Caller::Maintainer, "runs_restart", words)
@@ -586,6 +604,37 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         .expect("the runs");
 
     assert_eq!(listed, json!([]));
+
+    // Its journal is still read, from `cleaned/`, and with the points of a kind only.
+    let cleaned = flow
+        .call(Caller::Maintainer, "runs_journal", run.clone())
+        .await
+        .expect("the journal of a cleaned run");
+
+    assert_eq!(cleaned.as_array(), Some(entries));
+
+    let questions = json!({"run": "flow-12", "points": "question"});
+    let questions = flow
+        .call(Caller::Maintainer, "runs_journal", questions)
+        .await
+        .expect("the questions");
+    let reports = questions.as_array().expect("a list");
+
+    assert!(!reports.is_empty(), "{questions}");
+    assert!(reports.iter().all(|entry| {
+        let points = entry["report"]["points"].as_array().expect("points");
+
+        !points.is_empty() && points.iter().all(|point| point["kind"] == "question")
+    }));
+
+    let unknown = json!({"run": "flow-99"});
+    let error = flow
+        .call(Caller::Maintainer, "runs_journal", unknown)
+        .await
+        .expect_err("no run");
+
+    assert!(error.contains("flow has no run"), "{error}");
+
     flow.call(Caller::Maintainer, "runs_clean", run)
         .await
         .expect_err("it is gone");

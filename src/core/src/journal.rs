@@ -114,6 +114,21 @@ pub fn read(path: &Path) -> io::Result<Vec<Entry>> {
     Ok(entries)
 }
 
+/// The reports of `entries` that hold points of the kind `kind`, each with those points only. The messages of the
+/// maintainer are left out, and the rest of each report stays as it is.
+pub fn with_points(entries: Vec<Entry>, kind: &str) -> Vec<Entry> {
+    let kept = entries.into_iter().filter_map(|mut entry| {
+        let What::Report { report, .. } = &mut entry.what else {
+            return None;
+        };
+
+        report.points.retain(|point| point.kind == kind);
+        (!report.points.is_empty()).then_some(entry)
+    });
+
+    kept.collect()
+}
+
 /// The entries of `bytes`, the content of the journal at `path`, and the length of what holds them: a last line with no
 /// end is left out, as flow stopped while it wrote it.
 fn parse(path: &Path, bytes: &[u8]) -> io::Result<(Vec<Entry>, u64)> {

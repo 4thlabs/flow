@@ -1482,8 +1482,11 @@ pub(crate) async fn new_folder_but(
     }
 }
 
+/// The file of the journal, in the folder of a run.
+pub(crate) const JOURNAL: &str = "journal.jsonl";
+
 async fn open_journal(folder: &Path) -> Result<Arc<Mutex<Journal>>, RunError> {
-    let file = folder.join("journal.jsonl");
+    let file = folder.join(JOURNAL);
     let path = file.clone();
     let journal = blocking(move || Journal::open(&path)).await;
 

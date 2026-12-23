@@ -1942,6 +1942,66 @@ async fn a_run_is_cleaned_once_the_maintainer_is_done_with_it() {
 }
 
 #[tokio::test]
+async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![finding()]).await;
+    drop(run);
+
+    let journal = |points: Option<&'static str>| {
+        let runs = &runs;
+        let name = name.clone();
+
+        async move {
+            let journal = runs.journal(&name, points).await;
+
+            journal.expect("it is there").expect("it reads")
+        }
+    };
+    let under_way = journal(None).await;
+
+    assert_eq!(under_way.len(), 1);
+    assert!(under_way[0].at.is_some());
+
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+
+    let whole = run.entries();
+
+    drop(run);
+    assert_eq!(journal(None).await, whole);
+    assert_eq!(journal(Some("finding")).await, whole[..1]);
+    assert_eq!(journal(Some("follow_up")).await, []);
+
+    runs.clean(&name)
+        .await
+        .expect("it is there")
+        .expect("it is cleaned");
+
+    // The run is in no list, and its journal is read from `cleaned/`.
+    assert!(runs.names().is_empty());
+    assert_eq!(journal(None).await, whole);
+    assert_eq!(journal(Some("finding")).await, whole[..1]);
+
+    for name in [
+        "flow-13",
+        "..",
+        ".",
+        "cleaned",
+        "flow-12/",
+        "./flow-12",
+        "a/b",
+        "",
+    ] {
+        assert!(runs.journal(name, None).await.is_none(), "{name:?}");
+    }
+}
+
+#[tokio::test]
 async fn an_ended_run_keeps_its_place_in_the_order_of_the_queue() {
     let (place, stage) = (Place::new(), Stage::default());
 

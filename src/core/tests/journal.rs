@@ -4,9 +4,9 @@ use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
 
-use flow_api::{Outcome, Report};
+use flow_api::{Outcome, Point, Report, Said};
 use flow_core::Journal;
-use flow_core::journal::{MAINTAINER, What, read, reports};
+use flow_core::journal::{MAINTAINER, What, read, reports, with_points};
 use tempfile::TempDir;
 
 /// A new folder, removed at the end of the test, and the path of a journal in it.
@@ -373,4 +373,43 @@ fn a_guard_can_count_with_the_number_of_an_entry() {
         .expect("a value");
 
     assert_eq!(guard.execute(&context), Ok(cel::Value::Bool(true)));
+}
+
+/// Only the reports with points of the kind, each with those points only: the rest of each entry stays.
+#[test]
+fn the_points_of_a_kind_are_kept_over_the_whole_journal() {
+    let point = |kind: &str| Point::new(kind, [("text", Said::from(kind))]);
+    let with = |points: Vec<Point>, answers: Option<&str>| What::Report {
+        report: Report {
+            task: "code".to_owned(),
+            outcome: Outcome::Done,
+            head: "abc".to_owned(),
+            summary: "x".to_owned(),
+            points,
+        },
+        answers: answers.map(str::to_owned),
+    };
+    let (_folder, path) = folder();
+    let mut journal = Journal::open(&path).expect("a new journal");
+
+    for (from, what) in [
+        ("dev", with(vec![point("finding"), point("question")], None)),
+        (MAINTAINER, message("x")),
+        ("dev", with(vec![point("finding")], None)),
+        ("lead", with(vec![point("question")], Some("dev"))),
+        ("dev", with(Vec::new(), None)),
+    ] {
+        journal.push(from, what).expect("written");
+    }
+
+    let entries = journal.entries().to_vec();
+    let kept = with_points(entries.clone(), "question");
+    let mut first = entries[0].clone();
+
+    if let What::Report { report, .. } = &mut first.what {
+        report.points.remove(0);
+    }
+
+    assert_eq!(kept, [first, entries[3].clone()]);
+    assert_eq!(with_points(entries, "none"), []);
 }
