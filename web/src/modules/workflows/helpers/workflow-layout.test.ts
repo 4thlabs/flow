@@ -1,6 +1,84 @@
 import { describe, expect, it } from "vitest";
+import type { WorkflowDetail } from "#libs/api";
 import { asking, reviewed } from "#mock/workflows.ts";
-import { askedSize, layoutWorkflow, pathThrough, stateSize } from "#modules/workflows/helpers/workflow-layout.ts";
+import {
+  askedSize,
+  layoutWorkflow,
+  pathThrough,
+  stateSize,
+  type PlacedQuestion,
+  type PlacedState,
+  type Point,
+} from "#modules/workflows/helpers/workflow-layout.ts";
+
+/** The straight pieces of a question, from one of its points to the next. */
+function segments(question: PlacedQuestion): [Point, Point][] {
+  return question.points.slice(1).map((point, index) => [question.points[index] ?? point, point]);
+}
+
+/** Whether a straight piece goes into the box of `placed`: along its border is not in it. */
+function meets([from, to]: [Point, Point], placed: PlacedState): boolean {
+  return (
+    Math.min(from.x, to.x) < placed.x + stateSize.width &&
+    Math.max(from.x, to.x) > placed.x &&
+    Math.min(from.y, to.y) < placed.y + stateSize.height &&
+    Math.max(from.y, to.y) > placed.y
+  );
+}
+
+/** Whether `point` is on the border of the box of `placed`. */
+function isOnBorder(point: Point | undefined, placed: PlacedState | undefined): boolean {
+  if (point === undefined || placed === undefined) {
+    return false;
+  }
+
+  const right = placed.x + stateSize.width;
+  const bottom = placed.y + stateSize.height;
+  const isWithinX = point.x >= placed.x && point.x <= right;
+  const isWithinY = point.y >= placed.y && point.y <= bottom;
+
+  return (
+    (isWithinX && (point.y === placed.y || point.y === bottom)) ||
+    (isWithinY && (point.x === placed.x || point.x === right))
+  );
+}
+
+/** The x of each piece of `question` that goes down. */
+function downs(question: PlacedQuestion): number[] {
+  return segments(question).flatMap(([from, to]) => (from.x === to.x && from.y !== to.y ? [from.x] : []));
+}
+
+/** A workflow whose `Up` and `Down` are in one column, after `Start`, and whose task `task` asks `advise`. */
+function column(task: string | undefined): WorkflowDetail {
+  const named = (name: string) => ({
+    name,
+    agent: "one",
+    asks: name === task ? [{ task: "advise", times: 1 }] : [],
+  });
+
+  return {
+    name: "column",
+    description: "Two states in one column.",
+    first: "Start",
+    states: [
+      { name: "Down", task: "down", agent: "one", next: [{ id: "D1", to: "End" }] },
+      { name: "End", next: [] },
+      {
+        name: "Start",
+        task: "start",
+        agent: "one",
+        next: [
+          { id: "S1", if: "true", to: "Up" },
+          { id: "S2", to: "Down" },
+        ],
+      },
+      { name: "Up", task: "up", agent: "one", next: [{ id: "U1", to: "End" }] },
+    ],
+    tasks: [{ ...named("advise"), agent: "sage" }, named("down"), named("start"), named("up")],
+    agents: [],
+    lets: [],
+  };
+}
 
 describe("layoutWorkflow", () => {
   it("places the states from left to right, from the first one", () => {
@@ -87,21 +165,66 @@ describe("layoutWorkflow, with the tasks asked", () => {
 
     for (const question of questions) {
       const target = asked.find(placed => placed.task.name === question.task);
-      const start = question.points[0];
       const end = question.points.at(-1);
 
-      expect(start?.y).toBe((lead?.y ?? Number.NaN) + stateSize.height);
-      expect(start?.x).toBeGreaterThan(lead?.x ?? Number.NaN);
-      expect(start?.x).toBeLessThan((lead?.x ?? Number.NaN) + stateSize.width);
+      expect(isOnBorder(question.points[0], lead)).toBe(true);
       expect(end?.y).toBe(target?.y);
       expect(end?.x).toBeGreaterThan(target?.x ?? Number.NaN);
       expect(end?.x).toBeLessThan((target?.x ?? Number.NaN) + askedSize.width);
       expect(question.label.y).toBeLessThan(target?.y ?? Number.NaN);
     }
 
-    // Each leaves its state at a place of its own, and runs along a lane of its own.
-    expect(new Set(questions.map(placed => placed.points[0]?.x)).size).toBe(3);
-    expect(new Set(questions.map(placed => placed.points[2]?.y)).size).toBe(3);
+    // Each leaves its state at a place of its own, and runs along a lane of its own, just before its last turn.
+    expect(new Set(questions.map(placed => `${placed.points[0]?.x} ${placed.points[0]?.y}`)).size).toBe(3);
+    expect(new Set(questions.map(placed => placed.points.at(-3)?.y)).size).toBe(3);
+  });
+
+  it("goes round a state below the one that asks, by its side", () => {
+    const { states } = layoutWorkflow(column(undefined));
+
+    const [upper, lower] = states
+      .filter(placed => placed.state.name === "Up" || placed.state.name === "Down")
+      .toSorted((one, other) => one.y - other.y);
+
+    // The two states are in one column: a line straight down from the upper one would go through the lower one.
+    expect(lower).toBeDefined();
+    expect(upper?.x).toBe(lower?.x);
+
+    const { questions } = layoutWorkflow(column(upper?.state.task ?? undefined));
+
+    expect(questions.map(question => question.from)).toEqual([upper?.state.name]);
+
+    for (const question of questions) {
+      expect(isOnBorder(question.points[0], upper)).toBe(true);
+      expect(segments(question).filter(piece => lower !== undefined && meets(piece, lower))).toEqual([]);
+    }
+  });
+
+  it("crosses no state but its own", () => {
+    for (const workflow of [asking, column("up"), column("down"), column("start")]) {
+      const { states, questions } = layoutWorkflow(workflow);
+
+      for (const question of questions) {
+        const others = states.filter(placed => placed.state.name !== question.from);
+
+        expect(others.filter(placed => segments(question).some(piece => meets(piece, placed)))).toEqual([]);
+      }
+    }
+  });
+
+  it("comes to its task off the lines of the others that go down", () => {
+    const { questions } = layoutWorkflow(asking);
+
+    for (const question of questions) {
+      const end = question.points.at(-1)?.x ?? Number.NaN;
+
+      const near = questions
+        .filter(other => other !== question)
+        .flatMap(downs)
+        .filter(x => Math.abs(x - end) < 16);
+
+      expect(near).toEqual([]);
+    }
   });
 
   it("gives a question to each state whose task asks, toward one node per task asked", () => {

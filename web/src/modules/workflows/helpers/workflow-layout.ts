@@ -138,37 +138,68 @@ function spread(start: number, length: number, count: number): number[] {
   return Array.from({ length: count }, (_, index) => start + (length * (index + 1)) / (count + 1));
 }
 
-/**
- * The line of a question: down from `start` to its lane at `lane`, along it, then down to `end`, with round corners,
- * so that it leaves its state and comes to its task straight.
- */
-function questionPoints(start: Point, lane: number, end: Point): Point[] {
-  const distance = Math.abs(end.x - start.x);
+/** A box of the drawing, which a question goes round: `x` and `y` are its top left corner. */
+type Box = { x: number; y: number; width: number; height: number };
 
-  if (distance < 1) {
-    return [start, end];
+/**
+ * The points of a line that turns at `corners`, square, with a point on each side of each turn, so that `pathThrough`
+ * rounds it there only: the line stays straight between its turns.
+ */
+function roundCorners(corners: readonly Point[]): Point[] {
+  const distinct = corners.filter((point, index) => {
+    const previous = corners[index - 1];
+
+    return previous === undefined || previous.x !== point.x || previous.y !== point.y;
+  });
+
+  const [first, ...rest] = distinct;
+  const last = rest.at(-1);
+
+  if (first === undefined || last === undefined) {
+    return distinct;
   }
 
-  const side = Math.sign(end.x - start.x);
-  const radius = Math.min(cornerRadius, distance / 2);
+  const turns = rest.slice(0, -1).flatMap((corner, index) => {
+    const before = distinct[index] ?? first;
+    const after = distinct[index + 2] ?? last;
+    const into = { x: Math.sign(corner.x - before.x), y: Math.sign(corner.y - before.y) };
+    const out = { x: Math.sign(after.x - corner.x), y: Math.sign(after.y - corner.y) };
 
-  return [
-    start,
-    { x: start.x, y: lane - radius },
-    { x: start.x, y: lane },
-    { x: start.x + side * radius, y: lane },
-    { x: end.x - side * radius, y: lane },
-    { x: end.x, y: lane },
-    { x: end.x, y: lane + radius },
-    end,
-  ];
+    if (into.x === out.x && into.y === out.y) {
+      return [];
+    }
+
+    const radius = Math.min(
+      cornerRadius,
+      (Math.abs(corner.x - before.x) + Math.abs(corner.y - before.y)) / 2,
+      (Math.abs(after.x - corner.x) + Math.abs(after.y - corner.y)) / 2,
+    );
+
+    return [
+      { x: corner.x - into.x * radius, y: corner.y - into.y * radius },
+      corner,
+      { x: corner.x + out.x * radius, y: corner.y + out.y * radius },
+    ];
+  });
+
+  return [first, ...turns, last];
 }
+
+/** The least space between the end of a question and a line of another that goes down beside it. */
+const endSpacing = 16;
+
+/** The space beside a state on the side of the drawing, where no other column is. */
+const sideMargin = 16;
 
 /**
  * Where each task asked and each question of `workflow` is drawn, once its states and its ways out are placed: they
  * stay where they are, and each task asked goes in a band below them, under the states that ask it, with none over
  * another. Each question has its lane between them, the longest the highest, so that the lines from one state do not
- * cross; it leaves its state, and comes to its task, at a place of its own, and its count is just above its task.
+ * cross, and its count is just above its task.
+ *
+ * A question leaves its state at a place of its own: by the bottom, or, when a state is below its own, by the side
+ * nearer its task, down the space between two columns, so that it crosses no other state. It comes to its task at a
+ * place of its own too, apart from the lines that go down beside it, so that two lines never read as one.
  */
 function layoutQuestions(
   workflow: WorkflowDetail,
@@ -178,14 +209,19 @@ function layoutQuestions(
   const tasks = new Map(workflow.tasks.map(task => [task.name, task]));
   const asksOf = (placed: PlacedState) => tasks.get(placed.state.task ?? "")?.asks ?? [];
   const centre = (placed: PlacedState) => placed.x + stateSize.width / 2;
+  const stateBox = (placed: PlacedState): Box => ({ x: placed.x, y: placed.y, ...stateSize });
+
+  const labelBoxes = transitions.map(placed => {
+    const size = labelSize(placed.transition);
+
+    return { x: placed.label.x - size.width / 2, y: placed.label.y - size.height / 2, ...size };
+  });
 
   const bottom = Math.max(
     0,
     ...states.map(placed => placed.y + stateSize.height),
-    ...transitions.flatMap(placed => [
-      ...placed.points.map(point => point.y),
-      placed.label.y + labelSize(placed.transition).height / 2,
-    ]),
+    ...transitions.map(placed => Math.max(...placed.points.map(point => point.y))),
+    ...labelBoxes.map(box => box.y + box.height),
   );
 
   const left = Math.min(...states.map(placed => placed.x));
@@ -227,45 +263,135 @@ function layoutQuestions(
     return target === undefined ? [] : [{ placed, ask, target }];
   });
 
-  // Each line leaves its state in the order of where it goes, and comes to its task in the order of where it is from.
-  const starts = new Map(
-    states.flatMap(placed => {
-      const leaving = lines
-        .filter(line => line.placed === placed)
-        .toSorted((one, other) => one.target.x - other.target.x);
+  type Line = (typeof lines)[number];
 
-      const places = spread(placed.x, stateSize.width, leaving.length);
+  const targetCentre = (line: Line) => line.target.x + askedSize.width / 2;
 
-      return leaving.map((line, index) => [line, places[index] ?? centre(placed)] as const);
-    }),
-  );
+  // A state with another below it: a line from its bottom would go through that one.
+  const isAbove = (placed: PlacedState) =>
+    states.some(
+      other =>
+        other !== placed &&
+        other.y > placed.y &&
+        other.x < placed.x + stateSize.width &&
+        other.x + stateSize.width > placed.x,
+    );
 
-  const ends = new Map(
-    asked.flatMap(target => {
-      const coming = lines
-        .filter(line => line.target === target)
-        .toSorted((one, other) => (starts.get(one) ?? 0) - (starts.get(other) ?? 0));
+  const side = (line: Line) =>
+    isAbove(line.placed) ? (targetCentre(line) < centre(line.placed) ? "left" : "right") : "bottom";
 
-      const places = spread(target.x, askedSize.width, coming.length);
+  // Where each line leaves its state, and the x of the line that goes down from there to its lane.
+  const starts = new Map<Line, Point>();
+  const downs = new Map<Line, number>();
 
-      return coming.map((line, index) => [line, places[index] ?? target.x + askedSize.width / 2] as const);
-    }),
-  );
+  for (const placed of states) {
+    const leaving = lines
+      .filter(line => line.placed === placed && side(line) === "bottom")
+      .toSorted((one, other) => one.target.x - other.target.x);
 
-  const span = (line: (typeof lines)[number]) => Math.abs((ends.get(line) ?? 0) - (starts.get(line) ?? 0));
+    const places = spread(placed.x, stateSize.width, leaving.length);
+
+    for (const [index, line] of leaving.entries()) {
+      const x = places[index] ?? centre(placed);
+
+      starts.set(line, { x, y: placed.y + stateSize.height });
+      downs.set(line, x);
+    }
+  }
+
+  // The lines by a side go down the space beside it, up to the nearest box of the next column, each at an x of its
+  // own: the one that leaves the highest the farthest, so that none crosses another as it leaves.
+  for (const way of ["left", "right"] as const) {
+    const edgeOf = (placed: PlacedState) => (way === "right" ? placed.x + stateSize.width : placed.x);
+    const leaving = lines.filter(line => side(line) === way);
+
+    for (const edge of new Set(leaving.map(line => edgeOf(line.placed)))) {
+      const group = leaving.filter(line => edgeOf(line.placed) === edge);
+
+      const reach = (line: Line) => {
+        const near = [...states.map(stateBox), ...labelBoxes]
+          .filter(box => box.y < bottom && box.y + box.height > line.placed.y)
+          .flatMap(box => {
+            if (way === "right") {
+              return box.x >= edge ? [box.x] : [];
+            }
+
+            return box.x + box.width <= edge ? [box.x + box.width] : [];
+          });
+
+        return way === "right" ? Math.min(edge + 2 * sideMargin, ...near) : Math.max(edge - 2 * sideMargin, ...near);
+      };
+
+      const far = way === "right" ? Math.min(...group.map(reach)) : Math.max(...group.map(reach));
+
+      const sorted = group.toSorted(
+        (one, other) =>
+          one.placed.y - other.placed.y ||
+          (way === "right" ? targetCentre(other) - targetCentre(one) : targetCentre(one) - targetCentre(other)),
+      );
+
+      const places = spread(Math.min(edge, far), Math.abs(far - edge), sorted.length);
+      const farthestFirst = way === "right" ? places.toReversed() : places;
+
+      for (const [index, line] of sorted.entries()) {
+        downs.set(line, farthestFirst[index] ?? edge);
+      }
+
+      for (const placed of new Set(sorted.map(line => line.placed))) {
+        const own = sorted.filter(line => line.placed === placed);
+        const heights = spread(placed.y + stateSize.height / 2, stateSize.height / 2, own.length);
+
+        for (const [index, line] of own.entries()) {
+          starts.set(line, { x: edge, y: heights[index] ?? placed.y + stateSize.height / 2 });
+        }
+      }
+    }
+  }
+
+  // Each line comes to its task in the order of where it goes down from, then off the lines that go down near it.
+  const ends = new Map<Line, number>();
+
+  for (const target of asked) {
+    const coming = lines
+      .filter(line => line.target === target)
+      .toSorted((one, other) => (downs.get(one) ?? 0) - (downs.get(other) ?? 0));
+
+    const places = spread(target.x, askedSize.width, coming.length);
+
+    for (const [index, line] of coming.entries()) {
+      const wished = places[index] ?? targetCentre(line);
+
+      const others = [
+        ...lines.filter(other => other !== line).flatMap(other => downs.get(other) ?? []),
+        ...ends.values(),
+      ];
+
+      const candidates = Array.from({ length: askedSize.width / 4 + 1 }, (_, step) => target.x + step * 4).filter(
+        x => x >= target.x + endSpacing && x <= target.x + askedSize.width - endSpacing,
+      );
+
+      const clear = candidates.filter(x => others.every(other => Math.abs(other - x) >= endSpacing));
+      const nearest = clear.toSorted((one, other) => Math.abs(one - wished) - Math.abs(other - wished))[0];
+
+      ends.set(line, nearest ?? wished);
+    }
+  }
+
+  const span = (line: Line) => Math.abs((ends.get(line) ?? 0) - (downs.get(line) ?? 0));
   const lanes = lines.toSorted((one, other) => span(other) - span(one));
 
   const questions = lines.map(line => {
     const { placed, ask, target } = line;
-    const start = { x: starts.get(line) ?? centre(placed), y: placed.y + stateSize.height };
-    const end = { x: ends.get(line) ?? target.x + askedSize.width / 2, y: target.y };
+    const start = starts.get(line) ?? { x: centre(placed), y: placed.y + stateSize.height };
+    const down = downs.get(line) ?? start.x;
+    const end = { x: ends.get(line) ?? targetCentre(line), y: target.y };
     const lane = bottom + laneGap + lanes.indexOf(line) * laneSpacing;
 
     return {
       from: placed.state.name,
       task: ask.task,
       times: ask.times,
-      points: questionPoints(start, lane, end),
+      points: roundCorners([start, { x: down, y: start.y }, { x: down, y: lane }, { x: end.x, y: lane }, end]),
       label: { x: end.x, y: end.y - askedGap / 2 + laneSpacing / 2 },
     };
   });
