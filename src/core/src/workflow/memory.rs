@@ -68,10 +68,19 @@ struct Silence {
     words: &'static str,
 }
 
+/// A message of the maintainer as an expression sees it: its entry without `at`, which no guard reads.
+#[derive(Serialize)]
+struct Message<'a> {
+    n: i64,
+    from: &'a str,
+    #[serde(flatten)]
+    what: &'a What,
+}
+
 /// What an entry of the journal is to the memory.
 enum Remembered<'a> {
     Report(Numbered<'a>),
-    Message(&'a Entry),
+    Message(Message<'a>),
 }
 
 impl Remembered<'_> {
@@ -87,7 +96,7 @@ impl Remembered<'_> {
     fn value(&self) -> Value {
         match self {
             Remembered::Report(numbered) => value_of(numbered),
-            Remembered::Message(entry) => value_of(entry),
+            Remembered::Message(message) => value_of(message),
         }
     }
 }
@@ -105,7 +114,11 @@ fn remembered(entry: &Entry) -> Option<Remembered<'_>> {
         }
         What::Report { .. } => None,
         What::Message { .. } | What::Answer { .. } | What::Restart { .. } => {
-            Some(Remembered::Message(entry))
+            Some(Remembered::Message(Message {
+                n: entry.n,
+                from: &entry.from,
+                what: &entry.what,
+            }))
         }
     }
 }
@@ -349,6 +362,7 @@ keys = { id = "text: Its name." }
             .map(|(what, n)| Entry {
                 n,
                 from: words("agent"),
+                at: None,
                 what,
             })
             .collect()
@@ -510,5 +524,56 @@ keys = { id = "text: Its name." }
 
         memory.follow(&other);
         assert_rebuilt(&memory, &other, &workflow);
+    }
+
+    /// `at` is only shown: a guard sees an entry as it did before flow wrote the time.
+    #[test]
+    fn the_time_of_an_entry_is_not_in_the_memory() {
+        let workflow = Workflow::parse(WORKFLOW).expect("a workflow");
+        let timed = |what: What, n: i64| Entry {
+            n,
+            from: MAINTAINER.to_owned(),
+            at: Some("2026-12-23T10:04:05Z".to_owned()),
+            what,
+        };
+        let journal = [
+            timed(report("write", Outcome::Done, None), 1),
+            timed(
+                What::Message {
+                    to: "writer".to_owned(),
+                    words: "go on".to_owned(),
+                },
+                2,
+            ),
+        ];
+        let mut memory = workflow.memory();
+
+        memory.follow(&journal);
+
+        let mut context = cel::Context::default();
+
+        context.add_variable_from_value(
+            LAST,
+            Value::try_from(&memory.last as &dyn Val).expect("a value"),
+        );
+        context.add_variable_from_value(
+            ALL,
+            Value::try_from(&memory.all as &dyn Val).expect("a value"),
+        );
+
+        for (expression, expected) in [
+            ("has(last.maintainer.words)", true),
+            ("has(last.maintainer.at)", false),
+            ("all.maintainer.exists(m, has(m.at))", false),
+            ("has(last.write.at)", false),
+        ] {
+            let program = cel::Program::compile(expression).expect("CEL");
+
+            assert_eq!(
+                program.execute(&context),
+                Ok(Value::Bool(expected)),
+                "{expression}"
+            );
+        }
     }
 }

@@ -10,6 +10,8 @@ publish.workspace = true
 cel = { version = "0.16.1", default-features = false, features = ["json"] }
 # The report of an agent.
 flow-api = { path = "../api" }
+# The time flow writes each entry of the journal.
+jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 # The form of a workflow file, and of the journal.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 # The lines of the journal.

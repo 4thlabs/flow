@@ -1,11 +1,12 @@
 //! Writes a journal, and reads it again.
 
 use std::fs;
+use std::io::Write;
 use std::path::PathBuf;
 
 use flow_api::{Outcome, Report};
 use flow_core::Journal;
-use flow_core::journal::{MAINTAINER, What, reports};
+use flow_core::journal::{MAINTAINER, What, read, reports};
 use tempfile::TempDir;
 
 /// A new folder, removed at the end of the test, and the path of a journal in it.
@@ -84,10 +85,113 @@ fn an_entry_has_the_form_of_the_note() {
         .push(MAINTAINER, restart("Review", "Read it again."))
         .expect("it is written");
 
+    let at = |n: usize| journal.entries()[n].at.clone().expect("a time");
+
     assert_eq!(
         fs::read_to_string(&path).expect("the file"),
-        "{\"n\":1,\"from\":\"maintainer\",\"to\":\"dev\",\"words\":\"Drop this test.\"}\n\
-         {\"n\":2,\"from\":\"maintainer\",\"state\":\"Review\",\"words\":\"Read it again.\"}\n"
+        format!(
+            "{{\"n\":1,\"from\":\"maintainer\",\"at\":\"{}\",\"to\":\"dev\",\"words\":\"Drop this test.\"}}\n\
+             {{\"n\":2,\"from\":\"maintainer\",\"at\":\"{}\",\"state\":\"Review\",\"words\":\"Read it again.\"}}\n",
+            at(0),
+            at(1)
+        )
+    );
+}
+
+/// The time of an entry is in UTC, to the second, such as `2026-12-23T10:04:05Z`.
+fn is_a_time(at: &str) -> bool {
+    let digits =
+        |range: std::ops::Range<usize>| at[range].bytes().all(|byte| byte.is_ascii_digit());
+    let bytes = at.as_bytes();
+
+    at.len() == 20
+        && [
+            (4, b'-'),
+            (7, b'-'),
+            (10, b'T'),
+            (13, b':'),
+            (16, b':'),
+            (19, b'Z'),
+        ]
+        .iter()
+        .all(|&(i, byte)| bytes[i] == byte)
+        && [0..4, 5..7, 8..10, 11..13, 14..16, 17..19]
+            .into_iter()
+            .all(digits)
+}
+
+#[test]
+fn an_entry_has_the_time_flow_wrote_it() {
+    let (_folder, path) = folder();
+    let mut journal = Journal::open(&path).expect("a new journal");
+    let at = journal
+        .push(MAINTAINER, message("x"))
+        .expect("written")
+        .at
+        .clone()
+        .expect("a time");
+
+    assert!(is_a_time(&at), "{at}");
+
+    drop(journal);
+
+    let read = Journal::open(&path).expect("the same journal");
+
+    assert_eq!(read.entries()[0].at.as_deref(), Some(at.as_str()));
+}
+
+#[test]
+fn an_entry_of_an_older_journal_has_no_time() {
+    let (_folder, path) = folder();
+    let line = r#"{"n":1,"from":"maintainer","to":"dev","words":"x"}"#;
+
+    fs::write(&path, format!("{line}\n")).expect("it writes");
+
+    let journal = Journal::open(&path).expect("the journal");
+
+    assert_eq!(journal.entries()[0].at, None);
+    assert_eq!(journal.entries()[0].what, message("x"));
+}
+
+/// The journal of a run that holds it is read too, such as a run under way, as it is kept.
+#[test]
+fn a_journal_is_read_while_it_is_open() {
+    let (_folder, path) = folder();
+    let mut journal = Journal::open(&path).expect("a new journal");
+
+    journal
+        .push("dev", report("code", Outcome::Done))
+        .expect("written");
+    journal.push(MAINTAINER, message("x")).expect("written");
+
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .expect("the file");
+
+    // An entry that flow is writing, not yet whole.
+    file.write_all(br#"{"n":3,"from":"#).expect("a piece");
+
+    assert_eq!(read(&path).expect("it reads"), journal.entries());
+    assert_eq!(
+        fs::read_to_string(&path).expect("the file").lines().count(),
+        3,
+        "nothing is cut"
+    );
+}
+
+#[test]
+fn a_wrong_line_is_refused_with_its_place_when_read() {
+    let (_folder, path) = folder();
+    let first = r#"{"n":1,"from":"maintainer","to":"dev","words":"x"}"#;
+
+    fs::write(&path, format!("{first}\n{first}\n")).expect("the file");
+
+    let error = read(&path).expect_err("a wrong number").to_string();
+
+    assert!(
+        error.contains("journal.jsonl:2: the entry has the number 1"),
+        "{error}"
     );
 }
 

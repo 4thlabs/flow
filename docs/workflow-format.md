@@ -92,15 +92,17 @@ maintainer sends it.
 One entry per report of an agent and per message of the maintainer, numbered by `n`. An agent never writes it: flow does.
 
 ```json
-{"n": 2, "from": "reader", "report": {"task": "check", "outcome": "done", "head": "3e03...", "points": []}}
-{"n": 3, "from": "maintainer", "to": "writer", "words": "Drop this paragraph."}
-{"n": 4, "from": "maintainer", "answers": "reader", "words": "Keep the old title."}
-{"n": 5, "from": "maintainer", "state": "Check", "words": "Check it again, the last change missed the point."}
-{"n": 6, "from": "writer", "report": {"task": "write", "outcome": "needs_answer", "head": "3e03...", "points": [{"kind": "question", "to": "check", "text": "..."}]}}
-{"n": 7, "from": "reader", "answers": "writer", "report": {"task": "check", "outcome": "done", "head": "3e03...", "points": []}}
+{"n": 2, "from": "reader", "at": "2026-12-23T10:04:05Z", "report": {"task": "check", "outcome": "done", "head": "3e03...", "points": []}}
+{"n": 3, "from": "maintainer", "at": "2026-12-23T10:06:12Z", "to": "writer", "words": "Drop this paragraph."}
+{"n": 4, "from": "maintainer", "at": "2026-12-23T10:09:40Z", "answers": "reader", "words": "Keep the old title."}
+{"n": 5, "from": "maintainer", "at": "2026-12-23T10:15:02Z", "state": "Check", "words": "Check it again, the last change missed the point."}
+{"n": 6, "from": "writer", "at": "2026-12-23T10:21:37Z", "report": {"task": "write", "outcome": "needs_answer", "head": "3e03...", "points": [{"kind": "question", "to": "check", "text": "..."}]}}
+{"n": 7, "from": "reader", "at": "2026-12-23T10:24:18Z", "answers": "writer", "report": {"task": "check", "outcome": "done", "head": "3e03...", "points": []}}
 ```
 
-An entry has `n`, `from`, the name of an agent or `maintainer`, then a `report` or `words`. A message has `to` when the
+An entry has `n`, `from`, the name of an agent or `maintainer`, `at`, then a `report` or `words`. `at` is the time flow
+wrote the entry, in UTC, to the second. An older journal has none. It is only shown: it is not in the memory, and no
+guard reads it. A message has `to` when the
 maintainer speaks first, `answers` when it answers the question of an agent, or `state` when it sends the run to that
 state. Its `words` are then empty when the maintainer said none. A report has `answers` too when it answers the question
 of an agent: see "A question to another task".

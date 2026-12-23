@@ -525,10 +525,16 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         (&sent["state"], &sent["status"]),
         (&json!("Write"), &json!("working"))
     );
-    assert!(journal.expect("the journal").ends_with(
-        r#""from":"maintainer","state":"Write","words":"Write it again."}
-"#
-    ),);
+    let journal = journal.expect("the journal");
+    let last = journal.lines().last().expect("an entry");
+    let mut last: Value = serde_json::from_str(last).expect("JSON");
+
+    assert!(last["at"].is_string(), "{last}");
+    last.as_object_mut().expect("an object").remove("at");
+    assert_eq!(
+        last,
+        json!({"n": last["n"], "from": "maintainer", "state": "Write", "words": "Write it again."})
+    );
 
     let words = json!({"run": "flow-12", "body": "x"});
     let error = flow

@@ -1,0 +1,59 @@
+//! The entries of the journal of a run: the reports of its agents and the messages of the maintainer, as flow keeps
+//! them, one on each line.
+
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::Report;
+
+/// An entry of the journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Entry {
+    /// Its place in the journal, from 1. Signed, as CEL takes no number away from an unsigned one.
+    pub n: i64,
+    /// The agent it is from, or `maintainer`.
+    pub from: String,
+    /// The time flow wrote it, in UTC, RFC 3339, to the second, such as `2026-12-23T10:04:05Z`. An older journal has
+    /// none. It is only shown: it is not in the memory of the run, and no guard reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// What it holds.
+    #[serde(flatten)]
+    pub what: What,
+}
+
+/// What an entry holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum What {
+    /// The report of an agent.
+    Report {
+        /// The report, as the agent gave it, with the ids that flow gave to the points that left theirs out.
+        report: Report,
+        /// The agent whose question it answers, when its task was asked by another one: it is then no step of the
+        /// run.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        answers: Option<String>,
+    },
+    /// What the maintainer says to an agent that asked nothing.
+    Message {
+        /// The agent.
+        to: String,
+        /// The maintainer's words.
+        words: String,
+    },
+    /// What the maintainer answers to the question of an agent.
+    Answer {
+        /// The agent that asked.
+        answers: String,
+        /// The maintainer's words.
+        words: String,
+    },
+    /// The maintainer sends the run to a state, where it goes on with its task.
+    Restart {
+        /// The state.
+        state: String,
+        /// The maintainer's words, empty when they said none.
+        words: String,
+    },
+}

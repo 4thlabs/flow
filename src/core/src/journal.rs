@@ -5,8 +5,9 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+pub use flow_api::{Entry, What};
 use flow_api::{Outcome, Report};
-use serde::{Deserialize, Serialize};
+use jiff::Timestamp;
 
 use crate::workflow::{QUESTION, TO};
 
@@ -20,54 +21,6 @@ pub struct Journal {
     /// The length of the file up to the end of its last entry.
     len: u64,
     entries: Vec<Entry>,
-}
-
-/// An entry of the journal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Entry {
-    /// Its place in the journal, from 1. Signed, as CEL takes no number away from an unsigned one.
-    pub n: i64,
-    /// The agent it is from, or [`MAINTAINER`].
-    pub from: String,
-    /// What it holds.
-    #[serde(flatten)]
-    pub what: What,
-}
-
-/// What an entry holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum What {
-    /// The report of an agent.
-    Report {
-        /// The report, as the agent gave it, with the ids that flow gave to the points that left theirs out.
-        report: Report,
-        /// The agent whose question it answers, when its task was asked by another one: it is then no step of the
-        /// run.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        answers: Option<String>,
-    },
-    /// What the maintainer says to an agent that asked nothing.
-    Message {
-        /// The agent.
-        to: String,
-        /// The maintainer's words.
-        words: String,
-    },
-    /// What the maintainer answers to the question of an agent.
-    Answer {
-        /// The agent that asked.
-        answers: String,
-        /// The maintainer's words.
-        words: String,
-    },
-    /// The maintainer sends the run to a state, where it goes on with its task.
-    Restart {
-        /// The state.
-        state: String,
-        /// The maintainer's words, empty when they said none.
-        words: String,
-    },
 }
 
 impl Journal {
@@ -100,28 +53,7 @@ impl Journal {
 
         file.read_to_end(&mut bytes)?;
 
-        let end = bytes.iter().rposition(|&byte| byte == b'\n');
-        let kept = &bytes[..end.map_or(0, |end| end + 1)];
-        let mut entries = Vec::new();
-
-        for line in kept.split_inclusive(|&byte| byte == b'\n') {
-            let n = entries.len() as i64 + 1;
-            let refused = |why: String| {
-                let why = format!("{}:{n}: {why}", path.display());
-
-                io::Error::new(io::ErrorKind::InvalidData, why)
-            };
-            let entry: Entry =
-                serde_json::from_slice(line).map_err(|error| refused(error.to_string()))?;
-
-            if entry.n != n {
-                return Err(refused(format!("the entry has the number {}", entry.n)));
-            }
-
-            entries.push(entry);
-        }
-
-        let len = kept.len() as u64;
+        let (entries, len) = parse(path, &bytes)?;
 
         Ok(Self { file, len, entries })
     }
@@ -136,6 +68,7 @@ impl Journal {
         let entry = Entry {
             n: self.entries.len() as i64 + 1,
             from: from.into(),
+            at: Some(format!("{:.0}", Timestamp::now())),
             what,
         };
         let mut line = serde_json::to_vec(&entry)?;
@@ -166,6 +99,46 @@ impl Journal {
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }
+}
+
+/// Reads the journal kept in the file at `path`, as [`Journal::open`] does, with no lock and no write: a run that holds
+/// it open may still be writing it. A last line with no end is left out.
+///
+/// # Errors
+///
+/// When the file cannot be read, or when a line of it is not the next entry.
+pub fn read(path: &Path) -> io::Result<Vec<Entry>> {
+    let bytes = std::fs::read(path)?;
+    let (entries, _) = parse(path, &bytes)?;
+
+    Ok(entries)
+}
+
+/// The entries of `bytes`, the content of the journal at `path`, and the length of what holds them: a last line with no
+/// end is left out, as flow stopped while it wrote it.
+fn parse(path: &Path, bytes: &[u8]) -> io::Result<(Vec<Entry>, u64)> {
+    let end = bytes.iter().rposition(|&byte| byte == b'\n');
+    let kept = &bytes[..end.map_or(0, |end| end + 1)];
+    let mut entries = Vec::new();
+
+    for line in kept.split_inclusive(|&byte| byte == b'\n') {
+        let n = entries.len() as i64 + 1;
+        let refused = |why: String| {
+            let why = format!("{}:{n}: {why}", path.display());
+
+            io::Error::new(io::ErrorKind::InvalidData, why)
+        };
+        let entry: Entry =
+            serde_json::from_slice(line).map_err(|error| refused(error.to_string()))?;
+
+        if entry.n != n {
+            return Err(refused(format!("the entry has the number {}", entry.n)));
+        }
+
+        entries.push(entry);
+    }
+
+    Ok((entries, kept.len() as u64))
 }
 
 impl Drop for Journal {

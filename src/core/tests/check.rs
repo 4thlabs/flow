@@ -77,6 +77,7 @@ fn journal() -> Vec<Entry> {
         journal.push(Entry {
             n: journal.len() as i64 + 1,
             from: "writer".to_owned(),
+            at: None,
             what: What::Report {
                 report,
                 answers: None,
@@ -374,6 +375,7 @@ fn add(journal: &mut Vec<Entry>, report: Report, answers: Option<&str>) {
     journal.push(Entry {
         n: journal.len() as i64 + 1,
         from: "writer".to_owned(),
+        at: None,
         what: What::Report {
             report,
             answers: answers.map(str::to_owned),
@@ -484,6 +486,7 @@ fn a_task_asks_another_one_as_many_times_as_it_may() {
     journal.push(Entry {
         n: journal.len() as i64 + 1,
         from: "maintainer".to_owned(),
+        at: None,
         what: What::Restart {
             state: "Proofread".to_owned(),
             words: String::new(),
