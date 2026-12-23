@@ -1,0 +1,23 @@
+[package]
+name = "flow-test"
+description = "The tests of a workflow: the cases of its `cases.toml`, then random runs with made-up reports."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The engine, whose workflows the cases and the runs go through.
+flow-core = { path = "../core", default-features = false }
+# The reports that the made-up agents give.
+flow-api = { path = "../api", default-features = false }
+# The form of `cases.toml`.
+serde = { version = "1", default-features = false, features = ["derive", "std"] }
+# `cases.toml`, and its points.
+toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+
+[dev-dependencies]
+# The folder of a small workflow.
+tempfile = "3"
+
+[lints]
+workspace = true

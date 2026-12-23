@@ -512,8 +512,9 @@ left out, and writes that type to the journal, never the agent's JSON.
 
 ## The cases
 
-`cases.toml`, next to `workflow.toml`, holds what the tests of `flow-core` check of a workflow. flow itself never reads
-it, and no test of the engine reads a workflow of `workflows/`: a change of a workflow changes its folder only.
+`cases.toml`, next to `workflow.toml`, holds what the crate `flow-test` checks of a workflow, which the tests of
+`flow-core` call. flow itself never reads it, and no test of the engine reads a workflow of `workflows/`: a change of a
+workflow changes its folder only.
 
 | Key | What it is |
 | --- | --- |

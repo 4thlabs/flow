@@ -1,45 +1,16 @@
-//! The folders of the workflows that the tests of the workflows read, and the cases that each one gives in its
-//! `cases.toml`.
+//! The cases of a workflow, given in its `cases.toml`: the transition that a run takes from a state, what an
+//! expression gives, and what the checks of the workflow say of a report.
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::path::Path;
+use std::{fs, io};
 
-use flow_api::{Outcome, Point, Said};
-use flow_core::journal::{Entry, What};
+use flow_api::{Entry, Outcome, Point, Said, What};
 use flow_core::workflow::{Form, Points};
 use flow_core::{Prompt, Workflow};
 use serde::Deserialize;
 
+use crate::Failure;
 use crate::made_up::{answer, push, report, run};
-
-/// The folder of each workflow, by name: those of `FLOW_WORKFLOWS`, else of `workflows/`, or only the one of
-/// `FLOW_WORKFLOW`. A workflow is a folder with a `workflow.toml`.
-pub fn folders() -> BTreeMap<String, PathBuf> {
-    let all = match env::var_os("FLOW_WORKFLOWS") {
-        Some(all) => PathBuf::from(all),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../workflows"),
-    };
-    let only = env::var("FLOW_WORKFLOW").ok();
-    let entries = fs::read_dir(&all).unwrap_or_else(|error| panic!("{}: {error}", all.display()));
-    let folders: BTreeMap<_, _> = entries
-        .map(|entry| entry.expect("an entry").path())
-        .filter(|folder| folder.join("workflow.toml").is_file())
-        .map(|folder| {
-            let name = folder.file_name().expect("a name").to_string_lossy();
-
-            (name.into_owned(), folder)
-        })
-        .filter(|(name, _)| only.as_ref().is_none_or(|only| only == name))
-        .collect();
-
-    assert!(
-        !folders.is_empty(),
-        "no workflow {only:?} in {}",
-        all.display()
-    );
-    folders
-}
 
 /// What `cases.toml` gives of a workflow. With no file, it has no case, no task `stuck`, and does 100 tasks at most.
 #[derive(Debug, Deserialize)]
@@ -240,18 +211,22 @@ fn value_of(of: &str, workflow: &Workflow, journal: &[Entry]) -> Result<String, 
 }
 
 impl Cases {
-    /// The cases in `folder`, or none when it has no `cases.toml`.
-    pub fn open(folder: &Path) -> Self {
+    /// The cases in `folder`, or none when it has no `cases.toml`. It blocks on the disk.
+    ///
+    /// # Errors
+    ///
+    /// When `cases.toml` cannot be read, or is not of its form.
+    pub fn open(folder: &Path) -> Result<Self, Failure> {
         let path = folder.join("cases.toml");
 
         let text = match fs::read_to_string(&path) {
             Ok(text) => text,
             // What serde gives for what is left out: `most` is 100 then, not 0.
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
-            Err(error) => panic!("{}: {error}", path.display()),
+            Err(source) => return Err(Failure::Read { path, source }),
         };
 
-        Self::parse(&text).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
+        Self::parse(&text).map_err(|source| Failure::Form { path, source })
     }
 
     /// The cases of `text`, in the form of `cases.toml`.

@@ -24,6 +24,10 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 
 [dev-dependencies]
+# The cases and the simulation of the workflows, which the tests `cases` and `simulation` call. It depends on flow-core:
+# cargo takes the cycle for the tests of `tests/` only, so the unit tests of flow-core never use it, as its types would
+# be those of another flow-core.
+flow-test = { path = "../test" }
 # The folder of a journal.
 tempfile = "3"
 tokio = { version = "1", default-features = false, features = ["io-util", "macros", "net", "rt", "test-util"] }
