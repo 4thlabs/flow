@@ -2,8 +2,9 @@
 //! come to the task that its `cases.toml` names `stuck`, which tells the maintainer. The crate flow-test makes the runs.
 //!
 //! It goes through them only when one of the variables below is given, as their runs take minutes: else it prints that
-//! it took none. `cargo test --workspace` leaves them to a job of the CI of their own, which runs when `workflows/`,
-//! `src/core/`, `src/api/`, the root `Cargo.toml`, `Cargo.lock` or the file of the CI change.
+//! it took none. `cargo test --workspace` leaves them to a job of the CI of their own, which goes through them with
+//! `flow test` when `workflows/`, `src/core/`, `src/api/`, `src/test/`, `src/server/`, the root `Cargo.toml`,
+//! `Cargo.lock` or the file of the CI change.
 //!
 //! ```bash
 //! FLOW_RUNS=300 cargo test --release -p flow-core --test simulation
@@ -60,7 +61,10 @@ fn every_run_ends_or_is_stuck() {
             .and_then(|cases| simulate(&name, &loaded, &cases, seeds));
 
         match ran {
-            Ok(summary) => println!("{summary}"),
+            Ok(summary) => {
+                println!("{summary}");
+                failures.extend(summary.never_taken().map(|failure| failure.to_string()));
+            }
             Err(failed) => failures.extend(failed.iter().map(ToString::to_string)),
         }
     }

@@ -507,6 +507,7 @@ dependencies = [
  "axum",
  "flow-api",
  "flow-core",
+ "flow-test",
  "http",
  "quoll",
  "reqwest",

@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use flow_core::workflow::Loaded;
-use flow_test::{Cases, Failure, Seeds, Wrong, simulate};
+use flow_test::{Cases, Failure, Seeds, Summary, Wrong, simulate};
 
 /// Writes `files` in `folder`, each a name and its text.
 fn write(folder: &Path, files: &[(&str, &str)]) {
@@ -76,7 +76,6 @@ fn an_agent_asks_and_each_answer_counts() {
 
         // 3 writes, and 2 answers before each.
         assert_eq!(summary.hard_quiet, 9);
-        assert!(!summary.never.contains(&"W2".to_owned()));
     }
 }
 
@@ -208,4 +207,59 @@ fn a_run_that_goes_round_gives_its_seed() {
     let first: Vec<u64> = (1..=seeds.len() as u64).collect();
 
     assert_eq!(seeds, first);
+}
+
+/// A workflow whose first line no run takes: the run has always written once.
+const NEVER: &str = r#"description = "Writes once."
+first = "Write"
+
+[state.Write]
+do = "write"
+next = [
+  { id = "W1", if = "size(all.write) > 1000", to = "Write" },
+  { id = "W2", to = "End" },
+]
+
+[state.End]
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+"#;
+
+#[test]
+fn a_line_never_taken_keeps_the_summary() {
+    let folder = tempfile::tempdir().expect("a folder");
+
+    write(
+        folder.path(),
+        &[("workflow.toml", NEVER), ("write.md", "Write.")],
+    );
+
+    let loaded = Loaded::open(folder.path()).unwrap_or_else(|error| panic!("{error}"));
+    let cases = Cases::parse("").expect("cases");
+    let line = |summary: &Summary| {
+        format!(
+            "never: at most {} tasks with the maintainer told nothing, 1 when each finds something",
+            summary.quiet
+        )
+    };
+
+    // With many runs, the line never taken is a failure, and the summary is still given, with no line of its own.
+    let summary = simulate("never", &loaded, &cases, Seeds::Runs(10)).expect("each run ends");
+    let failure = summary.never_taken().expect("W1 is never taken");
+
+    assert_eq!(summary.to_string(), line(&summary));
+    assert_eq!(failure.to_string(), "never: never taken: [\"W1\"]");
+
+    // With the default seeds, it is a line of the summary.
+    let summary = simulate("never", &loaded, &cases, Seeds::Default).expect("each run ends");
+
+    assert!(summary.never_taken().is_none());
+    assert_eq!(
+        summary.to_string(),
+        format!("{}\nnever: never taken: [\"W1\"]", line(&summary))
+    );
 }

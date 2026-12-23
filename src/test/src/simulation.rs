@@ -557,9 +557,27 @@ pub struct Summary {
     pub hard_quiet: u32,
     /// The lines of `next` that no run took, by their `id`, in the order of the states.
     pub never: Vec<String>,
+    /// The seeds of the runs.
+    pub seeds: Seeds,
 }
 
-/// The line of the most tasks with the maintainer told nothing, then the one of the lines never taken, when there are.
+impl Summary {
+    /// The lines of `next` that no run took, as a failure, when many runs were asked: with [`Seeds::Runs`] only, each
+    /// line must be taken.
+    pub fn never_taken(&self) -> Option<Failure> {
+        if !matches!(self.seeds, Seeds::Runs(_)) || self.never.is_empty() {
+            return None;
+        }
+
+        Some(Failure::NeverTaken {
+            workflow: self.workflow.clone(),
+            lines: self.never.clone(),
+        })
+    }
+}
+
+/// The line of the most tasks with the maintainer told nothing, then the one of the lines never taken, when there are
+/// and they are no failure: else [`Summary::never_taken`] gives them.
 impl fmt::Display for Summary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let Self {
@@ -567,6 +585,7 @@ impl fmt::Display for Summary {
             quiet,
             hard_quiet,
             never,
+            ..
         } = self;
 
         write!(
@@ -574,7 +593,7 @@ impl fmt::Display for Summary {
             "{workflow}: at most {quiet} tasks with the maintainer told nothing, {hard_quiet} when each finds something"
         )?;
 
-        if !never.is_empty() {
+        if !never.is_empty() && self.never_taken().is_none() {
             write!(f, "\n{workflow}: never taken: {never:?}")?;
         }
 
@@ -654,12 +673,13 @@ fn walks(
 
 /// Goes through the usual run and the hard one of each of `seeds`, of the workflow `loaded`, named `name`, with its
 /// `cases`. Each run must end, or come to the task of `stuck` more than 5 times, within `most` tasks with the
-/// maintainer told nothing when each task finds something. It blocks, on several cores.
+/// maintainer told nothing when each task finds something. It blocks, on several cores. When every run ends, it gives
+/// what they went through, and [`Summary::never_taken`] the lines that no run took, with [`Seeds::Runs`].
 ///
 /// # Errors
 ///
 /// The runs that go wrong, each with its seed and in the order of the seeds, the first of each core at most: a core
-/// stops at it. Else, with [`Seeds::Runs`] only, the lines of `next` that no run took.
+/// stops at it.
 pub fn simulate(
     name: &str,
     loaded: &Loaded,
@@ -688,17 +708,11 @@ pub fn simulate(
         .filter(|id| !taken.contains(id))
         .collect();
 
-    if matches!(seeds, Seeds::Runs(_)) && !never.is_empty() {
-        return Err(vec![Failure::NeverTaken {
-            workflow: name.to_owned(),
-            lines: never,
-        }]);
-    }
-
     Ok(Summary {
         workflow: name.to_owned(),
         quiet,
         hard_quiet,
         never,
+        seeds,
     })
 }
