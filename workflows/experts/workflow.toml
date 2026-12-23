@@ -39,8 +39,6 @@ fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 # A flaw is fixed by a fix after the last report of the specialist that found it: one found again is open again.
 flaws      = "all.security.since(last.review).points('finding').filter(p, !(p.id in all.fix.since(latest(all.security.filter(r, r.points('finding').exists(q, q.id == p.id)))).points('fixed').map(q, q.id)))"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed)) + flaws"
-# The ids that a finding took, for a new one to take another: a `fixed` names its finding by its id alone.
-taken      = "(all.review + all.pr + all.security).points('finding').map(p, p.id)"
 # The pull request goes round: more than three looks at it found something since the maintainer said where the run
 # goes: they sent it to a state, or answered `stuck`.
 told       = "latest(last.stuck, all.maintainer.filter(m, has(m.state)))"
@@ -58,13 +56,13 @@ keys.detail   = "text?: What shows it, and how to fix it."
 [points.fixed]
 about = "A finding that the task was sent, and fixed."
 keys.text   = "text: What was done."
-keys.id     = "text: The `id` of the finding."
+keys.id     = "ref finding: The `id` of the finding."
 keys.detail = "text?: Its test."
 
 [points.departure]
 about = "What the issue, a finding or an expert says, what was done instead, and why."
 keys.text   = "text: What was done instead."
-keys.id     = "text?: The `id` of the finding, when it is about one."
+keys.id     = "ref finding?: The `id` of the finding, when it is about one."
 keys.detail = "text?: Why."
 
 [points.follow_up]

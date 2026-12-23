@@ -10,8 +10,8 @@ What the maintainer said: {{all.maintainer}}. Keep within what they decided.
 Answer the question: what the change must stand, such as an input from outside, a secret, a permission or a sandbox,
 and how it stands it. A flaw of what is committed is a `finding`: `high` when somebody can use it, with what shows it
 in `detail`, else `medium` or `low`. Prove one with an experiment in {{run.scratch}}, never against a system that is not
-yours, and drop what you cannot show. A finding that is still there keeps its `id`, and a new one takes an `id` that
-starts with `S` and that no finding took yet: {{taken}}
+yours, and drop what you cannot show. A finding that is still there keeps its `id`, and a new one leaves its `id`
+out: flow gives it.
 
 Your `summary` is the answer to the developer.
 

@@ -33,8 +33,6 @@ look     = "latest(last.review, last.pr)"
 advice   = "all.stuck.since(look)"  # what to do about them, from the maintainer
 # A review read the commit that the lead ends on, and found no high: the one that the lead asked counts as any other.
 reviewed = "last.review.head == report.head && !last.review.points('finding').exists(p, p.severity == 'high')"
-# The ids that a finding took, for a new one to take another.
-taken    = "(all.review + all.pr).points('finding').map(p, p.id)"
 # The turns of the lead since the maintainer said where the run goes: they sent it to a state, or answered `stuck`.
 # Each look that sends the work back to the lead comes after one.
 told     = "latest(last.stuck, all.maintainer.filter(m, has(m.state)))"
@@ -52,7 +50,7 @@ keys.detail   = "text?: What shows it, and how to fix it."
 [points.departure]
 about = "What the issue, the lead or a finding says, what was done instead, and why."
 keys.text   = "text: What was done instead."
-keys.id     = "text?: The `id` of the finding, when it is about one."
+keys.id     = "ref finding?: The `id` of the finding, when it is about one."
 keys.detail = "text?: Why."
 
 [points.follow_up]

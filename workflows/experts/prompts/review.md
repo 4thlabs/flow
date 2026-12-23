@@ -14,6 +14,6 @@ false. It is the only review.
 - A flaw that the specialist of security found is still one when the code still has it, with its `id`:
   {{all.security.points('finding')}}
 
-A new finding takes an `id` that no finding took yet: {{taken}}
+A new finding leaves its `id` out: flow gives it.
 
 Questions: in {{run.language}}.

@@ -28,7 +28,6 @@ declines it does not. Whether a bug comes back is not yours to say: a triage com
 A finding of the pull request, such as a red job or a thread, is checked again by the next look at it, once the fix is
 pushed: check only that the fix mends its cause in the code, and report what is wrong there, not the finding again.
 
-A finding that is still there keeps its `id`. A new one takes an `id` that no review nor the pull request took yet:
-{{taken}}
+A finding that is still there keeps its `id`. A new one leaves its `id` out: flow gives it.
 
 Questions: in {{run.language}}.

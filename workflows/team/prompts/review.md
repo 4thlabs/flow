@@ -19,8 +19,8 @@ What the last look at the branch found, a review or its pull request: {{look.poi
 What the lead and the developer did not take of a finding, and why: {{(all.lead + all.code).points('departure')}}
 
 Report each finding of the last look that is still there, with its `id`. A reason that shows a finding was false
-settles it, and so does the maintainer's word; a reason that only declines it does not. A new finding takes an `id`
-that no review nor the pull request took yet: {{taken}}
+settles it, and so does the maintainer's word; a reason that only declines it does not. A new finding leaves its `id`
+out: flow gives it.
 
 A finding of the pull request, such as a red job or a thread, is checked again by the next look at it, once the fix is
 pushed: check only that the fix mends its cause in the code, and report what is wrong there, not the finding again.

@@ -33,8 +33,6 @@ fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"
 # An earlier look, a review or the pull request, found a high: one that this look finds may be of its family.
 again      = "(all.review + all.pr).exists(r, r.n < report.n && r.points('finding').exists(p, p.severity == 'high'))"
-# The ids that a finding took, for a new one to take another.
-taken      = "(all.review + all.pr).points('finding').map(p, p.id)"
 # The maintainer spoke since the last review: no review has read what a fix makes of it.
 spoke      = "last.maintainer.n > last.review.n"
 # The last time the maintainer said where the run goes: they sent it to a state, or answered `stuck`. The counts of
@@ -58,18 +56,18 @@ keys.detail   = "text?: What shows it, and how to fix it."
 [points.family]
 about = "A type of bug that came back: `high` findings of one root, of the last look, a review or the pull request, and of an earlier one."
 keys.text = "text: Their root."
-keys.ids  = "texts: The `id` of each finding of it, the earlier ones too."
+keys.ids  = "refs finding: The `id` of each finding of it, the earlier ones too."
 
 [points.fixed]
 about = "A finding that the task was sent, and fixed."
 keys.text   = "text: What was done."
-keys.id     = "text: The `id` of the finding."
+keys.id     = "ref finding: The `id` of the finding."
 keys.detail = "text?: Its test."
 
 [points.departure]
 about = "What the issue or a finding says, what was done instead, and why."
 keys.text   = "text: What was done instead."
-keys.id     = "text?: The `id` of the finding, when it is about one."
+keys.id     = "ref finding?: The `id` of the finding, when it is about one."
 keys.detail = "text?: Why."
 
 [points.follow_up]
