@@ -69,7 +69,7 @@ pub struct WorkflowTask {
     pub name: String,
     /// The agent that does it.
     pub agent: String,
-    /// The tasks that its agent may ask while it does it, by name. None when it asks none.
+    /// The tasks that its agent may ask while it does it, by name. Empty when it asks none.
     pub asks: Vec<WorkflowAsk>,
     /// What it is for, to a task that may ask it. Left out when it has none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
