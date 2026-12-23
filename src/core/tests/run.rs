@@ -2001,6 +2001,48 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     }
 }
 
+/// A folder of `cleaned/` with the name of a run, left by an older flow or put there by hand, takes no name of a run of
+/// the list: the journal of the run cleaned is read by the name that `clean` gives.
+#[tokio::test]
+async fn a_cleaned_run_never_takes_the_name_of_a_run_in_the_list() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![finding()]).await;
+    run.stop().await.expect("it stops");
+
+    let first = run.entries();
+
+    drop(run);
+
+    let second = start(&runs, place.opening()).await.expect("it starts");
+
+    assert_eq!(second, "flow-12-2");
+    fs::create_dir_all(place.path("runs/cleaned/flow-12")).expect("a folder of an older flow");
+
+    let put_away = runs
+        .clean(&name)
+        .await
+        .expect("it is there")
+        .expect("it is cleaned");
+    let cleaned = put_away
+        .file_name()
+        .and_then(|name| name.to_str())
+        .expect("a name");
+
+    assert_ne!(cleaned, second, "{}", put_away.display());
+    assert_eq!(
+        put_away.parent(),
+        Some(place.path("runs/cleaned").as_path())
+    );
+
+    let journal = runs.journal(cleaned, None).await;
+
+    assert_eq!(journal.expect("it is there").expect("it reads"), first);
+}
+
 #[tokio::test]
 async fn an_ended_run_keeps_its_place_in_the_order_of_the_queue() {
     let (place, stage) = (Place::new(), Stage::default());

@@ -14,7 +14,7 @@ use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 use crate::journal;
 use crate::news::News;
 use crate::run::{
-    JOURNAL, Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file, new_folder,
+    JOURNAL, Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file,
     new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
@@ -161,7 +161,7 @@ impl<R: Runner> Runs<R> {
         // Never the name of a run that was cleaned: its branch, which is the name, may still be there.
         let cleaned = self.folder.join(CLEANED);
         let (name, folder) =
-            new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned)).await?;
+            new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned), None).await?;
         let created = Run::create(
             self.runner.clone(),
             &self.workflows,
@@ -494,8 +494,11 @@ impl<R: Runner> Runs<R> {
                     folder
                 }
             };
-            // Its folder may have the name of a run cleaned before.
-            let (_, put_away) = new_folder(&self.folder.join(CLEANED), name).await?;
+            // Its folder may have the name of a run cleaned before, and must not have the name of another run of the
+            // list: `runs_journal` reads the list first, so the journal put away under that name could never be read.
+            let cleaned = self.folder.join(CLEANED);
+            let put_away = new_folder_but(&cleaned, name, Some(&self.folder), Some(name));
+            let (_, put_away) = put_away.await?;
 
             tokio::fs::rename(&folder, &put_away)
                 .await
