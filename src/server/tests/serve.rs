@@ -728,6 +728,13 @@ async fn the_page_reads_a_workflow() {
                 {"name": "Read", "task": "read", "agent": "writer", "next": [{"id": "R", "to": "End"}]},
                 {"name": "Write", "task": "write", "agent": "writer", "next": [{"id": "W", "to": "Read"}]},
             ],
+            "tasks": [
+                {"name": "read", "agent": "writer", "asks": []},
+                {"name": "write", "agent": "writer", "asks": []},
+            ],
+            "agents": [
+                {"name": "writer", "cli": "claude", "model": "opus", "effort": "high", "stateless": true},
+            ],
         })
     );
 

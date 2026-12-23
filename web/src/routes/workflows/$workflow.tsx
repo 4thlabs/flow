@@ -3,14 +3,24 @@ import { createFileRoute } from "@tanstack/react-router";
 import type { WorkflowDetail } from "#libs/api";
 import { QueryFailed, QueryPending } from "#modules/common/components/query-state.tsx";
 import { workflowsQueries } from "#modules/workflows/api/workflows-queries.ts";
+import { NamesCard } from "#modules/workflows/components/names-card.tsx";
 import { StatePanel } from "#modules/workflows/components/state-panel.tsx";
+import { TaskPanel } from "#modules/workflows/components/task-panel.tsx";
 import { WorkflowGraph } from "#modules/workflows/components/workflow-graph.tsx";
+import type { Selection } from "#modules/workflows/helpers/selection.ts";
 
-/** What `/workflows/:workflow` reads in its query: the state whose ways out it shows, the first one unless given. */
-type WorkflowSearch = { state?: string };
+/**
+ * What `/workflows/:workflow` reads in its query: the state or the task asked that it shows, one at a time, the first
+ * state unless given.
+ */
+type WorkflowSearch = { state?: string; task?: string };
 
-/** The search of the page, from the URL, which may hold anything. */
+/** The search of the page, from the URL, which may hold anything: a task wins over a state. */
 function validateSearch(search: Record<string, unknown>): WorkflowSearch {
+  if (typeof search.task === "string") {
+    return { task: search.task };
+  }
+
   return typeof search.state === "string" ? { state: search.state } : {};
 }
 
@@ -18,8 +28,17 @@ function validateSearch(search: Record<string, unknown>): WorkflowSearch {
 function WorkflowView({ workflow }: { workflow: WorkflowDetail }) {
   const navigate = Route.useNavigate();
   const search = Route.useSearch();
-  const selected = search.state ?? workflow.first;
-  const select = (state: string) => void navigate({ search: { state }, replace: true });
+
+  const selected: Selection =
+    search.task === undefined
+      ? { kind: "state", name: search.state ?? workflow.first }
+      : { kind: "task", name: search.task };
+
+  const select = (selection: Selection) =>
+    void navigate({
+      search: selection.kind === "state" ? { state: selection.name } : { task: selection.name },
+      replace: true,
+    });
 
   return (
     <div className="flex flex-1 flex-col lg:flex-row">
@@ -27,7 +46,14 @@ function WorkflowView({ workflow }: { workflow: WorkflowDetail }) {
         <WorkflowGraph workflow={workflow} selected={selected} onSelect={select} />
       </div>
       <aside className="w-full overflow-y-auto border-t p-4 lg:w-96 lg:border-t-0 lg:border-l">
-        <StatePanel workflow={workflow} selected={selected} />
+        <div className="flex flex-col gap-4">
+          {selected.kind === "state" ? (
+            <StatePanel workflow={workflow} name={selected.name} onSelect={select} />
+          ) : (
+            <TaskPanel workflow={workflow} name={selected.name} onSelect={select} />
+          )}
+          <NamesCard workflow={workflow} />
+        </div>
       </aside>
     </div>
   );

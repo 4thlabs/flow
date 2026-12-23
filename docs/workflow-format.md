@@ -416,7 +416,8 @@ are no tools: the agent does not see them.
 - **`runs_join` tells the session of the maintainer how to use flow.** The instructions of the server only name it, as the
   agents get them too.
 - **`workflows_list` reads the files at each call.** It gives a workflow that flow refuses too, with its problems.
-  `workflows_show` gives one, with its states and their guards: what the page draws.
+  `workflows_show` gives one, with its states and their guards, its tasks with the tasks that each may ask, and its
+  agents: what the page draws.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
 - **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
@@ -462,8 +463,9 @@ are no tools: the agent does not see them.
 ## The page
 
 flow serves a page for a browser, in `web/`, when `page` names its folder. It draws each workflow: its states, the ways
-out of each one, and their guards, as the files are now. flow does not start when that folder has no `index.html`, as
-before `cargo quoll build`: it says so before it opens the runs.
+out of each one and their guards, and the tasks that are asked, with who asks them and how many times, as the files are
+now. flow does not start when that folder has no `index.html`, as before `cargo quoll build`: it says so before it opens
+the runs.
 
 - **It reads the routes of `Page`**, a second api of the contract, under `/api`. It lists the group `Workflows`, which
   `Api` lists too, so that a route of the page is a tool of the maintainer as well. The tools stay at `/mcp`, and refuse

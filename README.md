@@ -84,7 +84,7 @@ It calls these tools:
 | --- | --- |
 | `runs_join` | has flow write to this session when a run asks, is paused or ends. A run that ended waits for you until you clean it |
 | `workflows_list` | says what each workflow is for |
-| `workflows_show` | gives a workflow, with its states and their guards |
+| `workflows_show` | gives a workflow, with its states and their guards, its tasks with what each may ask, and its agents |
 | `runs_start` | puts a run in the queue, with its workflow, its subject and its brief |
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
@@ -119,7 +119,7 @@ could not report it: flow then asks it for its report. When the machine restarts
 and restart the paused runs.
 
 With `page` in its settings, flow also serves a page at its address, such as <http://127.0.0.1:4170>: it draws each
-workflow, with the guards of its ways out.
+workflow, with the guards of its ways out, and the tasks that its tasks may ask: who asks them and how many times.
 
 ## The workflows
 

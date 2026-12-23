@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use flow_api::{WorkflowAgent, WorkflowAsk, WorkflowTask};
 use flow_core::Workflow;
 use flow_core::workflow::Form;
 use workflows::{POINTS, TRANSLATION, parse};
@@ -474,6 +475,53 @@ advise = { prompt = "advise.md", agent = "sage", about = " " }"#,
     ] {
         assert_eq!(problems(&with(tasks)), expected, "{tasks}");
     }
+}
+
+/// The page sees the tasks, what each asks, and the agents.
+#[test]
+fn the_detail_gives_the_tasks_and_the_agents() {
+    let text = TRANSLATION.replacen(
+        r#"proofread = { prompt = "proofread.md", agent = "writer" }"#,
+        r#"proofread = { prompt = "proofread.md", agent = "writer", asks = { advise = 2 } }
+advise = { prompt = "advise.md", agent = "sage", about = "A choice of words." }"#,
+        1,
+    );
+    let text =
+        format!("{text}\n[agents.sage]\ncli = \"claude\"\nmodel = \"sonnet\"\neffort = \"max\"\n");
+    let detail = parse(&text).detail("translation");
+    let task = |name: &str, asks: Vec<WorkflowAsk>, about: Option<&str>| WorkflowTask {
+        name: name.to_owned(),
+        agent: if name == "advise" { "sage" } else { "writer" }.to_owned(),
+        asks,
+        about: about.map(str::to_owned),
+    };
+    let agent = |name: &str, model: &str, effort: &str, stateless: bool| WorkflowAgent {
+        name: name.to_owned(),
+        cli: "claude".to_owned(),
+        model: model.to_owned(),
+        effort: effort.to_owned(),
+        stateless,
+    };
+    let twice = WorkflowAsk {
+        task: "advise".to_owned(),
+        times: 2,
+    };
+
+    assert_eq!(
+        detail.tasks,
+        [
+            task("advise", vec![], Some("A choice of words.")),
+            task("proofread", vec![twice], None),
+            task("translate", vec![], None),
+        ]
+    );
+    assert_eq!(
+        detail.agents,
+        [
+            agent("sage", "sonnet", "max", true),
+            agent("writer", "opus", "high", false),
+        ]
+    );
 }
 
 /// `maintainer` is not a task: `last.maintainer` is theirs.
