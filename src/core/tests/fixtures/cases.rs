@@ -208,9 +208,11 @@ fn journal(made: &[Made], workflow: &Workflow) -> Result<Vec<Entry>, String> {
         let mut what = made.what(workflow)?;
 
         if let What::Report { report, .. } = &mut what {
+            // As `check`: a problem names a point as the case wrote it, before flow gives its id.
+            let unknown = workflow.points.check_refs(report, &journal);
+
             // An id that the case gives is taken as it is: the case writes the journal as flow kept it.
             let _ = workflow.points.give_ids(report, &journal);
-            let unknown = workflow.points.check_refs(report, &journal);
 
             if !unknown.is_empty() {
                 return Err(unknown.join("; "));
@@ -321,18 +323,26 @@ impl Cases {
         for (i, checked) in self.reports.iter().enumerate() {
             let place = format!("{name}, report {}", i + 1);
             let problems = journal(&checked.journal, workflow).and_then(|journal| {
-                let What::Report { mut report, .. } = checked.report.what(workflow)? else {
+                let What::Report {
+                    report: written, ..
+                } = checked.report.what(workflow)?
+                else {
                     return Err("`report` is a report of `task`".to_owned());
                 };
+                // As `check`: the problems name each point as the case wrote it, and the rules read it with its ids.
+                let mut report = written.clone();
                 let (_, mut unknown) = workflow.points.give_ids(&mut report, &journal);
 
-                unknown.extend(workflow.points.check_refs(&report, &journal));
+                unknown.extend(workflow.points.check_refs(&written, &journal));
 
                 if !unknown.is_empty() {
                     return Err(unknown.join("; "));
                 }
 
-                match workflow.refusals(&report, &journal, &mut workflow.memory()) {
+                let refusals =
+                    workflow.refusals(&report, &written.points, &journal, &mut workflow.memory());
+
+                match refusals {
                     (problems, None) => Ok(problems),
                     (_, Some(error)) => Err(error.to_string()),
                 }

@@ -62,16 +62,18 @@ pub fn check(
     check_addressee(report, task, journal, workflow, &mut problems);
     problems.extend(workflow.points.problems(&report.points));
 
-    let mut report = report.clone();
+    // The problems name each point as the agent wrote it, and the rules read it with its ids.
+    let written = report;
+    let mut report = written.clone();
     let (given, unknown) = workflow.points.give_ids(&mut report, journal);
 
     problems.extend(unknown);
-    problems.extend(workflow.points.check_refs(&report, journal));
+    problems.extend(workflow.points.check_refs(written, journal));
 
     // Only a report that a guard reads: one that asks or fails reaches the maintainer as it is.
     let is_read = is_finished(report.outcome);
     let (found, no_value) = match is_read {
-        true => workflow.refusals(&report, journal, memory),
+        true => workflow.refusals(&report, &written.points, journal, memory),
         false => (Vec::new(), None),
     };
 

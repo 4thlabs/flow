@@ -297,7 +297,8 @@ impl Points {
         (given, problems)
     }
 
-    /// Every problem of the keys `ref <kind>` and `refs <kind>` of `report`, which comes after `journal`: each value
+    /// Every problem of the keys `ref <kind>` and `refs <kind>` of `report`, as its agent wrote it, which comes after
+    /// `journal`, so that a problem names a point as the agent can write it again: each value
     /// must be the id of a point of that kind in a report of `journal` that a guard reads, not of `report`, whose new
     /// ids exist only by it. flow never decides that two points are the same thing: it checks only that the name
     /// exists.

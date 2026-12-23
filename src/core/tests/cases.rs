@@ -258,6 +258,12 @@ refused = ["point 1, a finding \"F7\": its id is new"]
 [[report]]
 journal = []
 report = { task = "write", points = [{ kind = "finding", id = "F1" }] }
+
+# A new point is named by its place alone, not by the id that flow gives it.
+[[report]]
+journal = [{ task = "write", points = [{ kind = "finding", id = "F8" }] }]
+report = { task = "write", points = [{ kind = "finding" }] }
+refused = ["point 1, a finding: its id is new"]
 "#;
     let workflow = Workflow::parse(&workflow).unwrap_or_else(|problems| panic!("{problems}"));
     let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));

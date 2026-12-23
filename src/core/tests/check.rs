@@ -741,6 +741,32 @@ fn a_rule_reads_the_id_that_flow_gave() {
     );
 }
 
+/// A problem names a point as the agent wrote it: a new one by its place alone, as the id that flow gave it for the
+/// check is one that the agent could not write back, and one found again by the id that the agent gave.
+#[test]
+fn a_problem_names_a_point_as_the_agent_wrote_it() {
+    let rule = "\n[points.finding.check]\n\"a `high` has a `detail`\" = \"point.severity != 'high' || has(point.detail)\"\n";
+    let workflow = with_ids(rule);
+    let journal = journal_of(vec![(Outcome::Done, vec![finding("F1", "low", None)])]);
+    let refused = check(
+        &report(
+            Outcome::Done,
+            vec![new_finding("high"), finding("F1", "high", None)],
+        ),
+        "proofread",
+        HEAD,
+        &journal,
+        &mut workflow.memory(),
+        &workflow,
+    )
+    .expect_err("two highs with no detail");
+
+    assert_eq!(
+        refused.to_string(),
+        "point 1, a finding: a `high` has a `detail`\npoint 2, a finding \"F1\": a `high` has a `detail`"
+    );
+}
+
 /// A `reply`, with its own `id`, that names the finding that it fixes and maybe others.
 const REPLY: &str = r#"
 [points.reply]
@@ -798,18 +824,22 @@ fn a_key_names_a_point_that_exists() {
     };
 
     for (points, expected) in [
-        (vec![fixes("F2"), also(&["F1", "F2"]), also(&[])], String::new()),
+        (
+            vec![fixes("F2"), also(&["F1", "F2"]), also(&[])],
+            String::new(),
+        ),
         (
             vec![fixes("F01")],
-            "point 1, a reply \"R2\": \"fixes\" names no finding \"F01\", as their ids are F1, F2".to_owned(),
+            "point 1, a reply: \"fixes\" names no finding \"F01\", as their ids are F1, F2"
+                .to_owned(),
         ),
         // Of another kind, of a report that asked, or new in this report.
         (
             vec![new_finding("low"), fixes("R1"), fixes("F3"), fixes("F4")],
             [
-                "point 2, a reply \"R2\": \"fixes\" names no finding \"R1\", as their ids are F1, F2",
-                "point 3, a reply \"R3\": \"fixes\" names no finding \"F3\", as their ids are F1, F2",
-                "point 4, a reply \"R4\": \"fixes\" names no finding \"F4\", as their ids are F1, F2",
+                "point 2, a reply: \"fixes\" names no finding \"R1\", as their ids are F1, F2",
+                "point 3, a reply: \"fixes\" names no finding \"F3\", as their ids are F1, F2",
+                "point 4, a reply: \"fixes\" names no finding \"F4\", as their ids are F1, F2",
             ]
             .join("\n"),
         ),
@@ -817,8 +847,8 @@ fn a_key_names_a_point_that_exists() {
         (
             vec![also(&["F2", "F7", "F8"])],
             [
-                "point 1, a reply \"R2\": \"also\" names no finding \"F7\", as their ids are F1, F2",
-                "point 1, a reply \"R2\": \"also\" names no finding \"F8\", as their ids are F1, F2",
+                "point 1, a reply: \"also\" names no finding \"F7\", as their ids are F1, F2",
+                "point 1, a reply: \"also\" names no finding \"F8\", as their ids are F1, F2",
             ]
             .join("\n"),
         ),
@@ -843,7 +873,7 @@ fn a_key_names_a_point_that_exists() {
     // With no finding yet, there is none to name.
     assert_eq!(
         named_in("", &[], &report(Outcome::Done, vec![fixes("F1")])),
-        "point 1, a reply \"R1\": \"fixes\" names no finding \"F1\", as there is none"
+        "point 1, a reply: \"fixes\" names no finding \"F1\", as there is none"
     );
 
     // A report that asks is kept as the agent gave it.
@@ -884,6 +914,6 @@ fn a_rule_reads_a_key_that_names_a_point() {
             &journal,
             &report(Outcome::Done, vec![reply("F1", &["F1", "F2"])])
         ),
-        "point 1, a reply \"R1\": it fixes a high finding\npoint 1, a reply \"R1\": it fixes one at most more"
+        "point 1, a reply: it fixes a high finding\npoint 1, a reply: it fixes one at most more"
     );
 }

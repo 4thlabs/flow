@@ -243,14 +243,16 @@ keys.also     = "refs finding?: The other findings that it answers."
 
 - **A form is `text`, `id`, `texts`**, a list of texts, **`ref <kind>`, `refs <kind>`, or the values that the key
   takes**, two or more, as `high | low`. Then `:`, and what the key means, for the agent.
-- **An `id` is the name of a point**, which a guard names it by. A kind has one key of the form `id` at most, which
-  flow refuses with a `?`: it can always be left out. **flow gives it to a new point**, which leaves it out, in a report
+- **An `id` is the name of a point**, which a guard names it by. A kind has one key of the form `id` at most, which flow
+  refuses with a `?`: it can always be left out. **flow gives it to a new point**, which leaves it out, in a report
   `done` or `nothing_to_do`: the prefix of its kind, then 1 and the greatest number of the ids of that form of its kind
   in the memory, the reports `done` or `nothing_to_do` of the run. A report that asks or fails keeps the ids that its
-  agent wrote, unchecked, so they count for nothing: flow gives none in it. With no number left, the point is refused. Given by the agent in such a report, it is that of a point of its
-  kind in the memory, the same one found again, else the report is refused. No other point of its kind has it in the
-  report, as a rule checks it: in a report that a guard reads. flow gives it with the place of a problem of the point,
-  as `point 2, a finding "F1"`.
+  agent wrote, unchecked, so they count for nothing: flow gives none in it. With no number left, the point is refused.
+  Given by the agent in such a report, it is that of a point of its kind in the memory, the same one found again, else
+  the report is refused. No other point of its kind has it in the report, as a rule checks it: in a report that a guard
+  reads. A problem of the point names it by the id that the agent wrote, as `point 2, a finding "F1"`, and a new point
+  by its place alone, as `point 1, a finding`: the id that flow gives it for the check is not one that the agent could
+  write back.
 - **The prefix of a kind with a key `id`** is the shortest head of its name, in capitals, that no other kind with a key
   `id` has of the same length, as flow reads the workflow: `F` for `finding` alone, `FI` and `FA` for `finding` and
   `family`. A name shorter than that length is taken whole: `FIX` and `FIXE` for `fix` and `fixed`.
@@ -279,7 +281,8 @@ point that breaks a rule, after its own problems, in the order of the points, th
 "a `high` says what shows it, in `detail`" = "point.severity != 'high' || has(point.detail)"
 ```
 
-The agent reads `point 1, a finding "F1": a \`high\` says what shows it, in \`detail\``.
+The agent reads `point 1, a finding "F1": a \`high\` says what shows it, in \`detail\``, for a finding that it gave
+the id `F1`, and `point 1, a finding: ...` for a new one, whose id it left out.
 
 - **A rule reads `point`**, each point of its kind in turn, and the memory before the report that comes: `report` is
   that report, and `last` and `all` what was there before it. A `let` reads the same, but not `point`.
@@ -531,20 +534,20 @@ expect  = "W2"
 `cargo test -p flow-core --test cases` goes through the cases of each workflow, and gives every one that is wrong, with
 its workflow, its number and its state. The simulation then goes through random runs of each workflow, with made-up
 reports, whose points it draws from the kinds of the workflow, each checked as a real one, and drawn again when the
-rules of the workflow refuse it, as an agent mends it, then kept with the ids that flow gives. A key of the form `id`
-is most often left out, and else names a point of its kind that exists, never twice in a report. A `ref` names a point
-of its kind that exists, and with none the point is left out, or only the key when it can be; a `refs` names some of
-them, none maybe: each prompt is filled, and each run ends, or comes to the task
-of `stuck` more than 5 times, within `most` tasks when each look finds something. Before the report of a task that has
-`asks`, its agent asks those tasks, now and then: each question is checked as a real one, the prompt of the task asked
-is filled and must give it, and the answer is drawn and checked. When each look finds something, the agent asks each
-task as many times as `asks` says, then once more, which flow must refuse. Each answer is a task in `most`. Now and
-then, the maintainer sends a run to a state, even one that has ended. With
-`FLOW_RUNS`, each line of `next` is taken at least once: the 40 runs of the default may not try one that only a long way
-takes. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one workflow only. The
-simulation goes through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS` is given, as its runs
-take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 in a job of their own, when a commit
-changes `workflows/`, `src/core/`, `src/api/`, the root `Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`.
+rules of the workflow refuse it, as an agent mends it, then kept with the ids that flow gives. A key of the form `id` is
+most often left out, and else names a point of its kind that exists, never twice in a report. A `ref` names a point of
+its kind that exists, and with none the point is left out, or only the key when it can be; a `refs` names some of them,
+none maybe: each prompt is filled, and each run ends, or comes to the task of `stuck` more than 5 times, within `most`
+tasks when each look finds something. Before the report of a task that has `asks`, its agent asks those tasks, now and
+then: each question is checked as a real one, the prompt of the task asked is filled and must give it, and the answer is
+drawn and checked. When each look finds something, the agent asks each task as many times as `asks` says, then once
+more, which flow must refuse. Each answer is a task in `most`. Now and then, the maintainer sends a run to a state, even
+one that has ended. With `FLOW_RUNS`, each line of `next` is taken at least once: the 40 runs of the default may not try
+one that only a long way takes. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
+workflow only. The simulation goes through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS`
+is given, as its runs take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 in a job of
+their own, when a commit changes `workflows/`, `src/core/`, `src/api/`, the root `Cargo.toml`, `Cargo.lock` or
+`.github/workflows/ci.yml`.
 
 ## The maintainer
 
