@@ -32,5 +32,21 @@
     }
   ],
   "workflows_legend_way": "A way out: taken once, the run moves on",
-  "workflows_legend_question": "A question: goes and comes back, the run stays at its state"
+  "workflows_legend_question": "A question: goes and comes back, the run stays at its state",
+  "workflows_agent_runs": "{cli} · {model} · {effort}",
+  "workflows_agent_stateless": "A new conversation for each task",
+  "workflows_agent_stateful": "One conversation for all its tasks of the run",
+  "workflows_panel_asks": "Asks, in one of its turns",
+  "workflows_task_title": "{task}",
+  "workflows_task_asked_by": "Asked by",
+  "workflows_task_also": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "Also the task of the state",
+        "countPlural=other": "Also the task of the states"
+      }
+    }
+  ]
 }

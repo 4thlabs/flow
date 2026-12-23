@@ -14,6 +14,7 @@ import { questionColor, QuestionEdgeView, type QuestionEdge } from "#modules/wor
 import { StateNodeView, type StateNode } from "#modules/workflows/components/state-node.tsx";
 import { TransitionEdgeView, type TransitionEdge } from "#modules/workflows/components/transition-edge.tsx";
 import { WorkflowLegend } from "#modules/workflows/components/workflow-legend.tsx";
+import type { Selection } from "#modules/workflows/helpers/selection.ts";
 import { askedSize, layoutWorkflow, stateSize } from "#modules/workflows/helpers/workflow-layout.ts";
 
 const nodeTypes = { state: StateNodeView, asked: AskedTaskView } satisfies NodeTypes;
@@ -38,10 +39,12 @@ const askedHandles: NodeHandle[] = [{ type: "target", position: Position.Top, x:
 
 type WorkflowGraphProps = {
   workflow: WorkflowDetail;
-  /** The state whose ways out the page shows. */
-  selected: string;
-  /** Called with the state the user clicked, or the one a way out they clicked leaves. */
-  onSelect: (state: string) => void;
+  /** What the page shows beside the drawing. */
+  selected: Selection;
+  /**
+   * Called with what the user clicked: a state, or the one a way out leaves; a task asked, or the one a question asks.
+   */
+  onSelect: (selection: Selection) => void;
 };
 
 /**
@@ -57,7 +60,7 @@ export function WorkflowGraph({ workflow, selected, onSelect }: WorkflowGraphPro
     position: { x: placed.x, y: placed.y },
     ...stateSize,
     handles: stateHandles,
-    data: { ...placed, isSelected: placed.state.name === selected },
+    data: { ...placed, isSelected: selected.kind === "state" && placed.state.name === selected.name },
   }));
 
   const asked: AskedTaskNode[] = layout.asked.map(placed => ({
@@ -66,7 +69,7 @@ export function WorkflowGraph({ workflow, selected, onSelect }: WorkflowGraphPro
     position: { x: placed.x, y: placed.y },
     ...askedSize,
     handles: askedHandles,
-    data: placed,
+    data: { ...placed, isSelected: selected.kind === "task" && placed.task.name === selected.name },
   }));
 
   const transitions: TransitionEdge[] = layout.transitions.map(placed => ({
@@ -99,14 +102,20 @@ export function WorkflowGraph({ workflow, selected, onSelect }: WorkflowGraphPro
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
-      onNodeClick={(_event, node) => {
-        if (node.type === "state") {
-          onSelect(node.data.state.name);
-        }
-      }}
+      onNodeClick={(_event, node) =>
+        onSelect(
+          node.type === "state"
+            ? { kind: "state", name: node.data.state.name }
+            : { kind: "task", name: node.data.task.name },
+        )
+      }
       onEdgeClick={(_event, edge) => {
         if (edge.type === "transition" && edge.data !== undefined) {
-          onSelect(edge.data.from);
+          onSelect({ kind: "state", name: edge.data.from });
+        }
+
+        if (edge.type === "question" && edge.data !== undefined) {
+          onSelect({ kind: "task", name: edge.data.task });
         }
       }}
       fitView

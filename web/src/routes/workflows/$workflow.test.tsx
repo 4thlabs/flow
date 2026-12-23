@@ -85,6 +85,116 @@ describe("/workflows/:workflow", () => {
     expect(within(graph).queryByText(/A question/)).toBeNull();
   });
 
+  it("gives a task asked: what it is for, its agent, and who asks it how many times", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+    renderAt("/workflows/asking?task=advise");
+
+    const panel = await screen.findByRole("complementary");
+
+    expect(within(panel).getByText("advise")).toBeTruthy();
+    expect(within(panel).getByText("A choice of design.")).toBeTruthy();
+    expect(within(panel).getByText("by sage")).toBeTruthy();
+    expect(within(panel).getByText("claude · opus · high")).toBeTruthy();
+    expect(within(panel).getByText("A new conversation for each task")).toBeTruthy();
+
+    const askers = within(panel).getByRole("list", { name: "Asked by" });
+
+    expect(askers.textContent).toBe("Lead does lead ×2");
+    expect(within(askers).getByText("×2").title).toBe("advise may be asked 2 times in one turn");
+    expect(within(panel).queryByText(/Also the task/)).toBeNull();
+  });
+
+  it("says that a task asked is the task of a state too", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+
+    const { router } = renderAt("/workflows/asking?task=check");
+    const panel = await screen.findByRole("complementary");
+    const states = within(panel).getByRole("list", { name: "Also the task of the state" });
+
+    expect(states.textContent).toBe("Check");
+
+    fireEvent.click(within(states).getByRole("button", { name: "Check" }));
+
+    expect(router.state.location.search).toEqual({ state: "Check" });
+    expect(await within(panel).findByText("C1")).toBeTruthy();
+  });
+
+  it("selects a task asked that the user clicks, or the one a question asks", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+
+    const { router } = renderAt("/workflows/asking");
+    const panel = await screen.findByRole("complementary");
+    const graph = screen.getByTestId("rf__wrapper");
+
+    fireEvent.click(within(graph).getByText("code"));
+
+    expect(router.state.location.search).toEqual({ task: "code" });
+    expect(await within(panel).findByText("A part of the work, to code.")).toBeTruthy();
+
+    fireEvent.click(within(graph).getByTestId("rf__edge-ask:Lead:advise"));
+
+    expect(router.state.location.search).toEqual({ task: "advise" });
+    expect(await within(panel).findByText("A choice of design.")).toBeTruthy();
+  });
+
+  it("lists what the task of a state asks, and selects a task the user clicks there", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+
+    const { router } = renderAt("/workflows/asking?state=Lead");
+    const panel = await screen.findByRole("complementary");
+    const asks = within(panel).getByRole("list", { name: "Asks, in one of its turns" });
+
+    expect(
+      within(asks)
+        .getAllByRole("listitem")
+        .map(ask => ask.textContent),
+    ).toEqual(["advise ×2A choice of design.", "check ×1", "code ×3A part of the work, to code."]);
+
+    expect(within(panel).getByText("claude · opus · max")).toBeTruthy();
+    expect(within(panel).getByText("One conversation for all its tasks of the run")).toBeTruthy();
+
+    fireEvent.click(within(asks).getByRole("button", { name: "code" }));
+
+    expect(router.state.location.search).toEqual({ task: "code" });
+  });
+
+  it("gives the agent of a state that asks nothing, and no section of asks", async () => {
+    network.use(getWorkflowsShowMockHandler(reviewed));
+    renderAt("/workflows/reviewed?state=Review");
+
+    const panel = await screen.findByRole("complementary");
+
+    expect(within(panel).getByText("claude · sonnet · medium")).toBeTruthy();
+    expect(within(panel).getByText("A new conversation for each task")).toBeTruthy();
+    expect(within(panel).queryByText("Asks, in one of its turns")).toBeNull();
+  });
+
+  it("shows only the names for a task or a state that the workflow does not ask or have", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+
+    for (const path of ["/workflows/asking?task=lead", "/workflows/asking?task=none", "/workflows/asking?state=None"]) {
+      const view = renderAt(path);
+      const panel = await screen.findByRole("complementary");
+
+      expect(within(panel).getByText("Names")).toBeTruthy();
+      expect(within(panel).queryByText("by lead")).toBeNull();
+      expect(within(panel).queryByText("Ways out, in the order they are tried")).toBeNull();
+
+      view.unmount();
+    }
+  });
+
+  it("keeps the task when the URL gives a task and a state", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+
+    renderAt("/workflows/asking?state=Lead&task=code");
+
+    const panel = await screen.findByRole("complementary");
+
+    expect(within(panel).getByText("A part of the work, to code.")).toBeTruthy();
+    expect(within(panel).queryByText("L1")).toBeNull();
+  });
+
   it("reads a workflow whose name the URL would cut", async () => {
     network.use(
       http.get("*/api/workflows/:workflow", ({ request }) =>

@@ -119,7 +119,7 @@ could not report it: flow then asks it for its report. When the machine restarts
 and restart the paused runs.
 
 With `page` in its settings, flow also serves a page at its address, such as <http://127.0.0.1:4170>: it draws each
-workflow, with the guards of its ways out.
+workflow, with the guards of its ways out, and the tasks that its tasks may ask: who asks them and how many times.
 
 ## The workflows
 
