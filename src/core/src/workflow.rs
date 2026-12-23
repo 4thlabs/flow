@@ -10,7 +10,10 @@ mod values;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use flow_api::{Point, Report, WorkflowDetail, WorkflowLet, WorkflowState, WorkflowTransition};
+use flow_api::{
+    Point, Report, WorkflowAgent, WorkflowAsk, WorkflowDetail, WorkflowLet, WorkflowState,
+    WorkflowTask, WorkflowTransition,
+};
 use serde::Deserialize;
 use toml::Spanned;
 
@@ -227,6 +230,26 @@ impl Workflow {
                 next: next.collect(),
             }
         });
+        let tasks = self.tasks.iter().map(|(task_name, task)| {
+            let asks = task.asks.iter().map(|(asked, &times)| WorkflowAsk {
+                task: asked.clone(),
+                times,
+            });
+
+            WorkflowTask {
+                name: task_name.clone(),
+                agent: task.agent.clone(),
+                asks: asks.collect(),
+                about: task.about.clone(),
+            }
+        });
+        let agents = self.agents.iter().map(|(agent_name, agent)| WorkflowAgent {
+            name: agent_name.clone(),
+            cli: agent.cli.to_string(),
+            model: agent.model.clone(),
+            effort: agent.effort.to_string(),
+            stateless: agent.stateless,
+        });
         let lets = self.lets.iter().map(|(let_name, expression)| WorkflowLet {
             name: let_name.clone(),
             expression: expression.source().to_owned(),
@@ -237,6 +260,8 @@ impl Workflow {
             description: self.description.clone(),
             first: self.first.clone(),
             states: states.collect(),
+            tasks: tasks.collect(),
+            agents: agents.collect(),
             lets: lets.collect(),
         }
     }

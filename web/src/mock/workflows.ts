@@ -19,5 +19,14 @@ export const reviewed: WorkflowDetail = {
       ],
     },
   ],
+  tasks: [
+    { name: "code", agent: "dev", asks: [] },
+    { name: "fix", agent: "dev", asks: [] },
+    { name: "review", agent: "general", asks: [] },
+  ],
+  agents: [
+    { name: "dev", cli: "claude", model: "opus", effort: "high", stateless: false },
+    { name: "general", cli: "claude", model: "sonnet", effort: "medium", stateless: true },
+  ],
   lets: [{ name: "highs", expression: "report.points.filter(p, p.severity == 'high')" }],
 };

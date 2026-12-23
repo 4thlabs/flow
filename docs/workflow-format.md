@@ -416,7 +416,8 @@ are no tools: the agent does not see them.
 - **`runs_join` tells the session of the maintainer how to use flow.** The instructions of the server only name it, as the
   agents get them too.
 - **`workflows_list` reads the files at each call.** It gives a workflow that flow refuses too, with its problems.
-  `workflows_show` gives one, with its states and their guards: what the page draws.
+  `workflows_show` gives one, with its states and their guards, its tasks with the tasks that each may ask, and its
+  agents: what the page draws.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
 - **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
