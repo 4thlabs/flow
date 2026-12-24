@@ -26,7 +26,7 @@ export function TransitionEdgeView({ data, markerEnd }: EdgeProps<TransitionEdge
         >
           <span className="text-xs font-semibold">{transition.id}</span>
           {transition.if == null ? null : (
-            <code className="max-w-full truncate font-mono text-[10px] text-muted-foreground">{transition.if}</code>
+            <code className="max-w-full truncate font-mono text-xs text-muted-foreground">{transition.if}</code>
           )}
         </div>
       </EdgeLabelRenderer>
