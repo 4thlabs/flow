@@ -1,18 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
   <!--
     flow's mark: a run going through the states of a workflow. Its colour is the variable `primary` of `src/styles.css`,
-    light then dark, written again here as a favicon cannot read the page's CSS: a change of one changes the other. An
-    XML comment cannot hold two hyphens in a row, hence the name without them.
+    written again here as a favicon cannot read the page's CSS: a change of one changes the other. An XML comment cannot
+    hold two hyphens in a row, hence the name without them.
   -->
   <style>
     svg {
-      color: oklch(0.55 0.14 52);
-    }
-
-    @media (prefers-color-scheme: dark) {
-      svg {
-        color: oklch(0.74 0.17 55);
-      }
+      color: #2697ff;
     }
   </style>
   <path

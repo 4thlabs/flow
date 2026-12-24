@@ -35,7 +35,7 @@ The CI runs the same, in its job `web`. flow serves the build when its settings 
 ```
 web/src/
   main.tsx, page.ts, router.ts   the wiring: the query client, the router, the providers
-  styles.css                     the palette, light then dark, and the variables of the drawing
+  styles.css                     the palette, dark only, and the variables of the drawing
   assets/                        flow's icon: the favicon, and the head of the frame
   routes/                        one file per route, its page; its tests beside it
   routes/__root.tsx              the frame: the sidebar, with flow's icon and name, and the menu, from its list `sections`
@@ -65,12 +65,14 @@ Written by a tool, and not committed: `web/openapi.json`, `src/libs/api/generate
   `<module>_<group>_<message>`.
 - **A section of the page adds its entry to the menu**: one line in `sections`, in `__root.tsx`, with its route, its
   lucide icon and its word. The entry is active on its page and on every page under it.
-- **No component writes a colour.** The palette is in `src/styles.css`, light then dark, and the drawing of a workflow
-  takes its `--graph-*` variables: a component names a token of the theme, as `text-primary` or `var(--graph-way)`,
-  never a colour of Tailwind's palette, a hex or an oklch. The icon's colour is the primary's, written again in the
-  `<style>` of its SVG, which a favicon reads without the page's CSS. The breakpoints of `styles.css` are in px, not
-  rem: `md` is 768 px to agree with shadcn's `useIsMobile`, below which the sidebar is a sheet, and both change
-  together; the others follow it in px, as Tailwind sorts its breakpoints only when they share a unit.
+- **No component writes a colour.** The palette is in `src/styles.css`, and the drawing of a workflow takes its
+  `--graph-*` variables: a component names a token of the theme, as `text-primary` or `var(--graph-way)`, never a colour
+  of Tailwind's palette, a hex or an oklch. The page is dark only, whatever the mode of the system: one palette, in
+  `:root`, and the variant `dark:` of shadcn's classes always applies, as does React Flow's `color-scheme`. The icon's
+  colour is the primary's, written again in the `<style>` of its SVG, which a favicon reads without the page's CSS. The
+  breakpoints of `styles.css` are in px, not rem: `md` is 768 px to agree with shadcn's `useIsMobile`, below which the
+  sidebar is a sheet, and both change together; the others follow it in px, as Tailwind sorts its breakpoints only when
+  they share a unit.
 - **The React compiler is on**: no `useMemo`, `useCallback` or `memo` for speed, and render is pure.
 - **Blank lines** after a multi-line statement, after the declarations, and before a `return` that is not alone.
   `npm run lint:fix --prefix web` writes them, and Prettier sorts the imports.

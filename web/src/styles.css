@@ -3,84 +3,51 @@
 @import "shadcn/tailwind.css";
 @import "@xyflow/react/dist/style.css";
 
-/* The mode of the system, as the page has no switch of its own. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/*
+ * The page is dark only, whatever the mode of the system: shadcn's `dark:` classes, in `ui/`, always apply.
+ */
+@custom-variant dark (&:where(:root, :root *));
 
 /*
- * flow's palette, light then dark: an orange primary, the colour of its icon, on cool greys. The drawing of a workflow
- * takes the `--graph-*` variables, with its questions in violet, and no component writes a colour. `--primary` is
- * written again in the `<style>` of `src/assets/flow.svg`, which a favicon cannot read from here: a change of one
- * changes the other.
+ * flow's palette, dark only: a blue primary, the colour of its icon, on deep blue-greys. The drawing of a workflow takes
+ * the `--graph-*` variables, with its questions in orange, and no component writes a colour. `--primary` is written
+ * again in the `<style>` of `src/assets/flow.svg`, which a favicon cannot read from here: a change of one changes the
+ * other.
  */
 :root {
-  color-scheme: light;
-  --font-sans: "Nunito Variable", sans-serif;
+  color-scheme: dark;
+  --font-sans: "Poppins", sans-serif;
   --font-mono: "JetBrains Mono Variable", monospace;
-  --radius: 0.5rem;
-  --background: oklch(0.985 0.004 240);
-  --foreground: oklch(0.24 0.02 240);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.24 0.02 240);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.24 0.02 240);
-  --primary: oklch(0.55 0.14 52);
-  --primary-foreground: oklch(0.99 0.005 52);
-  --secondary: oklch(0.95 0.01 240);
-  --secondary-foreground: oklch(0.3 0.02 240);
-  --muted: oklch(0.955 0.008 240);
-  --muted-foreground: oklch(0.5 0.02 240);
-  --accent: oklch(0.94 0.012 240);
-  --accent-foreground: oklch(0.24 0.02 240);
-  --destructive: oklch(0.58 0.22 27);
-  --destructive-foreground: oklch(0.99 0 0);
-  --border: oklch(0.9 0.01 240);
-  --input: oklch(0.86 0.012 240);
-  --ring: oklch(0.62 0.13 52);
-  --sidebar: oklch(0.965 0.008 240);
-  --sidebar-foreground: oklch(0.24 0.02 240);
-  --sidebar-primary: oklch(0.55 0.14 52);
-  --sidebar-primary-foreground: oklch(0.99 0.005 52);
-  --sidebar-accent: oklch(0.96 0.023 55);
-  --sidebar-accent-foreground: oklch(0.42 0.1 50);
-  --sidebar-border: oklch(0.9 0.01 240);
-  --sidebar-ring: oklch(0.62 0.13 52);
-  --graph-way: oklch(0.5 0.02 240);
-  --graph-question: oklch(0.5 0.15 295);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --background: oklch(0.2 0.015 240);
-    --foreground: oklch(0.93 0.008 240);
-    --card: oklch(0.24 0.016 240);
-    --card-foreground: oklch(0.93 0.008 240);
-    --popover: oklch(0.26 0.016 240);
-    --popover-foreground: oklch(0.93 0.008 240);
-    --primary: oklch(0.74 0.17 55);
-    --primary-foreground: oklch(0.2 0.03 55);
-    --secondary: oklch(0.3 0.015 240);
-    --secondary-foreground: oklch(0.93 0.008 240);
-    --muted: oklch(0.28 0.015 240);
-    --muted-foreground: oklch(0.72 0.015 240);
-    --accent: oklch(0.3 0.02 240);
-    --accent-foreground: oklch(0.93 0.008 240);
-    --destructive: oklch(0.65 0.2 25);
-    --destructive-foreground: oklch(0.16 0.01 25);
-    --border: oklch(0.32 0.015 240);
-    --input: oklch(0.38 0.015 240);
-    --ring: oklch(0.7 0.15 55);
-    --sidebar: oklch(0.17 0.015 240);
-    --sidebar-foreground: oklch(0.93 0.008 240);
-    --sidebar-primary: oklch(0.74 0.17 55);
-    --sidebar-primary-foreground: oklch(0.2 0.03 55);
-    --sidebar-accent: oklch(0.31 0.05 55);
-    --sidebar-accent-foreground: oklch(0.86 0.09 60);
-    --sidebar-border: oklch(0.28 0.015 240);
-    --sidebar-ring: oklch(0.7 0.15 55);
-    --graph-way: oklch(0.65 0.015 240);
-    --graph-question: oklch(0.75 0.12 295);
-  }
+  --radius: 0.625rem;
+  --background: #212332;
+  --foreground: #fff;
+  --card: #2a2d3e;
+  --card-foreground: #fff;
+  --popover: #2a2d3e;
+  --popover-foreground: #fff;
+  --primary: #2697ff;
+  --primary-foreground: #10131f;
+  --secondary: #34384c;
+  --secondary-foreground: #fff;
+  --muted: #303447;
+  --muted-foreground: #a9adc1;
+  --accent: #34384c;
+  --accent-foreground: #fff;
+  --destructive: #ff5c6c;
+  --destructive-foreground: #1a0b0e;
+  --border: #3a3e54;
+  --input: #474c66;
+  --ring: #2697ff;
+  --sidebar: #2a2d3e;
+  --sidebar-foreground: #b9bccd;
+  --sidebar-primary: #2697ff;
+  --sidebar-primary-foreground: #10131f;
+  --sidebar-accent: #25405f;
+  --sidebar-accent-foreground: #fff;
+  --sidebar-border: #34384c;
+  --sidebar-ring: #2697ff;
+  --graph-way: #8d92ab;
+  --graph-question: #ffa113;
 }
 
 @theme inline {
@@ -145,8 +112,12 @@
   }
 }
 
-/* React Flow's own colors, on the palette's. */
+/*
+ * React Flow's own colors, on the palette's. Its `.react-flow` follows the mode of the system, with `light-dark()`, for
+ * what it draws itself, as its dots and the hover of its controls: dark, as the page.
+ */
 .react-flow {
+  color-scheme: dark;
   --xy-background-color: var(--background);
   --xy-edge-stroke: var(--graph-way);
   --xy-edge-label-background-color: var(--background);

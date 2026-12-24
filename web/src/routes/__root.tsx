@@ -70,7 +70,7 @@ function ShellHead() {
     <SidebarMenuItem>
       <SidebarMenuButton size="lg" render={<Link to="/" />} onClick={() => setOpenMobile(false)}>
         <img src={flowIcon} alt="" className="size-8 shrink-0" />
-        <span className="text-lg font-bold text-primary">{m.common_shell_title()}</span>
+        <span className="text-lg font-semibold text-foreground">{m.common_shell_title()}</span>
       </SidebarMenuButton>
     </SidebarMenuItem>
   );
@@ -114,7 +114,7 @@ function Shell() {
           <div className="flex items-center gap-2 border-b px-2 py-1 md:hidden">
             <SidebarTrigger aria-label={fold} />
             <img src={flowIcon} alt="" className="size-5" />
-            <span className="font-bold text-primary">{m.common_shell_title()}</span>
+            <span className="font-semibold text-foreground">{m.common_shell_title()}</span>
           </div>
           <Outlet />
         </SidebarInset>

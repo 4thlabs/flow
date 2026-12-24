@@ -1,7 +1,9 @@
 import "./styles.css";
 // The fonts, served by flow itself: a stylesheet from a font CDN blocks the first paint.
 import "@fontsource-variable/jetbrains-mono";
-import "@fontsource-variable/nunito";
+import "@fontsource/poppins/400.css";
+import "@fontsource/poppins/500.css";
+import "@fontsource/poppins/600.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
