@@ -1,13 +1,13 @@
 //! A workflow with the texts of its agents, from its folder.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io;
 use std::path::{Component, Path};
 
-use flow_api::WorkflowSummary;
+use flow_api::{WorkflowFigures, WorkflowSummary};
 
 use super::{Prompt, Workflow};
 
@@ -47,20 +47,38 @@ pub fn list(workflows: &Path) -> io::Result<Vec<WorkflowSummary>> {
             continue;
         }
 
-        let (description, refused) = match Loaded::open(&folder) {
-            Ok(loaded) => (Some(loaded.workflow.description), None),
-            Err(error) => (None, Some(error.to_string())),
+        let (description, figures, refused) = match Loaded::open(&folder) {
+            Ok(loaded) => {
+                let figures = figures(&loaded.workflow);
+
+                (Some(loaded.workflow.description), Some(figures), None)
+            }
+            Err(error) => (None, None, Some(error.to_string())),
         };
 
         all.push(WorkflowSummary {
             name: entry.file_name().to_string_lossy().into_owned(),
             description,
             refused,
+            figures,
         });
     }
 
     all.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(all)
+}
+
+/// The numbers of `workflow` that its summary gives.
+fn figures(workflow: &Workflow) -> WorkflowFigures {
+    let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+    let asks = workflow.tasks.values().flat_map(|task| task.asks.keys());
+    let asked: BTreeSet<&String> = asks.collect();
+
+    WorkflowFigures {
+        states: count(workflow.states.len()),
+        agents: count(workflow.agents.len()),
+        asked: count(asked.len()),
+    }
 }
 
 /// The workflow `name` of the folder `workflows`, or `None` when it has none of that name: `name` must be one of its
@@ -164,3 +182,51 @@ impl fmt::Display for LoadError {
 }
 
 impl Error for LoadError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_task_asked_by_two_counts_once() {
+        let workflow = Workflow::parse(
+            r#"description = "d"
+first = "Lead"
+
+[state.Lead]
+do = "lead"
+next = [{ id = "L1", to = "Plan" }]
+
+[state.Plan]
+do = "plan"
+next = [{ id = "P1", to = "End" }]
+
+[state.End]
+
+[agents]
+lead = { cli = "claude", model = "opus", effort = "high" }
+dev = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+lead = { prompt = "lead.md", agent = "lead", asks = { code = 3, check = 1 } }
+plan = { prompt = "plan.md", agent = "lead", asks = { code = 2 } }
+code = { prompt = "code.md", agent = "dev" }
+check = { prompt = "check.md", agent = "dev" }
+
+[points.finding]
+about = "Something to fix."
+keys = { id = "text: Its name." }
+"#,
+        )
+        .expect("a valid workflow");
+
+        assert_eq!(
+            figures(&workflow),
+            WorkflowFigures {
+                states: 3,
+                agents: 2,
+                asked: 2,
+            }
+        );
+    }
+}
