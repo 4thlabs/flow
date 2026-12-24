@@ -7,9 +7,10 @@
 @custom-variant dark (@media (prefers-color-scheme: dark));
 
 /*
- * flow's palette, light then dark: a teal-cyan primary, the colour of its icon, on cool greys. The drawing of a workflow
- * takes the `--graph-*` variables, and no component writes a colour. `--primary` is written again in the `<style>` of
- * `src/assets/flow.svg`, which a favicon cannot read from here: a change of one changes the other.
+ * flow's palette, light then dark: an orange primary, the colour of its icon, on cool greys. The drawing of a workflow
+ * takes the `--graph-*` variables, with its questions in violet, and no component writes a colour. `--primary` is
+ * written again in the `<style>` of `src/assets/flow.svg`, which a favicon cannot read from here: a change of one
+ * changes the other.
  */
 :root {
   color-scheme: light;
@@ -22,8 +23,8 @@
   --card-foreground: oklch(0.24 0.02 240);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.24 0.02 240);
-  --primary: oklch(0.52 0.11 200);
-  --primary-foreground: oklch(0.99 0.005 200);
+  --primary: oklch(0.56 0.14 52);
+  --primary-foreground: oklch(0.99 0.005 52);
   --secondary: oklch(0.95 0.01 240);
   --secondary-foreground: oklch(0.3 0.02 240);
   --muted: oklch(0.955 0.008 240);
@@ -34,17 +35,17 @@
   --destructive-foreground: oklch(0.99 0 0);
   --border: oklch(0.9 0.01 240);
   --input: oklch(0.86 0.012 240);
-  --ring: oklch(0.58 0.11 200);
+  --ring: oklch(0.62 0.13 52);
   --sidebar: oklch(0.965 0.008 240);
   --sidebar-foreground: oklch(0.24 0.02 240);
-  --sidebar-primary: oklch(0.52 0.11 200);
-  --sidebar-primary-foreground: oklch(0.99 0.005 200);
-  --sidebar-accent: oklch(0.92 0.035 200);
-  --sidebar-accent-foreground: oklch(0.36 0.08 200);
+  --sidebar-primary: oklch(0.56 0.14 52);
+  --sidebar-primary-foreground: oklch(0.99 0.005 52);
+  --sidebar-accent: oklch(0.93 0.04 55);
+  --sidebar-accent-foreground: oklch(0.42 0.1 50);
   --sidebar-border: oklch(0.9 0.01 240);
-  --sidebar-ring: oklch(0.58 0.11 200);
+  --sidebar-ring: oklch(0.62 0.13 52);
   --graph-way: oklch(0.5 0.02 240);
-  --graph-question: oklch(0.52 0.12 65);
+  --graph-question: oklch(0.5 0.15 295);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -56,8 +57,8 @@
     --card-foreground: oklch(0.93 0.008 240);
     --popover: oklch(0.26 0.016 240);
     --popover-foreground: oklch(0.93 0.008 240);
-    --primary: oklch(0.75 0.11 200);
-    --primary-foreground: oklch(0.2 0.03 200);
+    --primary: oklch(0.74 0.17 55);
+    --primary-foreground: oklch(0.2 0.03 55);
     --secondary: oklch(0.3 0.015 240);
     --secondary-foreground: oklch(0.93 0.008 240);
     --muted: oklch(0.28 0.015 240);
@@ -68,17 +69,17 @@
     --destructive-foreground: oklch(0.16 0.01 25);
     --border: oklch(0.32 0.015 240);
     --input: oklch(0.38 0.015 240);
-    --ring: oklch(0.7 0.1 200);
+    --ring: oklch(0.7 0.15 55);
     --sidebar: oklch(0.17 0.015 240);
     --sidebar-foreground: oklch(0.93 0.008 240);
-    --sidebar-primary: oklch(0.75 0.11 200);
-    --sidebar-primary-foreground: oklch(0.2 0.03 200);
-    --sidebar-accent: oklch(0.3 0.05 200);
-    --sidebar-accent-foreground: oklch(0.86 0.08 200);
+    --sidebar-primary: oklch(0.74 0.17 55);
+    --sidebar-primary-foreground: oklch(0.2 0.03 55);
+    --sidebar-accent: oklch(0.31 0.05 55);
+    --sidebar-accent-foreground: oklch(0.86 0.09 60);
     --sidebar-border: oklch(0.28 0.015 240);
-    --sidebar-ring: oklch(0.7 0.1 200);
+    --sidebar-ring: oklch(0.7 0.15 55);
     --graph-way: oklch(0.65 0.015 240);
-    --graph-question: oklch(0.8 0.13 75);
+    --graph-question: oklch(0.75 0.12 295);
   }
 }
 
