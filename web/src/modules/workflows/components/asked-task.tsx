@@ -24,7 +24,7 @@ export function AskedTaskView({ data }: NodeProps<AskedTaskNode>) {
       <Handle type="target" position={Position.Top} className="invisible" />
       <div className="flex items-center gap-2">
         <span className="truncate font-semibold">{task.name}</span>
-        <span className="rounded-sm border border-dashed border-primary px-1 text-xs text-primary">
+        <span className="rounded-sm border border-dashed border-graph-question px-1 text-xs text-graph-question">
           {m.workflows_asked_tag()}
         </span>
       </div>

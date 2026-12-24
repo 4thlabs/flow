@@ -35,6 +35,8 @@ The CI runs the same, in its job `web`. flow serves the build when its settings 
 ```
 web/src/
   main.tsx, page.ts, router.ts   the wiring: the query client, the router, the providers
+  styles.css                     the palette, light then dark, and the variables of the drawing
+  assets/                        flow's icon: the favicon, and the head of the frame
   routes/                        one file per route, its page; its tests beside it; __root.tsx is the frame
   modules/<name>/
     api/                         the options of the reads
@@ -60,6 +62,10 @@ Written by a tool, and not committed: `web/openapi.json`, `src/libs/api/generate
 - **A module's `helpers/` are pure**: no React, no component, no TanStack. The layout of a workflow is one.
 - **Every word is a message of `messages/en.json`**, read with `m`, from `#paraglide/messages.js`. Its id is
   `<module>_<group>_<message>`.
+- **No component writes a colour.** The palette is in `src/styles.css`, light then dark, and the drawing of a workflow
+  takes its `--graph-*` variables: a component names a token of the theme, as `text-primary` or `var(--graph-way)`,
+  never a colour of Tailwind's palette, a hex or an oklch. The icon's colour is the primary's, written again in the
+  `<style>` of its SVG, which a favicon reads without the page's CSS.
 - **The React compiler is on**: no `useMemo`, `useCallback` or `memo` for speed, and render is pure.
 - **Blank lines** after a multi-line statement, after the declarations, and before a `return` that is not alone.
   `npm run lint:fix --prefix web` writes them, and Prettier sorts the imports.

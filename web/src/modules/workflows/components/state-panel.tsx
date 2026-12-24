@@ -73,7 +73,7 @@ export function StatePanel({ workflow, name, onSelect }: StatePanelProps) {
                     <SelectButton onClick={() => onSelect({ kind: "task", name: ask.task })}>{ask.task}</SelectButton>{" "}
                     <span
                       title={m.workflows_question_title({ task: ask.task, times: ask.times })}
-                      className="font-semibold text-primary"
+                      className="font-semibold text-graph-question"
                     >
                       {m.workflows_question_times({ times: ask.times })}
                     </span>

@@ -33,7 +33,7 @@ export function TaskPanel({ workflow, name, onSelect }: TaskPanelProps) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           {m.workflows_task_title({ task: task.name })}
-          <span className="rounded-sm border border-dashed border-primary px-1 text-xs font-normal text-primary">
+          <span className="rounded-sm border border-dashed border-graph-question px-1 text-xs font-normal text-graph-question">
             {m.workflows_asked_tag()}
           </span>
         </CardTitle>
@@ -55,7 +55,10 @@ export function TaskPanel({ workflow, name, onSelect }: TaskPanelProps) {
               <li key={state.name}>
                 <SelectButton onClick={select(state.name)}>{state.name}</SelectButton>{" "}
                 <span className="text-muted-foreground">{m.workflows_state_task({ task: state.task ?? "" })}</span>{" "}
-                <span title={m.workflows_question_title({ task: name, times })} className="font-semibold text-primary">
+                <span
+                  title={m.workflows_question_title({ task: name, times })}
+                  className="font-semibold text-graph-question"
+                >
                   {m.workflows_question_times({ times })}
                 </span>
               </li>
