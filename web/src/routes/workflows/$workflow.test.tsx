@@ -239,4 +239,33 @@ describe("/workflows/:workflow", () => {
       "It could not be read: workflow.toml:1:1: missing field `first`",
     );
   });
+
+  it("keeps the height of the screen for the drawing only, so that a long refusal is read whole", async () => {
+    const problems = Array.from({ length: 80 }, (_, line) => `workflow.toml:${line + 1}:1: unknown field`).join("\n");
+
+    /** Whether `element`, or an element around it, cuts what goes past the height of the screen. */
+    const clipped = (element: HTMLElement | null): boolean =>
+      element !== null &&
+      (/(^|\s)lg:(h-svh|overflow-hidden)(\s|$)/.test(element.className) || clipped(element.parentElement));
+
+    network.use(
+      http.get("*/api/workflows/:workflow", ({ params }) =>
+        params.workflow === "reviewed"
+          ? HttpResponse.json(reviewed)
+          : HttpResponse.json(
+              { title: "Unprocessable Entity", status: 422, detail: problems },
+              { status: 422, headers: { "Content-Type": "application/problem+json" } },
+            ),
+      ),
+    );
+
+    const refused = renderAt("/workflows/broken");
+
+    expect(clipped(await screen.findByRole("alert"))).toBe(false);
+
+    refused.unmount();
+    renderAt("/workflows/reviewed");
+
+    expect(clipped(await screen.findByTestId("rf__wrapper"))).toBe(true);
+  });
 });
