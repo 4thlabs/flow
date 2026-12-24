@@ -1,4 +1,3 @@
-import { Panel } from "@xyflow/react";
 import { questionColor } from "#modules/workflows/components/question-edge.tsx";
 import { m } from "#paraglide/messages.js";
 
@@ -36,10 +35,13 @@ function Sample({ id, color, dashed, both }: { id: string; color: string; dashed
   );
 }
 
-/** What the two lines of the drawing mean: a way out is taken once, a question goes and comes back. */
+/**
+ * What the two lines of the drawing mean: a way out is taken once, a question goes and comes back. A strip under the
+ * drawing, which it does not cover.
+ */
 export function WorkflowLegend() {
   return (
-    <Panel position="top-left" className="flex flex-col gap-1 rounded-md border bg-card/90 px-3 py-2 text-xs shadow-sm">
+    <div role="note" className="flex flex-wrap items-center gap-x-6 gap-y-1 border-t px-4 py-2 text-xs">
       <div className="flex items-center gap-2">
         <Sample id="way" color="var(--graph-way)" dashed={false} both={false} />
         <span>{m.workflows_legend_way()}</span>
@@ -48,6 +50,6 @@ export function WorkflowLegend() {
         <Sample id="question" color={questionColor} dashed both />
         <span>{m.workflows_legend_question()}</span>
       </div>
-    </Panel>
+    </div>
   );
 }

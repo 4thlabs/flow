@@ -68,8 +68,22 @@ describe("/workflows/:workflow", () => {
       );
     }
 
-    expect(within(graph).getByText("A question: goes and comes back, the run stays at its state")).toBeTruthy();
-    expect(within(graph).getByText("A way out: taken once, the run moves on")).toBeTruthy();
+    const legend = screen.getByRole("note");
+
+    expect(within(legend).getByText("A question: goes and comes back, the run stays at its state")).toBeTruthy();
+    expect(within(legend).getByText("A way out: taken once, the run moves on")).toBeTruthy();
+  });
+
+  it("puts the legend under the drawing, out of it, so that it covers none of it", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+    renderAt("/workflows/asking");
+
+    await screen.findByRole("complementary");
+
+    const legend = screen.getByRole("note");
+
+    expect(legend.closest(".react-flow")).toBeNull();
+    expect(within(screen.getByTestId("rf__wrapper")).queryByText(/A question/)).toBeNull();
   });
 
   it("draws a workflow that asks no task as before: no legend, no count", async () => {
@@ -82,7 +96,7 @@ describe("/workflows/:workflow", () => {
 
     expect(within(graph).queryByText("asked")).toBeNull();
     expect(within(graph).queryByText(/^×/)).toBeNull();
-    expect(within(graph).queryByText(/A question/)).toBeNull();
+    expect(screen.queryByText(/A question/)).toBeNull();
   });
 
   it("gives a task asked: what it is for, its agent, and who asks it how many times", async () => {

@@ -8,6 +8,7 @@ import {
   type NodeHandle,
   type NodeTypes,
 } from "@xyflow/react";
+import { useRef } from "react";
 import type { WorkflowDetail } from "#libs/api";
 import { AskedTaskView, type AskedTaskNode } from "#modules/workflows/components/asked-task.tsx";
 import { questionColor, QuestionEdgeView, type QuestionEdge } from "#modules/workflows/components/question-edge.tsx";
@@ -15,6 +16,7 @@ import { StateNodeView, type StateNode } from "#modules/workflows/components/sta
 import { TransitionEdgeView, type TransitionEdge } from "#modules/workflows/components/transition-edge.tsx";
 import { WorkflowLegend } from "#modules/workflows/components/workflow-legend.tsx";
 import type { Selection } from "#modules/workflows/helpers/selection.ts";
+import { layoutBounds, startViewport } from "#modules/workflows/helpers/start-viewport.ts";
 import { askedSize, layoutWorkflow, stateSize } from "#modules/workflows/helpers/workflow-layout.ts";
 
 const nodeTypes = { state: StateNodeView, asked: AskedTaskView } satisfies NodeTypes;
@@ -49,10 +51,13 @@ type WorkflowGraphProps = {
 
 /**
  * The drawing of a workflow: its states and the ways out of each, the tasks asked and its questions, which the user can
- * move around but not change.
+ * move around but not change, and under it the legend of its lines, which covers none of it.
  */
 export function WorkflowGraph({ workflow, selected, onSelect }: WorkflowGraphProps) {
+  const pane = useRef<HTMLDivElement>(null);
   const layout = layoutWorkflow(workflow);
+  const firstState = layout.states.find(placed => placed.isFirst) ?? layout.states[0];
+  const first = { x: firstState?.x ?? 0, y: firstState?.y ?? 0, ...stateSize };
 
   const states: StateNode[] = layout.states.map(placed => ({
     id: stateId(placed.state.name),
@@ -94,36 +99,51 @@ export function WorkflowGraph({ workflow, selected, onSelect }: WorkflowGraphPro
   }));
 
   return (
-    <ReactFlow<StateNode | AskedTaskNode, TransitionEdge | QuestionEdge>
-      nodes={[...states, ...asked]}
-      edges={[...transitions, ...questions]}
-      nodeTypes={nodeTypes}
-      edgeTypes={edgeTypes}
-      nodesDraggable={false}
-      nodesConnectable={false}
-      elementsSelectable={false}
-      onNodeClick={(_event, node) =>
-        onSelect(
-          node.type === "state"
-            ? { kind: "state", name: node.data.state.name }
-            : { kind: "task", name: node.data.task.name },
-        )
-      }
-      onEdgeClick={(_event, edge) => {
-        if (edge.type === "transition" && edge.data !== undefined) {
-          onSelect({ kind: "state", name: edge.data.from });
-        }
+    <div className="flex h-full flex-col">
+      <div ref={pane} className="min-h-0 flex-1">
+        <ReactFlow<StateNode | AskedTaskNode, TransitionEdge | QuestionEdge>
+          // Another workflow starts from its own viewport.
+          key={workflow.name}
+          nodes={[...states, ...asked]}
+          edges={[...transitions, ...questions]}
+          nodeTypes={nodeTypes}
+          edgeTypes={edgeTypes}
+          nodesDraggable={false}
+          nodesConnectable={false}
+          elementsSelectable={false}
+          onNodeClick={(_event, node) =>
+            onSelect(
+              node.type === "state"
+                ? { kind: "state", name: node.data.state.name }
+                : { kind: "task", name: node.data.task.name },
+            )
+          }
+          onEdgeClick={(_event, edge) => {
+            if (edge.type === "transition" && edge.data !== undefined) {
+              onSelect({ kind: "state", name: edge.data.from });
+            }
 
-        if (edge.type === "question" && edge.data !== undefined) {
-          onSelect({ kind: "task", name: edge.data.task });
-        }
-      }}
-      fitView
-      proOptions={{ hideAttribution: true }}
-    >
-      <Background />
-      <Controls showInteractive={false} />
+            if (edge.type === "question" && edge.data !== undefined) {
+              onSelect({ kind: "task", name: edge.data.task });
+            }
+          }}
+          // Sized by the layout, not measured: the nodes are where it puts them as soon as the drawing starts.
+          onInit={instance =>
+            void instance.setViewport(
+              startViewport(layoutBounds(layout), first, {
+                width: pane.current?.clientWidth ?? 0,
+                height: pane.current?.clientHeight ?? 0,
+              }),
+            )
+          }
+          minZoom={0.2}
+          proOptions={{ hideAttribution: true }}
+        >
+          <Background />
+          <Controls showInteractive={false} />
+        </ReactFlow>
+      </div>
       {layout.questions.length === 0 ? null : <WorkflowLegend />}
-    </ReactFlow>
+    </div>
   );
 }
