@@ -95,12 +95,26 @@ describe("the frame on a narrow screen", () => {
   });
 });
 
-describe("the breakpoint of the narrow screen", () => {
-  // happy-dom applies no media query: what the test can hold is that the CSS and the hook name the same width.
-  it("is the same for Tailwind's md, which hides the sidebar, and for useIsMobile, which makes it a sheet", () => {
-    // Vitest runs in web/, and gives a stylesheet imported with ?raw as an empty string: both are read as files.
+// happy-dom applies no media query: what the tests can hold is what the CSS and the hook write. Vitest runs in web/,
+// and gives a stylesheet imported with ?raw as an empty string: both are read as files.
+describe("the breakpoints", () => {
+  const styles = readFileSync("src/styles.css", "utf8");
+
+  it("are all in px, from the narrowest to the widest, as Tailwind sorts only one unit", () => {
+    const written = new Map(
+      [...styles.matchAll(/--breakpoint-([\w-]+): ([^;]+);/g)].map(([, name, width]) => [name, width]),
+    );
+
+    const widths = ["sm", "md", "lg", "xl", "2xl"].map(name => /^(\d+)px$/.exec(written.get(name) ?? "")?.[1]);
+    const numbers = widths.map(Number);
+
+    expect(written.size).toBe(5);
+    expect(widths).not.toContain(undefined);
+    expect(numbers).toEqual(numbers.toSorted((a, b) => a - b));
+  });
+
+  it("give md the width of useIsMobile, as md hides the sidebar and the hook makes it a sheet", () => {
     const useMobile = readFileSync("src/modules/common/ui/use-mobile.ts", "utf8");
-    const styles = readFileSync("src/styles.css", "utf8");
     const hook = /const MOBILE_BREAKPOINT = (\d+)/.exec(useMobile)?.[1];
     const css = /--breakpoint-md: (\d+)px;/.exec(styles)?.[1];
 
