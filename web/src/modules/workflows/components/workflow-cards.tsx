@@ -19,7 +19,15 @@ export function WorkflowCards({ workflows }: { workflows: WorkflowSummary[] }) {
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   {workflow.name}
-                  {workflow.refused == null ? null : <Badge variant="destructive">{m.workflows_list_refused()}</Badge>}
+                  {workflow.refused == null ? null : (
+                    // Solid: the variant's tint, dark:bg-destructive/20, leaves its red text under 4.5:1 on the card.
+                    <Badge
+                      variant="destructive"
+                      className="bg-destructive text-destructive-foreground dark:bg-destructive"
+                    >
+                      {m.workflows_list_refused()}
+                    </Badge>
+                  )}
                 </CardTitle>
                 <CardDescription className="whitespace-pre-wrap">
                   {workflow.refused ?? workflow.description}
