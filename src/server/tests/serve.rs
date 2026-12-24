@@ -267,7 +267,10 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     assert_eq!(
         flow.call(Caller::Maintainer, "workflows_list", json!({}))
             .await,
-        Ok(json!([{"name": "small", "description": "Writes, then reads."}]))
+        Ok(json!([{
+            "name": "small", "description": "Writes, then reads.",
+            "figures": {"states": 3, "agents": 1, "asked": 0},
+        }]))
     );
 
     // The instruction goes in the brief, not in the subject.

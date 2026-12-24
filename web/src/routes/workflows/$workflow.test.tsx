@@ -68,8 +68,22 @@ describe("/workflows/:workflow", () => {
       );
     }
 
-    expect(within(graph).getByText("A question: goes and comes back, the run stays at its state")).toBeTruthy();
-    expect(within(graph).getByText("A way out: taken once, the run moves on")).toBeTruthy();
+    const legend = screen.getByRole("note");
+
+    expect(within(legend).getByText("A question: goes and comes back, the run stays at its state")).toBeTruthy();
+    expect(within(legend).getByText("A way out: taken once, the run moves on")).toBeTruthy();
+  });
+
+  it("puts the legend under the drawing, out of it, so that it covers none of it", async () => {
+    network.use(getWorkflowsShowMockHandler(asking));
+    renderAt("/workflows/asking");
+
+    await screen.findByRole("complementary");
+
+    const legend = screen.getByRole("note");
+
+    expect(legend.closest(".react-flow")).toBeNull();
+    expect(within(screen.getByTestId("rf__wrapper")).queryByText(/A question/)).toBeNull();
   });
 
   it("draws a workflow that asks no task as before: no legend, no count", async () => {
@@ -82,7 +96,7 @@ describe("/workflows/:workflow", () => {
 
     expect(within(graph).queryByText("asked")).toBeNull();
     expect(within(graph).queryByText(/^×/)).toBeNull();
-    expect(within(graph).queryByText(/A question/)).toBeNull();
+    expect(screen.queryByText(/A question/)).toBeNull();
   });
 
   it("gives a task asked: what it is for, its agent, and who asks it how many times", async () => {
@@ -224,5 +238,34 @@ describe("/workflows/:workflow", () => {
     expect((await screen.findByRole("alert")).textContent).toBe(
       "It could not be read: workflow.toml:1:1: missing field `first`",
     );
+  });
+
+  it("keeps the height of the screen for the drawing only, so that a long refusal is read whole", async () => {
+    const problems = Array.from({ length: 80 }, (_, line) => `workflow.toml:${line + 1}:1: unknown field`).join("\n");
+
+    /** Whether `element`, or an element around it, cuts what goes past the height of the screen. */
+    const clipped = (element: HTMLElement | null): boolean =>
+      element !== null &&
+      (/(^|\s)lg:(h-svh|overflow-hidden)(\s|$)/.test(element.className) || clipped(element.parentElement));
+
+    network.use(
+      http.get("*/api/workflows/:workflow", ({ params }) =>
+        params.workflow === "reviewed"
+          ? HttpResponse.json(reviewed)
+          : HttpResponse.json(
+              { title: "Unprocessable Entity", status: 422, detail: problems },
+              { status: 422, headers: { "Content-Type": "application/problem+json" } },
+            ),
+      ),
+    );
+
+    const refused = renderAt("/workflows/broken");
+
+    expect(clipped(await screen.findByRole("alert"))).toBe(false);
+
+    refused.unmount();
+    renderAt("/workflows/reviewed");
+
+    expect(clipped(await screen.findByTestId("rf__wrapper"))).toBe(true);
   });
 });

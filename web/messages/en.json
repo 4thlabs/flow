@@ -10,6 +10,36 @@
   "workflows_list_description": "The workflows that a run can take, as their files are now.",
   "workflows_list_refused": "flow refuses it",
   "workflows_list_empty": "There is no workflow.",
+  "workflows_figures_states": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "state",
+        "countPlural=other": "states"
+      }
+    }
+  ],
+  "workflows_figures_agents": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "agent",
+        "countPlural=other": "agents"
+      }
+    }
+  ],
+  "workflows_figures_asked": [
+    {
+      "declarations": ["input count", "local countPlural = count: plural"],
+      "selectors": ["countPlural"],
+      "match": {
+        "countPlural=one": "task asked",
+        "countPlural=other": "tasks asked"
+      }
+    }
+  ],
   "workflows_state_first": "start",
   "workflows_state_end": "end",
   "workflows_state_task": "does {task}",

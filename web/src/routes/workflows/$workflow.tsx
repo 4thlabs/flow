@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { cn } from "cn";
 import type { WorkflowDetail } from "#libs/api";
 import { QueryFailed, QueryPending } from "#modules/common/components/query-state.tsx";
 import { workflowsQueries } from "#modules/workflows/api/workflows-queries.ts";
@@ -24,7 +25,10 @@ function validateSearch(search: Record<string, unknown>): WorkflowSearch {
   return typeof search.state === "string" ? { state: search.state } : {};
 }
 
-/** The drawing of `workflow`, and what it cuts beside it. */
+/**
+ * The drawing of `workflow`, and what it cuts beside it. On a wide screen, they share the height that the head leaves,
+ * and the panel scrolls on its own; on a narrower one, the drawing takes most of the screen, and the panel follows.
+ */
 function WorkflowView({ workflow }: { workflow: WorkflowDetail }) {
   const navigate = Route.useNavigate();
   const search = Route.useSearch();
@@ -41,11 +45,12 @@ function WorkflowView({ workflow }: { workflow: WorkflowDetail }) {
     });
 
   return (
-    <div className="flex flex-1 flex-col lg:flex-row">
-      <div className="h-[70svh] min-h-96 flex-1 lg:h-auto">
+    <div className="flex flex-1 flex-col lg:min-h-0 lg:flex-row">
+      {/* Below md, the bar of the sidebar's sheet takes the top of the screen. */}
+      <div className="h-[calc(75svh-2.25rem)] min-w-0 md:h-[75svh] lg:h-auto lg:flex-1">
         <WorkflowGraph workflow={workflow} selected={selected} onSelect={select} />
       </div>
-      <aside className="w-full overflow-y-auto border-t p-4 lg:w-96 lg:border-t-0 lg:border-l">
+      <aside className="w-full border-t p-4 lg:w-96 lg:shrink-0 lg:overflow-y-auto lg:border-t-0 lg:border-l">
         <div className="flex flex-col gap-4">
           {selected.kind === "state" ? (
             <StatePanel workflow={workflow} name={selected.name} onSelect={select} />
@@ -65,10 +70,16 @@ function WorkflowPage() {
   const workflow = useQuery(workflowsQueries.show(name));
 
   return (
-    <section className="flex flex-1 flex-col">
-      <div className="border-b px-6 py-4">
-        <h1 className="text-2xl font-semibold">{name}</h1>
-        {workflow.isSuccess ? <p className="text-muted-foreground">{workflow.data.description}</p> : null}
+    // On a wide screen, the page of a drawing takes the height of the screen, no more: the drawing is its subject. A
+    // read that is pending or failed keeps the height of its text, as a refusal of many lines must be read whole.
+    <section className={cn("flex flex-1 flex-col", workflow.isSuccess && "lg:h-svh lg:flex-none lg:overflow-hidden")}>
+      <div className="shrink-0 border-b px-6 py-2">
+        <h1 className="text-xl font-semibold">{name}</h1>
+        {workflow.isSuccess ? (
+          <p title={workflow.data.description} className="line-clamp-2 text-sm text-muted-foreground">
+            {workflow.data.description}
+          </p>
+        ) : null}
       </div>
       {workflow.isPending ? <QueryPending /> : null}
       {workflow.isError ? <QueryFailed error={workflow.error} /> : null}

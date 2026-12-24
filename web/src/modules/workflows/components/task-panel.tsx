@@ -14,8 +14,8 @@ type TaskPanelProps = {
 };
 
 /**
- * What the drawing cuts of a task asked: what it is for, its agent, the states whose task asks it and how many times,
- * and the states whose task it is too. Nothing for a task that no task asks.
+ * What the drawing cuts of a task asked, a card for each: the task with what it is for and its agent, the states whose
+ * task asks it and how many times, and the states whose task it is too. Nothing for a task that no task asks.
  */
 export function TaskPanel({ workflow, name, onSelect }: TaskPanelProps) {
   const task = workflow.tasks.find(candidate => candidate.name === name);
@@ -29,57 +29,65 @@ export function TaskPanel({ workflow, name, onSelect }: TaskPanelProps) {
   const select = (state: string) => () => onSelect({ kind: "state", name: state });
 
   return (
-    <Card size="sm">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          {m.workflows_task_title({ task: task.name })}
-          <span className="rounded-sm border border-dashed border-graph-question px-1 text-xs font-normal text-graph-question">
-            {m.workflows_asked_tag()}
-          </span>
-        </CardTitle>
-        <CardDescription>{m.workflows_state_agent({ agent: task.agent })}</CardDescription>
-      </CardHeader>
-      {task.about == null ? null : (
+    <>
+      <Card size="sm">
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            {m.workflows_task_title({ task: task.name })}
+            <span className="rounded-sm border border-dashed border-graph-question px-1 text-xs font-normal text-graph-question">
+              {m.workflows_asked_tag()}
+            </span>
+          </CardTitle>
+          <CardDescription>{m.workflows_state_agent({ agent: task.agent })}</CardDescription>
+        </CardHeader>
+        {task.about == null ? null : (
+          <CardContent>
+            <p>{task.about}</p>
+          </CardContent>
+        )}
         <CardContent>
-          <p>{task.about}</p>
+          <AgentLines workflow={workflow} agent={task.agent} />
         </CardContent>
-      )}
-      <CardContent>
-        <AgentLines workflow={workflow} agent={task.agent} />
-      </CardContent>
+      </Card>
       {askers.length === 0 ? null : (
-        <CardContent>
-          <h3 className="mb-2 text-xs font-medium text-muted-foreground">{m.workflows_task_asked_by()}</h3>
-          <ul aria-label={m.workflows_task_asked_by()} className="flex flex-col gap-2">
-            {askers.map(({ state, times }) => (
-              <li key={state.name}>
-                <SelectButton onClick={select(state.name)}>{state.name}</SelectButton>{" "}
-                <span className="text-muted-foreground">{m.workflows_state_task({ task: state.task ?? "" })}</span>{" "}
-                <span
-                  title={m.workflows_question_title({ task: name, times })}
-                  className="font-semibold text-graph-question"
-                >
-                  {m.workflows_question_times({ times })}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </CardContent>
+        <Card size="sm">
+          <CardHeader>
+            <CardTitle>{m.workflows_task_asked_by()}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul aria-label={m.workflows_task_asked_by()} className="flex flex-col gap-2">
+              {askers.map(({ state, times }) => (
+                <li key={state.name}>
+                  <SelectButton onClick={select(state.name)}>{state.name}</SelectButton>{" "}
+                  <span className="text-muted-foreground">{m.workflows_state_task({ task: state.task ?? "" })}</span>{" "}
+                  <span
+                    title={m.workflows_question_title({ task: name, times })}
+                    className="font-semibold text-graph-question"
+                  >
+                    {m.workflows_question_times({ times })}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
       )}
       {doing.length === 0 ? null : (
-        <CardContent>
-          <h3 className="mb-2 text-xs font-medium text-muted-foreground">
-            {m.workflows_task_also({ count: doing.length })}
-          </h3>
-          <ul aria-label={m.workflows_task_also({ count: doing.length })} className="flex flex-col gap-2">
-            {doing.map(state => (
-              <li key={state.name}>
-                <SelectButton onClick={select(state.name)}>{state.name}</SelectButton>
-              </li>
-            ))}
-          </ul>
-        </CardContent>
+        <Card size="sm">
+          <CardHeader>
+            <CardTitle>{m.workflows_task_also({ count: doing.length })}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul aria-label={m.workflows_task_also({ count: doing.length })} className="flex flex-col gap-2">
+              {doing.map(state => (
+                <li key={state.name}>
+                  <SelectButton onClick={select(state.name)}>{state.name}</SelectButton>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
       )}
-    </Card>
+    </>
   );
 }

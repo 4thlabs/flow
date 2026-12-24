@@ -14,6 +14,20 @@ pub struct WorkflowSummary {
     /// Why flow refuses it, when it does: no run can take it until its files are mended.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused: Option<String>,
+    /// Its numbers of states, of agents and of tasks asked. Left out when flow refuses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub figures: Option<WorkflowFigures>,
+}
+
+/// The numbers of a workflow, which its card shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WorkflowFigures {
+    /// Its states, those that end the run too.
+    pub states: u32,
+    /// Its agents.
+    pub agents: u32,
+    /// The tasks that some task may ask, each once, whoever asks it and however many times.
+    pub asked: u32,
 }
 
 /// A workflow as its file writes it: what the page draws.

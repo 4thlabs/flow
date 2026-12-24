@@ -75,14 +75,24 @@ const askedSpacing = 24;
 /** How round a question turns. */
 const cornerRadius = 10;
 
-/** The widest label of a way out, which its component keeps to. */
-export const labelMaxWidth = 140;
+/** The widest label of a way out, which its component keeps to: a guard such as `report.outcome == 'x'` holds in it. */
+export const labelMaxWidth = 180;
+
+/**
+ * The width of a character of a guard: its font, JetBrains Mono, gives each one 0.6 of its size, which is `text-xs`,
+ * 12 px, as the other labels of the drawing.
+ */
+const characterWidth = 7.2;
+
+/** The height of a line of a label, `text-xs`. */
+const lineHeight = 16;
 
 /** The size of a label: its id, and its guard on a second line. A rough measure, which only spaces the drawing. */
 export function labelSize(transition: WorkflowTransition): { width: number; height: number } {
   const characters = Math.max(transition.id.length, transition.if?.length ?? 0);
+  const lines = transition.if == null ? 1 : 2;
 
-  return { width: Math.min(labelMaxWidth, 16 + characters * 6), height: transition.if == null ? 20 : 36 };
+  return { width: Math.min(labelMaxWidth, 16 + characters * characterWidth), height: 4 + lines * lineHeight };
 }
 
 /** Where each state and each way out of `workflow` is drawn: the ranks of dagre, as mermaid draws a flowchart. */
