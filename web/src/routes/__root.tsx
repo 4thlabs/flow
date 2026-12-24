@@ -109,7 +109,8 @@ function Shell() {
           </SidebarFooter>
           <SidebarRail />
         </Sidebar>
-        <SidebarInset>
+        {/* A flex item of the sidebar's row: without min-w-0, a long guard widens it and the page scrolls sideways. */}
+        <SidebarInset className="min-w-0">
           <div className="flex items-center gap-2 border-b px-2 py-1 md:hidden">
             <SidebarTrigger aria-label={fold} />
             <img src={flowIcon} alt="" className="size-5" />
