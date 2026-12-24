@@ -10,7 +10,9 @@
 
 /*
  * flow's palette, dark only: a blue primary, the colour of its icon, on deep blue-greys. The drawing of a workflow takes
- * the `--graph-*` variables, with its questions in orange, and no component writes a colour. `--primary` is written
+ * the `--graph-*` variables, with its questions in orange, and no component writes a colour. The icons of the cards take
+ * `--chart-1` to `--chart-4` in turn, after the colours of the dashboard of the theme: its blue, its orange, a light
+ * blue and a green, each 3:1 at least on `--card`, as a graphic. `--primary` is written
  * again in the `<style>` of `src/assets/flow.svg`, which a favicon cannot read from here: a change of one changes the
  * other.
  */
@@ -48,6 +50,10 @@
   --sidebar-ring: #2697ff;
   --graph-way: #8d92ab;
   --graph-question: #ffa113;
+  --chart-1: #2697ff;
+  --chart-2: #ffa113;
+  --chart-3: #a4cdff;
+  --chart-4: #4ade80;
 }
 
 @theme inline {
@@ -82,6 +88,10 @@
   --color-sidebar-ring: var(--sidebar-ring);
   --color-graph-way: var(--graph-way);
   --color-graph-question: var(--graph-question);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
