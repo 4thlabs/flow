@@ -47,6 +47,27 @@ describe("startViewport", () => {
     expect(middle.y).toBeCloseTo(300);
     expect(onScreen(viewport, 0, 0).x).toBeCloseTo((1000 - 500 * startZoom.min) / 2);
   });
+
+  // At these sizes, `room / side * side` is a rounding above the room: the drawing fits exactly, and must be centred.
+  it("centres a drawing that fits exactly in the height", () => {
+    const bounds: Box = { x: 0, y: 0, width: 400, height: 603 };
+    const viewport = startViewport(bounds, first, { width: 1000, height: 800 });
+    const bottom = onScreen(viewport, 0, bounds.height).y;
+
+    expect(viewport.zoom).toBeCloseTo(752 / 603);
+    expect(onScreen(viewport, 0, 0).y).toBeCloseTo(24);
+    expect(bottom).toBeCloseTo(776);
+  });
+
+  it("centres a drawing that fits exactly in the width", () => {
+    const bounds: Box = { x: 0, y: 0, width: 764, height: 300 };
+    const viewport = startViewport(bounds, first, { width: 1000, height: 800 });
+    const right = onScreen(viewport, bounds.width, 0).x;
+
+    expect(viewport.zoom).toBeCloseTo(952 / 764);
+    expect(onScreen(viewport, 0, 0).x).toBeCloseTo(24);
+    expect(right).toBeCloseTo(976);
+  });
 });
 
 describe("layoutBounds", () => {

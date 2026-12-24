@@ -46,16 +46,16 @@ export function layoutBounds(layout: WorkflowLayout): Box {
  */
 export function startViewport(bounds: Box, first: Box, pane: { width: number; height: number }): Viewport {
   const room = { width: Math.max(pane.width - 2 * margin, 0), height: Math.max(pane.height - 2 * margin, 0) };
-  const fits = Math.min(room.width / Math.max(bounds.width, 1), room.height / Math.max(bounds.height, 1));
-  const zoom = Math.min(Math.max(fits, startZoom.min), startZoom.max);
+  const fitsWidth = room.width / Math.max(bounds.width, 1);
+  const fitsHeight = room.height / Math.max(bounds.height, 1);
+  const zoom = Math.min(Math.max(Math.min(fitsWidth, fitsHeight), startZoom.min), startZoom.max);
 
-  const x =
-    bounds.width * zoom <= room.width
-      ? (pane.width - bounds.width * zoom) / 2 - bounds.x * zoom
-      : margin - first.x * zoom;
+  // By the zooms, not by `bounds.height * zoom <= room.height`: at the zoom that fits, that product may be a rounding
+  // above the room, and the drawing would go half off the pane.
+  const x = zoom <= fitsWidth ? (pane.width - bounds.width * zoom) / 2 - bounds.x * zoom : margin - first.x * zoom;
 
   const y =
-    bounds.height * zoom <= room.height
+    zoom <= fitsHeight
       ? (pane.height - bounds.height * zoom) / 2 - bounds.y * zoom
       : pane.height / 2 - (first.y + first.height / 2) * zoom;
 
