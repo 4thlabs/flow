@@ -12,7 +12,7 @@ function WorkflowsPage() {
   return (
     <section className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-6">
       <div>
-        <h1 className="text-2xl font-bold">{m.workflows_list_title()}</h1>
+        <h1 className="text-2xl font-semibold">{m.workflows_list_title()}</h1>
         <p className="text-muted-foreground">{m.workflows_list_description()}</p>
       </div>
       {workflows.isPending ? <QueryPending /> : null}

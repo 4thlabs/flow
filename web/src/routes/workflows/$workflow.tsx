@@ -67,7 +67,7 @@ function WorkflowPage() {
   return (
     <section className="flex flex-1 flex-col">
       <div className="border-b px-6 py-4">
-        <h1 className="text-2xl font-bold">{name}</h1>
+        <h1 className="text-2xl font-semibold">{name}</h1>
         {workflow.isSuccess ? <p className="text-muted-foreground">{workflow.data.description}</p> : null}
       </div>
       {workflow.isPending ? <QueryPending /> : null}

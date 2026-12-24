@@ -15,7 +15,7 @@
     "utils": "#libs/utils",
     "ui": "#modules/common/ui",
     "lib": "#libs",
-    "hooks": "#modules/common/hooks"
+    "hooks": "#modules/common/ui"
   },
   "iconLibrary": "lucide"
 }

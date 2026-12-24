@@ -35,12 +35,15 @@ The CI runs the same, in its job `web`. flow serves the build when its settings 
 ```
 web/src/
   main.tsx, page.ts, router.ts   the wiring: the query client, the router, the providers
-  routes/                        one file per route, its page; its tests beside it; __root.tsx is the frame
+  styles.css                     the palette, dark only, and the variables of the drawing
+  assets/                        flow's icon: the favicon, and the head of the frame
+  routes/                        one file per route, its page; its tests beside it
+  routes/__root.tsx              the frame: the sidebar, with flow's icon and name, and the menu, from its list `sections`
   modules/<name>/
     api/                         the options of the reads
     components/                  the pieces that the pages are made of
     helpers/                     plain functions, with no React, tested without rendering
-  modules/common/                what two modules or more share; ui/ is shadcn's, as its CLI writes it
+  modules/common/                what two modules or more share; ui/ is shadcn's, as its CLI writes it, its sidebar too
   libs/api/                      orval's hooks, the fetch they call, the query client; mock/, orval's MSW handlers
   mock/                          what the tests run the page on
 web/messages/en.json             every word, which Paraglide compiles into src/paraglide/
@@ -60,6 +63,16 @@ Written by a tool, and not committed: `web/openapi.json`, `src/libs/api/generate
 - **A module's `helpers/` are pure**: no React, no component, no TanStack. The layout of a workflow is one.
 - **Every word is a message of `messages/en.json`**, read with `m`, from `#paraglide/messages.js`. Its id is
   `<module>_<group>_<message>`.
+- **A section of the page adds its entry to the menu**: one line in `sections`, in `__root.tsx`, with its route, its
+  lucide icon and its word. The entry is active on its page and on every page under it.
+- **No component writes a colour.** The palette is in `src/styles.css`, and the drawing of a workflow takes its
+  `--graph-*` variables: a component names a token of the theme, as `text-primary` or `var(--graph-way)`, never a colour
+  of Tailwind's palette, a hex or an oklch. The page is dark only, whatever the mode of the system: one palette, in
+  `:root`, and the variant `dark:` of shadcn's classes always applies, as does React Flow's `color-scheme`. The icon's
+  colour is the primary's, written again in the `<style>` of its SVG, which a favicon reads without the page's CSS. The
+  breakpoints of `styles.css` are in px, not rem: `md` is 768 px to agree with shadcn's `useIsMobile`, below which the
+  sidebar is a sheet, and both change together; the others follow it in px, as Tailwind sorts its breakpoints only when
+  they share a unit.
 - **The React compiler is on**: no `useMemo`, `useCallback` or `memo` for speed, and render is pure.
 - **Blank lines** after a multi-line statement, after the declarations, and before a `return` that is not alone.
   `npm run lint:fix --prefix web` writes them, and Prettier sorts the imports.

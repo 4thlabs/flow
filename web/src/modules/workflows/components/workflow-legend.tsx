@@ -41,7 +41,7 @@ export function WorkflowLegend() {
   return (
     <Panel position="top-left" className="flex flex-col gap-1 rounded-md border bg-card/90 px-3 py-2 text-xs shadow-sm">
       <div className="flex items-center gap-2">
-        <Sample id="way" color="var(--xy-edge-stroke)" dashed={false} both={false} />
+        <Sample id="way" color="var(--graph-way)" dashed={false} both={false} />
         <span>{m.workflows_legend_way()}</span>
       </div>
       <div className="flex items-center gap-2">

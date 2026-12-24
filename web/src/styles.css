@@ -3,59 +3,51 @@
 @import "shadcn/tailwind.css";
 @import "@xyflow/react/dist/style.css";
 
-/* The mode of the system, as the page has no switch of its own. */
-@custom-variant dark (@media (prefers-color-scheme: dark));
+/*
+ * The page is dark only, whatever the mode of the system: shadcn's `dark:` classes, in `ui/`, always apply.
+ */
+@custom-variant dark (&:where(:root, :root *));
 
-/* Hangar's palette "claude", light then dark. */
+/*
+ * flow's palette, dark only: a blue primary, the colour of its icon, on deep blue-greys. The drawing of a workflow takes
+ * the `--graph-*` variables, with its questions in orange, and no component writes a colour. `--primary` is written
+ * again in the `<style>` of `src/assets/flow.svg`, which a favicon cannot read from here: a change of one changes the
+ * other.
+ */
 :root {
-  color-scheme: light;
-  --font-sans: "Nunito Variable", sans-serif;
+  color-scheme: dark;
+  --font-sans: "Poppins", sans-serif;
   --font-mono: "JetBrains Mono Variable", monospace;
-  --radius: 0.5rem;
-  --background: oklch(0.98 0.01 95.1);
-  --foreground: oklch(0.34 0.03 95.72);
-  --card: oklch(0.98 0.01 95.1);
-  --card-foreground: oklch(0.19 0 106.59);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.27 0.02 98.94);
-  --primary: oklch(0.62 0.14 39.04);
-  --primary-foreground: oklch(1 0 0);
-  --secondary: oklch(0.92 0.01 92.99);
-  --secondary-foreground: oklch(0.43 0.02 98.6);
-  --muted: oklch(0.93 0.02 90.24);
-  --muted-foreground: oklch(0.61 0.01 97.42);
-  --accent: oklch(0.92 0.01 92.99);
-  --accent-foreground: oklch(0.27 0.02 98.94);
-  --destructive: oklch(0.58 0.22 27.33);
-  --destructive-foreground: oklch(1 0 0);
-  --border: oklch(0.88 0.01 97.36);
-  --input: oklch(0.76 0.02 98.35);
-  --ring: oklch(0.59 0.17 253.06);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --background: oklch(0.27 0 106.64);
-    --foreground: oklch(0.81 0.01 93.01);
-    --card: oklch(0.27 0 106.64);
-    --card-foreground: oklch(0.98 0.01 95.1);
-    --popover: oklch(0.31 0 106.6);
-    --popover-foreground: oklch(0.92 0 106.48);
-    --primary: oklch(0.67 0.13 38.76);
-    --primary-foreground: oklch(1 0 0);
-    --secondary: oklch(0.98 0.01 95.1);
-    --secondary-foreground: oklch(0.31 0 106.6);
-    --muted: oklch(0.22 0 106.71);
-    --muted-foreground: oklch(0.77 0.02 99.07);
-    --accent: oklch(0.21 0.01 95.42);
-    --accent-foreground: oklch(0.97 0.01 98.88);
-    --destructive: oklch(0.64 0.21 25.33);
-    --destructive-foreground: oklch(0.98 0.01 95.1);
-    --border: oklch(0.36 0.01 106.89);
-    --input: oklch(0.43 0.01 100.22);
-    --ring: oklch(0.59 0.17 253.06);
-  }
+  --radius: 0.625rem;
+  --background: #212332;
+  --foreground: #fff;
+  --card: #2a2d3e;
+  --card-foreground: #fff;
+  --popover: #2a2d3e;
+  --popover-foreground: #fff;
+  --primary: #2697ff;
+  --primary-foreground: #10131f;
+  --secondary: #34384c;
+  --secondary-foreground: #fff;
+  --muted: #303447;
+  --muted-foreground: #a9adc1;
+  --accent: #34384c;
+  --accent-foreground: #fff;
+  --destructive: #ff5c6c;
+  --destructive-foreground: #1a0b0e;
+  --border: #3a3e54;
+  --input: #474c66;
+  --ring: #2697ff;
+  --sidebar: #2a2d3e;
+  --sidebar-foreground: #b9bccd;
+  --sidebar-primary: #2697ff;
+  --sidebar-primary-foreground: #10131f;
+  --sidebar-accent: #25405f;
+  --sidebar-accent-foreground: #fff;
+  --sidebar-border: #34384c;
+  --sidebar-ring: #2697ff;
+  --graph-way: #8d92ab;
+  --graph-question: #ffa113;
 }
 
 @theme inline {
@@ -80,6 +72,16 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-graph-way: var(--graph-way);
+  --color-graph-question: var(--graph-question);
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
@@ -87,6 +89,17 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  /*
+   * Every breakpoint in px, not in rem, Tailwind's defaults at 16 px. `md` is the width of shadcn's `useIsMobile`, in
+   * `ui/use-mobile.ts`, below which the sidebar is a sheet: in rem, a larger default font would hide the sidebar,
+   * `hidden md:block`, before the hook makes it a sheet, and leave no menu. Both change together. The others follow it
+   * in px, as Tailwind sorts its breakpoints only when they share a unit: in mixed units, `sm:` would come after `md:`.
+   */
+  --breakpoint-sm: 640px;
+  --breakpoint-md: 768px;
+  --breakpoint-lg: 1024px;
+  --breakpoint-xl: 1280px;
+  --breakpoint-2xl: 1536px;
 }
 
 @layer base {
@@ -99,10 +112,14 @@
   }
 }
 
-/* React Flow's own colors, on the palette's. */
+/*
+ * React Flow's own colors, on the palette's. Its `.react-flow` follows the mode of the system, with `light-dark()`, for
+ * what it draws itself, as its dots and the hover of its controls: dark, as the page.
+ */
 .react-flow {
+  color-scheme: dark;
   --xy-background-color: var(--background);
-  --xy-edge-stroke: var(--muted-foreground);
+  --xy-edge-stroke: var(--graph-way);
   --xy-edge-label-background-color: var(--background);
   --xy-edge-label-color: var(--foreground);
   --xy-controls-button-background-color: var(--card);

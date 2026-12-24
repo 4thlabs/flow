@@ -5,8 +5,8 @@ import { m } from "#paraglide/messages.js";
 /** A question on the drawing. */
 export type QuestionEdge = Edge<PlacedQuestion, "question">;
 
-/** The colour of a question, apart from the ways out. */
-export const questionColor = "var(--primary)";
+/** The colour of a question, apart from the ways out: the theme's `--graph-question`. */
+export const questionColor = "var(--graph-question)";
 
 /**
  * A question, along the line of the layout: dashed, with an arrow at each end, as it goes and comes back while the run
@@ -31,7 +31,7 @@ export function QuestionEdgeView({ data, markerStart, markerEnd }: EdgeProps<Que
         <div
           title={m.workflows_question_title({ task, times })}
           style={{ transform: `translate(-50%, -50%) translate(${label.x}px, ${label.y}px)` }}
-          className="nodrag nopan pointer-events-auto absolute rounded-sm bg-background/90 px-1 text-xs font-semibold text-primary"
+          className="nodrag nopan pointer-events-auto absolute rounded-sm bg-background/90 px-1 text-xs font-semibold text-graph-question"
         >
           {m.workflows_question_times({ times })}
         </div>
