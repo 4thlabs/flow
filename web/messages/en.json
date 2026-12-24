@@ -1,7 +1,9 @@
 {
   "$schema": "https://inlang.com/schema/inlang-message-format",
   "common_shell_title": "flow",
-  "common_shell_workflows_link": "Workflows",
+  "common_shell_menu": "Menu",
+  "common_shell_menu_workflows": "Workflows",
+  "common_shell_fold": "Fold or open the menu",
   "common_query_failed": "It could not be read: {message}",
   "common_query_loading": "Reading…",
   "workflows_list_title": "Workflows",
