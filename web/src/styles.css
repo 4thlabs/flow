@@ -121,6 +121,12 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+  /*
+   * Tailwind's `md` in px, not in rem: the width of shadcn's `useIsMobile`, in `ui/use-mobile.ts`, below which the
+   * sidebar is a sheet. In rem, a larger default font would hide the sidebar, `hidden md:block`, before the hook makes
+   * it a sheet, and leave no menu. Both change together.
+   */
+  --breakpoint-md: 768px;
 }
 
 @layer base {

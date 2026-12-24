@@ -68,7 +68,8 @@ Written by a tool, and not committed: `web/openapi.json`, `src/libs/api/generate
 - **No component writes a colour.** The palette is in `src/styles.css`, light then dark, and the drawing of a workflow
   takes its `--graph-*` variables: a component names a token of the theme, as `text-primary` or `var(--graph-way)`,
   never a colour of Tailwind's palette, a hex or an oklch. The icon's colour is the primary's, written again in the
-  `<style>` of its SVG, which a favicon reads without the page's CSS.
+  `<style>` of its SVG, which a favicon reads without the page's CSS. Tailwind's `md` is 768 px there, not 48rem, to
+  agree with shadcn's `useIsMobile`, below which the sidebar is a sheet: both change together.
 - **The React compiler is on**: no `useMemo`, `useCallback` or `memo` for speed, and render is pure.
 - **Blank lines** after a multi-line statement, after the declarations, and before a `return` that is not alone.
   `npm run lint:fix --prefix web` writes them, and Prettier sorts the imports.

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { getWorkflowsListMockHandler, getWorkflowsShowMockHandler } from "#libs/api/mock";
@@ -91,5 +92,19 @@ describe("the frame on a narrow screen", () => {
     fireEvent.click(await workflowsEntry());
 
     await waitFor(() => expect(screen.queryByRole("navigation", { name: "Menu" })).toBeNull());
+  });
+});
+
+describe("the breakpoint of the narrow screen", () => {
+  // happy-dom applies no media query: what the test can hold is that the CSS and the hook name the same width.
+  it("is the same for Tailwind's md, which hides the sidebar, and for useIsMobile, which makes it a sheet", () => {
+    // Vitest runs in web/, and gives a stylesheet imported with ?raw as an empty string: both are read as files.
+    const useMobile = readFileSync("src/modules/common/ui/use-mobile.ts", "utf8");
+    const styles = readFileSync("src/styles.css", "utf8");
+    const hook = /const MOBILE_BREAKPOINT = (\d+)/.exec(useMobile)?.[1];
+    const css = /--breakpoint-md: (\d+)px;/.exec(styles)?.[1];
+
+    expect(hook).toBeDefined();
+    expect(css).toBe(hook);
   });
 });
