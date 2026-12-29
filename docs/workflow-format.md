@@ -317,9 +317,9 @@ What the maintainer said: {{all.maintainer}}
   `worktree`, `branch`, `head`, `scratch` (a new folder), `language` (the maintainer's) and `stateless`. Only a prompt
   reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
 - **`run.stateless` is true when the task starts in a new conversation**, which knows nothing of the run: its agent is
-  `stateless`, or lost the conversation that it kept, after a pause or an end. Else the task goes to a conversation
-  that has done the earlier ones, and its prompt need not give them again, such as
-  `{{ run.stateless ? all.write : [] }}`.
+  `stateless`, or flow has no id of the conversation that it kept. Else the task goes to a conversation that has done
+  the earlier ones, and its prompt need not give them again, such as `{{ run.stateless ? all.write : [] }}`: so it is
+  for an agent whose process ended, and which a new process takes on in its conversation.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
@@ -385,11 +385,13 @@ It has a folder of its own:
 | `prompts/`, `systems/` | what each agent was given |
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
-- **Each conversation has an id**, which flow gives, and under which Claude keeps it on the disk: `run.json` keeps it
-  with its agent.
+- **Each conversation has an id**, which flow gives, and under which Claude keeps it on the disk. `run.json` keeps the id
+  of each agent that keeps its conversation, after the end of its process too.
 - **A report is kept, then acted on**, in two steps: the agent does not wait for what comes next.
-- **A `stateless` agent is stopped when its task is done.** One that is not gets its next task as a message, or a new
-  conversation when it has ended.
+- **A `stateless` agent is stopped when its task is done.** One that is not gets its next task as a message. When its
+  process has ended, a new one goes on with its conversation, with `claude --resume` and the options of the first: what
+  waits for the agent is its first message, its next task, an answer or the maintainer's words. No agent runs twice: the
+  new process starts only once the last one has ended.
 - **What fails between two tasks pauses the run**, as an agent that stops does: an agent that does not start, or cannot be
   stopped, a guard with no value. When the task was done, a restart goes on from its report, and does not do it again.
 - **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the
@@ -595,7 +597,8 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   been stopped, in the queue after its end, or ended at a state that ends the run.
 - **A run at work, asking or paused has its agent stopped first**, as `runs_stop` does: when one cannot be stopped, the
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
-  state, unless it was on the task with no report: its next task is then a new conversation.
+  state, unless it was on the task with no report: its process is then stopped, and a new one goes on with its
+  conversation.
 - **A run that ended goes back to the queue**, at the place that it had in its order: before the runs put there after
   it, so a run sent back in the morning does not wait for the work of the day. It works once it has a place. flow reads its
   workflow again, as for any run put in the queue, and the run goes on in the worktree that stayed, so in its pull
@@ -685,7 +688,7 @@ While a task answers:
 | flow stops, then starts | reads the journal: the task asked has the run, and its answer goes to the agent that asked |
 | flow stops while it gives the answer | pauses the run, as the agent that asked may have it: its next report goes on, or `runs_restart` starts its task again |
 | the answer cannot be given, as the runner fails | pauses the run. `runs_restart` gives the answer |
-| the agent that asked has ended when the answer comes | pauses the run. `runs_restart` starts its task again in a new conversation, which reads the answer in `all.<task>` |
+| the agent that asked has ended when the answer comes | a new process goes on with its conversation, with the answer as its first message. A `stateless` one pauses the run: `runs_restart` starts its task again in a new conversation, which reads the answer in `all.<task>` |
 
 ### An agent that stops
 
@@ -693,8 +696,10 @@ An agent can end with no report that a guard reads: it crashed, its terminal was
 limit, or its report is `failed`. flow then pauses the run and tells the maintainer why, with the last report. It is a
 fact, not a question: flow starts nothing on its own. The maintainer either:
 
-- **speaks to the agent**, when it is still there;
-- **restarts the task**: the same prompt, filled again, to a new conversation of the agent. The run is still in its state;
+- **speaks to the agent**: when it has ended, and kept its conversation, a new process goes on with it, with the words
+  as its first message;
+- **restarts the task**: the same prompt, filled again, to a new process of the agent, which goes on with its
+  conversation when it keeps it, else starts a new one. The run is still in its state;
 - **stops the run**: its branch, its worktree and its pull request stay as they are.
 
 An agent can also forget its report: it ends its turn, and its terminal stays open. flow asks it for the report, twice for

@@ -60,10 +60,12 @@ quoll::api! {
             => journal(run: String, points: Option<String>) -> Vec<Entry>;
         /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
         /// works. `body` is the maintainer's words, as they are. A paused run goes on with them when its agent is still
-        /// there. Else they are refused, and the run needs `runs_restart`.
+        /// there, or keeps its conversation: a new process of the agent then goes on with it, and reads them first. Else
+        /// they are refused, and the run needs `runs_restart`.
         POST "/runs/{run}/say" => say(run: String, words: String) -> Run;
-        /// Starts the task of a paused run again, or goes on from its report when the task was done. The agent has a new
-        /// conversation: while the one of the task is still there, `runs_say` keeps what it knows. With a `state` of its
+        /// Starts the task of a paused run again, or goes on from its report when the task was done. An agent that keeps
+        /// its conversation goes on with it, in a new process. Another has a new conversation: while the one of the task is
+        /// still there, `runs_say` keeps what it knows. With a `state` of its
         /// workflow, the run goes on at that state instead, with its journal, and does its task there: its agent is
         /// stopped first, when one is at work, asks or is paused, and a run that ended goes back to the queue, at the place
         /// it had in its order, and goes on in its worktree, so in its pull request. `body` is then the maintainer's words, as they are, for the agents: why

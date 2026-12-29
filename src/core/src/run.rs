@@ -160,6 +160,11 @@ struct Kept<S> {
     given: bool,
     /// The agent at work, and those that keep their conversation, by name.
     sessions: BTreeMap<String, Talk<S>>,
+    /// The id of the conversation of each agent that keeps it, by name, under which its program keeps it on the disk. It
+    /// stays when the process of the agent ends, so that a new one goes on with it. A run kept before flow gave ids has
+    /// none.
+    #[serde(default)]
+    conversations: BTreeMap<String, Uuid>,
 }
 
 /// The last report, which the run did not act on yet.
@@ -175,12 +180,9 @@ struct Unseen {
 /// A conversation with an agent.
 #[derive(Debug, Serialize, Deserialize)]
 struct Talk<S> {
-    /// Its name, which no other one of the run has.
+    /// Its name, which no other one of the run has. Each process of an agent has its own, as the end of its turns and
+    /// its reports are those of that process.
     name: String,
-    /// The id under which its program keeps it. A run kept before flow gave one has none: its conversation is not taken
-    /// again.
-    #[serde(default)]
-    id: Option<Uuid>,
     session: S,
 }
 
@@ -229,6 +231,7 @@ impl<R: Runner> Run<R> {
             queued: SystemTime::now(),
             given: false,
             sessions: BTreeMap::new(),
+            conversations: BTreeMap::new(),
         };
         let run = Self {
             runner,
@@ -585,9 +588,10 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Gives the report `n`, the answer of a task that was asked, to the agent that asked, which goes on with its task.
-    /// The agent that answered is stopped first, unless it keeps its conversation. While one is not, or the answer does
-    /// not reach the one that asked, the run is paused with the answer to give.
+    /// Gives the report `n`, the answer of a task that was asked, to the agent that asked, which goes on with its task: in
+    /// its conversation, which a new process takes on when the agent keeps it and its process has ended. The agent that
+    /// answered is stopped first, unless it keeps its conversation. While one is not, or the answer does not reach the one
+    /// that asked, the run is paused with the answer to give.
     async fn answer(&mut self, n: i64) -> Result<(), RunError> {
         let (from, text) = {
             let journal = self.journal();
@@ -628,7 +632,7 @@ impl<R: Runner> Run<R> {
         };
 
         // Its task starts again in a new conversation, which reads the answer in the memory.
-        if !is_there {
+        if !is_there && self.resumable(&asker).is_none() {
             self.kept.sessions.remove(&asker);
             self.kept.seen = n;
             self.kept.given = false;
@@ -652,7 +656,7 @@ impl<R: Runner> Run<R> {
         ))
         .await?;
 
-        if let Err(error) = self.send(&self.kept.sessions[&asker], &text).await {
+        if let Err(error) = self.reach(&task, &asker, Some(&text)).await {
             self.kept.seen = before;
 
             return self.hold_answer(error.to_string()).await;
@@ -671,27 +675,28 @@ impl<R: Runner> Run<R> {
     }
 
     /// Gives the words of the maintainer to the agent: the answer to its question, or a message while it works. A paused run
-    /// whose agent is still there goes on with it.
+    /// whose agent is still there goes on with it. So does one whose agent keeps its conversation, and has ended: a new
+    /// process goes on with it, with the words as its first message.
     ///
     /// # Errors
     ///
     /// When no agent is there to read them, or they did not reach it. They are then not in the journal.
     pub async fn say(&mut self, words: &str) -> Result<(), RunError> {
-        self.refuse_unless_waiting("no agent is there to read it")?;
+        // Before its agent has its task, it may be there, unknown to flow.
+        let has_task = !self.is_over() && self.kept.given && self.unseen().is_none();
 
-        let (_, agent) = self.floor()?;
+        if !has_task {
+            return Err(self.not_now("no agent is there to read it"));
+        }
+
+        let (task, agent) = self.floor()?;
         let is_answer = self.kept.status == Status::Asking;
 
-        // Nobody watches the agent of a paused run.
-        if matches!(self.kept.status, Status::Paused { .. }) && !self.is_there(&agent).await? {
+        if !self.is_there(&agent).await? && self.resumable(&agent).is_none() {
             return Err(self.not_now("its agent has ended, restart its task or stop the run"));
         }
 
-        let Some(talk) = self.kept.sessions.get(&agent) else {
-            return Err(RunError::NotNow("its agent is not there".to_owned()));
-        };
-
-        self.send(talk, words).await?;
+        self.reach(&task, &agent, Some(words)).await?;
 
         self.reminders = 0;
         self.looks = 0;
@@ -809,8 +814,8 @@ impl<R: Runner> Run<R> {
         Ok(None)
     }
 
-    /// Starts the task of a paused run again, with a new conversation of its agent. When the task was done, and the run
-    /// could not leave its state, goes on from its report instead.
+    /// Starts the task of a paused run again: its agent is stopped, then goes on in its conversation when it keeps it, else
+    /// starts a new one. When the task was done, and the run could not leave its state, goes on from its report instead.
     ///
     /// # Errors
     ///
@@ -1032,7 +1037,7 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Gives the task under way to its agent: to the one that kept its conversation, or to a new one.
+    /// Gives the task under way to its agent.
     async fn begin(&mut self) -> Result<(), RunError> {
         self.reminders = 0;
         self.looks = 0;
@@ -1048,46 +1053,90 @@ impl<R: Runner> Run<R> {
         self.check_worktree().await?;
 
         let (task, agent) = self.floor()?;
+
+        self.reach(&task, &agent, None).await
+    }
+
+    /// Gives `first`, or else the prompt of `task`, to `agent`: to its process when it still runs; else to its
+    /// conversation, which a new process goes on with, when the agent keeps it; else to a new conversation, which reads
+    /// the prompt of `task`, then `first`. The prompt is filled for a new conversation only.
+    ///
+    /// No agent runs twice: a new process starts only once the last one has ended.
+    async fn reach(
+        &mut self,
+        task: &str,
+        agent: &str,
+        first: Option<&str>,
+    ) -> Result<(), RunError> {
+        let is_there = self.is_there(agent).await?;
+
+        if is_there && let Some(first) = first {
+            return self.send(&self.kept.sessions[agent], first).await;
+        }
+
+        let resumed = self.resumable(agent).filter(|_| !is_there);
+        let goes_on = is_there || resumed.is_some();
         let name = format!("{}-{task}", self.journal().entries().len() + 1);
         let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
         let prompt = self.folder.join("prompts").join(format!("{name}.md"));
-        let is_there = self.is_there(&agent).await?;
-        let text = self.fill(&task, &scratch, !is_there).await?;
+        let text = match first {
+            Some(first) if goes_on => first.to_owned(),
+            Some(first) => format!("{}\n\n{first}", self.fill(task, &scratch, true).await?),
+            None => self.fill(task, &scratch, !goes_on).await?,
+        };
 
         write(&prompt, &text).await?;
 
         if is_there {
-            return self.send(&self.kept.sessions[&agent], &text).await;
+            return self.send(&self.kept.sessions[agent], &text).await;
         }
 
-        let system = &self.loaded().systems[&agent];
+        let system = &self.loaded().systems[agent];
         let file = self.folder.join("systems").join(format!("{agent}.md"));
 
         write(&file, system).await?;
 
         let opening = &self.kept.opening;
-        let id = Uuid::new_v4();
+        let id = resumed.unwrap_or_else(Uuid::new_v4);
+        let settings = &self.loaded().workflow.agents[agent];
         let start = Start {
             run: &self.name(),
             title: &format!("{} {} {task}", opening.repo, opening.subject),
             worktree: self.desk()?,
             conversation: &name,
             id,
-            resume: false,
-            agent: &self.loaded().workflow.agents[&agent],
+            resume: resumed.is_some(),
+            agent: settings,
             system: (!system.is_empty()).then_some(file.as_path()),
             prompt: &prompt,
         };
+        let is_kept = !settings.stateless;
         let session = self.runner.start(start).await.map_err(RunError::Runner)?;
 
-        let talk = Talk {
-            name,
-            id: Some(id),
-            session,
-        };
+        // Only once it has started: one that a stop of flow cuts leaves no conversation to go on with.
+        if is_kept {
+            self.kept.conversations.insert(agent.to_owned(), id);
+        }
 
-        self.kept.sessions.insert(agent, talk);
+        self.kept
+            .sessions
+            .insert(agent.to_owned(), Talk { name, session });
         Ok(())
+    }
+
+    /// The id of the conversation that a new process of `agent` would go on with: when it keeps it, and flow knows its id.
+    fn resumable(&self, agent: &str) -> Option<Uuid> {
+        let workflow = &self.loaded().workflow;
+        let is_kept = workflow
+            .agents
+            .get(agent)
+            .is_some_and(|agent| !agent.stateless);
+
+        self.kept
+            .conversations
+            .get(agent)
+            .copied()
+            .filter(|_| is_kept)
     }
 
     /// Sends `text` to an agent, in a turn of its own after a report.

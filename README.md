@@ -89,8 +89,8 @@ It calls these tools:
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
 | `runs_journal` | gives the journal of a run, a cleaned one too: every report and message, in order, each with its time. With `points`, only the points of a kind |
-| `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there |
-| `runs_restart` | starts the task of a paused run again. With a state, has a run go on there, and gives your words to its agent: one at work has its agent stopped first, and one that ended goes back to the queue, at the place it had. What was done before it stays |
+| `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there, or keeps its conversation, which a new process takes on with your words |
+| `runs_restart` | starts the task of a paused run again: an agent that keeps its conversation goes on with it. With a state, has a run go on there, and gives your words to its agent: one at work has its agent stopped first, and one that ended goes back to the queue, at the place it had. What was done before it stays |
 | `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
 | `runs_clean` | is the end of a run that ended or was stopped, once you are done with it: flow removes the worktree that it made, unless it holds changes in no commit, and the run leaves every list. Its journal is kept in `cleaned/`, in the folder of the runs |
 | `runs_parallel`, `runs_set_parallel` | give and change how many runs work at once |
@@ -117,7 +117,7 @@ It is:
 
 When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile
 could not report it: flow then asks it for its report. When the machine restarts, the agents stop too: start flow, join it,
-and restart the paused runs.
+and restart the paused runs. An agent that keeps its conversation goes on with it.
 
 With `page` in its settings, flow also serves a page at its address, such as <http://127.0.0.1:4170>: it draws each
 workflow, with the guards of its ways out, and the tasks that its tasks may ask: who asks them and how many times.
