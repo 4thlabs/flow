@@ -1,6 +1,7 @@
 //! What an agent does.
 
-use flow_api::{Report, TaskServer};
+use flow_api::{JournalPart, Report, TaskServer};
+use flow_core::journal;
 use flow_core::runner::decode_conversation;
 use flow_core::workflow::Given;
 use quoll::{Response, Result};
@@ -38,6 +39,24 @@ impl TaskServer for App {
             Ok(Response::new(answer.to_owned() + &said(&given)))
         })
         .await
+    }
+
+    async fn journal(
+        &self,
+        name: String,
+        from: Option<i64>,
+        to: Option<i64>,
+        points: Option<String>,
+    ) -> Result<Response<JournalPart>> {
+        // Only a run of the list: an agent has no run once it is cleaned.
+        let entries = self.run(&name).await?.entries();
+
+        Ok(Response::new(journal::part(
+            entries,
+            from,
+            to,
+            points.as_deref(),
+        )))
     }
 }
 

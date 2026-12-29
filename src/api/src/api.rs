@@ -1,7 +1,9 @@
 //! The routes. Each one of `Api` is an MCP tool, whose description is its doc: the agents get those of `Task`, and the
 //! maintainer those of the other groups. The doc of the api goes to both. `Page` is what the page of a browser reads.
 
-use crate::{Entry, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary};
+use crate::{
+    Entry, JournalPart, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary,
+};
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
 /// so the model never writes it.
@@ -18,8 +20,24 @@ quoll::api! {
     pub api Api = "/api" { Workflows };
 
     /// What an agent does. The header `X-Flow-Run` is the name of its run, and `X-Flow-Conversation` the name of its
-    /// conversation, which flow both writes in its settings: neither is an argument of the tool.
+    /// conversation, which flow both writes in its settings: neither is an argument of a tool.
     pub group Task {
+        /// Reads the journal of your run, in parts: every report of its agents, every message of the maintainer and
+        /// every conversation lost, in order, each numbered by `n` from 1. It reads your own run only. With neither
+        /// `to` nor `points`, it gives the index, from the entry `from`, 1 when it is left out: for each entry its `n`,
+        /// who it is from, its time, the task and outcome of a report, and `first`, the first line of its summary, of
+        /// the maintainer's words or of why a conversation was lost. With `to` or `points`, it gives whole entries
+        /// instead, from `from` to `to`, the last entry when it is left out. With `points`, a kind of point such as
+        /// `question`, it gives only the reports of that range that hold points of that kind, each with those points
+        /// only. An answer holds 32 KiB of JSON at most, and an entry is never cut: one over that comes alone. When
+        /// more is left, `next` is the `n` to give as `from` for the rest, with the other arguments the same. A range
+        /// that holds no entry gives an empty part.
+        GET "/journal?from={from}&to={to}&points={points}" => journal(
+            header("X-Flow-Run") run: String,
+            from: Option<i64>,
+            to: Option<i64>,
+            points: Option<String>,
+        ) -> JournalPart;
         /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again, unless the
         /// refusal says to send no other. Taken, it says the ids that flow gave to the points that left theirs out.
         POST "/report" => report(

@@ -112,6 +112,9 @@ does not have it.
 
 No expression reads it: flow rebuilds from it the memory of the run, which they read.
 
+An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`: see "The
+tools".
+
 `runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a kind of point, it gives
 only the reports that hold points of that kind, each with those points only, over the whole run: the messages are left
 out.
@@ -438,7 +441,7 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 
 | Address | For | Tools |
 | --- | --- | --- |
-| `/agent/mcp` | the agents | `task_report` |
+| `/agent/mcp` | the agents | `task_report`, `task_journal` |
 | `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_journal`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
 
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
@@ -455,8 +458,19 @@ are no tools: the agent does not see them.
 - **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
   hooks, and the name of its conversation in `X-Flow-Conversation`, of its tools: its hooks have it in their address.
   The name is encoded as in a URL, in both places, as a header holds ASCII only and a task may have another name.
-  Neither is an argument of `task_report`, so the model never writes them, and a report never says its run. They are no
+  Neither is an argument of a tool, so the model never writes them, and a report never says its run. They are no
   credential either: flow has none.
+- **`task_journal` gives the journal of the agent's own run, in parts**, as the answer of a tool has a limit too. flow
+  knows the run from `X-Flow-Run`, so an agent reads its own run only. It reads no `X-Flow-Conversation`: a read changes
+  nothing, and an agent that another task asked reads too. With neither `to` nor `points`, it gives the index from
+  `from`, 1 by default: for each entry its `n`, `from`, `at`, the task and outcome of a report, and `first`, the first
+  line of its summary, of the maintainer's words or of why a conversation was lost, cut with `…` past 200 characters.
+  With `to` or `points`, it gives whole entries from `from` to `to`, the last entry by default, and with `points` only
+  the reports that hold points of that kind, each with those points only, as `runs_journal` does. An answer holds 32 KiB
+  of JSON at most, `BUDGET` in `src/core/src/journal.rs`, but its first item is always whole, so an entry over it comes
+  alone and is never cut. `next` is then the `n` to give as `from` for the rest, with the other arguments the same; it
+  is left out when nothing is left. A range that holds no entry gives an empty part. A cleaned run is not served: its
+  agents are gone.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
