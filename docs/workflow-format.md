@@ -385,6 +385,8 @@ It has a folder of its own:
 | `prompts/`, `systems/` | what each agent was given |
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
+- **Each conversation has an id**, which flow gives, and under which Claude keeps it on the disk: `run.json` keeps it
+  with its agent.
 - **A report is kept, then acted on**, in two steps: the agent does not wait for what comes next.
 - **A `stateless` agent is stopped when its task is done.** One that is not gets its next task as a message, or a new
   conversation when it has ended.

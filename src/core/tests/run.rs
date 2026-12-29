@@ -18,6 +18,7 @@ use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::Instant;
+use uuid::Uuid;
 
 /// A workflow where `writer` keeps its conversation, and `reader` does not.
 const WORKFLOW: &str = r#"
@@ -81,6 +82,8 @@ struct Scene {
     /// What was asked since the last look.
     calls: Vec<String>,
     started: u32,
+    /// The id of the conversation of each start, and whether it was to go on with it.
+    ids: Vec<(Uuid, bool)>,
     there: BTreeSet<u32>,
     /// The agents at rest. A message wakes them.
     at_rest: BTreeSet<u32>,
@@ -193,6 +196,7 @@ impl Runner for Stage {
         }
 
         scene.started += 1;
+        scene.ids.push((start.id, start.resume));
 
         let session = scene.started;
 
@@ -849,6 +853,41 @@ async fn an_agent_that_asked_may_report() {
     .await;
     // flow stopped after it sent the answer, and before it kept it.
     give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
+}
+
+#[tokio::test]
+async fn each_conversation_is_kept_with_its_id() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+    let file = place.path("run").join("run.json");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    drop(run);
+
+    let ids = stage.scene.lock().expect("the scene").ids.clone();
+    let text = fs::read_to_string(&file).expect("it is there");
+    let mut kept: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+    let id = |agent: &str| kept["sessions"][agent]["id"].as_str().map(str::to_owned);
+
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0].0, ids[1].0);
+    assert!(ids.iter().all(|(_, resume)| !resume), "{ids:?}");
+    assert_eq!(id("writer"), Some(ids[0].0.to_string()));
+    assert_eq!(id("reader"), Some(ids[1].0.to_string()));
+
+    // As flow kept it before it gave an id to each conversation.
+    for agent in ["writer", "reader"] {
+        kept["sessions"][agent]
+            .as_object_mut()
+            .expect("a conversation")
+            .remove("id");
+    }
+
+    fs::write(&file, kept.to_string()).expect("it writes");
+
+    let run = place.reopen(&stage).await;
 
     assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
 }

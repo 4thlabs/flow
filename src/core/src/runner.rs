@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use uuid::Uuid;
 
 use crate::workflow::Agent;
 
@@ -43,6 +44,9 @@ pub trait Runner: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<(), RunnerError>> + Send;
 
     /// Starts an agent, and returns once it has begun its first prompt. Its files are no longer read then.
+    ///
+    /// With [`Start::resume`], the agent goes on with the conversation that its program kept under [`Start::id`], and
+    /// its first prompt is the next message of it. Else it begins a new conversation, kept under that id.
     ///
     /// # Errors
     ///
@@ -115,6 +119,10 @@ pub struct Start<'a> {
     pub worktree: &'a Path,
     /// The name of this conversation, under which its program tells flow the end of its turns, and gives its reports.
     pub conversation: &'a str,
+    /// The id of this conversation, under which its program keeps it on the disk. flow gives it, not the runner.
+    pub id: Uuid,
+    /// Whether the agent goes on with the conversation kept under `id`, rather than starting a new one.
+    pub resume: bool,
     /// The agent, from the workflow.
     pub agent: &'a Agent,
     /// The file of what is added to its system prompt, by its absolute path.

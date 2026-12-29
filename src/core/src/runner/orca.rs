@@ -394,10 +394,15 @@ fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerE
     let settings = quote(settings.to_string())?;
     let tools = quote(tools.to_string())?;
     let (model, prompt) = (quote(model)?, quote(start.prompt)?);
+    // Claude keeps the conversation under this id, and takes it again from there.
+    let id = match start.resume {
+        true => format!("--resume {}", start.id),
+        false => format!("--session-id {}", start.id),
+    };
 
     Ok(format!(
         "exec {program} --model {model} --effort {effort}{system} --settings {settings} --strict-mcp-config \
-         --mcp-config {tools} -- \"$(cat {prompt})\" || exit 127"
+         --mcp-config {tools} {id} -- \"$(cat {prompt})\" || exit 127"
     ))
 }
 

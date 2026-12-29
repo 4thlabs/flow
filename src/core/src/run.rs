@@ -13,6 +13,7 @@ pub use flow_api::Status;
 use flow_api::{Outcome, Report};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+use uuid::Uuid;
 
 use crate::check::{CheckError, Checked, Refused, check};
 use crate::git::{self, GitError};
@@ -176,6 +177,10 @@ struct Unseen {
 struct Talk<S> {
     /// Its name, which no other one of the run has.
     name: String,
+    /// The id under which its program keeps it. A run kept before flow gave one has none: its conversation is not taken
+    /// again.
+    #[serde(default)]
+    id: Option<Uuid>,
     session: S,
 }
 
@@ -1061,18 +1066,27 @@ impl<R: Runner> Run<R> {
         write(&file, system).await?;
 
         let opening = &self.kept.opening;
+        let id = Uuid::new_v4();
         let start = Start {
             run: &self.name(),
             title: &format!("{} {} {task}", opening.repo, opening.subject),
             worktree: self.desk()?,
             conversation: &name,
+            id,
+            resume: false,
             agent: &self.loaded().workflow.agents[&agent],
             system: (!system.is_empty()).then_some(file.as_path()),
             prompt: &prompt,
         };
         let session = self.runner.start(start).await.map_err(RunError::Runner)?;
 
-        self.kept.sessions.insert(agent, Talk { name, session });
+        let talk = Talk {
+            name,
+            id: Some(id),
+            session,
+        };
+
+        self.kept.sessions.insert(agent, talk);
         Ok(())
     }
 
