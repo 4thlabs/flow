@@ -71,9 +71,11 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - an `about` on a task that no task asks, and an empty one;
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
-- a kind of `r.points(kind)` that the workflow does not declare;
+- a kind of `r.points('a', 'b')` that the workflow does not declare, whatever its place, and a kind that is not a
+  literal text;
 - `since` of what is neither a report nor a message, `latest` of what is neither that nor a list of them, and `points`
-  of what is no report;
+  of what is no report, nor a list of them. CEL selects no key in a list: flow refuses `xs.points` there, and its
+  points are `xs.points()`;
 - a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard or a rule that cannot give true or false.
 
@@ -138,8 +140,8 @@ workflow, a stop or a case of `cases.toml` reads it the same. Expressions read i
 | `last.<task>` | the last report of a task of the workflow, or an empty one when there is none |
 | `all.<task>` | every report of a task, in order |
 | `last.maintainer`, `all.maintainer` | the last message of the maintainer and all of them, each with `n`, `words`, and `to`, `answers` or `state`; the last is `n` 0 when there is none |
-| `r.points(kind)` | the points of a kind of the report `r`, as `report.points('finding')`: `r.points` gives them all |
-| `xs.points(kind)` | the points of a kind of every report of the list `xs`, in order, as `all.check.points('finding')` |
+| `r.points('a', 'b')` | the points of one kind or more of the report `r`, in its order, as `report.points('finding')`: `r.points` and `r.points()` give them all |
+| `xs.points('a', 'b')` | the points of one kind or more of every report of the list `xs`, in the order of the journal: report by report, and in each its own order, not kind by kind, as `all.check.points('finding', 'reply')`. `xs.points()` gives them all |
 | `xs.since(r)` | those of `xs`, a list of reports or of messages, that came after `r`, a report or a message: their `n` is greater |
 | `latest(a, b)` | the one of these reports or messages that came last: the greatest `n`. A list gives each of its entries, as `latest(all.maintainer.filter(m, has(m.state)))` |
 

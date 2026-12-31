@@ -19,7 +19,8 @@ pub(super) const ALL: &str = "all";
 pub(super) const RUN: &str = "run";
 pub(super) const POINT: &str = "point";
 
-/// The function that gives the points of a kind of a report, as `report.points('finding')`.
+/// The function that gives the points of some kinds of a report or of a list of reports, as `report.points('finding')`,
+/// and all of them with no kind.
 pub(super) const POINTS_OF: &str = "points";
 
 /// The function that gives those of a list of reports or of messages that came after one, as
@@ -469,6 +470,13 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
                 self.add(format!("{} has no key {key:?}", object.name()));
                 Shape::Any
             }),
+            // CEL selects no key in a list: the points of a list of reports are a call.
+            Shape::List(_) if key == "points" && of.has_points() => {
+                self.add(format!(
+                    "a list has no key {key:?}: the points of a list of reports are `xs.points()`"
+                ));
+                Shape::list(Object::Point)
+            }
             Shape::List(_) => {
                 self.add(format!("a list has no key {key:?}"));
                 Shape::Any
@@ -520,14 +528,17 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         }
     }
 
-    /// What `r.points(kind)` gives: the points of a kind that the workflow declares, of a report or of each report of a
-    /// list.
+    /// What `r.points('a', 'b')` gives: the points of kinds that the workflow declares, of a report or of each report of
+    /// a list, and with no kind all their points.
     fn points_of(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
         let points = Shape::list(Object::Point);
-        let (Some(_), [kind]) = (&call.target, call.args.as_slice()) else {
-            self.add(format!("{POINTS_OF:?} is written `report.points('kind')`"));
+
+        if call.target.is_none() {
+            self.add(format!(
+                "{POINTS_OF:?} is written `report.points('kind', ...)`"
+            ));
             return points;
-        };
+        }
 
         if !values[0].has_points() {
             self.add(format!(
@@ -535,14 +546,16 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
             ));
         }
 
-        match &kind.expr {
-            Expr::Literal(LiteralValue::String(kind))
-                if !self.checker.known.kinds.contains(kind.inner()) =>
-            {
-                self.add(format!("no kind of point {:?}", kind.inner()));
+        for kind in &call.args {
+            match &kind.expr {
+                Expr::Literal(LiteralValue::String(kind))
+                    if !self.checker.known.kinds.contains(kind.inner()) =>
+                {
+                    self.add(format!("no kind of point {:?}", kind.inner()));
+                }
+                Expr::Literal(LiteralValue::String(_)) => {}
+                _ => self.add(format!("{POINTS_OF:?} takes the names of kinds, as texts")),
             }
-            Expr::Literal(LiteralValue::String(_)) => {}
-            _ => self.add(format!("{POINTS_OF:?} takes the name of a kind, as a text")),
         }
 
         points

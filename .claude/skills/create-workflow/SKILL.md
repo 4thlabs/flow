@@ -65,8 +65,8 @@ In `workflow.toml`:
 - **A guard reads the memory that flow keeps**: `report`, `previous`, `last.<task>`, `all.<task>` and
   `last.maintainer`. "Since" compares the `n` of reports, `last.maintainer.n > last.check.n`, and
   `all.write.since(last.check)` gives those of a list that came after one. `latest(last.check, last.write)` is the one
-  that came last, and `all.check.points('finding')` the points of every report of a list: write no loop in a loop for
-  them. A workflow writes no
+  that came last, and `all.check.points('finding')` the points of every report of a list, `all.check.points()` all of
+  them: write no loop in a loop for them, and never `all.check.points`, which flow refuses. A workflow writes no
   memory: when a rule needs one, write the rule another way, such as a state of its own.
 - **A guard reads facts of a report**: its `outcome`, the `kind` of its points, and a key whose values are declared, as
   `high | low`. Never the words of a text. The prompt tells the agent which fact to give in which case.
@@ -76,7 +76,8 @@ In `workflow.toml`:
   point, which leaves it out, as `F8`, and an agent gives it only for a point of that kind already reported in a
   report `done` or `nothing_to_do`. A key `ref <kind>` names one such point by its id, `refs <kind>` several: flow
   checks that each name exists, never that two points are the same thing, which is a task's to judge.
-  `r.points('finding')` gives the points of a kind. The agent reads them as they are written: say what it would get
+  `r.points('finding')` gives the points of a kind, and `r.points('finding', 'reply')` those of both, in the order
+  of the report: give each kind its own call only when the prompt gives each a title of its own. The agent reads them as they are written: say what it would get
   wrong. flow refuses any other kind, key or value. `question` is flow's own.
 - **A rule of a point that a guard counts on goes under `[points.<kind>.check]`**: a CEL expression on `point` that must
   hold, and its key tells the agent what it broke. flow refuses the report with it, for the agent to mend it. It reads

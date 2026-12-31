@@ -144,9 +144,9 @@ fn add_functions(context: &mut Context<'_, '_>) {
     context.add_function(LATEST, latest).expect(no_such);
 }
 
-/// `r.points(kind)`: the points of the report `r` whose kind is `kind`, or those of each report of the list `r`, in
-/// order.
-fn points_of(This(reports): This<Value>, kind: Arc<String>) -> ResolveResult {
+/// `r.points('a', 'b')`: the points of the report `r` whose kind is one of these, or those of each report of the list
+/// `r`, in the order of the journal: report by report, and in each its own order. With no kind, all of them.
+fn points_of(This(reports): This<Value>, Arguments(kinds): Arguments) -> ResolveResult {
     let not_a_report = || ExecutionError::function_error(POINTS_OF, "it is not a report");
     let reports = match &reports {
         Value::List(reports) => reports.as_slice(),
@@ -164,7 +164,12 @@ fn points_of(This(reports): This<Value>, kind: Arc<String>) -> ResolveResult {
             return Err(not_a_report());
         };
         let points = points.iter().filter(|point| match point {
-            Value::Map(point) => point.get(&kind_key) == Some(&Value::String(kind.clone())),
+            Value::Map(point) => {
+                kinds.is_empty()
+                    || point
+                        .get(&kind_key)
+                        .is_some_and(|kind| kinds.contains(kind))
+            }
             _ => false,
         });
 
