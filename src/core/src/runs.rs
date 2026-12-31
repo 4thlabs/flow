@@ -5,16 +5,17 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use flow_api::{Entry, Parallel, WorkflowDetail, WorkflowSummary};
+use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
 use crate::journal::{self, Journal};
 use crate::news::News;
 use crate::run::{
-    JOURNAL, Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file, lock,
+    JOURNAL, KEPT, Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file, lock,
     new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
@@ -182,11 +183,13 @@ impl<R: Runner> Runs<R> {
         let cleaned = self.folder.join(CLEANED);
         let (name, folder) =
             new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned), None).await?;
+        let earlier = self.earlier(&opening, &name).await;
         let created = Run::create(
             self.runner.clone(),
             &self.workflows,
             folder.clone(),
             opening,
+            earlier,
         );
         let run = match created.await {
             Ok(run) => run,
@@ -208,6 +211,47 @@ impl<R: Runner> Runs<R> {
         self.map().insert(name.clone(), shared);
         self.moved.notify_one();
         Ok((name, held))
+    }
+
+    /// The names of the runs of the repository and the subject of `opening`, but the one in the folder `made`, oldest
+    /// first: a run of the list by its name, a cleaned one by its folder in `cleaned/`, as `runs_journal` takes them.
+    /// It reads their files, and takes no lock of a run. A run that flow left out at its start is not named, nor one
+    /// whose file cannot be read: the names are a help to the prompts, and a new run starts without them.
+    async fn earlier(&self, opening: &Opening, made: &str) -> Vec<String> {
+        let cleaned = self.folder.join(CLEANED);
+        // A run that flow left out at its start is in no list, and `task_journal` would refuse its name.
+        let left_out = self.set_unread().clone();
+        let mut found = Vec::new();
+
+        for folder in [&self.folder, &cleaned] {
+            // `names` makes the folder that it reads, and a queue must not make `cleaned/`.
+            let names = match tokio::fs::try_exists(folder).await {
+                Ok(true) => names(folder).await.unwrap_or_default(),
+                _ => Vec::new(),
+            };
+
+            for name in names {
+                if *folder == self.folder && (name == made || left_out.contains(&name)) {
+                    continue;
+                }
+
+                let Ok(bytes) = tokio::fs::read(folder.join(&name).join(KEPT)).await else {
+                    continue;
+                };
+                let Ok(seen) = serde_json::from_slice::<Seen>(&bytes) else {
+                    continue;
+                };
+
+                if seen.opening.repo == opening.repo
+                    && seen.opening.subject.as_str() == opening.subject.as_str()
+                {
+                    found.push((seen.queued, name));
+                }
+            }
+        }
+
+        found.sort();
+        found.into_iter().map(|(_, name)| name).collect()
     }
 
     /// Refuses `worktree` when a run has it, other than the run `except`, which must not be held.
@@ -403,8 +447,8 @@ impl<R: Runner> Runs<R> {
     }
 
     /// The journal of the run `name`: one of the list, else one cleaned, in `cleaned/`, named as its folder there. With
-    /// `points`, only the reports that hold points of that kind, each with those points only. `None` when there is no
-    /// such run: a name that is not one plain part of a path is none, so no file out of `cleaned/` is read.
+    /// kinds in `points`, only the reports that [`journal::with_points`] keeps. `None` when there is no such run: a
+    /// name that is not one plain part of a path is none, so no file out of `cleaned/` is read.
     ///
     /// # Errors
     ///
@@ -412,17 +456,14 @@ impl<R: Runner> Runs<R> {
     pub async fn journal(
         &self,
         name: &str,
-        points: Option<&str>,
+        points: &[String],
     ) -> Option<Result<Vec<Entry>, RunError>> {
         let entries = match self.entries(name).await {
             Some(entries) => Ok(entries),
             None => self.cleaned_journal(name).await?,
         };
 
-        Some(entries.map(|entries| match points {
-            Some(kind) => journal::with_points(entries, kind),
-            None => entries,
-        }))
+        Some(entries.map(|entries| journal::with_points(entries, points)))
     }
 
     /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list. It does not wait for the
@@ -696,6 +737,13 @@ async fn tell<R: Runner>(
         // With nobody to read it, flow stops.
         let _ = news.send(last);
     }
+}
+
+/// What [`Runs::earlier`] reads in the file of a run: serde skips the rest of it.
+#[derive(Deserialize)]
+struct Seen {
+    opening: Opening,
+    queued: SystemTime,
 }
 
 /// The name of a run of `opening`, such as `flow-12` for the subject `#12`, of characters that a path and a header both

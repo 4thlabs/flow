@@ -33,6 +33,9 @@ pub struct Facts {
     /// Whether the task starts in a new conversation, which knows nothing of the run: its agent has a new one for each
     /// task, or lost the one that it kept.
     pub stateless: bool,
+    /// The names of the earlier runs of the same repository and subject, oldest first, the cleaned ones too, as
+    /// `task_journal` takes them.
+    pub earlier: Vec<String>,
 }
 
 /// The prompt of a task: a text, with a CEL expression between each `{{` and `}}`.

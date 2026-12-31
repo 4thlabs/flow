@@ -411,7 +411,14 @@ impl Place {
     async fn start(&self, stage: &Stage) -> Result<Run<Stage>, RunError> {
         let opening = self.opening();
 
-        let run = Run::create(stage.clone(), self.0.path(), self.path("run"), opening).await;
+        let run = Run::create(
+            stage.clone(),
+            self.0.path(),
+            self.path("run"),
+            opening,
+            Vec::new(),
+        )
+        .await;
         let mut run = run?;
 
         run.launch().await?;
@@ -1001,7 +1008,14 @@ async fn a_process_that_a_cut_resume_left_is_stopped_before_the_next() {
 async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1030,7 +1044,14 @@ async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
 async fn a_stop_stops_the_process_that_a_cut_start_left() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1050,7 +1071,14 @@ async fn a_stop_stops_the_process_that_a_cut_start_left() {
 async fn a_run_whose_cut_start_lost_its_worktree_is_stopped() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1635,7 +1663,14 @@ async fn a_relative_folder_is_made_absolute() {
         worktree: Some(relative("worktree")),
         language: "French".to_owned(),
     };
-    let run = Run::create(stage.clone(), place.0.path(), relative("run"), opening).await;
+    let run = Run::create(
+        stage.clone(),
+        place.0.path(),
+        relative("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
 
     let mut run = run.expect("it is made");
 
@@ -2647,6 +2682,52 @@ async fn a_run_is_cleaned_once_the_maintainer_is_done_with_it() {
     assert!(place.path("runs/cleaned/flow-12-2/journal.jsonl").exists());
 }
 
+/// The names of the earlier runs that a new run keeps for its prompts, as its file holds them.
+fn earlier_of(place: &Place, name: &str) -> serde_json::Value {
+    let kept = fs::read_to_string(place.path(&format!("runs/{name}/run.json"))).expect("the run");
+    let kept: serde_json::Value = serde_json::from_str(&kept).expect("JSON");
+
+    kept["earlier"].clone()
+}
+
+/// A run that flow left out at its start is in no list, and `task_journal` would refuse its name: a new run does not
+/// name it, and names the others.
+#[tokio::test]
+async fn a_run_that_flow_left_out_is_no_earlier_run() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+
+    for expected in [serde_json::json!([]), serde_json::json!(["flow-12"])] {
+        let name = start(&runs, place.opening()).await.expect("it starts");
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+        give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+        drop(run);
+        assert_eq!(earlier_of(&place, &name), expected, "{name}");
+    }
+
+    leave(runs, "flow-12-2").await;
+
+    // The journal of the first one is wrong, and its file still says its subject: flow leaves it out, as it is over.
+    let journal = place.path("runs/flow-12/journal.jsonl");
+    let text = fs::read_to_string(&journal).expect("the journal");
+
+    fs::write(&journal, text + "not an entry\n").expect("it writes");
+
+    let folder = place.path("runs");
+    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let (runs, left_out) = opened.expect("the folder");
+    let left_out: Vec<&str> = left_out.iter().map(|(name, _)| name.as_str()).collect();
+
+    assert_eq!(left_out, ["flow-12"]);
+
+    let name = start(&runs, place.opening()).await.expect("it starts");
+
+    assert_eq!(name, "flow-12-3");
+    assert_eq!(earlier_of(&place, &name), serde_json::json!(["flow-12-2"]));
+}
+
 #[tokio::test]
 async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     let (place, stage) = (Place::new(), Stage::default());
@@ -2657,17 +2738,18 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     give(&mut run, &place, "write", Outcome::Done, vec![finding()]).await;
     drop(run);
 
-    let journal = |points: Option<&'static str>| {
+    let journal = |points: &[&str]| {
         let runs = &runs;
         let name = name.clone();
+        let points: Vec<String> = points.iter().map(|kind| (*kind).to_owned()).collect();
 
         async move {
-            let journal = runs.journal(&name, points).await;
+            let journal = runs.journal(&name, &points).await;
 
             journal.expect("it is there").expect("it reads")
         }
     };
-    let under_way = journal(None).await;
+    let under_way = journal(&[]).await;
 
     assert_eq!(under_way.len(), 1);
     assert!(under_way[0].at.is_some());
@@ -2679,9 +2761,9 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     let whole = run.entries();
 
     drop(run);
-    assert_eq!(journal(None).await, whole);
-    assert_eq!(journal(Some("finding")).await, whole[..1]);
-    assert_eq!(journal(Some("follow_up")).await, []);
+    assert_eq!(journal(&[]).await, whole);
+    assert_eq!(journal(&["finding"]).await, whole[..1]);
+    assert_eq!(journal(&["follow_up"]).await, []);
 
     runs.clean(&name)
         .await
@@ -2690,8 +2772,8 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
 
     // The run is in no list, and its journal is read from `cleaned/`.
     assert!(runs.names().is_empty());
-    assert_eq!(journal(None).await, whole);
-    assert_eq!(journal(Some("finding")).await, whole[..1]);
+    assert_eq!(journal(&[]).await, whole);
+    assert_eq!(journal(&["finding"]).await, whole[..1]);
 
     for name in [
         "flow-13",
@@ -2703,7 +2785,7 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
         "a/b",
         "",
     ] {
-        assert!(runs.journal(name, None).await.is_none(), "{name:?}");
+        assert!(runs.journal(name, &[]).await.is_none(), "{name:?}");
     }
 }
 
@@ -2729,7 +2811,7 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
         Some(whole.clone())
     );
 
-    let journal = tokio::time::timeout(unheld, runs.journal(&name, None)).await;
+    let journal = tokio::time::timeout(unheld, runs.journal(&name, &[])).await;
 
     assert_eq!(
         journal
@@ -2744,7 +2826,7 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     let runs = open(&place, &stage).await;
     let mut run = runs.run(&name).await.expect("it is there");
     let entries = tokio::time::timeout(unheld, runs.entries(&name)).await;
-    let journal = tokio::time::timeout(unheld, runs.journal(&name, None)).await;
+    let journal = tokio::time::timeout(unheld, runs.journal(&name, &[])).await;
 
     assert_eq!(
         entries.expect("it does not wait for the lock"),
@@ -2807,7 +2889,7 @@ async fn a_cleaned_run_never_takes_the_name_of_a_run_in_the_list() {
         Some(place.path("runs/cleaned").as_path())
     );
 
-    let journal = runs.journal(cleaned, None).await;
+    let journal = runs.journal(cleaned, &[]).await;
 
     assert_eq!(journal.expect("it is there").expect("it reads"), first);
 }
@@ -3292,7 +3374,14 @@ async fn a_worktree_that_is_gone_is_not_made_again() {
         (scene.worktree, scene.is_dirty) = (Some(place.path("worktree")), true);
     }
 
-    let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let run = Run::create(
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
     let mut run = run.expect("it is made");
 
     run.launch().await.expect("it starts");

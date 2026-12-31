@@ -71,9 +71,11 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - an `about` on a task that no task asks, and an empty one;
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
   `x` that the workflow does not have. A point has the keys of every kind, and `kind`;
-- a kind of `r.points(kind)` that the workflow does not declare;
+- a kind of `r.points('a', 'b')` that the workflow does not declare, whatever its place, and a kind that is not a
+  literal text;
 - `since` of what is neither a report nor a message, `latest` of what is neither that nor a list of them, and `points`
-  of what is no report;
+  of what is no report, nor a list of them. CEL selects no key in a list: flow refuses `xs.points` there, and its
+  points are `xs.points()`;
 - a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
 - a guard or a rule that cannot give true or false.
 
@@ -112,12 +114,13 @@ does not have it.
 
 No expression reads it: flow rebuilds from it the memory of the run, which they read.
 
-An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`: see "The
-tools".
+An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`, and
+the journal of another run too: see "The tools".
 
-`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a kind of point, it gives
-only the reports that hold points of that kind, each with those points only, over the whole run: the messages are left
-out.
+`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a list of kinds of points
+such as `["question", "finding"]`, it gives only the reports that hold a point of one of these kinds, in order, each
+once, with its points of those kinds only, in their own order, over the whole run: the messages are left out. An empty
+list is no filter, as when `points` is left out.
 
 What flow needs to go on after a stop, such as the task under way and its terminal, is kept apart: no guard sees it.
 
@@ -137,8 +140,8 @@ workflow, a stop or a case of `cases.toml` reads it the same. Expressions read i
 | `last.<task>` | the last report of a task of the workflow, or an empty one when there is none |
 | `all.<task>` | every report of a task, in order |
 | `last.maintainer`, `all.maintainer` | the last message of the maintainer and all of them, each with `n`, `words`, and `to`, `answers` or `state`; the last is `n` 0 when there is none |
-| `r.points(kind)` | the points of a kind of the report `r`, as `report.points('finding')`: `r.points` gives them all |
-| `xs.points(kind)` | the points of a kind of every report of the list `xs`, in order, as `all.check.points('finding')` |
+| `r.points('a', 'b')` | the points of one kind or more of the report `r`, in its order, as `report.points('finding')`: `r.points` and `r.points()` give them all |
+| `xs.points('a', 'b')` | the points of one kind or more of every report of the list `xs`, in the order of the journal: report by report, and in each its own order, not kind by kind, as `all.check.points('finding', 'reply')`. `xs.points()` gives them all |
 | `xs.since(r)` | those of `xs`, a list of reports or of messages, that came after `r`, a report or a message: their `n` is greater |
 | `latest(a, b)` | the one of these reports or messages that came last: the greatest `n`. A list gives each of its entries, as `latest(all.maintainer.filter(m, has(m.state)))` |
 
@@ -321,8 +324,13 @@ What the maintainer said: {{all.maintainer}}
 
 - Between `{{` and `}}` is a CEL expression, with the same names and `let` as the guards. A new value is a new `let`, with no Rust.
 - `run` holds what only flow knows: `repo`, `subject` (the short name of the run), `brief` (what the maintainer asks),
-  `worktree`, `branch`, `head`, `scratch` (a new folder), `language` (the maintainer's) and `stateless`. Only a prompt
-  reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
+  `worktree`, `branch`, `head`, `scratch` (a new folder), `language` (the maintainer's), `stateless` and `earlier`.
+  Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
+- **`run.earlier` names the earlier runs of the same repository and subject**, oldest first, the cleaned ones too, as
+  `task_journal` and `runs_journal` take them: a run of the list by its name, a cleaned one by its folder in
+  `cleaned/`. It is `[]` for the first run of a subject. flow finds them when it puts the run in the queue, and keeps
+  them with it. The engine only gives the names: what an agent reads there is the prompt's to say, such as
+  `Earlier runs, to read with task_journal: {{ size(run.earlier) > 0 ? run.earlier : 'none' }}.`
 - **`run.stateless` is true when the task starts in a new conversation**, which knows nothing of the run: its agent is
   `stateless`, or flow has no id of the conversation that it kept. Else the task goes to a conversation that has done
   the earlier ones, and its prompt need not give them again: so it is for an agent whose process ended, and which a new
@@ -330,15 +338,15 @@ What the maintainer said: {{all.maintainer}}
   `{{ run.stateless ? last.write : [] }}`, and reads the rest of the journal with `task_journal`: a prompt says so.
 - **A prompt gives one report of a task at most**, the last one, such as `last.write`, and the points that are still
   open: those of the last reports, or of the reports since one that the loop comes back to, such as
-  `all.check.since(last.write).points('finding')`. The journal grows with the run, and a prompt has 120 KiB at most,
-  as "The agents" says, so a prompt that gives each report would stop a long run, and one that gives the points of
-  every report grows with the run as it does. The rest of the journal the agent reads with `task_journal`, which its
-  prompt names, and the points of the whole run with its `points`, one kind at a time. The simulation fails a prompt
-  that gives two reports of the same task, such as `all.write`, `{{all}}` or `all.write.map(r, r.summary)` once the
-  task has reported twice: see "The cases". It counts reports, not points: a point carries no marker, and a window such
-  as `since(last.write)` lawfully gives points of several reports of one task, so the workflow keeps them to what is
-  open. `previous` and `last.write` are one report only while `write` has answered no question since its step; after an
-  answer they are two, and the simulation fails the prompt.
+  `all.check.since(last.write).points('finding')`. The journal grows with the run, and a prompt has 120 KiB at most, as
+  "The agents" says, so a prompt that gives each report would stop a long run, and one that gives the points of every
+  report grows with the run as it does. The rest of the journal the agent reads with `task_journal`, which its prompt
+  names, and the points of the whole run with its `points`, one kind or more in one call. The simulation fails a prompt
+  that gives two reports of the same task, such as `all.write`, `{{all}}` or `all.write.map(r, r.summary)` once the task
+  has reported twice: see "The cases". It counts reports, not points: a point carries no marker, and a window such as
+  `since(last.write)` lawfully gives points of several reports of one task, so the workflow keeps them to what is open.
+  `previous` and `last.write` are one report only while `write` has answered no question since its step; after an answer
+  they are two, and the simulation fails the prompt.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
@@ -475,18 +483,28 @@ are no tools: the agent does not see them.
   hooks, and the name of its conversation in `X-Flow-Conversation`, of its tools: its hooks have it in their address.
   The name is encoded as in a URL, in both places, as a header holds ASCII only and a task may have another name.
   Neither is an argument of a tool, so the model never writes them, and a report never says its run. They are no
-  credential either: flow has none.
-- **`task_journal` gives the journal of the agent's own run, in parts**, as the answer of a tool has a limit too. flow
-  knows the run from `X-Flow-Run`, so an agent reads its own run only. It reads no `X-Flow-Conversation`: a read changes
-  nothing, and an agent that another task asked reads too. With neither `to` nor `points`, it gives the index from
+  credential either: flow has none. `run` of `task_journal` is an argument, which names a run to read, never the
+  agent's own.
+- **`task_journal` gives the journal of a run, in parts**, as the answer of a tool has a limit too. With no `run`, it
+  reads the agent's own, which flow knows from `X-Flow-Run`. With the name of a run, it reads that one, under way,
+  ended or cleaned, as `runs_journal` finds it, a cleaned run by the last part of its folder in `cleaned/`, such as
+  `{"run": "flow-12", "to": 40}`: an agent that takes up the work of another run reads what it did. A name that no
+  run has is refused, and the refusal names it. It only reads: the agent still reports to its own run alone, and a
+  limit on what it reads would protect nothing, as it can read the files of the runs. Its own run must still be in
+  the list. It reads no `X-Flow-Conversation`: a read changes nothing, and an agent that another task asked reads too.
+  The rest is the same for any run. With neither `to` nor `points`, it gives the index from
   `from`, 1 by default: for each entry its `n`, `from`, `at`, the task and outcome of a report, and `first`, the first
   line of its summary, of the maintainer's words or of why a conversation was lost, cut with `…` past 200 characters.
   With `to` or `points`, it gives whole entries from `from` to `to`, the last entry by default: a `to` past the last
-  entry reads to the end. With `points`, it gives only the reports that hold points of that kind, each with those
-  points only, as `runs_journal` does. An answer holds 32 KiB of JSON at most, `BUDGET` in `src/core/src/journal.rs`,
-  but its first item is always whole, so an entry over it comes alone and is never cut. `next` is then the `n` to give
-  as `from` for the rest, with the other arguments the same; it is left out when nothing is left. A range that holds no
-  entry gives an empty part. A cleaned run is not served: its agents are gone.
+  entry reads to the end. With `points`, a list of kinds, it gives only the reports that hold a point of one of them,
+  each once, with its points of those kinds only, in their order, as `runs_journal` does: an empty list is none. A
+  call writes it as a list, such as `{"to": 40, "points": ["question", "finding"]}`, and the query repeats its key,
+  as in `?points=question&points=finding`; a lone text is a list of one kind. A kind with a comma, such as
+  `"question,finding"`, is refused, with a 422 that says to give each kind apart: no kind has one, and it would match
+  nothing, both here and in `runs_journal`. An answer holds 32 KiB of JSON at most, `BUDGET` in
+  `src/core/src/journal.rs`, but its first item is always whole, so an entry over it comes alone and is never cut.
+  `next` is then the `n` to give as `from` for the rest, with the other arguments the same; it is left out when nothing
+  is left. A range that holds no entry gives an empty part. An agent of a cleaned run is not served: its run is gone.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,

@@ -414,7 +414,7 @@ fn the_points_of_a_kind_are_kept_over_the_whole_journal() {
     }
 
     let entries = journal.entries().to_vec();
-    let kept = with_points(entries.clone(), "question");
+    let kept = with_points(entries.clone(), &["question".to_owned()]);
     let mut first = entries[0].clone();
 
     if let What::Report { report, .. } = &mut first.what {
@@ -422,5 +422,6 @@ fn the_points_of_a_kind_are_kept_over_the_whole_journal() {
     }
 
     assert_eq!(kept, [first, entries[3].clone()]);
-    assert_eq!(with_points(entries, "none"), []);
+    assert_eq!(with_points(entries.clone(), &["none".to_owned()]), []);
+    assert_eq!(with_points(entries.clone(), &[]), entries);
 }

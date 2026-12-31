@@ -7,7 +7,7 @@ use flow_core::workflow::Given;
 use quoll::{Response, Result};
 
 use crate::App;
-use crate::utils::{no_run, refused, to_its_end};
+use crate::utils::{kinds_of_points, no_run, refused, to_its_end};
 
 impl TaskServer for App {
     async fn report(
@@ -43,25 +43,32 @@ impl TaskServer for App {
 
     async fn journal(
         &self,
-        name: String,
+        own: String,
+        run: Option<String>,
         from: Option<i64>,
         to: Option<i64>,
-        points: Option<String>,
+        points: Vec<String>,
     ) -> Result<Response<JournalPart>> {
-        // Only a run of the list: an agent has no run once it is cleaned. Not with the lock of the run, which waits for
-        // the turn of this agent to end while it sends a prompt: the agent would wait for itself.
-        let entries = self
-            .runs
-            .entries(&name)
-            .await
-            .ok_or_else(|| no_run(&name))?;
+        kinds_of_points(&points)?;
 
-        Ok(Response::new(journal::part(
-            entries,
-            from,
-            to,
-            points.as_deref(),
-        )))
+        // The caller's own run is of the list: an agent has no run once it is cleaned. Not with the lock of the run,
+        // which waits for the turn of this agent to end while it sends a prompt: the agent would wait for itself.
+        let Some(name) = run else {
+            let entries = self.runs.entries(&own).await.ok_or_else(|| no_run(&own))?;
+
+            return Ok(Response::new(journal::part(entries, from, to, &points)));
+        };
+
+        if !self.runs.names().contains(&own) {
+            return Err(no_run(&own));
+        }
+
+        // Another run is read as `runs_journal` reads it, with no lock either, a cleaned one too: a read changes
+        // nothing.
+        let journal = self.runs.journal(&name, &[]).await;
+        let entries = journal.ok_or_else(|| no_run(&name))?.map_err(refused)?;
+
+        Ok(Response::new(journal::part(entries, from, to, &points)))
     }
 }
 

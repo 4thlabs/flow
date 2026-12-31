@@ -147,6 +147,8 @@ fn a_prompt_is_filled() {
             "110",
         ),
         ("{{'{{'}} }}", "{{ }}"),
+        ("{{run.earlier}}{{size(run.earlier)}}", "[]0"),
+        ("{{ size(run.earlier) > 0 ? run.earlier : 'none' }}", "none"),
     ] {
         assert_eq!(
             fill(&workflow, prompt, &journal, &mut memory),
@@ -256,6 +258,72 @@ fn the_memory_gives_what_came_since_and_what_came_last() {
     }
 }
 
+/// Several kinds give their points in the order of the journal, report by report, not kind by kind; with no kind, a
+/// report or a list of reports gives all its points.
+#[test]
+fn the_points_of_several_kinds_come_in_the_order_of_the_journal() {
+    let workflow = parse(&format!("{TRANSLATION}{POINTS}"));
+    let mut journal = Vec::new();
+    let mut memory = workflow.memory();
+    let follow_up = |text: &str| {
+        Point::new(
+            "follow_up",
+            [("text", Said::from(text)), ("where", "a.rs:1".into())],
+        )
+    };
+    let asks = Point::new("question", [("text", Said::from("Which one?"))]);
+    let named = "map(p, p.kind == 'finding' ? p.id : p.kind == 'follow_up' ? p.text : p.kind)";
+
+    push(
+        &mut journal,
+        report(
+            "proofread",
+            Done,
+            1,
+            vec![follow_up("U1"), finding("F1", "low", None)],
+        ),
+    );
+    push(&mut journal, report("translate", Done, 2, vec![]));
+    push(
+        &mut journal,
+        report(
+            "proofread",
+            Done,
+            2,
+            vec![finding("F2", "high", None), asks, follow_up("U2")],
+        ),
+    );
+
+    for (prompt, expected) in [
+        (
+            format!("{{{{all.proofread.points('finding', 'follow_up').{named}}}}}"),
+            r#"["U1","F1","F2","U2"]"#,
+        ),
+        (
+            format!("{{{{last.proofread.points('follow_up', 'finding').{named}}}}}"),
+            r#"["F2","U2"]"#,
+        ),
+        (
+            format!("{{{{all.proofread.points().{named}}}}}"),
+            r#"["U1","F1","F2","question","U2"]"#,
+        ),
+        (
+            format!("{{{{last.proofread.points().{named}}}}}"),
+            r#"["F2","question","U2"]"#,
+        ),
+        (
+            "{{all.translate.points()}}{{all.proofread.since(last.proofread).points()}}".to_owned(),
+            "[][]",
+        ),
+    ] {
+        assert_eq!(
+            fill(&workflow, &prompt, &journal, &mut memory),
+            expected,
+            "{prompt}"
+        );
+    }
+}
+
 #[test]
 fn a_wrong_prompt_is_refused() {
     let workflow = parse(TRANSLATION);
@@ -276,6 +344,12 @@ fn a_wrong_prompt_is_refused() {
              2: \"report\" is for the guards and the rules: a prompt reads \"previous\", the report before its task",
         ),
         ("a\n\n{{run.branch", "3: `{{` with no `}}`"),
+        ("{{run.earliest}}", "1: run has no key \"earliest\""),
+        // Each kind is checked, whatever its place.
+        (
+            "{{last.proofread.points('question', 'finding')}}",
+            "1: no kind of point \"finding\"",
+        ),
     ] {
         let problems = Prompt::parse(prompt, &workflow).expect_err(prompt);
 

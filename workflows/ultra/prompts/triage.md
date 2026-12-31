@@ -6,7 +6,7 @@ Say whether one of them is of the family of a `high` found before, by a review o
 still there or back, or another bug of the same root. Read the code in {{run.worktree}}, and change nothing there.
 
 What the earlier looks found, the reviews and the pull request, such as its red jobs, is in the journal of the run:
-read it with the tool `task_journal`, `points` set to `finding`, and compare with their `high` findings.
+read it with the tool `task_journal`, `points` set to `["finding"]`, and compare with their `high` findings.
 
 What the last fix did, and the last advice, from a study or from the maintainer:
 {{[last.fix, last.study, last.stuck].filter(r, r.n > 0)}}

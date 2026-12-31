@@ -6,7 +6,7 @@ the triage of the last look at it, a review or its pull request, found:
 The `high` findings of that look: {{to_fix.filter(p, p.severity == 'high')}}
 
 What the earlier looks found, the reviews and the pull request, such as its red jobs, is in the journal of the run:
-read it with the tool `task_journal`, `points` set to `finding`, and compare with their `high` findings.
+read it with the tool `task_journal`, `points` set to `["finding"]`, and compare with their `high` findings.
 
 The last options that were put to the maintainer, when the run did not converge: {{last.stuck}}
 

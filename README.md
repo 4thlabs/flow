@@ -88,7 +88,7 @@ It calls these tools:
 | `runs_start` | puts a run in the queue, with its workflow, its subject and its brief |
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
-| `runs_journal` | gives the journal of a run, a cleaned one too: every report and message, and each conversation lost, in order, each with its time. With `points`, only the points of a kind |
+| `runs_journal` | gives the journal of a run, a cleaned one too: every report and message, and each conversation lost, in order, each with its time. With `points`, a list of kinds such as `["question", "finding"]`, only the points of these kinds. An agent reads it too, in parts, with `task_journal`: its own run, or another one that it names with `run` |
 | `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there, or keeps its conversation, which a new process takes on with your words |
 | `runs_restart` | starts the task of a paused run again: an agent that keeps its conversation goes on with it. With a state, has a run go on there, and gives your words to its agent: one at work has its agent stopped first, and one that ended goes back to the queue, at the place it had. What was done before it stays |
 | `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
@@ -213,6 +213,8 @@ send the run to a state. A run ends at that pull request, and the merge is yours
 You are then told what the agents did otherwise than asked, what they saw outside their task, and what is left open:
 no issue is opened for you. For a change that you want then, `runs_restart` with the state `Fix`, or `Lead` in `team`,
 and your words has the run go on, and it ends at the pull request again.
+A run on a subject that had others, such as `flow-12-2` after `flow-12`, gives their names to its first task, the
+developer or the lead, which reads in their journals what they did, what they found and what you said.
 
 ## Write a workflow
 
@@ -262,14 +264,16 @@ keys.detail = "text?: What shows it."
 
 - **A state does a task, then takes the first line of `next` whose `if` holds.** The last line has none.
 - **An `if` is a [CEL](https://cel.dev) expression on the memory that flow keeps of the run**: `report`, the one that
-  comes, `previous`, the one that led to the state, `last.<task>` and `all.<task>`, and your messages in `last.maintainer` and
-  `all.maintainer`. `xs.since(r)` gives those of a list that came after `r`, `latest(a, b)` the one that came last, and
-  `xs.points(kind)` the points of every report of a list. flow rebuilds it from the journal. Every task ends with the same form of report: an outcome, a
-  summary, and points such as a `finding` or a `question`.
+  comes, `previous`, the one that led to the state, `last.<task>` and `all.<task>`, and your messages in
+  `last.maintainer` and `all.maintainer`. `xs.since(r)` gives those of a list that came after `r`, `latest(a, b)` the
+  one that came last, and `xs.points('a', 'b')` the points of these kinds of every report of a list, in the order of the
+  journal, and `xs.points()` all of them. flow rebuilds it from the journal. Every task ends with the same form of
+  report: an outcome, a summary, and points such as a `finding` or a `question`.
 - **`[points]` declares the kinds of points**, with their keys and what they mean: flow tells the agents, and refuses
   any other. `question` is flow's own.
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{last.check.points('finding')}}`, as the last report of
-  `check` is in `last.check`.
+  `check` is in `last.check`. `run` holds what only flow knows, such as `run.worktree`, and `run.earlier` the names of
+  the earlier runs of the same repository and subject, oldest first, which `task_journal` reads.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 - **An agent may ask another task**, when its task says so with `asks`, as `write = { ..., asks = { check = 2 } }`: it
   reports `needs_answer`, flow starts that task with the question, and gives its report to the agent that asked, which

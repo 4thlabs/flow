@@ -10,10 +10,10 @@ The description then says what the reviews found, each `departure` and `follow_u
 maintainer reads it before the merge. Open no issue for them.
 
 - Each `departure` and each `follow_up` of the lead, which gives the developer's too:
-  {{last.lead.points('departure') + last.lead.points('follow_up')}}
+  {{last.lead.points('departure', 'follow_up')}}
 - What the reviews found, and each `follow_up` that a review or the architect gave: read them in the journal of the run
-  with the tool `task_journal`, one call for each kind, with `points` set to `finding`, then `follow_up`, and `from` set
-  to the `next` of the part until no `next` is left. The findings are those of the reports of `review`.
+  with the tool `task_journal`, in one call with `points` set to `["finding", "follow_up"]`, and `from` set to the
+  `next` of the part until no `next` is left. The findings are those of the reports of `review`.
 - The points left open, what the last review found, which read the last commit: {{last.review.points('finding')}}
 
 Also:

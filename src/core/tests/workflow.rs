@@ -203,7 +203,24 @@ fn a_wrong_name_in_an_expression_is_refused() {
         ),
         (
             "size(report.points(report.task)) > 0",
-            "\"points\" takes the name of a kind, as a text",
+            "\"points\" takes the names of kinds, as texts",
+        ),
+        // Each kind is checked, whatever its place.
+        (
+            "size(report.points('question', 'finding')) > 0",
+            "no kind of point \"finding\"",
+        ),
+        (
+            "size(all.proofread.points('question', report.task)) > 0",
+            "\"points\" takes the names of kinds, as texts",
+        ),
+        (
+            "size(all.proofread.points) > 0",
+            "a list has no key \"points\": the points of a list of reports are `xs.points()`",
+        ),
+        (
+            "all.proofread.points().exists(p, p.knid == '')",
+            "a point has no key \"knid\"",
         ),
         (
             "size(report.head.points('question')) > 0",
@@ -283,7 +300,7 @@ fn a_wrong_name_in_an_expression_is_refused() {
         ),
         (
             "size(points(report, 'question')) > 0",
-            "\"points\" is written `report.points('kind')`",
+            "\"points\" is written `report.points('kind', ...)`",
         ),
         (
             "report.points.kind == 'finding'",
