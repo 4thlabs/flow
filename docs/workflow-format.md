@@ -474,6 +474,7 @@ orca      = "orca"       # the program of Orca
 page      = "web/dist"   # the page it serves, if any
 token_hash = "…"         # the SHA-256 of flow's token, in hex, as `flow token` gives it
 theme     = "theme.toml" # the colours of the window and of the page: left out, flow's
+origins   = []           # the pages of other origins that may call the routes of the UI, such as "http://127.0.0.1:8790"
 
 [ui]                     # a second address, for the UI alone: left out, flow opens none
 listen = "0.0.0.0:4171"
@@ -534,7 +535,13 @@ a browser, and needs no route.
   127.0.0.1. So the routes under `/api` answer a `Host` of this machine only, against a site whose name was made to
   lead to it, and a page of their origin only: a `Sec-Fetch-Site` that is neither `same-origin` nor `none` is refused,
   and without it an `Origin` that is not the `Host`, `null` too. A request with neither header comes from no browser,
-  and passes. There is no CORS. A refusal is a 403. `/mcp`, `/agent/mcp` and the hooks refuse any `Origin`.
+  and passes. A refusal is a 403. `/mcp`, `/agent/mcp` and the hooks refuse any `Origin`.
+- **`origins` names the pages of other origins that the user trusts**, such as the page of a server of development:
+  on `listen`, the routes under `/api` take a page whose `Origin` is one of them, whatever its `Sec-Fetch-Site`, and
+  answer it with the headers of CORS, quoll's, its preflight too. It still needs the token. Each is an origin as a
+  browser writes it, `http://127.0.0.1:8790`, checked by quoll, with no pattern of subdomains: flow compares it, with
+  no case, with the `Origin` of the page. Left out, there is no CORS. The tools and the hooks still refuse every page,
+  and the second address takes none of them.
 - **The workflows take the token, and need none**: `#[auth(Bearer, optional)]`, as the page reads them with none. A
   wrong token is refused all the same.
 - **`/api/events` says what changed, and carries no state**, for a UI: no tool. `{"kind": "run", "name": …}` once a

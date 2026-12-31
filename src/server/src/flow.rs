@@ -74,7 +74,7 @@ impl Flow {
             token: settings.token_hash,
             theme: settings.theme,
         };
-        let router = crate::router(app.clone())?;
+        let router = crate::router(app.clone(), settings.origins)?;
         let remote = remote.map(|(listener, hosts)| (listener, crate::remote(app, hosts)));
 
         for (name, error) in failures {

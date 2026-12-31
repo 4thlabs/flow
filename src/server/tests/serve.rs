@@ -1772,6 +1772,17 @@ fn wrong_settings_are_refused() {
             format!("{right}{ui}").replace("127.0.0.1:0", "127.0.0.1:4999"),
             vec!["`ui.listen` is the `listen` of flow"],
         ),
+        // Each origin that is not one is told.
+        (
+            format!(
+                "{right}origins = ['*', 'http://127.0.0.1:8790/app', 'https://*.example.com', 'http://127.0.0.1:8790']\n"
+            ),
+            vec![
+                "`origins`: `*` is not an origin",
+                "`origins`: `http://127.0.0.1:8790/app` is not an origin",
+                "`origins` takes origins, with no pattern: `https://*.example.com` is one",
+            ],
+        ),
         // Each problem of a theme is told, with its line.
         (
             format!("{right}theme = 'theme.toml'\n"),
@@ -1803,10 +1814,86 @@ fn wrong_settings_are_refused() {
         }
 
         assert!(!error.contains("\"flow.example.com\" is not"), "{error}");
+        assert!(!error.contains("`http://127.0.0.1:8790` is"), "{error}");
     }
 
     // Refused before flow opens its runs.
     assert!(!place.path("runs").exists());
+}
+
+/// A page of an origin that the settings name calls the routes of the UI, behind the token, with the headers of CORS,
+/// and its preflight is answered. A page of any other origin is still refused, and the tools refuse the one named too.
+#[tokio::test]
+async fn the_settings_name_the_pages_of_other_origins() {
+    let place = Place::new();
+
+    place.add_settings("origins = ['http://127.0.0.1:8790']\n");
+
+    let flow = place.serve().await;
+    let (page, other) = ("http://127.0.0.1:8790", "http://127.0.0.1:8791");
+    let bearer = format!("Bearer {}", flow.token);
+    let client = reqwest::Client::new();
+    let runs = format!("{}/api/runs", flow.url);
+    let allowed = |answer: &reqwest::Response| {
+        let header = answer.headers().get("access-control-allow-origin");
+
+        header
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let call = async |origin: &str| {
+        let request = client
+            .get(&runs)
+            .header("origin", origin)
+            .header("sec-fetch-site", "same-site")
+            .header("authorization", &bearer);
+
+        request.send().await.expect("it answers")
+    };
+
+    let answer = call(page).await;
+
+    assert_eq!(answer.status(), 200);
+    assert_eq!(allowed(&answer).as_deref(), Some(page));
+
+    let preflight = client
+        .request(reqwest::Method::OPTIONS, &runs)
+        .header("origin", page)
+        .header("access-control-request-method", "GET")
+        .header("access-control-request-headers", "authorization")
+        .send()
+        .await
+        .expect("it answers");
+
+    assert!(preflight.status().is_success(), "{}", preflight.status());
+    assert_eq!(allowed(&preflight).as_deref(), Some(page));
+
+    let answer = call(other).await;
+
+    assert_eq!(answer.status(), 403);
+    assert_eq!(allowed(&answer), None);
+
+    // No token, no runs: the page of the origin named takes the token too.
+    let (status, _) = get(&flow.url, "/api/runs", &[("origin", page)]).await;
+
+    assert_eq!(status, 401);
+
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+
+    for path in ["/mcp", "/agent/mcp"] {
+        let answer = client
+            .post(format!("{}{path}", flow.url))
+            .header("origin", page)
+            .header("authorization", &bearer)
+            .header("accept", "application/json, text/event-stream")
+            .header("content-type", "application/json")
+            .body(hello.to_string())
+            .send()
+            .await
+            .expect("it answers");
+
+        assert_eq!(answer.status(), 403, "{path}");
+    }
 }
 
 /// The UI reads the theme of the settings behind the token: the colour of each name that it gives, and flow's for the

@@ -96,13 +96,13 @@ pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
 
 /// The tools, at [`AGENTS`] and [`MAINTAINER`], the hooks at [`TURNS`], and the routes of [`api`] under `/api`. An agent
 /// does not see the tools of the user: it could answer its own question. Its own are no routes over HTTP. The
-/// tools and the hooks refuse a page of a browser. The routes of `api` answer a `Host` of this machine and a page of
-/// its origin only.
+/// tools and the hooks refuse a page of a browser. The routes of `api` answer a `Host` of this machine, and a page of
+/// its origin or of one of `origins`, with the headers of CORS for those.
 ///
 /// # Errors
 ///
-/// When the contract has no such group or route.
-pub fn router(app: App) -> anyhow::Result<Router> {
+/// When the contract has no such group or route, or one of `origins` is no origin.
+pub fn router(app: App, origins: Vec<String>) -> anyhow::Result<Router> {
     let api = api(app.clone());
     let agents = Agents::router(AgentsServices { task: app.clone() });
     let hooks = Hooks::router(HooksServices { turns: app }).layer(from_fn(no_browser));
@@ -118,10 +118,18 @@ pub fn router(app: App) -> anyhow::Result<Router> {
         .from_request([RUN, CONVERSATION])?
         .mcp(AGENTS)?;
 
-    Ok(agents
-        .merge(user)
-        .merge(hooks)
-        .merge(api.layer(from_fn_with_state(Guard::default(), guarded))))
+    let guard = Guard {
+        origins,
+        ..Guard::default()
+    };
+    let mut api = api.layer(from_fn_with_state(guard.clone(), guarded));
+
+    // Outside the guard, which would refuse the preflight of a page of another origin.
+    if !guard.origins.is_empty() {
+        api = api.layer(server::cors(&guard.origins)?);
+    }
+
+    Ok(agents.merge(user).merge(hooks).merge(api))
 }
 
 /// The routes of `Api` at the second address, which other machines may reach: to a `Host` of this machine or of `hosts`,
@@ -130,7 +138,13 @@ pub fn router(app: App) -> anyhow::Result<Router> {
 pub fn remote(app: App, hosts: Vec<String>) -> Router {
     api(app)
         .layer(from_fn(needs_a_token))
-        .layer(from_fn_with_state(Guard { hosts }, guarded))
+        .layer(from_fn_with_state(
+            Guard {
+                hosts,
+                ..Guard::default()
+            },
+            guarded,
+        ))
 }
 
 /// Refuses a request under `/api` that carries no `Bearer` token, with the 401 of flow: on the second address, the
@@ -183,13 +197,15 @@ fn sends_a_token(parts: &Parts) -> bool {
     !matches!(Bearer::read(parts), Ok(None))
 }
 
-/// Who may call the routes of `Api` over HTTP: a `Host` of this machine, or one of `hosts`, and a page of that origin
-/// only. A page of another site can make a browser send to flow, as can one of a site whose name was made to lead to
-/// this machine, which would be of the same origin as flow.
+/// Who may call the routes of `Api` over HTTP: a `Host` of this machine, or one of `hosts`, and a page of that origin,
+/// or of one of `origins`, only. A page of another site can make a browser send to flow, as can one of a site whose name
+/// was made to lead to this machine, which would be of the same origin as flow.
 #[derive(Debug, Clone, Default)]
 struct Guard {
     /// The names of host that flow answers to besides those of this machine, in lowercase.
     hosts: Vec<String>,
+    /// The origins of the pages of other origins that the user trusts, as a browser writes them.
+    origins: Vec<String>,
 }
 
 impl Guard {
@@ -204,13 +220,24 @@ impl Guard {
             return false;
         }
 
+        let origin = read(ORIGIN.as_str());
+
+        // Its browser says `same-site` or `cross-site` for it: the origin alone tells it.
+        if origin.is_some_and(|origin| {
+            self.origins
+                .iter()
+                .any(|own| own.eq_ignore_ascii_case(origin))
+        }) {
+            return true;
+        }
+
         // As quoll checks the origin of a cookie: only a browser sends either, and one that sends `Sec-Fetch-Site` says
         // it there.
         if let Some(site) = read(SEC_FETCH_SITE) {
             return matches!(site, "same-origin" | "none");
         }
 
-        read(ORIGIN.as_str()).is_none_or(|origin| is_of(origin, host))
+        origin.is_none_or(|origin| is_of(origin, host))
     }
 
     /// Whether `host`, the value of a header `Host`, names this machine or one of [`Guard::hosts`].
@@ -292,6 +319,7 @@ mod tests {
         let guard = Guard::default();
         let other = Guard {
             hosts: vec!["flow.example".to_owned()],
+            ..Guard::default()
         };
         let host = ("host", "127.0.0.1:4170");
 
@@ -335,6 +363,45 @@ mod tests {
         ])));
         assert!(other.admits(&headers(&[host])));
         assert!(!other.admits(&headers(&[("host", "evil.example")])));
+    }
+
+    #[test]
+    fn the_routes_take_the_pages_of_the_origins_given() {
+        let guard = Guard {
+            origins: vec!["http://127.0.0.1:8790".to_owned()],
+            ..Guard::default()
+        };
+        let (host, page) = (
+            ("host", "127.0.0.1:4170"),
+            ("origin", "http://127.0.0.1:8790"),
+        );
+
+        for admitted in [
+            vec![host, page],
+            vec![host, page, ("sec-fetch-site", "same-site")],
+            vec![
+                host,
+                ("origin", "HTTP://127.0.0.1:8790"),
+                ("sec-fetch-site", "cross-site"),
+            ],
+            vec![host, ("origin", "http://127.0.0.1:4170")],
+            vec![host],
+        ] {
+            assert!(guard.admits(&headers(&admitted)), "{admitted:?}");
+        }
+
+        for refused in [
+            vec![
+                host,
+                ("origin", "http://127.0.0.1:8791"),
+                ("sec-fetch-site", "same-site"),
+            ],
+            vec![host, ("origin", "http://127.0.0.1:8790/")],
+            vec![("host", "evil.example"), page],
+            vec![page],
+        ] {
+            assert!(!guard.admits(&headers(&refused)), "{refused:?}");
+        }
     }
 
     #[test]

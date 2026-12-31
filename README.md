@@ -141,7 +141,8 @@ workflow, with the guards of its ways out, and the tasks that its tasks may ask:
 
 The tools of your session are routes too, under `/api`, for a UI that calls them over HTTP with the same token, and
 follows the changes of the runs at `/api/events`. They answer your machine only, and a page of their own origin: a page
-of any site, open in your browser, can send to 127.0.0.1, but has no token. The tools of the agents and their hooks
+of any site, open in your browser, can send to 127.0.0.1, but has no token. `origins = ["http://127.0.0.1:8790"]` in the
+settings names the pages of other origins that may call them too, such as the page of a server of development. The tools of the agents and their hooks
 take no token, and are no routes. [The tools](docs/workflow-format.md#the-tools) says each route.
 
 To reach these routes from another machine, `[ui]` in the settings gives them a second address, which serves them and

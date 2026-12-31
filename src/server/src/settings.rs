@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 use flow_api::Theme;
+use quoll::server;
 use serde::Deserialize;
 
 use crate::TokenHash;
@@ -35,6 +36,11 @@ pub struct Settings {
     /// A second address, which serves the routes of the UI alone, and the page. Left out, flow opens none.
     #[serde(default)]
     pub ui: Option<UiSettings>,
+    /// The origins of the pages of other origins that may call the routes of the UI at `listen`, such as the one of the
+    /// page of a server of development, `http://127.0.0.1:8790`: written as a browser sends them, with no pattern. Left
+    /// out, none. The tools still refuse every page.
+    #[serde(default)]
+    pub origins: Vec<String>,
     /// The file of a theme, such as `theme.toml`, whose colours the window and the page take in the place of flow's.
     #[serde(default, rename = "theme")]
     theme_file: Option<PathBuf>,
@@ -52,8 +58,9 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// When the file cannot be read, is wrong, has flow listen to other machines, names a page with no `index.html` or a
-    /// theme that cannot be read or is wrong, or has a `[ui]` that is wrong: each problem is told, with its place.
+    /// When the file cannot be read, is wrong, has flow listen to other machines, names a page with no `index.html`, an
+    /// origin that is no origin, or a theme that cannot be read or is wrong, or has a `[ui]` that is wrong: each problem
+    /// is told, with its place.
     pub fn read(file: &Path) -> Result<Self, SettingsError> {
         let wrong = |why: String| SettingsError(format!("{}: {why}", file.display()));
         let text = std::fs::read_to_string(file).map_err(|error| wrong(error.to_string()))?;
@@ -81,6 +88,17 @@ impl Settings {
                     "`page` has no {}: build the page with `cargo quoll build`, or leave `page` out",
                     index.display()
                 ));
+            }
+        }
+
+        for origin in &settings.origins {
+            // The guard of flow compares the origin of a page with these, as a browser writes it.
+            match server::cors([origin]) {
+                Err(error) => problems.push(format!("`origins`: {error}")),
+                Ok(_) if origin.contains('*') => problems.push(format!(
+                    "`origins` takes origins, with no pattern: `{origin}` is one"
+                )),
+                Ok(_) => {}
             }
         }
 
