@@ -48,6 +48,9 @@ pub struct Run {
     /// second, such as `2026-12-23T10:04:05Z`: it starts again when its status changes, and when it enters a state. A
     /// task that an agent asks, and its answer, do not change it.
     pub since: String,
+    /// The task that the agent of the state asked, while the run waits for its answer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked: Option<String>,
 }
 
 /// What changed in the runs. It carries no state: the client reads again what changed, and reads everything once it

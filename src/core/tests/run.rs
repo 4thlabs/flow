@@ -4077,6 +4077,39 @@ async fn the_agent_that_asked_does_not_report_for_the_task_asked() {
     assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
 }
 
+/// The run says the task asked while it works, and no more once it has answered, or the maintainer sent the run to a
+/// state.
+#[tokio::test]
+async fn a_run_says_the_task_asked_until_its_answer() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    assert_eq!(run.asked(), None);
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    assert_eq!(run.asked().as_deref(), Some("advise"));
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(run.asked(), None);
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("read"),
+    )
+    .await;
+    assert_eq!(run.asked().as_deref(), Some("read"));
+    run.restart_at("Write", "").await.expect("it goes on");
+    assert_eq!(run.asked(), None);
+}
+
 #[tokio::test]
 async fn the_task_asked_asks_the_maintainer_and_has_the_run_after_a_stop() {
     let (place, stage) = (team(), Stage::default());

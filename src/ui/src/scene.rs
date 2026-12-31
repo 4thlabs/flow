@@ -26,6 +26,7 @@ pub(crate) fn run(name: &str, subject: &str, status: Status) -> Run {
         state: "write".to_owned(),
         status,
         since: "2026-12-23T10:04:05Z".to_owned(),
+        asked: None,
     }
 }
 

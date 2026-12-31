@@ -494,6 +494,7 @@ impl<R: Runner> Run<R> {
                 state: self.kept.state.clone(),
                 status: self.kept.status.clone(),
                 since: moment(self.since()),
+                asked: self.asked(),
             },
             last_report: self.last_report(),
             worktree: self.worktree().map(|path| path.display().to_string()),
@@ -544,6 +545,12 @@ impl<R: Runner> Run<R> {
         let talk = self.kept.sessions.get(&agent)?;
 
         self.kept.given.then_some(talk.name.as_str())
+    }
+
+    /// The task that the agent of the state asked, while the run waits for its answer: none once a task has reported
+    /// its end, such as the answer, or the maintainer sent the run to a state.
+    pub fn asked(&self) -> Option<String> {
+        asked(self.journal().entries()).map(|(to, _)| to.to_owned())
     }
 
     /// What it works on.
@@ -1098,7 +1105,7 @@ impl<R: Runner> Run<R> {
         // once the run gave it. One that is over has no task.
         if !self.is_over() {
             let unseen = self.unseen();
-            let question = asked(self.journal().entries()).map(|(to, _)| to.to_owned());
+            let question = self.asked();
             let waits = question.is_some() || unseen.as_ref().is_none_or(|unseen| unseen.is_answer);
             let is_given = unseen
                 .as_ref()
