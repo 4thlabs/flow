@@ -2917,8 +2917,8 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     }
 }
 
-/// An agent reads its journal during its turn, while the run may hold its lock until that turn ends: the journal of a
-/// run of the list is read without the lock, of a run queued or opened again.
+/// An agent reads its journal during its turn, while the run may hold its lock until that turn ends: the journal and the
+/// view of a run of the list are read without the lock, of a run queued or opened again.
 #[tokio::test]
 async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     let (place, stage) = (Place::new(), Stage::default());
@@ -2931,6 +2931,10 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     let whole = run.entries();
     // Only so that a read that waits for the lock fails, rather than hangs.
     let unheld = Duration::from_secs(5);
+    let detail = run.detail(&name);
+
+    assert_eq!(runs.detail(&name), Some(detail.clone()));
+    assert_eq!(runs.views(), [detail.run]);
 
     let entries = tokio::time::timeout(unheld, runs.entries(&name)).await;
 
@@ -2954,6 +2958,8 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     let runs = open(&place, &stage).await;
     let mut run = runs.run(&name).await.expect("it is there");
     let entries = tokio::time::timeout(unheld, runs.entries(&name)).await;
+
+    assert_eq!(runs.detail(&name), Some(run.detail(&name)));
     let journal = tokio::time::timeout(unheld, runs.journal(&name)).await;
 
     assert_eq!(
@@ -2978,6 +2984,8 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
 
     // A run cleaned leaves the list: its agents are gone.
     assert_eq!(runs.entries(&name).await, None);
+    assert_eq!(runs.detail(&name), None);
+    assert!(runs.views().is_empty());
 }
 
 /// A folder of `cleaned/` with the name of a run, left by an older flow or put there by hand, takes no name of a run of

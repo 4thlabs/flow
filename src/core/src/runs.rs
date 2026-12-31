@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-use flow_api::{Change, Entry, Parallel, WorkflowDetail, WorkflowSummary};
+use flow_api::{Change, Entry, Parallel, RunDetail, WorkflowDetail, WorkflowSummary};
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, broadcast, watch};
@@ -53,20 +53,24 @@ type Shared<R> = Arc<AsyncMutex<Run<R>>>;
 pub type Held<R> = OwnedMutexGuard<Run<R>>;
 
 /// What a run shares out of its lock, for a caller that must not wait for who has the run: a run that sends a prompt
-/// holds it while it waits for the turn of the agent to end.
+/// holds it while it waits for the turn of the agent to end, up to a while. An agent that read its journal during its
+/// turn would keep that turn from ending, and the user who reads the runs would wait for it.
 #[derive(Debug, Clone)]
 struct Apart {
     /// The turns of its agents, which end while the run waits.
     turns: Turns,
     /// Its journal, which its agents read during their turn.
     journal: Arc<Mutex<Journal>>,
+    /// Its view, which the run keeps as it is.
+    view: Arc<Mutex<RunDetail>>,
 }
 
 impl Apart {
-    fn of<R: Runner>(run: &Run<R>) -> Self {
+    fn of<R: Runner>(run: &Run<R>, view: Arc<Mutex<RunDetail>>) -> Self {
         Self {
             turns: run.turns(),
             journal: run.shared_journal(),
+            view,
         }
     }
 }
@@ -161,8 +165,9 @@ impl<R: Runner> Runs<R> {
         for (name, mut run) in opened {
             let (at_work, told) = (run.at_work(), mark(&run));
 
-            run.tell_changes(runs.changes.clone(), name.clone());
-            runs.map_apart().insert(name.clone(), Apart::of(&run));
+            let view = run.tell_changes(runs.changes.clone(), name.clone());
+
+            runs.map_apart().insert(name.clone(), Apart::of(&run, view));
 
             let run = Arc::new(AsyncMutex::new(run));
 
@@ -209,8 +214,9 @@ impl<R: Runner> Runs<R> {
         };
         let (at_work, told) = (run.at_work(), mark(&run));
 
-        run.tell_changes(self.changes.clone(), name.clone());
-        self.map_apart().insert(name.clone(), Apart::of(&run));
+        let view = run.tell_changes(self.changes.clone(), name.clone());
+
+        self.map_apart().insert(name.clone(), Apart::of(&run, view));
 
         let shared = Arc::new(AsyncMutex::new(run));
         let held = Arc::clone(&shared).lock_owned().await;
@@ -464,6 +470,23 @@ impl<R: Runner> Runs<R> {
         self.map().keys().cloned().collect()
     }
 
+    /// The view of each run of the list, in order, without the lock of the run, as `Apart` says.
+    pub fn views(&self) -> Vec<flow_api::Run> {
+        let apart = self.map_apart();
+
+        apart
+            .values()
+            .map(|apart| lock(&apart.view).run.clone())
+            .collect()
+    }
+
+    /// The view of the run `name`, `None` when it is not in the list, without the lock of the run, as `Apart` says.
+    pub fn detail(&self, name: &str) -> Option<RunDetail> {
+        let apart = self.map_apart();
+
+        Some(lock(&apart.get(name)?.view).clone())
+    }
+
     /// The run `name`, for the caller alone until it drops it. It waits for who has it.
     pub async fn run(&self, name: &str) -> Option<Held<R>> {
         let run = Arc::clone(self.map().get(name)?);
@@ -485,10 +508,8 @@ impl<R: Runner> Runs<R> {
         }
     }
 
-    /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list. It does not wait for the
-    /// lock of the run: a run that sends a prompt holds it until the turn of its agent ends, up to a while, and an agent
-    /// that reads its journal during its turn would keep that turn from ending. The copy is made on a thread of its own,
-    /// as a push holds the journal while it syncs its file.
+    /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list, without the lock of the
+    /// run, as `Apart` says. The copy is made on a thread of its own, as a push holds the journal while it syncs its file.
     pub async fn entries(&self, name: &str) -> Option<Vec<Entry>> {
         let journal = Arc::clone(&self.map_apart().get(name)?.journal);
 

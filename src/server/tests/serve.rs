@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use flow_api::{
     Agents, Api, ApiClient, CONVERSATION, Change, NewRun, Page, Parallel, RUN, RunDetail,
@@ -604,7 +605,9 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         ))
     );
     assert_eq!(flow.show().await["last_report"]["points"][1]["id"], "F2");
-    assert_eq!(flow.show().await["run"]["state"], "Read");
+
+    // The run goes on once the agent has its answer, and is read meanwhile.
+    while flow.show().await["run"]["state"] != "Read" {}
 
     // flow stops, and finds its run again. Its agent ended its turn meanwhile, and is asked for its report.
     flow.program.kill().await.expect("it stops");
@@ -1079,6 +1082,75 @@ async fn wait_for(flow: &Flow, name: &str, state: &str, status: &str) {
             return;
         }
     }
+}
+
+/// A run that sends a prompt to an agent whose turn gave a report holds its lock until that turn ends, up to 20 s: the
+/// list and the view of the runs never wait for it.
+#[tokio::test]
+async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
+    let place = Place::new();
+    // The writer keeps its conversation: `read` goes to the process that reported `write`, once its turn is over.
+    let kept = WORKFLOW.replace(
+        r#"effort = "high" }"#,
+        r#"effort = "high", stateless = false }"#,
+    );
+
+    fs::write(place.path("workflows/small/workflow.toml"), kept).expect("it writes");
+
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let new = NewRun {
+        workflow: "small".to_owned(),
+        repo: "4thlabs/flow".to_owned(),
+        subject: "#12".to_owned(),
+        brief: "#12".to_owned(),
+        worktree: Some(place.path("worktree").display().to_string()),
+    };
+
+    ui.runs().start(new).await.expect("it is taken");
+    wait_for(&flow, "flow-12", "Write", "working").await;
+
+    // The answer comes once the run has the report, which it holds until it has sent `read`.
+    let done = place.report("write", "done", json!([]));
+    let writer = Caller::Agent(Some(("flow-12", "1-write")));
+
+    flow.call(writer, "task_report", done)
+        .await
+        .expect("it is taken");
+
+    // Only so that a read that waits for the run fails, rather than hangs.
+    let unheld = Duration::from_secs(5);
+    let listed = tokio::time::timeout(unheld, ui.runs().list()).await;
+    let shown = tokio::time::timeout(unheld, ui.runs().show("flow-12".to_owned())).await;
+    let shown = shown
+        .expect("it does not wait for the run")
+        .expect("the run");
+    let calls = || fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
+
+    assert_eq!(
+        listed
+            .expect("it does not wait for the run")
+            .expect("the runs"),
+        [shown.run]
+    );
+    assert_eq!(
+        shown.last_report.expect("the report").task,
+        "write",
+        "it is read as it is now"
+    );
+    assert!(!calls().contains("--text=Read."), "the run still waits");
+
+    let over = json!({
+        "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Done.",
+        "background_tasks": [], "session_crons": [],
+    });
+
+    assert_eq!(
+        flow.turn("flow-12", "1-write", over).await,
+        (200, json!({}))
+    );
+    wait_for(&flow, "flow-12", "Read", "working").await;
+    assert!(calls().contains("--text=Read."), "{}", calls());
 }
 
 /// An agent reads its own run with no `run`, and with one another run, under way, ended, then cleaned. It still

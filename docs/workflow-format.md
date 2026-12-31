@@ -888,6 +888,8 @@ times, and the end of the next turn goes on from there.
 **flow writes to an agent that gave a report once that turn is over**, the next task as well as an answer, and waits 20 s
 for it at most. Claude reads a message in the turn under way or in the next one, and no hook tells which: tried, with
 `UserPromptSubmit` too. Asked for the report of a task that it had not read yet, a real Claude knew of no such task.
+The run is busy meanwhile, but what reads it does not wait: the list of the runs, the view of one and its journal are
+kept beside it, as it last wrote them.
 
 The agent of a paused run may still be there: after a limit of the API, `runs_say` goes on with it, in the same
 conversation. When a command that it had started wakes it, its report is taken as if the run were not paused.
