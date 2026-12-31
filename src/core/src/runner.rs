@@ -48,6 +48,10 @@ pub trait Runner: Clone + Send + Sync + 'static {
     /// With [`Start::resume`], the agent goes on with the conversation that its program kept under [`Start::id`], and
     /// its first prompt is the next message of it. Else it begins a new conversation, kept under that id.
     ///
+    /// flow keeps that a start is under way, with its conversation, until it returns. When flow stopped during it, or it
+    /// gave no answer, flow has [`Runner::find`] the agent that it may have left, and stops it before any new start, or
+    /// any stop of the agents of the run: the agent must be found by its worktree and [`Start::conversation`] alone.
+    ///
     /// # Errors
     ///
     /// When one of its files is wrong, or the agent does not begin: it is then stopped. A [`RunnerError::Start`] says
@@ -56,6 +60,18 @@ pub trait Runner: Clone + Send + Sync + 'static {
         &self,
         start: Start<'_>,
     ) -> impl Future<Output = Result<Self::Session, RunnerError>> + Send;
+
+    /// The agent that a [`Runner::start`] of `conversation` in `worktree` left running, when that start was cut or gave no
+    /// answer. `None` when none runs. A runner whose agents end with flow gives `None` once flow has started again.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot say.
+    fn find(
+        &self,
+        worktree: &Path,
+        conversation: &str,
+    ) -> impl Future<Output = Result<Option<Self::Session>, RunnerError>> + Send;
 
     /// Sends `text` to an agent. One that works reads it without stopping.
     ///

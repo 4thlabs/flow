@@ -165,6 +165,18 @@ struct Kept<S> {
     /// none.
     #[serde(default)]
     conversations: BTreeMap<String, Uuid>,
+    /// The start under way, until the runner says how it went. One that a stop of flow cut, or that gave no answer, may
+    /// have left an agent that flow does not know: it is found and stopped before any other start or stop.
+    #[serde(default)]
+    starting: Option<Starting>,
+}
+
+/// A start of an agent, under way.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Starting {
+    agent: String,
+    /// The name of the conversation, by which the runner finds the agent.
+    conversation: String,
 }
 
 /// The last report, which the run did not act on yet.
@@ -232,6 +244,7 @@ impl<R: Runner> Run<R> {
             given: false,
             sessions: BTreeMap::new(),
             conversations: BTreeMap::new(),
+            starting: None,
         };
         let run = Self {
             runner,
@@ -1062,12 +1075,10 @@ impl<R: Runner> Run<R> {
                 .get(name)
                 .is_some_and(|agent| !agent.stateless)
         };
-        let agents = self.kept.sessions.keys();
+        let mut agents = self.agents();
 
+        agents.retain(|name| is_end || !is_kept(name));
         agents
-            .filter(|name| is_end || !is_kept(name))
-            .cloned()
-            .collect()
     }
 
     /// Starts the task under way, the one of the state or one that its agent asked, or ends the run when the state has
@@ -1162,11 +1173,21 @@ impl<R: Runner> Run<R> {
         first: Option<&str>,
         resumed: Option<Uuid>,
     ) -> Result<(), RunError> {
+        self.settle().await?;
+
         let (name, prompt, _) = self.prompt(task, first, resumed.is_some()).await?;
         let system = &self.loaded().systems[agent];
         let file = self.folder.join("systems").join(format!("{agent}.md"));
 
         write(&file, system).await?;
+
+        let has_system = !system.is_empty();
+
+        self.kept.starting = Some(Starting {
+            agent: agent.to_owned(),
+            conversation: name.clone(),
+        });
+        self.save().await?;
 
         let opening = &self.kept.opening;
         let id = resumed.unwrap_or_else(Uuid::new_v4);
@@ -1179,11 +1200,18 @@ impl<R: Runner> Run<R> {
             id,
             resume: resumed.is_some(),
             agent: settings,
-            system: (!system.is_empty()).then_some(file.as_path()),
+            system: has_system.then_some(file.as_path()),
             prompt: &prompt,
         };
         let is_kept = !settings.stateless;
-        let session = self.runner.start(start).await.map_err(RunError::Runner)?;
+        let started = self.runner.start(start).await;
+
+        // After another error, the agent may run.
+        if matches!(started, Ok(_) | Err(RunnerError::Start(_))) {
+            self.kept.starting = None;
+        }
+
+        let session = started.map_err(RunError::Runner)?;
 
         // Only once it has started: one that a stop of flow cuts leaves no conversation to go on with.
         if is_kept {
@@ -1365,9 +1393,50 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Stops each of `agents` that has a conversation. One that cannot be stopped does not keep the others from it.
+    /// Stops the agent that a start cut by a stop of flow, or that gave no answer, may have left. flow never takes it on:
+    /// what its first prompt says may be past. Once it is stopped, or none runs, the start is no longer under way.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot say whether it runs, or it cannot be stopped: the start is then still under way.
+    async fn settle(&mut self) -> Result<(), RunError> {
+        let Some(Starting {
+            agent,
+            conversation,
+        }) = self.kept.starting.clone()
+        else {
+            return Ok(());
+        };
+        let found = self.runner.find(self.desk()?, &conversation).await;
+
+        if let Some(session) = found.map_err(RunError::Runner)? {
+            let stopped = self.runner.stop(&session).await;
+
+            stopped.map_err(|error| RunError::Stop(vec![(agent, error)]))?;
+            self.turns.end(&conversation);
+        }
+
+        self.kept.starting = None;
+        self.save().await
+    }
+
+    /// Stops each of `agents` that has a conversation, and the one that a start may have left. One that cannot be stopped
+    /// does not keep the others from it.
     async fn dismiss(&mut self, agents: Vec<String>) -> Result<(), RunError> {
         let mut left = Vec::new();
+        let starting = self.kept.starting.as_ref();
+
+        if let Some(agent) = starting
+            .map(|starting| starting.agent.clone())
+            .filter(|agent| agents.contains(agent))
+        {
+            match self.settle().await {
+                Ok(()) => {}
+                Err(RunError::Stop(stays)) => left.extend(stays),
+                Err(RunError::Runner(error)) => left.push((agent, error)),
+                Err(error) => return Err(error),
+            }
+        }
 
         for agent in agents {
             let Some(talk) = self.kept.sessions.get(&agent) else {
@@ -1497,9 +1566,16 @@ impl<R: Runner> Run<R> {
         self.at_work.send_replace(session);
     }
 
-    /// The agents that have a conversation.
+    /// The agents that have a conversation, and the one of the start under way, which may have left one.
     fn agents(&self) -> Vec<String> {
-        self.kept.sessions.keys().cloned().collect()
+        let mut agents: Vec<String> = self.kept.sessions.keys().cloned().collect();
+        let starting = self.kept.starting.as_ref();
+
+        if let Some(starting) = starting.filter(|starting| !agents.contains(&starting.agent)) {
+            agents.push(starting.agent.clone());
+        }
+
+        agents
     }
 
     /// Writes what is kept.

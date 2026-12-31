@@ -345,6 +345,10 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
+- **The title of a terminal ends with the name of its conversation**, such as `4thlabs/flow #12 write (3-write)`: by it,
+  with `orca terminal list`, flow finds the agent that a cut start left, among the terminals whose process runs. The
+  title given when the terminal is made stays when the agent sets its own. A tab that the maintainer renamed is not
+  found.
 - **An agent is known by its process**, the `incarnationId` of Orca. When an agent crashed, Orca may open a shell at its
   place, with the same tab and the same `ptyId`: flow sees that its agent has ended, and types nothing there. A handle
   that Orca no longer knows is looked for again by this process. When the machine of Orca restarts, the agents
@@ -411,6 +415,10 @@ It has a folder of its own:
   answer or the maintainer's words, the run is paused, as that agent may be there with flow not knowing it: it never
   starts a second one on its own. So it is when the start fails: the run waits for a restart, and refuses words until
   then.
+- **`run.json` keeps the start under way**, with the name of its conversation, until the runner says how it went. Before
+  any new start, and before it stops the agents of the run, flow has the runner find the agent that a start cut by a
+  stop of flow, or that gave no answer, left running, and stops it: it never takes it on. When the runner cannot say,
+  nothing starts, and the run stays paused.
 
 ## The tools
 

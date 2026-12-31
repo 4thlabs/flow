@@ -110,7 +110,7 @@ fn words(desk: &Desk) -> String {
 
     assert_eq!(calls[..2], ["terminal", "create"]);
     assert_eq!(calls[2], format!("--worktree=path:{folder}"));
-    assert_eq!(calls[3], "--title=-flow 12");
+    assert_eq!(calls[3], "--title=-flow 12 (1-the dev)");
 
     // The shell prints the words of the command, each on its line, in place of running it.
     let words = command.replacen("exec claude", "printf '%s\\n' claude", 1);
@@ -296,6 +296,59 @@ async fn an_agent_that_does_not_begin_nor_stop_may_be_there() {
                 .to_owned()
         )
     );
+}
+
+/// Only a terminal whose process runs, with the name of the conversation at the end of its title.
+#[tokio::test]
+async fn the_agent_that_a_start_left_is_found_by_its_conversation() {
+    let desk = Desk::new();
+    let folder = desk.folder.path();
+    let terminal = |handle: &str, title: &str, incarnation: Option<&str>, connected: bool| {
+        serde_json::json!({
+            "handle": handle,
+            "title": title,
+            "incarnationId": incarnation,
+            "connected": connected,
+            "tabId": "tab",
+            "leafId": format!("leaf-{handle}"),
+        })
+    };
+    let listed = serde_json::json!({"result": {"terminals": [
+        terminal("other", "-flow 12 (123-x)", Some("a"), true),
+        terminal("ended", "-flow 12 (23-x)", None, false),
+        terminal("shell", "-flow 12 (23-x)", Some("b"), false),
+        terminal("agent", "-flow 12 (23-x)", Some("c"), true),
+    ]}});
+
+    desk.answers("terminal-list", &listed.to_string());
+
+    let found = orca().find(folder, "23-x").await.expect("it tells");
+    let found = found.expect("the agent");
+
+    assert_eq!(
+        desk.calls(),
+        [
+            "terminal".to_owned(),
+            "list".to_owned(),
+            format!("--worktree=path:{}", folder.display()),
+            "--json".to_owned(),
+        ]
+    );
+
+    // The same terminal as the one that the start gives.
+    desk.answers(
+        "terminal-create",
+        r#"{"ok": true, "result": {"terminal": {"handle": "agent", "paneKey": "tab:leaf-agent", "incarnationId": "c"}}}"#,
+    );
+    desk.answers(
+        "agent-list",
+        r#"{"result": {"agents": [{"paneKey": "tab:leaf-agent", "state": "working"}]}}"#,
+    );
+
+    let started = desk.start("it's.md").await.expect("it starts");
+
+    assert_eq!(found, started);
+    assert_eq!(orca().find(folder, "3-x").await, Ok(None));
 }
 
 #[tokio::test]
@@ -591,7 +644,7 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let start = Start {
         run: "flow-12",
         title: "flow test",
-        conversation: "1-code",
+        conversation: "1-works",
         id: Uuid::new_v4(),
         resume: false,
         worktree: worktree.expect("the worktree"),
@@ -600,6 +653,7 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
         prompt: &desk.path("prompt.md"),
     };
     let terminal = orca.start(start).await.expect("it starts");
+    let found = orca.find(start.worktree, start.conversation).await;
     let message = format!("Then run `curl -s http://{address}/second`.");
     // At once: an agent that has not begun would lose it.
     let sent = orca.send(&terminal, &message).await;
@@ -620,7 +674,12 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     assert_eq!((first.as_str(), second.as_str()), ("/first", "/second"));
     assert_eq!((sent, running), (Ok(()), Ok(true)));
     assert_eq!((at_work, rested), (Ok(false), Ok(())));
+    assert_eq!(found, Ok(Some(terminal.clone())));
     assert_eq!(orca.is_running(&terminal).await, Ok(false));
+    assert_eq!(
+        orca.find(start.worktree, start.conversation).await,
+        Ok(None)
+    );
     orca.send(&terminal, "x").await.expect_err("it has ended");
     orca.stop(&terminal).await.expect("it is stopped already");
 }
@@ -656,7 +715,7 @@ async fn a_claude_in_orca_goes_on_with_its_conversation() {
             let start = Start {
                 run: "flow-12",
                 title: "flow test",
-                conversation: "1-code",
+                conversation: "1-goes-on",
                 id,
                 resume,
                 worktree: &worktree,
@@ -701,7 +760,7 @@ async fn a_claude_in_orca_does_not_go_on_with_a_conversation_that_it_does_not_ha
     let desk = Desk::new();
     let worktree = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
     let worktree = worktree.expect("the worktree");
-    // Its own, as the other tests may start agents in the worktree at the same time.
+    // Its own, as the other tests may start agents in the worktree at the same time, as its conversation is.
     let title = format!("flow test {}", Uuid::new_v4().simple());
 
     fs::write(desk.path("prompt.md"), "Stop.").expect("it writes");
@@ -709,7 +768,7 @@ async fn a_claude_in_orca_does_not_go_on_with_a_conversation_that_it_does_not_ha
     let start = Start {
         run: "flow-12",
         title: &title,
-        conversation: "1-code",
+        conversation: "1-lost",
         id: Uuid::new_v4(),
         resume: true,
         worktree,
@@ -734,7 +793,7 @@ async fn a_claude_in_orca_does_not_go_on_with_a_conversation_that_it_does_not_ha
     let terminals = terminals.expect("the terminals");
     let left = terminals
         .iter()
-        .filter(|terminal| terminal["title"] == title.as_str());
+        .filter(|terminal| terminal["title"] == format!("{title} (1-lost)").as_str());
 
     assert!(
         matches!(&started, Err(RunnerError::Start(_))),

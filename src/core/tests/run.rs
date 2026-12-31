@@ -1,6 +1,6 @@
 //! Goes through runs with a made-up runner, which starts no agent.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -101,10 +101,43 @@ struct Scene {
     is_slow: bool,
     /// Why the next starts fail, the first one first.
     fails: Vec<RunnerError>,
+    /// Whether the next start has its process before it waits or fails: one that lives on when the start is cut or
+    /// gives no answer.
+    is_early: bool,
+    /// The process of each conversation, by its name.
+    names: BTreeMap<String, u32>,
+    /// Whether the runner cannot say, the next time, which agent a start left.
+    find_fails: bool,
     /// The worktree that it makes, when it can.
     worktree: Option<PathBuf>,
     /// Whether the worktree holds changes.
     is_dirty: bool,
+}
+
+impl Scene {
+    /// Has a new process of `start`, with `prompt` and the files of its agent's own in `system`.
+    fn count(&mut self, start: &Start<'_>, prompt: &str, system: Option<&str>) -> u32 {
+        self.started += 1;
+        self.ids.push((start.id, start.resume));
+
+        let session = self.started;
+
+        self.there.insert(session);
+        self.names.insert(start.conversation.to_owned(), session);
+
+        // A process that goes on with a conversation is told from one that begins it.
+        let starts = match start.resume {
+            true => "resume",
+            false => "start",
+        };
+
+        self.calls.push(format!(
+            "{starts} {session} [{}] {}{prompt}",
+            start.title,
+            system.map_or_else(String::new, |system| format!("({system}) "))
+        ));
+        session
+    }
 }
 
 impl Stage {
@@ -141,6 +174,13 @@ impl Stage {
     /// A start after those that fail already fails with `error`.
     fn fail_with(&self, error: RunnerError) {
         self.scene.lock().expect("the scene").fails.push(error);
+    }
+
+    /// The processes that run.
+    fn there(&self) -> Vec<u32> {
+        let scene = self.scene.lock().expect("the scene");
+
+        scene.there.iter().copied().collect()
     }
 
     /// The id of the conversation of each start, and whether it went on with it.
@@ -183,6 +223,7 @@ impl Runner for Stage {
         if prompt.trim().is_empty() {
             return Err(RunnerError::Start("the prompt has no text".to_owned()));
         }
+
         let system = start
             .system
             .expect("a system prompt, with the points at least");
@@ -198,7 +239,15 @@ impl Runner for Stage {
         );
 
         let system = Some(own.trim_end()).filter(|own| !own.is_empty());
-        let is_slow = self.scene.lock().expect("the scene").is_slow;
+        let (is_slow, early) = {
+            let mut scene = self.scene.lock().expect("the scene");
+            let is_early = std::mem::take(&mut scene.is_early);
+
+            (
+                scene.is_slow,
+                is_early.then(|| scene.count(&start, &prompt, system)),
+            )
+        };
 
         if is_slow {
             self.begins.notify_one();
@@ -211,24 +260,21 @@ impl Runner for Stage {
             return Err(scene.fails.remove(0));
         }
 
-        scene.started += 1;
-        scene.ids.push((start.id, start.resume));
+        Ok(early.unwrap_or_else(|| scene.count(&start, &prompt, system)))
+    }
 
-        let session = scene.started;
+    async fn find(&self, worktree: &Path, conversation: &str) -> Result<Option<u32>, RunnerError> {
+        let mut scene = self.scene.lock().expect("the scene");
 
-        scene.there.insert(session);
-        // A process that goes on with a conversation is told from one that begins it.
-        let starts = match start.resume {
-            true => "resume",
-            false => "start",
-        };
+        assert!(worktree.is_absolute(), "{}", worktree.display());
 
-        scene.calls.push(format!(
-            "{starts} {session} [{}] {}{prompt}",
-            start.title,
-            system.map_or_else(String::new, |system| format!("({system}) "))
-        ));
-        Ok(session)
+        if std::mem::take(&mut scene.find_fails) {
+            return Err(RunnerError::NoAnswer("it cannot tell".to_owned()));
+        }
+
+        let session = scene.names.get(conversation).copied();
+
+        Ok(session.filter(|session| scene.there.contains(session)))
     }
 
     async fn send(&self, session: &u32, text: &str) -> Result<(), RunnerError> {
@@ -896,6 +942,169 @@ async fn words_with_nothing_but_blanks_are_refused() {
         ["resume 2 [4thlabs/flow #12 write] (Be brief.) Go on."]
     );
     assert_eq!(stage.ids()[1], (id, true));
+}
+
+/// Has the next start of `future` begin its process, then cuts it there, as a stop of flow would.
+async fn cut<F: Future>(stage: &Stage, future: F) {
+    {
+        let mut scene = stage.scene.lock().expect("the scene");
+
+        scene.is_slow = true;
+        scene.is_early = true;
+    }
+
+    tokio::select! {
+        _ = future => panic!("the start waits"),
+        () = stage.begins.notified() => {}
+    }
+
+    stage.scene.lock().expect("the scene").is_slow = false;
+}
+
+/// flow stops while the maintainer's words start a process of the conversation: a restart stops that process before it
+/// goes on with the conversation, and no two run on it.
+#[tokio::test]
+async fn a_process_that_a_cut_resume_left_is_stopped_before_the_next() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    stage.crash(1);
+    run.look().await.expect("it looks");
+    stage.calls();
+    cut(&stage, run.say("Go on.")).await;
+    drop(run);
+    assert_eq!(
+        stage.calls(),
+        ["resume 2 [4thlabs/flow #12 write] (Be brief.) Go on."]
+    );
+
+    let mut run = place.reopen(&stage).await;
+
+    run.restart().await.expect("it restarts");
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 2",
+            "resume 3 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."
+        ]
+    );
+    assert_eq!(stage.there(), [3]);
+}
+
+/// The same for the first start of a task, in a new conversation: no two agents work in the worktree.
+#[tokio::test]
+async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let opening = place.opening();
+    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let mut run = made.unwrap_or_else(|error| panic!("{error}"));
+
+    cut(&stage, run.launch()).await;
+    drop(run);
+    assert_eq!(
+        stage.calls(),
+        ["start 1 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."]
+    );
+
+    let mut run = place.reopen(&stage).await;
+
+    assert!(matches!(run.status(), Status::Paused { .. }));
+    run.restart().await.expect("it restarts");
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 1",
+            "start 2 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."
+        ]
+    );
+    assert_eq!(stage.there(), [2]);
+}
+
+/// A stop of the run stops the process that a cut start left, though flow never had it.
+#[tokio::test]
+async fn a_stop_stops_the_process_that_a_cut_start_left() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let opening = place.opening();
+    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let mut run = made.unwrap_or_else(|error| panic!("{error}"));
+
+    cut(&stage, run.launch()).await;
+    drop(run);
+    stage.calls();
+
+    let mut run = place.reopen(&stage).await;
+
+    run.stop().await.expect("it stops");
+    assert_eq!(stage.calls(), ["stop 1"]);
+    assert_eq!(stage.there(), Vec::<u32>::new());
+    assert_eq!(run.status(), &Status::Stopped);
+}
+
+/// A start that gives no answer, while its process lives on: the restart stops it first.
+#[tokio::test]
+async fn a_process_that_a_start_with_no_answer_left_is_stopped_before_the_next() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    stage.crash(1);
+    stage.calls();
+    stage.scene.lock().expect("the scene").is_early = true;
+    stage.fail_with(RunnerError::NoAnswer("no answer".to_owned()));
+    give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 2",
+            "resume 3 [4thlabs/flow #12 mend] (Be brief.) Mend 1."
+        ]
+    );
+    assert_eq!(run.status(), &paused("no answer"));
+
+    run.restart().await.expect("it restarts");
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 3",
+            "stop 1",
+            "resume 4 [4thlabs/flow #12 mend] (Be brief.) Mend 1."
+        ]
+    );
+    assert_eq!(stage.there(), [4]);
+}
+
+/// The runner cannot say whether a cut start left a process: nothing starts, and the run waits for the next restart.
+#[tokio::test]
+async fn a_start_waits_until_the_runner_says_what_a_cut_start_left() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    stage.crash(1);
+    run.look().await.expect("it looks");
+    cut(&stage, run.say("Go on.")).await;
+    drop(run);
+    stage.calls();
+
+    let mut run = place.reopen(&stage).await;
+    let status = run.status().clone();
+
+    stage.scene.lock().expect("the scene").find_fails = true;
+
+    let error = run.restart().await.expect_err("the runner cannot tell");
+
+    assert!(error.to_string().contains("it cannot tell"), "{error}");
+    assert_eq!(stage.calls(), Vec::<String>::new());
+    assert_eq!(run.status(), &status);
+
+    run.restart().await.expect("it restarts");
+    assert_eq!(
+        stage.calls(),
+        [
+            "stop 2",
+            "resume 3 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."
+        ]
+    );
+    assert_eq!(stage.there(), [3]);
 }
 
 /// The new conversation does not start either: the run is paused, and the next try goes on with the old one.
@@ -3725,6 +3934,48 @@ async fn the_answer_to_an_agent_that_does_not_start_again_is_given_by_a_restart(
         assert_eq!(run.status(), &Status::Working, "{stops}");
         assert_eq!(run.conversation(), Some("3-write-2"), "{stops}");
     }
+}
+
+/// flow stops while the answer starts a process of the agent that asked: the restart, which gives the answer again,
+/// stops that process first.
+#[tokio::test]
+async fn a_process_that_a_cut_answer_left_is_stopped_before_the_next() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    stage.crash(1);
+
+    let sage = conversation(&run);
+
+    run.report(&sage, place.report("advise", Outcome::Done, vec![]))
+        .await
+        .expect("it is taken");
+    stage.calls();
+    cut(&stage, run.advance()).await;
+    drop(run);
+
+    let resumed = |session: u32| {
+        ADVICE.replace(
+            "send 1",
+            &format!("resume {session} [4thlabs/flow #12 write] (Be brief.)"),
+        )
+    };
+
+    assert_eq!(stage.calls(), [resumed(3)]);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.restart().await.expect("it restarts");
+    assert_eq!(stage.calls(), ["stop 3".to_owned(), resumed(4)]);
+    assert_eq!(stage.there(), [2, 4]);
 }
 
 /// The agent that asked ends before the answer, and flow has no id of its conversation: its task starts again, and reads

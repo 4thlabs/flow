@@ -216,9 +216,13 @@ impl Runner for Orca {
     async fn start(&self, start: Start<'_>) -> Result<Terminal, RunnerError> {
         check_files(start).await?;
 
+        // The name of the conversation finds the agent again, when flow stops before Orca has told its terminal.
         let args = [
             in_worktree(start.worktree),
-            flag("--title=", start.title),
+            flag(
+                "--title=",
+                format!("{} ({})", start.title, start.conversation),
+            ),
             flag("--command=", command(start, &self.tools, &self.turns)?),
         ];
         let result = self.program.call(["terminal", "create"], &args).await?;
@@ -241,6 +245,39 @@ impl Runner for Orca {
                 "the agent did not start: {why}; and it may still be there: {error}"
             ))),
         }
+    }
+
+    async fn find(
+        &self,
+        worktree: &Path,
+        conversation: &str,
+    ) -> Result<Option<Terminal>, RunnerError> {
+        let listed = self
+            .program
+            .call(["terminal", "list"], &[in_worktree(worktree)])
+            .await?;
+        let terminals = value(&listed, "/terminals", Value::as_array)?;
+        // The ` (` before the name keeps `23-x` from matching `123-x`.
+        let end = format!(" ({conversation})");
+        // An agent that ended has no process, and is no longer connected.
+        let is_its_agent = |terminal: &&Value| {
+            let title = terminal.get("title").and_then(Value::as_str);
+
+            title.is_some_and(|title| title.ends_with(&end))
+                && terminal.get("connected").and_then(Value::as_bool) == Some(true)
+                && terminal.get("incarnationId").is_some_and(Value::is_string)
+        };
+        let Some(found) = terminals.iter().find(is_its_agent) else {
+            return Ok(None);
+        };
+
+        Ok(Some(Terminal {
+            handle: text(found, "/handle")?,
+            // As `paneKey`, which `orca agent list` gives.
+            pane: format!("{}:{}", text(found, "/tabId")?, text(found, "/leafId")?),
+            incarnation: text(found, "/incarnationId")?,
+            worktree: worktree.to_owned(),
+        }))
     }
 
     async fn send(&self, terminal: &Terminal, text: &str) -> Result<(), RunnerError> {
