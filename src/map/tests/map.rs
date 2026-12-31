@@ -608,6 +608,63 @@ fn made_up_workflows_keep_the_rules_of_a_map() {
                 ("E", &[]),
             ],
         ),
+        // A long station with ways back to each before it, and a state below that goes both ways with it: the
+        // faces of the two overlap, and the two lines between them must not cross.
+        asking(
+            made_up(
+                "two ways with a state below a long station",
+                "S00x",
+                &[
+                    ("S00x", &[("s0", "S01xx")]),
+                    ("S01xx", &[("s1", "S02xxx")]),
+                    ("S02xxx", &[("s2", "S03")]),
+                    ("S03", &[("s3", "S04xxxhhhhhhhh")]),
+                    (
+                        "S04xxxhhhhhhhh",
+                        &[
+                            ("s4", "S05"),
+                            ("r0", "S00x"),
+                            ("r1", "S01xx"),
+                            ("r2", "S02xxx"),
+                            ("r3", "S03"),
+                            ("sx", "X"),
+                        ],
+                    ),
+                    ("S05", &[]),
+                    ("X", &[("x1", "S04xxxhhhhhhhh")]),
+                ],
+            ),
+            &[
+                ("S00x", "one", &[]),
+                ("S01xx", "two", &["a"]),
+                (
+                    "S02xxx",
+                    "three",
+                    &["a longer task", "e", "ffffffffffffffffffffff", "g"],
+                ),
+                ("S03", "four", &["ffffffffffffffffffffff"]),
+            ],
+        ),
+        asking(
+            made_up(
+                "two ways with a state below, beside ways back",
+                "S",
+                &[
+                    ("S", &[("s1", &"M".repeat(26))]),
+                    (&"M".repeat(26), &[("m1", "A"), ("m2", "X")]),
+                    ("A", &[("a1", "B"), ("a2", &"M".repeat(26))]),
+                    ("B", &[("b1", "C"), ("b2", &"M".repeat(26))]),
+                    ("C", &[("c1", "E"), ("c2", &"M".repeat(26))]),
+                    ("E", &[("e1", "F"), ("e2", &"M".repeat(26))]),
+                    ("F", &[]),
+                    ("X", &[("x1", &"M".repeat(26))]),
+                ],
+            ),
+            &[
+                (&"M".repeat(26), "lead", &["code", "review"]),
+                ("X", "mend", &["code", "test"]),
+            ],
+        ),
         // X is centred under the long station, before it in the detail, its lanes right of its centre, after its
         // ties, and those of the long station left of its centre, before two ways back from the right.
         asking(
@@ -848,46 +905,103 @@ fn a_dense_workflow_is_laid_out_in_a_bounded_time() {
     assert_checked(&detail, "dense");
 }
 
-/// A made-up workflow of up to 12 states, each with up to 3 ways out to any state, its names of several lengths, and
-/// stops.
-fn random(seed: u64) -> WorkflowDetail {
-    let mut draw = Draw::new(seed);
+/// The states of a made-up workflow, the states that each goes to, and the first, as indices.
+type Ways = (Vec<String>, Vec<Vec<usize>>, usize);
+
+/// Up to 12 states, each with up to 3 ways out to any state, their names of several lengths.
+fn any_ways(draw: &mut Draw) -> Ways {
     let count = 1 + draw.under(12) as usize;
-    let names: Vec<String> = (0..count)
+    let names = (0..count)
         .map(|i| format!("S{i:02}{}", "x".repeat(draw.under(8) as usize)))
         .collect();
+    let next = (0..count)
+        .map(|_| {
+            (0..draw.under(4))
+                .map(|_| draw.under(count as u64) as usize)
+                .collect()
+        })
+        .collect();
+
+    (names, next, draw.under(count as u64) as usize)
+}
+
+/// A main line of 3 to 8 states, one of them often long, with ways back from it to some before it and to it from some
+/// after it, and a state off the line, last, that goes both ways with it: the faces of the two overlap.
+fn hub_ways(draw: &mut Draw) -> Ways {
+    let count = 3 + draw.under(6) as usize;
+    let hub = draw.under(count as u64 - 1) as usize;
+    let mut names: Vec<String> = (0..count)
+        .map(|i| format!("S{i:02}{}", "x".repeat(draw.under(4) as usize)))
+        .collect();
+    let mut next: Vec<Vec<usize>> = (0..count)
+        .map(|i| {
+            if i + 1 < count {
+                vec![i + 1]
+            } else {
+                Vec::new()
+            }
+        })
+        .collect();
+
+    names[hub].push_str(&"h".repeat(draw.under(30) as usize));
+
+    for other in 0..count {
+        if other != hub && draw.under(3) > 0 {
+            if other < hub {
+                next[hub].push(other);
+            } else {
+                next[other].push(hub);
+            }
+        }
+    }
+
+    names.push(format!("X{}", "x".repeat(draw.under(8) as usize)));
+    next[hub].push(count);
+    next.push(vec![hub]);
+
+    (names, next, 0)
+}
+
+/// A made-up workflow: one in four as `hub_ways` makes them, the others as `any_ways`; two states in three have a
+/// task, which asks up to 5 of a few tasks, some asked by several.
+fn random(seed: u64) -> WorkflowDetail {
+    let mut draw = Draw::new(seed);
+    let (names, next, first) = if seed % 4 == 3 {
+        hub_ways(&mut draw)
+    } else {
+        any_ways(&mut draw)
+    };
     let mut id = 0;
     let states = names
         .iter()
-        .map(|name| WorkflowState {
+        .zip(&next)
+        .map(|(name, next)| WorkflowState {
             name: name.clone(),
             task: None,
             agent: None,
-            next: (0..draw.under(4))
-                .map(|_| {
+            next: next
+                .iter()
+                .map(|&to| {
                     id += 1;
 
                     WorkflowTransition {
                         id: format!("t{id}"),
                         guard: None,
-                        to: names[draw.under(count as u64) as usize].clone(),
+                        to: names[to].clone(),
                     }
                 })
                 .collect(),
         })
         .collect();
-
     let detail = WorkflowDetail {
         name: format!("random {seed}"),
         description: String::new(),
-        first: names[draw.under(count as u64) as usize].clone(),
+        first: names[first].clone(),
         states,
         tasks: Vec::new(),
         agents: Vec::new(),
         lets: Vec::new(),
     };
-
-    // Two states in three have a task, which asks up to 5 of a few tasks, some asked by several.
     let pool = [
         "a",
         "bb",

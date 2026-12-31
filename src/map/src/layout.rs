@@ -262,7 +262,9 @@ pub fn lay_out(
         })
         .collect();
     let lane_ys: Vec<f32> = lanes_y.iter().map(|y| middle + y).collect();
-    let ports = ports(&pairs, &faces, &rects, &lane_ys, &stops);
+    let mut ports = ports(&pairs, &faces, &rects, &lane_ys, &stops);
+
+    untangle(&mut ports, &pairs, &sides, &faces, &rects, &lane_ys);
 
     let lines: Vec<Line> = pairs
         .iter()
@@ -798,6 +800,102 @@ fn ports(
     ports
 }
 
+/// Gives the two lines between two stations on the same faces, one each way, their two ports on each face so that
+/// they do not cross. Each face keeps its ports, and the other lines theirs: only which of the two lines takes which
+/// of the pair's two ports changes, on each face.
+///
+/// The order of a face guesses where the other end of each line lands, and the two faces of the pair may overlap in
+/// x: so the pair is decided from where its ports land. Of the four assignments, the first under which the two do not
+/// cross is taken, and one always exists. When the two faces face each other, with the ports `a < b` on one and
+/// `c < d` on the other, the line whose lane is farther from the first face takes `a` and `c` when `d > a`, else `b`
+/// and `d`: one of the two holds, as `d <= a` and `c >= b` would give `c >= b > a >= d > c`. When they face the same
+/// way, their lanes beyond both, the line with the outer lane takes the outer ports, and the other runs inside it.
+fn untangle(
+    ports: &mut [[f32; 2]],
+    pairs: &[Pair],
+    sides: &[Side],
+    faces: &[[Face; 2]],
+    rects: &[Rect],
+    lane_ys: &[f32],
+) {
+    for one in 0..pairs.len() {
+        let pair = &pairs[one];
+        let Some(two) = (one + 1..pairs.len()).find(|&two| {
+            pairs[two].from == pair.to
+                && pairs[two].to == pair.from
+                && faces[two] == [faces[one][1], faces[one][0]]
+        }) else {
+            continue;
+        };
+
+        if sides[one] == Side::Main {
+            continue;
+        }
+
+        let path = |line: usize, at: [f32; 2]| {
+            let pair = &pairs[line];
+
+            points(
+                sides[line],
+                [&rects[pair.from], &rects[pair.to]],
+                faces[line],
+                at,
+                lane_ys[line],
+            )
+        };
+        // The pair's ports on the face of `one`'s first station, then on the other's.
+        let first = [ports[one][0], ports[two][1]];
+        let second = [ports[one][1], ports[two][0]];
+
+        for (swap_first, swap_second) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let [one_first, two_first] = if swap_first {
+                [first[1], first[0]]
+            } else {
+                first
+            };
+            let [one_second, two_second] = if swap_second {
+                [second[1], second[0]]
+            } else {
+                second
+            };
+
+            if !crosses(
+                &path(one, [one_first, one_second]),
+                &path(two, [two_second, two_first]),
+            ) {
+                ports[one] = [one_first, one_second];
+                ports[two] = [two_second, two_first];
+                break;
+            }
+        }
+    }
+}
+
+/// Whether two paths of right angles cross: a horizontal piece of one passes through a vertical piece of the other,
+/// strictly inside both.
+fn crosses(one: &[Point], two: &[Point]) -> bool {
+    let through = |horizontal: [Point; 2], vertical: [Point; 2]| {
+        let inside = |value: f32, ends: [f32; 2]| {
+            value > ends[0].min(ends[1]) && value < ends[0].max(ends[1])
+        };
+
+        horizontal[0].y == horizontal[1].y
+            && vertical[0].x == vertical[1].x
+            && inside(vertical[0].x, [horizontal[0].x, horizontal[1].x])
+            && inside(horizontal[0].y, [vertical[0].y, vertical[1].y])
+    };
+
+    one.windows(2).any(|a| {
+        two.windows(2).any(|b| {
+            let (a, b) = ([a[0], a[1]], [b[0], b[1]]);
+
+            through(a, b) || through(b, a)
+        })
+    })
+}
+
 /// Which way a line goes from a face, which orders its port among those of the face.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Way {
@@ -810,17 +908,18 @@ enum Way {
 }
 
 /// The way from a face of a station to the face of another at the other end of a line, each given as where its lanes
-/// leave, the middle of its ports after those of its ties, and its station: a tie of places goes by the indices of the
-/// stations, so that one end of a line sees the other on its left, and the other on its right. Its lane is `distance`
-/// from the face.
+/// leave, the middle of its ports after those of its ties, and its station. Its lane is `distance` from the face. It
+/// only guesses where the other end lands, which orders the ports of a face: `untangle` decides the two lines between
+/// the same stations.
 fn way(here: (f32, usize), other: (f32, usize), distance: f32) -> Way {
     if other.1 == here.1 {
         return Way::Middle;
     }
 
-    match other.0.total_cmp(&here.0).then(other.1.cmp(&here.1)) {
-        std::cmp::Ordering::Less => Way::Left(distance),
-        _ => Way::Right(distance),
+    if other.0 < here.0 {
+        Way::Left(distance)
+    } else {
+        Way::Right(distance)
     }
 }
 
