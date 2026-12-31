@@ -84,7 +84,7 @@ impl TokenHash {
 /// # Errors
 ///
 /// When the system gives no random bytes.
-pub fn token() -> Result<(String, TokenHash), getrandom::Error> {
+pub(crate) fn token() -> Result<(String, TokenHash), getrandom::Error> {
     let mut bytes = [0; 32];
 
     getrandom::fill(&mut bytes)?;

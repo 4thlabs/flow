@@ -12,10 +12,10 @@ use tokio::sync::watch;
 use crate::{Flow, Settings, Window};
 
 /// What `flow window` says, in a flow built without its window.
-pub const NO_WINDOW: &str = "this flow was built without its window: build it with `cargo build -p flow-server --features window`";
+pub(crate) const NO_WINDOW: &str = "this flow was built without its window: build it with `cargo build -p flow-server --features window`";
 
 /// The variable of the environment that holds the token of the flow of `--server`, when no `--token-file` is given.
-pub const FLOW_TOKEN: &str = "FLOW_TOKEN";
+pub(crate) const FLOW_TOKEN: &str = "FLOW_TOKEN";
 
 /// The title of the window, the `name` of `src/ui/nsh.json`, as `nsh run` names the window.
 #[cfg(any(feature = "window", test))]

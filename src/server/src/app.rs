@@ -28,13 +28,13 @@ use crate::token::send_the_token;
 use crate::utils::{kinds_of_points, no_run, refused};
 
 /// The path where an agent finds its tools.
-pub const AGENTS: &str = "/agent/mcp";
+pub(crate) const AGENTS: &str = "/agent/mcp";
 
 /// The path where the program of an agent tells the end of its turns, before the name of its conversation.
-pub const TURNS: &str = "/hooks/turns";
+pub(crate) const TURNS: &str = "/hooks/turns";
 
 /// The path where the maintainer finds theirs.
-pub const MAINTAINER: &str = "/mcp";
+pub(crate) const MAINTAINER: &str = "/mcp";
 
 /// What the handlers share.
 #[derive(Debug, Clone)]
@@ -86,7 +86,7 @@ impl App {
 
 /// Brings each of `news` to the maintainer by `channel`, until flow stops. What does not reach them is told again when
 /// they join, if it still waits.
-pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
+pub(crate) async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
     while let Some(last) = news.recv().await {
         if let Err(error) = channel.tell(&last).await {
             tracing::warn!("{} is {}, untold: {error}", last.run, last.status);
@@ -102,7 +102,7 @@ pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
 /// # Errors
 ///
 /// When the contract has no such group or route, or one of `origins` is no origin.
-pub fn router(app: App, origins: Vec<String>) -> anyhow::Result<Router> {
+pub(crate) fn router(app: App, origins: Vec<String>) -> anyhow::Result<Router> {
     let api = api(app.clone());
     let agents = Agents::router(AgentsServices { task: app.clone() });
     let hooks = Hooks::router(HooksServices { turns: app }).layer(from_fn(no_browser));
@@ -135,7 +135,7 @@ pub fn router(app: App, origins: Vec<String>) -> anyhow::Result<Router> {
 /// The routes of `Api` at the second address, which other machines may reach: to a `Host` of this machine or of `hosts`,
 /// names in lowercase, compared with no case and no port, and a page of its origin only. No route answers there without
 /// the token. Nothing else is served there: the tools, the routes of the agents and the hooks take no token.
-pub fn remote(app: App, hosts: Vec<String>) -> Router {
+pub(crate) fn remote(app: App, hosts: Vec<String>) -> Router {
     api(app)
         .layer(from_fn(needs_a_token))
         .layer(from_fn_with_state(
@@ -292,7 +292,7 @@ fn is_this_machine(host: &str) -> bool {
 }
 
 /// The layers. There is no time limit: an agent takes a while to start, and the calls of Orca and of git have their own.
-pub fn server() -> server::Builder {
+pub(crate) fn server() -> server::Builder {
     server::builder()
         .with(server::request_id())
         .with(server::trace())

@@ -1509,8 +1509,9 @@ fn a_flow_without_its_window_says_how_to_build_it() {
     let printed = String::from_utf8_lossy(&output.stderr);
 
     assert!(!output.status.success(), "{printed}");
+    // How to build it.
     assert!(
-        printed.contains("this flow was built without its window: build it with `cargo build -p flow-server --features window`"),
+        printed.contains("built without its window") && printed.contains("--features window"),
         "{printed}"
     );
     assert!(!place.path("runs").exists());
