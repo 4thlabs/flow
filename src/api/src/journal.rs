@@ -64,7 +64,8 @@ pub enum What {
     },
 }
 
-/// A part of the journal, as `task_journal` gives it: the index, or whole entries. Each field that is empty is left out.
+/// A part of the journal, as `task_journal` and `runs_journal` give it: the index, or whole entries. Each field that is
+/// empty is left out.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct JournalPart {
     /// A line for each entry, in order, when neither `to` nor `points` is given.

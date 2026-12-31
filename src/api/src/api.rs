@@ -2,7 +2,7 @@
 //! maintainer those of the other groups. The doc of the api goes to both. `Page` is what the page of a browser reads.
 
 use crate::{
-    Entry, JournalPart, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary,
+    JournalPart, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary,
 };
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
@@ -74,14 +74,25 @@ quoll::api! {
         GET "/runs" => list() -> Vec<Run>;
         /// A run, with the last report of its agents and the questions that wait for the maintainer.
         GET "/runs/{run}" => show(run: String) -> RunDetail;
-        /// The journal of a run, under way, ended or cleaned: every report of its agents, every message of the
-        /// maintainer, and each conversation of an agent that was lost, in order, as flow wrote them, with `at`, the
-        /// time flow wrote each one, when it has one. It summarizes nothing. With `points`, a list of kinds of points
-        /// such as `["question", "finding"]`, it gives only the reports that hold a point of one of these kinds, in
-        /// order, each once, with its points of those kinds only, in their own order, over the whole run. A cleaned run
-        /// is named as `runs_clean` named its folder: the last part of the folder that it gave.
-        GET "/runs/{run}/journal?points={points}"
-            => journal(run: String, points: Vec<String>) -> Vec<Entry>;
+        /// Reads the journal of a run, under way, ended or cleaned, in parts: every report of its agents, every message
+        /// of the user and every conversation lost, in order, each numbered by `n` from 1, as flow wrote them. It
+        /// summarizes nothing. A cleaned run is named as `runs_clean` named its folder: the last part of the folder that
+        /// it gave. With neither `to` nor `points`, it gives the index, from the entry `from`, 1 when it is left out: for
+        /// each entry its `n`, who it is from, its time, the task and outcome of a report, and `first`, the first line of
+        /// its summary, of the user's words or of why a conversation was lost. With `to` or `points`, it gives
+        /// whole entries instead, with `at`, the time flow wrote each one, when it has one, from `from` to `to`, the last
+        /// entry when it is left out: a `to` past the last entry reads to the end. With `points`, a list of kinds of
+        /// points such as `["question", "finding"]`, it gives only the reports of that range that hold a point of one of
+        /// these kinds, in order, each once, with its points of those kinds only, in their own order. An answer holds
+        /// 32 KiB of JSON at most, and an entry is never cut: one over that comes alone. When more is left, `next` is the
+        /// `n` to give as `from` for the rest, with the other arguments the same. A range that holds no entry gives an
+        /// empty part.
+        GET "/runs/{run}/journal?from={from}&to={to}&points={points}" => journal(
+            run: String,
+            from: Option<i64>,
+            to: Option<i64>,
+            points: Vec<String>,
+        ) -> JournalPart;
         /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
         /// works. `body` is the maintainer's words, as they are. A paused run goes on with them when its agent is still
         /// there, or keeps its conversation: a new process of the agent then goes on with it, and reads them first. Else

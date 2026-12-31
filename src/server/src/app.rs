@@ -7,8 +7,11 @@ use axum::Router;
 use axum::extract::Request;
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use flow_api::{Api, ApiServices, CONVERSATION, Hooks, HooksServices, Page, PageServices, RUN};
+use flow_api::{
+    Api, ApiServices, CONVERSATION, Hooks, HooksServices, JournalPart, Page, PageServices, RUN,
+};
 use flow_core::channel::OrcaMail;
+use flow_core::journal;
 use flow_core::runner::Orca;
 use flow_core::{Channel, Held, News, Runs};
 use http::StatusCode;
@@ -18,7 +21,7 @@ use quoll::server;
 use quoll::tools::Tools;
 use tokio::sync::mpsc::UnboundedReceiver;
 
-use crate::utils::no_run;
+use crate::utils::{kinds_of_points, no_run, refused};
 
 /// The path where an agent finds its tools.
 pub const AGENTS: &str = "/agent/mcp";
@@ -46,6 +49,30 @@ impl App {
         let run = self.runs.run(name).await;
 
         run.ok_or_else(|| no_run(name))
+    }
+
+    /// A part of the journal of the run `name`, as [`journal::part`] cuts it: of a run of the list, or with `cleaned`, of
+    /// one put away in `cleaned/` too. Not with the lock of the run, which waits for the turn of its agent to end while it
+    /// sends a prompt: an agent that reads its journal would wait for itself.
+    pub(crate) async fn journal_part(
+        &self,
+        name: &str,
+        cleaned: bool,
+        from: Option<i64>,
+        to: Option<i64>,
+        points: &[String],
+    ) -> quoll::Result<quoll::Response<JournalPart>> {
+        kinds_of_points(points)?;
+
+        let entries = match cleaned {
+            true => self.runs.journal(name).await,
+            false => self.runs.entries(name).await.map(Ok),
+        };
+        let entries = entries.ok_or_else(|| no_run(name))?.map_err(refused)?;
+
+        Ok(quoll::Response::new(journal::part(
+            entries, from, to, points,
+        )))
     }
 }
 

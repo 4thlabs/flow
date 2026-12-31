@@ -1,6 +1,6 @@
 //! What the maintainer does.
 
-use flow_api::{Entry, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
+use flow_api::{JournalPart, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
 use flow_core::channel::ChannelError;
 use flow_core::journal::moment;
 use flow_core::run::Opening;
@@ -9,7 +9,7 @@ use http::StatusCode;
 use quoll::{Error, Response, Result};
 
 use crate::App;
-use crate::utils::{kinds_of_points, no_run, refused, to_its_end};
+use crate::utils::{no_run, refused, to_its_end};
 
 impl RunsServer for App {
     async fn join(&self, terminal: String) -> Result<Response<Vec<String>>> {
@@ -85,13 +85,14 @@ impl RunsServer for App {
         }))
     }
 
-    async fn journal(&self, name: String, points: Vec<String>) -> Result<Response<Vec<Entry>>> {
-        kinds_of_points(&points)?;
-
-        let journal = self.runs.journal(&name, &points).await;
-        let entries = journal.ok_or_else(|| no_run(&name))?.map_err(refused)?;
-
-        Ok(Response::new(entries))
+    async fn journal(
+        &self,
+        name: String,
+        from: Option<i64>,
+        to: Option<i64>,
+        points: Vec<String>,
+    ) -> Result<Response<JournalPart>> {
+        self.journal_part(&name, true, from, to, &points).await
     }
 
     async fn say(&self, name: String, words: String) -> Result<Response<RunView>> {

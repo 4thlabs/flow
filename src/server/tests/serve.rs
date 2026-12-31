@@ -575,17 +575,25 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         json!({"n": last["n"], "from": "maintainer", "state": "Write", "words": "Write it again."})
     );
 
-    // Its journal, as flow wrote it, with the time of each entry.
-    let entries = flow
+    // Its journal, as flow wrote it, with the time of each entry: its index, then whole entries.
+    let index = flow
         .call(Caller::Maintainer, "runs_journal", run.clone())
+        .await
+        .expect("the index");
+    let whole = json!({"run": "flow-12", "to": 999});
+    let entries = flow
+        .call(Caller::Maintainer, "runs_journal", whole.clone())
         .await
         .expect("the journal");
     let written: Vec<Value> = journal
         .lines()
         .map(|line| serde_json::from_str(line).expect("JSON"))
         .collect();
-    let entries = entries.as_array().expect("a list");
+    let lines = index["index"].as_array().expect("an index");
+    let entries = entries["entries"].as_array().expect("a list");
 
+    assert_eq!(lines.len(), written.len());
+    assert_eq!(index["next"], Value::Null);
     assert_eq!(*entries, written);
     assert!(
         entries.iter().all(|entry| entry["at"].is_string()),
@@ -645,18 +653,18 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     // Its journal is still read, from `cleaned/`, and with the points of a kind only.
     let cleaned = flow
-        .call(Caller::Maintainer, "runs_journal", run.clone())
+        .call(Caller::Maintainer, "runs_journal", whole)
         .await
         .expect("the journal of a cleaned run");
 
-    assert_eq!(cleaned.as_array(), Some(entries));
+    assert_eq!(cleaned["entries"].as_array(), Some(entries));
 
     let questions = json!({"run": "flow-12", "points": ["question"]});
     let questions = flow
         .call(Caller::Maintainer, "runs_journal", questions)
         .await
         .expect("the questions");
-    let reports = questions.as_array().expect("a list");
+    let reports = questions["entries"].as_array().expect("a list");
 
     assert!(!reports.is_empty(), "{questions}");
 
@@ -733,13 +741,13 @@ fn add_reports(place: &Place, name: &str, summaries: &[String]) {
     fs::write(&kept, run.to_string()).expect("it writes");
 }
 
-/// Every part that `task_journal` gives to `agent` with `arguments`, from the first, by following `next`.
-async fn parts(flow: &Flow, agent: Caller<'_>, mut arguments: Value) -> Vec<Value> {
+/// Every part that the tool `tool` gives to `caller` with `arguments`, from the first, by following `next`.
+async fn parts(flow: &Flow, caller: Caller<'_>, tool: &str, mut arguments: Value) -> Vec<Value> {
     let mut parts = Vec::new();
 
     loop {
         let part = flow
-            .call(agent, "task_journal", arguments.clone())
+            .call(caller, tool, arguments.clone())
             .await
             .expect("a part");
         let next = part["next"].clone();
@@ -818,7 +826,7 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
     let size = |part: &Value| part.to_string().len();
 
     // The index, with no argument.
-    let index = parts(&flow, agent, json!({})).await;
+    let index = parts(&flow, agent, "task_journal", json!({})).await;
     let lines: Vec<&Value> = index
         .iter()
         .flat_map(|part| part["index"].as_array().expect("an index"))
@@ -838,7 +846,7 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
 
     // Then whole entries: each part within the budget, but for the big one, alone.
     let last = written.len();
-    let whole = parts(&flow, agent, json!({"to": last})).await;
+    let whole = parts(&flow, agent, "task_journal", json!({"to": last})).await;
     let entries: Vec<Value> = whole
         .iter()
         .flat_map(|part| part["entries"].as_array().expect("entries").clone())
@@ -858,6 +866,16 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
     }
 
     assert!(whole.iter().any(|part| size(part) > BUDGET));
+
+    // The user reads it in the same parts.
+    for (arguments, expected) in [
+        (json!({"run": "flow-12"}), &index),
+        (json!({"run": "flow-12", "to": last}), &whole),
+    ] {
+        let theirs = parts(&flow, Caller::Maintainer, "runs_journal", arguments).await;
+
+        assert_eq!(theirs, *expected);
+    }
 
     // A kind of point, within a range.
     let findings = flow
@@ -890,7 +908,13 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
     assert!(error.contains("Give each kind apart"), "{error}");
 
     // Two kinds, over several parts: each entry once, with its points in their order, and none with a note only.
-    let two = parts(&flow, agent, json!({"points": ["question", "finding"]})).await;
+    let two = parts(
+        &flow,
+        agent,
+        "task_journal",
+        json!({"points": ["question", "finding"]}),
+    )
+    .await;
     let entries: Vec<Value> = two
         .iter()
         .flat_map(|part| part["entries"].as_array().expect("entries").clone())

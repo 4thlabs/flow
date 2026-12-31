@@ -117,10 +117,10 @@ No expression reads it: flow rebuilds from it the memory of the run, which they 
 An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`, and
 the journal of another run too: see "The tools".
 
-`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a list of kinds of points
-such as `["question", "finding"]`, it gives only the reports that hold a point of one of these kinds, in order, each
-once, with its points of those kinds only, in their own order, over the whole run: the messages are left out. An empty
-list is no filter, as when `points` is left out.
+`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`, in the same parts as `task_journal`.
+With `points`, a list of kinds of points such as `["question", "finding"]`, it gives only the reports that hold a point
+of one of these kinds, in order, each once, with its points of those kinds only, in their own order: the messages are
+left out. An empty list is no filter, as when `points` is left out.
 
 What flow needs to go on after a stop, such as the task under way and its terminal, is kept apart: no guard sees it.
 
@@ -508,6 +508,9 @@ are no tools: the agent does not see them.
   `src/core/src/journal.rs`, but its first item is always whole, so an entry over it comes alone and is never cut.
   `next` is then the `n` to give as `from` for the rest, with the other arguments the same; it is left out when nothing
   is left. A range that holds no entry gives an empty part. An agent of a cleaned run is not served: its run is gone.
+- **`runs_journal` gives the journal of any run in the same parts**, with the same arguments and the same rules, in one
+  function of the server: the answer of a tool has a limit for the user's session too. It reads a cleaned run as
+  well, by the name of its folder in `cleaned/`.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,

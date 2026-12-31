@@ -471,24 +471,18 @@ impl<R: Runner> Runs<R> {
         Some(run.lock_owned().await)
     }
 
-    /// The journal of the run `name`: one of the list, else one cleaned, in `cleaned/`, named as its folder there. With
-    /// kinds in `points`, only the reports that [`journal::with_points`] keeps. `None` when there is no such run: a
-    /// name that is not one plain part of a path is none, so no file out of `cleaned/` is read.
+    /// The journal of the run `name`: one of the list, else one cleaned, in `cleaned/`, named as its folder there. `None`
+    /// when there is no such run: a name that is not one plain part of a path is none, so no file out of `cleaned/` is
+    /// read.
     ///
     /// # Errors
     ///
     /// When the journal of a cleaned run cannot be read, or is wrong.
-    pub async fn journal(
-        &self,
-        name: &str,
-        points: &[String],
-    ) -> Option<Result<Vec<Entry>, RunError>> {
-        let entries = match self.entries(name).await {
-            Some(entries) => Ok(entries),
-            None => self.cleaned_journal(name).await?,
-        };
-
-        Some(entries.map(|entries| journal::with_points(entries, points)))
+    pub async fn journal(&self, name: &str) -> Option<Result<Vec<Entry>, RunError>> {
+        match self.entries(name).await {
+            Some(entries) => Some(Ok(entries)),
+            None => self.cleaned_journal(name).await,
+        }
     }
 
     /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list. It does not wait for the
