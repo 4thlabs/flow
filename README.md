@@ -325,4 +325,5 @@ FLOW_WORKFLOW=<its folder> FLOW_RUNS=300 cargo test --release -p flow-core --tes
 
 - [The design](docs/workflow-format.md): the format, the reports, the runs, and why they are so.
 - [The page](docs/web.md): how to work on it, and its rules.
+- [The UI](docs/ui.md): its look, its theme, and how to work on it.
 - [The coding rules](docs/CODING_RULES.md), and [the guide of the agents](AGENTS.md) that work on this repository.
