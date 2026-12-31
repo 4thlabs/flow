@@ -36,20 +36,6 @@ where
 {
     let workflow = workflow.clone();
     let run = computed(run);
-    let offset = animated_value(0.0);
-    let flowing =
-        Animation::timing(&offset, -28.0, Timing::new(1000.0, Easing::Linear)).looped(None);
-    // nsh's timings do not read reduced motion themselves.
-    let flows =
-        computed(move || !reduce_motion() && run.with(|run| run.as_ref().and_then(lit).is_some()));
-
-    effect(move || {
-        if flows.get() {
-            let _ = flowing.start();
-        } else {
-            flowing.stop();
-        }
-    });
 
     dynamic(move || {
         let family = tokens()
@@ -57,7 +43,7 @@ where
             .map_or_else(|| "sans-serif".to_owned(), ToString::to_string);
 
         match lay_out(&workflow, |text, kind| look(kind).measure(&family, text)) {
-            Ok(map) => drawn(&map, run, offset).into_element(),
+            Ok(map) => drawn(&map, run).into_element(),
             Err(error) => text(error.to_string())
                 .text_color(colour(|theme| theme.quiet))
                 .into_element(),
@@ -67,7 +53,7 @@ where
 
 /// `map`, drawn with `run` on it: the canvas, the wire of the lit stop and the train, then a view for each station
 /// and each stop, where the map puts its box.
-fn drawn(map: &Map, run: Memo<Option<Run>>, offset: AnimatedValue) -> impl IntoElement {
+fn drawn(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
     let size = geometry::size(&map.size);
     let radius = px(map.radius);
     let words = map.words.clone();
@@ -87,6 +73,20 @@ fn drawn(map: &Map, run: Memo<Option<Run>>, offset: AnimatedValue) -> impl IntoE
                 .position(|(state, asked)| *state == run.state && asked == task)
         })
     });
+    let offset = animated_value(0.0);
+    let flowing =
+        Animation::timing(&offset, -28.0, Timing::new(1000.0, Easing::Linear)).looped(None);
+    // nsh's timings do not read reduced motion themselves.
+    let flows = computed(move || !reduce_motion() && lit_stop.with(Option::is_some));
+
+    effect(move || {
+        if flows.get() {
+            let _ = flowing.start();
+        } else {
+            flowing.stop();
+        }
+    });
+
     let (text_ink, ground) = (colour(|theme| theme.text), colour(|theme| theme.ground));
     let (working, panel, edge) = (
         colour(|theme| theme.working),

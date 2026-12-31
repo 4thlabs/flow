@@ -150,7 +150,7 @@ fn a_row_of_ten_states_is_drawn_at_full_size_at_1280_and_scrolls() -> Result<(),
     scrolled_into_view(&mut app, "step-10")
 }
 
-/// The made-up run `flow-2`, at `state`, doing `status`, its agent having asked `advise`.
+/// The made-up run `flow-2`, at `state`, doing `status`, its agent having asked `search`.
 fn at(state: &str, status: Status) -> Run {
     Run {
         state: state.to_owned(),
