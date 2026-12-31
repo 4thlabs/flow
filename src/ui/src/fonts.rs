@@ -15,14 +15,21 @@ const FONTS: [(&str, &[u8]); 2] = [
 /// the app's other tokens stay.
 pub(crate) fn register() {
     spawn(async {
-        let mut drawn = Tokens::clone(&untracked(tokens));
+        let mut families = Vec::new();
 
         for (token, data) in FONTS {
             match register_font(data).await {
-                Ok(family) => drawn.set_font(token, family),
+                Ok(family) => families.push((token, family)),
                 // Text falls back to the platform's font, as nsh's own fonts do when they fail.
                 Err(why) => log::error!("a font of flow is refused: {why}"),
             }
+        }
+
+        // Read after the fonts, with no wait before they are set: a change of the tokens meanwhile stays.
+        let mut drawn = Tokens::clone(&untracked(tokens));
+
+        for (token, family) in families {
+            drawn.set_font(token, family);
         }
 
         set_tokens(drawn);
