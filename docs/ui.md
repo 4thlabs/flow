@@ -62,6 +62,21 @@ each second. Once it has, the UI follows the stream of the runs, `/api/events`. 
 and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer has
 it. A change of the places reads them. A read that fails reads everything again.
 
+## The window
+
+`flow window` shows the same UI in a window, through nsh's runner of the system, in `src/server/src/window.rs`. It is
+in a build with the feature `window` of `flow-server`, which links `flow-ui` and nsh's platform crates, GTK 4 on Linux:
+`flow serve` links none of them. A build without it says how to build it, before it starts anything. Before the window
+opens, `flow_ui::launched_with` gives the UI its client, so it never asks for a token:
+
+- **On its own flow**, `flow window <settings>`: `Flow::open` takes the runs of the settings, and their lock, as
+  `flow serve` does. `Flow::local` serves the routes of the UI in the process, with quoll's `in_process_on`, on the
+  runtime of flow, behind a token that it makes at each start; the window calls them with no port. flow serves its
+  addresses too, for the agents, until the window is closed: then it stops as on Ctrl-C, and closes its runs.
+- **On another flow**, `flow window --server <url>`: the client of that address, with the token from the file of
+  `--token-file`, else from the variable `FLOW_TOKEN`. It holds no runs and opens no address. A refused token, or a
+  flow that does not answer, is said on the line of the stream, and the window calls again.
+
 ## The theme
 
 Every colour of the UI has a name. A component reads a colour by its name, and never writes one. flow's theme is
@@ -161,6 +176,11 @@ right, sees the runs, a change that flow makes, and the theme of the settings:
 ```bash
 cargo test -p flow-server --test page
 ```
+
+`src/server/tests/window.rs` launches the UI as `flow window <settings>` does, on a flow of the test's process, and
+`src/server/tests/remote.rs` as `flow window --server` does, on a flow that starts after the window: each is a process
+of its own, as the client the UI is launched with is a static. Neither needs GTK: they mount the UI on the headless
+engine.
 
 The code for the web is linked with this lint, without `--all-targets`, as nsh's headless engine is not built for the
 web:

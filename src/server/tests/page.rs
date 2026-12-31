@@ -4,7 +4,7 @@
 use std::fs;
 use std::time::Duration;
 
-use flow_api::{ApiClient, Colour, NewRun, Runs as _};
+use flow_api::{ApiClient, Colour, Runs as _};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use tokio::runtime::Runtime;
@@ -57,13 +57,7 @@ impl Served {
 
     /// Puts the run `flow-<n>` in the queue.
     fn queue(&self, n: u32) {
-        let run = NewRun {
-            workflow: "small".to_owned(),
-            repo: "4thlabs/flow".to_owned(),
-            subject: format!("#{n}"),
-            brief: format!("#{n}"),
-            worktree: Some(self.place.path("worktree").display().to_string()),
-        };
+        let run = self.place.new_run(n);
 
         self.runtime
             .block_on(async { self.ui.runs().start(run).await })

@@ -80,8 +80,29 @@ To update it, pull `main`, build it again, stop it with Ctrl-C, and start it: wh
 holds here too.
 
 The program has four commands, which `flow --help` lists: `flow serve <settings>` serves the runs, `flow test <folder>`
-tests a workflow, `flow token` makes the token, and `flow window` opens the UI in a window, in a build that has it: one
-without it says how to build it.
+tests a workflow, `flow token` makes the token, and `flow window` opens the UI in a window.
+
+### Try its three modes
+
+- **The server**: `flow serve flow.toml` serves the runs, their tools and, with `page`, the page, at the address of
+  `listen`. It runs on a machine with no display.
+- **The window, on its own flow**: `flow window flow.toml` opens the UI in a window, and serves the runs as
+  `flow serve` does, to the agents and their tools too, until the window is closed. Then flow stops, and the agents go
+  on without it. The window has a token of its own, made at each start: it asks for none.
+- **The window, on another flow**: `flow window --server http://127.0.0.1:4170` opens the UI on a flow that runs
+  elsewhere, with its token, from the file of `--token-file`, or else from the variable `FLOW_TOKEN`: never on the
+  command line. Its runs, their lock and their addresses are that flow's. A wrong token, or a flow that does not
+  answer, is said in the window, which calls again until it does.
+
+The window is in a build with the feature `window`, `cargo build --release -p flow-server --features window`, which
+needs GTK 4 on Linux, `libgtk-4-dev` on Debian or Ubuntu. A build without it, as the binaries of `edge`, says so, and
+how to build it, before it starts anything.
+
+A second flow on the same runs, a `serve` or a window, stops before it opens them, and says that another flow has them:
+
+```text
+Error: another flow has the runs of /home/you/flow/runs: stop it first
+```
 
 ## Use it
 

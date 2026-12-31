@@ -45,8 +45,8 @@ pub struct Window {
     #[arg(long)]
     pub server: Option<String>,
 
-    /// The file that holds the token of the flow of `--server`. Never on the command line, which other users of the
-    /// machine can read. The flow in process takes none: its settings hold the hash of its token.
+    /// The file that holds the token of the flow of `--server`, else the variable `FLOW_TOKEN` holds it. Never on the
+    /// command line, which other users of the machine can read. The flow in process takes none: the window has its own.
     #[arg(long, conflicts_with = "settings")]
     pub token_file: Option<PathBuf>,
 }
@@ -76,9 +76,6 @@ impl Test {
         }
     }
 }
-
-/// What `flow window` says, in a flow built without its window.
-pub const NO_WINDOW: &str = "this flow was built without its window: build it with `cargo build -p flow-server --features window`";
 
 #[cfg(test)]
 mod tests {

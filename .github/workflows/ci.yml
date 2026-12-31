@@ -15,6 +15,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup update stable --no-self-update && rustup default stable
+      # GTK 4, which the window links on Linux: `--all-features` lints and tests the feature `window` of flow-server.
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       # The dependencies, built once, until Cargo.lock changes.
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check

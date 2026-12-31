@@ -1,5 +1,5 @@
 //! The program flow, on its settings: its runs, alone on their folder, which it serves with their tools and the routes
-//! of the UI.
+//! of the UI, and to the window of its process.
 
 use std::fs::{File, TryLockError};
 use std::net::SocketAddr;
@@ -8,11 +8,14 @@ use std::sync::Arc;
 
 use anyhow::{Context, bail};
 use axum::Router;
+use flow_api::{Api, ApiClient};
 use flow_core::Runs;
 use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
+use quoll::client;
 use tokio::net::TcpListener;
-use tokio::sync::mpsc;
+use tokio::runtime::Handle;
+use tokio::sync::{mpsc, watch};
 
 use crate::{App, Settings};
 
@@ -22,6 +25,8 @@ const LOCK: &str = "flow.lock";
 /// flow, with its runs open and the addresses that it listens on, until it serves them.
 #[derive(Debug)]
 pub struct Flow {
+    /// What the routes are served on, which the window of the process is given too.
+    app: App,
     runs: Arc<Runs<Orca>>,
     url: String,
     listener: TcpListener,
@@ -75,7 +80,7 @@ impl Flow {
             theme: settings.theme,
         };
         let router = crate::router(app.clone(), settings.origins)?;
-        let remote = remote.map(|(listener, hosts)| (listener, crate::remote(app, hosts)));
+        let remote = remote.map(|(listener, hosts)| (listener, crate::remote(app.clone(), hosts)));
 
         for (name, error) in failures {
             tracing::error!("{name} is left out: {error}");
@@ -87,6 +92,7 @@ impl Flow {
 
         tokio::spawn(async move { queue.serve().await });
         Ok(Self {
+            app,
             runs,
             url,
             listener,
@@ -97,14 +103,36 @@ impl Flow {
         })
     }
 
-    /// Serves the runs until flow is told to stop, by Ctrl-C or `SIGTERM`, then closes them, and only then lets another
-    /// flow have them. The agents go on without it, and it finds them again at its next start.
+    /// The client of the routes of the UI, served in the process on `runtime`, with no port: the window of the process
+    /// calls it. Its token is made here, and lives as long as the process: the settings hold the hash of another one,
+    /// which the window never has. The client keeps the server, which ends with the last of its clones.
+    ///
+    /// # Errors
+    ///
+    /// When the system gives no randomness for the token, or the client cannot be made.
+    pub fn local(&self, runtime: Handle) -> anyhow::Result<ApiClient> {
+        let (token, hash) = crate::token()?;
+        let api = crate::api(App {
+            token: Some(hash),
+            ..self.app.clone()
+        });
+        let served = crate::server().in_process_on(runtime, api);
+
+        Ok(client::builder()
+            .with(client::bearer(token))
+            .build::<Api>(&served)?)
+    }
+
+    /// Serves the runs until flow is told to stop, then closes them, and only then lets another flow have them. The
+    /// agents go on without it, and it finds them again at its next start. With no `stop`, Ctrl-C and `SIGTERM` stop
+    /// it; else `stop` does, once it is `true` or its sender is dropped, as when the window of the process closes.
     ///
     /// # Errors
     ///
     /// When an address can no longer be served.
-    pub async fn serve(self) -> anyhow::Result<()> {
+    pub async fn serve(self, stop: Option<watch::Receiver<bool>>) -> anyhow::Result<()> {
         let Self {
+            app: _,
             runs,
             url,
             listener,
@@ -113,9 +141,19 @@ impl Flow {
             page,
             lock,
         } = self;
-        let server = || match &page {
-            Some(page) => crate::server().page(page),
-            None => crate::server(),
+        let server = || {
+            let server = match &page {
+                Some(page) => crate::server().page(page),
+                None => crate::server(),
+            };
+            let Some(mut stop) = stop.clone() else {
+                return server;
+            };
+
+            server.shutdown(async move {
+                // A sender dropped stops it too: an error of the wait is a stop.
+                let _ = stop.wait_for(|stop| *stop).await;
+            })
         };
 
         if let Some((listener, _)) = &remote {

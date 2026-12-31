@@ -6,7 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use flow_api::{Api, ApiClient, CONVERSATION, RUN};
+use flow_api::{Api, ApiClient, CONVERSATION, NewRun, RUN};
 use quoll::client;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -195,6 +195,17 @@ impl Place {
             url,
             remote,
             token: self.token.clone(),
+        }
+    }
+
+    /// The run `flow-<n>`, of the workflow of the place, in its worktree.
+    pub(crate) fn new_run(&self, n: u32) -> NewRun {
+        NewRun {
+            workflow: "small".to_owned(),
+            repo: "4thlabs/flow".to_owned(),
+            subject: format!("#{n}"),
+            brief: format!("#{n}"),
+            worktree: Some(self.path("worktree").display().to_string()),
         }
     }
 

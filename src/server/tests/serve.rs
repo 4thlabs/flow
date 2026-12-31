@@ -7,8 +7,8 @@ use std::process::Command;
 use std::time::Duration;
 
 use flow_api::{
-    Agents, Api, ApiClient, Change, Look as _, NewRun, Page, Parallel, RUN, RunDetail, Runs as _,
-    Status, Theme,
+    Agents, Api, ApiClient, Change, Look as _, Page, Parallel, RUN, RunDetail, Runs as _, Status,
+    Theme,
 };
 use flow_core::journal::BUDGET;
 use futures_util::{Stream, StreamExt};
@@ -806,13 +806,7 @@ async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
 
     let flow = place.serve().await;
     let ui = flow.ui(&flow.token);
-    let new = NewRun {
-        workflow: "small".to_owned(),
-        repo: "4thlabs/flow".to_owned(),
-        subject: "#12".to_owned(),
-        brief: "#12".to_owned(),
-        worktree: Some(place.path("worktree").display().to_string()),
-    };
+    let new = place.new_run(12);
 
     ui.runs().start(new).await.expect("it is taken");
     wait_for(&flow, "flow-12", "Write", "working").await;
@@ -904,13 +898,7 @@ async fn the_runs_are_read_while_an_answer_waits_for_the_turn_of_its_agent() {
 
     let flow = place.serve().await;
     let ui = flow.ui(&flow.token);
-    let new = NewRun {
-        workflow: "small".to_owned(),
-        repo: "4thlabs/flow".to_owned(),
-        subject: "#12".to_owned(),
-        brief: "#12".to_owned(),
-        worktree: Some(place.path("worktree").display().to_string()),
-    };
+    let new = place.new_run(12);
     let calls = || fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
 
     ui.runs().start(new).await.expect("it is taken");
@@ -1477,13 +1465,7 @@ async fn a_second_flow_on_the_same_runs_stops_before_it_opens_them() {
     let place = Place::new();
     let flow = place.serve().await;
     let ui = flow.ui(&flow.token);
-    let new = NewRun {
-        workflow: "small".to_owned(),
-        repo: "4thlabs/flow".to_owned(),
-        subject: "#12".to_owned(),
-        brief: "#12".to_owned(),
-        worktree: Some(place.path("worktree").display().to_string()),
-    };
+    let new = place.new_run(12);
 
     // No run leaves the queue: the first flow writes nothing more meanwhile.
     ui.runs().set_parallel(Some(0)).await.expect("it is kept");
@@ -1514,6 +1496,8 @@ async fn a_second_flow_on_the_same_runs_stops_before_it_opens_them() {
 }
 
 /// A flow built without its window says how to build it, before it touches anything: it opens no run.
+// Built with its window, `flow window` opens it.
+#[cfg(not(feature = "window"))]
 #[test]
 fn a_flow_without_its_window_says_how_to_build_it() {
     let place = Place::new();
@@ -2109,13 +2093,7 @@ async fn the_ui_follows_a_run_and_finds_it_again_after_a_cut() {
     seen.until(&ui, &mut changes, |_| true).await;
     assert!(seen.runs.is_empty());
 
-    let new = NewRun {
-        workflow: "small".to_owned(),
-        repo: "4thlabs/flow".to_owned(),
-        subject: "#12".to_owned(),
-        brief: "#12".to_owned(),
-        worktree: Some(place.path("worktree").display().to_string()),
-    };
+    let new = place.new_run(12);
 
     assert_eq!(
         ui.runs().start(new).await.expect("it is taken").status,

@@ -457,7 +457,8 @@ It has a folder of its own:
 ## The tools
 
 `flow serve flow.toml` serves the runs, on this machine only: `listen` takes 127.0.0.1 or [::1]. `[ui]` gives a second
-address, for a UI on another machine, which serves the routes of `Api` alone, behind the token.
+address, for a UI on another machine, which serves the routes of `Api` alone, behind the token. `flow window flow.toml`
+serves them the same way, and shows them in a window, until it is closed: it is a flow too, and holds the runs.
 
 **One flow at a time has the runs of a folder**: two would start the same agents. flow locks the file `flow.lock` of
 that folder before anything else, before it listens, and holds it until it has closed its runs. A second flow on the
@@ -553,7 +554,8 @@ a browser, and needs no route.
   again.
 - **A run says since when it is in its status**, in `since`, in RFC 3339 to the second, as the journal says its times.
 - **A server in process serves them with the token alone**: `flow_server::api` gives the router of `Api` with no guard
-  of `Host`, for a window that holds flow and calls no port.
+  of `Host`, for the window that holds flow and calls no port. `Flow::local` serves it in the process, behind a token
+  that it makes at each start and gives the window alone: the hash of the settings is not that token's.
 - **The routes of `Api` are on `listen`, and on a second address when `[ui]` asks**, as for a window on a flow of
   another machine. That address serves them and the page alone, and other machines may reach it. The MCP tools, the
   tools of the agents and the hooks are never served there: the agents and the hooks take no token, and `/mcp` is for
