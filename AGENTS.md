@@ -38,6 +38,7 @@ src/api/      flow-api: the contract, declared with quoll: the routes and their 
 src/core/     flow-core: the engine, with the workflows, their guards and the journal, and what runs the agents
 src/server/   flow-server: the program `flow`, which implements the contract on the engine
 src/ui/       flow-ui: the UI in nsh, native and web from one source
+src/map/      flow-map: the layout of a workflow as a metro map, a pure function that the UI draws
 workflows/    examples of workflows, and the maintainer's, each in its folder, and what they share: the texts of the agents
 docs/         the design and the coding rules
 ```
