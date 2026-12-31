@@ -6,11 +6,13 @@
 //! of `workflows/`.
 
 mod cases;
+mod draw;
 mod failure;
 mod made_up;
 mod simulation;
 
 pub use cases::Cases;
+pub use draw::Draw;
 pub use failure::{Failure, Wrong};
 pub use made_up::{answer, push, question, report, run, step, words};
 pub use simulation::{Seeds, Summary, simulate};

@@ -13,7 +13,7 @@ use flow_core::workflow::{Facts, Form, Kind, Loaded, Memory, Points, QUESTION, W
 use flow_core::{CheckError, check};
 
 use crate::made_up::{MARKER, answer, push, question, report, run, step, words};
-use crate::{Cases, Failure, Wrong};
+use crate::{Cases, Draw, Failure, Wrong};
 
 /// The most cores that the runs take: the machine has other work, such as the agents of flow.
 const CORES: usize = 8;
@@ -26,19 +26,6 @@ const MENDS: u32 = 100;
 
 /// How many times the maintainer sends a run to a state, at most.
 const RESTARTS: u32 = 6;
-
-/// Numbers drawn from a seed, always the same for one seed.
-struct Draw(u64);
-
-impl Draw {
-    /// A number under `limit`.
-    fn under(&mut self, limit: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % limit
-    }
-}
 
 /// A made-up report that `workflow` takes, as flow keeps it, with the ids that it gives: as an agent mends the one that
 /// its checks refuse, another one is drawn, up to `MENDS` times. `memory` follows `journal`.
@@ -472,7 +459,7 @@ fn walk(loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) -> Result<Walk
         loaded,
         cases,
         is_hard,
-        draw: Draw(seed),
+        draw: Draw::new(seed),
         journal: Vec::new(),
         memory: workflow.memory(),
         head: 0,
@@ -482,7 +469,7 @@ fn walk(loaded: &Loaded, cases: &Cases, seed: u64, is_hard: bool) -> Result<Walk
     let mut state = workflow.first.clone();
     let (mut stuck, mut restarts) = (0, 0);
     // Draws of their own: the reports of a run are the same until the maintainer sends it somewhere.
-    let mut sends = Draw(!seed);
+    let mut sends = Draw::new(!seed);
     let mut been = BTreeSet::new();
     let mut restart = |journal: &mut Vec<Entry>, ended: Option<&BTreeSet<String>>| {
         if is_hard {

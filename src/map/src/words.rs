@@ -1,43 +1,130 @@
 //! The words that say a map, for a screen reader: what the drawing shows, from the same decisions.
 
-use crate::layout::{Line, Side};
+use flow_api::WorkflowDetail;
 
-/// The map said in words: the main line in order, the stations off it, then the lines above it and below it, in the
-/// order of the map. `main` and `off` are names of states, as `lines` are.
-pub(crate) fn words(workflow: &str, main: &[&str], off: &[&str], lines: &[Line]) -> String {
+use crate::{
+    layout::{Pair, Side},
+    off_line::Place,
+};
+
+/// The map of `workflow` said in words: the main line in order; above it, then below it, its lines, then each state
+/// off it with the states that its ways come from and go to; then the states apart. Each list goes from left to
+/// right, as the drawing does, after the `centres` of the stations.
+pub(crate) fn words(
+    workflow: &WorkflowDetail,
+    place: &[Place],
+    centres: &[f32],
+    pairs: &[Pair],
+    sides: &[Side],
+) -> String {
+    let name = |state: usize| workflow.states[state].name.as_str();
+    let by_x = |mut states: Vec<usize>| {
+        states.sort_by(|&a, &b| centres[a].total_cmp(&centres[b]));
+        states
+    };
+    let off_item = |state: usize, way: &str| {
+        let from = by_x(
+            pairs
+                .iter()
+                .filter(|pair| pair.to == state)
+                .map(|pair| pair.from)
+                .collect(),
+        );
+        let to = by_x(
+            pairs
+                .iter()
+                .filter(|pair| pair.from == state)
+                .map(|pair| pair.to)
+                .collect(),
+        );
+        let mut item = name(state).to_owned();
+
+        if !from.is_empty() {
+            item.push_str(", from ");
+            item.push_str(&listed(from.into_iter().map(name)));
+        }
+
+        if !to.is_empty() {
+            item.push_str(&format!(", {way} "));
+            item.push_str(&listed(to.into_iter().map(name)));
+        }
+
+        item
+    };
+    let is_main = |state: usize| matches!(place[state], Place::Column(_));
+
+    let main = by_x((0..place.len()).filter(|&state| is_main(state)).collect());
     let mut text = format!(
-        "The workflow {workflow} as a line of stations: {}.",
-        main.join(", ")
+        "The workflow {} as a line of stations: {}.",
+        workflow.name,
+        main.into_iter().map(name).collect::<Vec<_>>().join(", ")
     );
 
-    if !off.is_empty() {
-        text.push_str(&format!(" Off the line: {}.", off.join(", ")));
-    }
-
-    let on_main = |state: &str| main.contains(&state);
-    let said = |side: Side| {
-        lines
+    for (side, title, way) in [
+        (Side::Above, "Above", "to"),
+        (Side::Below, "Below", "back to"),
+    ] {
+        let mut lines: Vec<&Pair> = pairs
             .iter()
-            .filter(|line| line.side == side)
-            .map(|line| {
-                let way = if side == Side::Below && on_main(&line.from) && on_main(&line.to) {
-                    "back to"
-                } else {
-                    "to"
-                };
-
-                format!("{} {way} {}", line.from, line.to)
+            .zip(sides)
+            .filter(|&(pair, &line_side)| {
+                line_side == side && is_main(pair.from) && is_main(pair.to)
             })
-            .collect::<Vec<_>>()
-    };
+            .map(|(pair, _)| pair)
+            .collect();
 
-    for (side, title) in [(Side::Above, "Above"), (Side::Below, "Below")] {
-        let ways = said(side);
+        lines.sort_by(|a, b| {
+            centres[a.from]
+                .total_cmp(&centres[b.from])
+                .then(centres[a.to].total_cmp(&centres[b.to]))
+        });
 
-        if !ways.is_empty() {
-            text.push_str(&format!(" {title}: {}.", ways.join(", ")));
+        let mut items: Vec<String> = lines
+            .into_iter()
+            .map(|pair| format!("{} {way} {}", name(pair.from), name(pair.to)))
+            .collect();
+        let off = by_x(
+            (0..place.len())
+                .filter(|&state| place[state] == Place::Off(side))
+                .collect(),
+        );
+
+        for state in off {
+            let and = if items.is_empty() { "" } else { "and " };
+
+            items.push(format!("{and}{}", off_item(state, way)));
+        }
+
+        if !items.is_empty() {
+            text.push_str(&format!(" {title}: {}.", items.join(", ")));
         }
     }
 
+    let apart = by_x(
+        (0..place.len())
+            .filter(|&state| place[state] == Place::Apart)
+            .collect(),
+    );
+
+    if !apart.is_empty() {
+        let items: Vec<String> = apart
+            .into_iter()
+            .map(|state| off_item(state, "to"))
+            .collect();
+
+        text.push_str(&format!(" Apart from the line: {}.", items.join("; ")));
+    }
+
     text
+}
+
+/// `names` as a list read aloud: `A`, `A and B`, `A, B and C`.
+fn listed<'a>(names: impl Iterator<Item = &'a str>) -> String {
+    let names: Vec<&str> = names.collect();
+
+    match names.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
+        None => String::new(),
+    }
 }

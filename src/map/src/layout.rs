@@ -1,11 +1,12 @@
 //! The places of the stations and the paths of the lines of a map.
 //!
-//! The states of the main line are columns, from left to right, on one row; the others, in this first layout, on a
-//! row below, after its end. A line between two neighbours of the main line is a straight piece of it. Each other
-//! line leaves a face of its station by a port, runs in a lane of its band, and comes into a port of the other: a skip
-//! runs above the main line, a way back below it, and a line to or from a station off it between the two rows, or
-//! under the second when both of its ends are off it. Within a band, a skyline gives the lanes: the shorter lines run
-//! nearer the stations, so that nested lines never cross.
+//! The states of the main line are columns, from left to right, on one row. A line between two neighbours of the
+//! main line is a straight piece of it. Each other line leaves a face of its station by a port, runs in a lane on its
+//! side of the main line, and comes into a port of the other: a skip runs above the main line, a way back below it,
+//! and a line to or from a state off it on the side of that state. On each side, a skyline gives the lanes: the lines
+//! of the main line first, then those of the states off it, each from the shortest to the longest, so that nested
+//! lines never cross. Then each state off the line goes beyond every lane over its own width, its lines coming into
+//! its face toward the main line.
 
 use std::collections::BTreeMap;
 
@@ -15,6 +16,7 @@ use crate::{
     error::{MapError, Problem},
     geometry::{Point, Rect, Size},
     main_line::main_line,
+    off_line::{Place, neighbours, places, settle},
     words::words,
 };
 
@@ -22,16 +24,16 @@ use crate::{
 const RADIUS: f32 = 16.0;
 
 /// The least space between two ports of a face: a line that leaves and comes back to its station turns twice there.
-const PORT_GAP: f32 = 2.0 * RADIUS;
+pub(crate) const PORT_GAP: f32 = 2.0 * RADIUS;
 
 /// The space between a row of stations and its first lane, and between two lanes.
 const LANE: f32 = 36.0;
 
 /// The space between two stations of a row.
-const COLUMN_GAP: f32 = 64.0;
+pub(crate) const COLUMN_GAP: f32 = 64.0;
 
 /// The space around the map.
-const MARGIN: f32 = 24.0;
+pub(crate) const MARGIN: f32 = 24.0;
 
 /// What a text of the map is, which the UI measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -80,28 +82,15 @@ pub struct Line {
     pub points: Vec<Point>,
 }
 
-/// Where a line runs, from the main line.
+/// Where a line runs, from the main line, or where a station off it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Side {
     /// On the main line, between two neighbours.
     Main,
-    /// Above it: a way forward that skips states.
+    /// Above it: a way forward that skips states, or a line to or from a state above it.
     Above,
-    /// Below it: a way back, or to or from a station off the main line.
+    /// Below it: a way back, or a line to or from a state below it.
     Below,
-}
-
-/// Where the lane of a line runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Band {
-    /// On the main line itself, with no lane.
-    Main,
-    /// Above the main line.
-    Above,
-    /// Between the main line and the row below.
-    Near,
-    /// Under the row below.
-    Far,
 }
 
 /// A face of a station, where a line leaves or comes in.
@@ -115,10 +104,10 @@ enum Face {
 
 /// The ways out between two states, by their indices in the detail.
 #[derive(Debug)]
-struct Pair {
-    from: usize,
-    to: usize,
-    ids: Vec<String>,
+pub(crate) struct Pair {
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) ids: Vec<String>,
 }
 
 /// Lays out `workflow` as a metro map. `measure` gives the size of the box of a text as the UI draws it, with its
@@ -128,7 +117,7 @@ struct Pair {
 ///
 /// # Errors
 ///
-/// When the first state or a way out names no state, with each of them.
+/// When two states have the same name, or when the first state or a way out names no state, with each of them.
 pub fn lay_out(
     workflow: &WorkflowDetail,
     measure: impl Fn(&str, Text) -> Size,
@@ -142,83 +131,90 @@ pub fn lay_out(
     }
 
     let main = main_line(&next, first);
-    let mut column = vec![None; count];
-
-    for (i, &state) in main.iter().enumerate() {
-        column[state] = Some(i);
-    }
-
-    let off: Vec<usize> = (0..count)
-        .filter(|&state| column[state].is_none())
-        .collect();
-    let bands: Vec<Band> = pairs.iter().map(|pair| band(&column, pair)).collect();
+    let (place, order) = places(&pairs, &main, count);
+    let sides: Vec<Side> = pairs.iter().map(|pair| side(&place, pair)).collect();
     let faces: Vec<[Face; 2]> = pairs
         .iter()
-        .zip(&bands)
-        .map(|(pair, &band)| faces(&column, pair, band))
+        .zip(&sides)
+        .map(|(pair, &side)| faces(&place, pair, side))
         .collect();
-    let sizes = sizes(workflow, &measure, &pairs, &faces);
+    let ports_on = |state: usize, face: Face| ends_at(&pairs, &faces, state, face).len();
+    let sizes = sizes(workflow, &measure, &ports_on);
+    let lefts = lefts(&pairs, &faces, &place, &main, &order, &sizes);
+    let extents: Vec<(f32, f32)> = pairs
+        .iter()
+        .map(|pair| {
+            let ends = [pair.from, pair.to];
+            let left = ends.map(|state| lefts[state]);
+            let right = ends.map(|state| lefts[state] + sizes[state].width);
 
-    let mut lefts = vec![0.0; count];
-    let mut cursor = MARGIN;
-
-    for &state in main.iter().chain(&off) {
-        lefts[state] = cursor;
-        cursor += sizes[state].width + COLUMN_GAP;
-    }
-
-    let centres: Vec<f32> = (0..count)
-        .map(|state| lefts[state] + sizes[state].width / 2.0)
+            (left[0].min(left[1]), right[0].max(right[1]))
+        })
         .collect();
-    let levels = levels(&pairs, &bands, &centres);
-    let deepest = |band: Band| {
-        (0..pairs.len())
-            .filter(|&line| bands[line] == band)
-            .map(|line| levels[line])
-            .max()
-            .unwrap_or(0)
-    };
-    let tallest = |states: &[usize]| {
-        states
-            .iter()
-            .map(|&state| sizes[state].height)
-            .fold(0.0, f32::max)
-    };
+    let levels = levels(&place, &pairs, &sides, &extents);
 
-    let main_top = MARGIN + lanes(deepest(Band::Above));
-    let main_bottom = main_top + tallest(&main);
-    let off_top = main_bottom + lanes(deepest(Band::Near) + 1);
-    let off_bottom = off_top + tallest(&off);
-    let bottom = if off.is_empty() {
-        main_bottom + lanes(deepest(Band::Near))
-    } else {
-        off_bottom + lanes(deepest(Band::Far))
+    // How far each station off the main line is from it: past every lane of its side over its width.
+    let depths: Vec<f32> = (0..count)
+        .map(|state| {
+            let (left, right) = (lefts[state], lefts[state] + sizes[state].width);
+            let side = place[state].side();
+            let under = (0..pairs.len())
+                .filter(|&line| {
+                    sides[line] == side && extents[line].0 <= right && left <= extents[line].1
+                })
+                .map(|line| levels[line])
+                .max()
+                .unwrap_or(0);
+
+            lanes(under + 1)
+        })
+        .collect();
+    let reach = |side: Side| {
+        let lanes = (0..pairs.len())
+            .filter(|&line| sides[line] == side)
+            .map(|line| lanes(levels[line]));
+        let stations = (0..count)
+            .filter(|&state| {
+                !matches!(place[state], Place::Column(_)) && place[state].side() == side
+            })
+            .map(|state| depths[state] + sizes[state].height);
+
+        lanes.chain(stations).fold(0.0, f32::max)
     };
+    let tallest = main
+        .iter()
+        .map(|&state| sizes[state].height)
+        .fold(0.0, f32::max);
+
+    let main_top = MARGIN + reach(Side::Above);
+    let main_bottom = main_top + tallest;
+    let main_middle = (main_top + main_bottom) / 2.0;
 
     let rects: Vec<Rect> = (0..count)
         .map(|state| {
-            let middle = match column[state] {
-                Some(_) => (main_top + main_bottom) / 2.0,
-                None => (off_top + off_bottom) / 2.0,
+            let height = sizes[state].height;
+            let top = match place[state].side() {
+                Side::Main => main_middle - height / 2.0,
+                Side::Above => main_top - depths[state] - height,
+                Side::Below => main_bottom + depths[state],
             };
 
             Rect {
                 top_left: Point {
                     x: lefts[state],
-                    y: middle - sizes[state].height / 2.0,
+                    y: top,
                 },
                 size: sizes[state],
             }
         })
         .collect();
-    let lane_ys: Vec<f32> = bands
+    let lane_ys: Vec<f32> = sides
         .iter()
         .zip(&levels)
-        .map(|(band, &level)| match band {
-            Band::Main => (main_top + main_bottom) / 2.0,
-            Band::Above => main_top - lanes(level),
-            Band::Near => main_bottom + lanes(level),
-            Band::Far => off_bottom + lanes(level),
+        .map(|(side, &level)| match side {
+            Side::Main => main_middle,
+            Side::Above => main_top - lanes(level),
+            Side::Below => main_bottom + lanes(level),
         })
         .collect();
     let ports = ports(&pairs, &faces, &rects, &lane_ys);
@@ -226,42 +222,27 @@ pub fn lay_out(
     let lines: Vec<Line> = pairs
         .iter()
         .enumerate()
-        .map(|(line, pair)| {
-            let (from, to) = (&rects[pair.from], &rects[pair.to]);
-            let points = points(
-                bands[line],
-                [from, to],
+        .map(|(line, pair)| Line {
+            from: workflow.states[pair.from].name.clone(),
+            to: workflow.states[pair.to].name.clone(),
+            ids: pair.ids.clone(),
+            side: sides[line],
+            points: points(
+                sides[line],
+                [&rects[pair.from], &rects[pair.to]],
                 faces[line],
                 ports[line],
                 lane_ys[line],
-            );
-
-            Line {
-                from: workflow.states[pair.from].name.clone(),
-                to: workflow.states[pair.to].name.clone(),
-                ids: pair.ids.clone(),
-                side: match bands[line] {
-                    Band::Main => Side::Main,
-                    Band::Above => Side::Above,
-                    Band::Near | Band::Far => Side::Below,
-                },
-                points,
-            }
+            ),
         })
         .collect();
-
-    let names = |states: &[usize]| -> Vec<&str> {
-        states
-            .iter()
-            .map(|&state| workflow.states[state].name.as_str())
-            .collect()
-    };
-    let words = words(&workflow.name, &names(&main), &names(&off), &lines);
+    let centres: Vec<f32> = rects.iter().map(|rect| rect.centre().x).collect();
+    let words = words(workflow, &place, &centres, &pairs, &sides);
 
     Ok(Map {
         size: Size {
-            width: cursor - COLUMN_GAP + MARGIN,
-            height: bottom + MARGIN,
+            width: rects.iter().map(Rect::right).fold(0.0, f32::max) + MARGIN,
+            height: main_bottom + reach(Side::Below) + MARGIN,
         },
         radius: RADIUS,
         stations: workflow
@@ -279,15 +260,25 @@ pub fn lay_out(
 }
 
 /// The first state of `workflow`, and its pairs of states joined by ways out, each with their ids in the order of the
-/// detail: a state named twice is the first of that name.
+/// detail.
 fn pairs(workflow: &WorkflowDetail) -> Result<(usize, Vec<Pair>), MapError> {
     let mut index = BTreeMap::new();
+    let mut problems = Vec::new();
 
     for (i, state) in workflow.states.iter().enumerate() {
-        index.entry(state.name.as_str()).or_insert(i);
+        let name = state.name.as_str();
+
+        if index.insert(name, i).is_some()
+            && !problems.contains(&Problem::Twice {
+                state: name.to_owned(),
+            })
+        {
+            problems.push(Problem::Twice {
+                state: name.to_owned(),
+            });
+        }
     }
 
-    let mut problems = Vec::new();
     let first = index.get(workflow.first.as_str()).copied();
 
     if first.is_none() {
@@ -329,49 +320,58 @@ fn pairs(workflow: &WorkflowDetail) -> Result<(usize, Vec<Pair>), MapError> {
     }
 }
 
-/// The band of the line of `pair`, from the columns of the main line.
-fn band(column: &[Option<usize>], pair: &Pair) -> Band {
-    match (column[pair.from], column[pair.to]) {
-        (Some(from), Some(to)) if to == from + 1 => Band::Main,
-        (Some(from), Some(to)) if to > from + 1 => Band::Above,
-        (Some(_), Some(_)) => Band::Near,
-        (None, None) => Band::Far,
-        _ => Band::Near,
+/// The side of the line of `pair`: from the columns when both of its states are on the main line, else the side of
+/// the one off it.
+fn side(place: &[Place], pair: &Pair) -> Side {
+    match (place[pair.from], place[pair.to]) {
+        (Place::Column(from), Place::Column(to)) if to == from + 1 => Side::Main,
+        (Place::Column(from), Place::Column(to)) if to > from + 1 => Side::Above,
+        (Place::Column(_), Place::Column(_)) => Side::Below,
+        (Place::Column(_), off) | (off, _) => off.side(),
     }
 }
 
-/// The faces that the line of `pair` leaves and comes into, in `band`: toward its lane.
-fn faces(column: &[Option<usize>], pair: &Pair, band: Band) -> [Face; 2] {
-    let near = |state: usize| match column[state] {
-        Some(_) => Face::Bottom,
-        None => Face::Top,
+/// The faces that the line of `pair` on `side` leaves and comes into: toward its lane.
+fn faces(place: &[Place], pair: &Pair, side: Side) -> [Face; 2] {
+    let toward = |state: usize| {
+        let on_main = matches!(place[state], Place::Column(_));
+
+        if on_main == (side == Side::Above) {
+            Face::Top
+        } else {
+            Face::Bottom
+        }
     };
 
-    match band {
-        Band::Main => [Face::Right, Face::Left],
-        Band::Above => [Face::Top, Face::Top],
-        Band::Near => [near(pair.from), near(pair.to)],
-        Band::Far => [Face::Bottom, Face::Bottom],
+    match side {
+        Side::Main => [Face::Right, Face::Left],
+        _ => [toward(pair.from), toward(pair.to)],
     }
 }
 
-/// The size of each station: its text as measured, widened so that the ports of each face are `PORT_GAP` apart from
-/// each other and from its ends.
+/// The states at the other end of each line that leaves or comes into `face` of `state`, in the order of `pairs`: the
+/// station itself twice for a line that comes back to it.
+fn ends_at(pairs: &[Pair], faces: &[[Face; 2]], state: usize, face: Face) -> Vec<usize> {
+    pairs
+        .iter()
+        .zip(faces)
+        .flat_map(|(pair, faces)| {
+            let from = (pair.from, faces[0]) == (state, face);
+            let to = (pair.to, faces[1]) == (state, face);
+
+            [from.then_some(pair.to), to.then_some(pair.from)]
+        })
+        .flatten()
+        .collect()
+}
+
+/// The size of each station: its text as measured, widened so that the ports of each face, as `ports_on` counts them,
+/// are `PORT_GAP` apart from each other and from its ends.
 fn sizes(
     workflow: &WorkflowDetail,
     measure: &impl Fn(&str, Text) -> Size,
-    pairs: &[Pair],
-    faces: &[[Face; 2]],
+    ports_on: &impl Fn(usize, Face) -> usize,
 ) -> Vec<Size> {
-    let ports_on = |state: usize, face: Face| {
-        pairs
-            .iter()
-            .zip(faces)
-            .flat_map(|(pair, faces)| [(pair.from, faces[0]), (pair.to, faces[1])])
-            .filter(|&end| end == (state, face))
-            .count()
-    };
-
     workflow
         .states
         .iter()
@@ -390,39 +390,127 @@ fn sizes(
         .collect()
 }
 
-/// The level of the lane of each line in its band, from 1 nearest the stations, and 0 for a line of the main line.
-///
-/// The lines go from the shortest to the longest, each one level past the lanes already placed whose span meets its
-/// own: a line inside another runs nearer the stations, and they never cross.
-fn levels(pairs: &[Pair], bands: &[Band], centres: &[f32]) -> Vec<u32> {
-    let span = |line: usize| {
-        let (from, to) = (centres[pairs[line].from], centres[pairs[line].to]);
+/// The left edge of each station. The main line goes from left to right; then each state off it, in `order`, goes over
+/// or under the middle of its neighbours already placed, and those apart after the end of the main line, each settled
+/// so that it shares no width with another of its side.
+fn lefts(
+    pairs: &[Pair],
+    faces: &[[Face; 2]],
+    place: &[Place],
+    main: &[usize],
+    order: &[usize],
+    sizes: &[Size],
+) -> Vec<f32> {
+    let mut lefts = vec![0.0; place.len()];
+    let mut cursor = MARGIN;
 
-        (from.min(to), from.max(to))
+    for &state in main {
+        lefts[state] = cursor;
+        cursor += sizes[state].width + COLUMN_GAP;
+    }
+
+    // The ports of the main line that a station off it avoids, on each face: those of the lines to the states off it,
+    // which run outside the others on that face, and so take the middle of its ports, left of them those that go left,
+    // right of them those that go right. The others go down only to lanes nearer the main line than those of the
+    // station, as their lines are placed first: a port of the station on their x runs along none of them.
+    let avoid = |face: Face| -> Vec<f32> {
+        main.iter()
+            .flat_map(|&state| {
+                let others = ends_at(pairs, faces, state, face);
+                let centre = |other: usize| lefts[other] + sizes[other].width / 2.0;
+                let is_main = |other: usize| matches!(place[other], Place::Column(_));
+                let going_left = others
+                    .iter()
+                    .filter(|&&other| is_main(other) && centre(other) < centre(state))
+                    .count();
+                let middle = others
+                    .iter()
+                    .filter(|&&other| !is_main(other) || other == state)
+                    .count();
+
+                spread(lefts[state], sizes[state].width, others.len())
+                    .skip(going_left)
+                    .take(middle)
+            })
+            .collect()
+    };
+    let avoid = [avoid(Face::Top), avoid(Face::Bottom)];
+    let mut placed: Vec<bool> = place
+        .iter()
+        .map(|place| matches!(place, Place::Column(_)))
+        .collect();
+    let mut taken: [Vec<(f32, f32)>; 2] = [Vec::new(), Vec::new()];
+
+    for &state in order {
+        let width = sizes[state].width;
+        let centres: Vec<f32> = neighbours(pairs, state)
+            .filter(|&other| placed[other])
+            .map(|other| lefts[other] + sizes[other].width / 2.0)
+            .collect();
+        let wanted = match place[state] {
+            Place::Off(_) if !centres.is_empty() => {
+                let low = centres.iter().copied().fold(f32::INFINITY, f32::min);
+                let high = centres.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+
+                (low + high - width) / 2.0
+            }
+            _ => cursor,
+        };
+        let (side, face) = match place[state].side() {
+            Side::Above => (0, Face::Bottom),
+            _ => (1, Face::Top),
+        };
+        let left = settle(
+            wanted,
+            width,
+            ends_at(pairs, faces, state, face).len(),
+            &taken[side],
+            &avoid[side],
+        );
+
+        lefts[state] = left;
+        placed[state] = true;
+        taken[side].push((left, left + width));
+    }
+
+    lefts
+}
+
+/// The level of the lane of each line on its side, from 1 nearest the main line, and 0 for a piece of the main line.
+///
+/// The lines of the main line go first, then those of the states off it, which so run outside them: each from the
+/// shortest to the longest, one level past the lanes already placed whose `extents` meet its own. A line inside
+/// another runs nearer the main line, and they never cross.
+fn levels(place: &[Place], pairs: &[Pair], sides: &[Side], extents: &[(f32, f32)]) -> Vec<u32> {
+    let is_off = |line: usize| {
+        let pair = &pairs[line];
+
+        !matches!(
+            (place[pair.from], place[pair.to]),
+            (Place::Column(_), Place::Column(_))
+        )
     };
     let mut order: Vec<usize> = (0..pairs.len())
-        .filter(|&line| bands[line] != Band::Main)
+        .filter(|&line| sides[line] != Side::Main)
         .collect();
 
     order.sort_by(|&a, &b| {
-        let (a, b) = (span(a), span(b));
+        let width = |line: usize| extents[line].1 - extents[line].0;
 
-        (a.1 - a.0).total_cmp(&(b.1 - b.0))
+        is_off(a)
+            .cmp(&is_off(b))
+            .then(width(a).total_cmp(&width(b)))
     });
 
     let mut levels = vec![0; pairs.len()];
 
     for (placed, &line) in order.iter().enumerate() {
-        let (low, high) = span(line);
+        let (low, high) = extents[line];
 
         levels[line] = 1 + order[..placed]
             .iter()
-            .filter(|&&other| bands[other] == bands[line])
-            .filter(|&&other| {
-                let (other_low, other_high) = span(other);
-
-                other_low <= high && low <= other_high
-            })
+            .filter(|&&other| sides[other] == sides[line])
+            .filter(|&&other| extents[other].0 <= high && low <= extents[other].1)
             .map(|&other| levels[other])
             .max()
             .unwrap_or(0);
@@ -431,9 +519,14 @@ fn levels(pairs: &[Pair], bands: &[Band], centres: &[f32]) -> Vec<u32> {
     levels
 }
 
-/// The space that `count` lanes take from a row of stations.
+/// The space that `count` lanes take from the main line.
 fn lanes(count: u32) -> f32 {
     count as f32 * LANE
+}
+
+/// `count` places along a face from `left`, `width` wide, spread evenly, none at its ends.
+pub(crate) fn spread(left: f32, width: f32, count: usize) -> impl Iterator<Item = f32> {
+    (1..=count).map(move |i| left + width * i as f32 / (count as f32 + 1.0))
 }
 
 /// The y of `face` of `rect`, for a face that a lane leaves.
@@ -492,20 +585,20 @@ fn ports(pairs: &[Pair], faces: &[[Face; 2]], rects: &[Rect], lane_ys: &[f32]) -
             a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
         });
 
-        let count = ends.len() as f32;
+        let xs = spread(rect.left(), rect.size.width, ends.len());
 
-        for (i, (line, end)) in ends.into_iter().enumerate() {
-            ports[line][end] = rect.left() + rect.size.width * (i as f32 + 1.0) / (count + 1.0);
+        for ((line, end), x) in ends.into_iter().zip(xs) {
+            ports[line][end] = x;
         }
     }
 
     ports
 }
 
-/// The path of a line in `band` between the boxes `ends`: straight between their facing sides on the main line, else
+/// The path of a line on `side` between the boxes `ends`: straight between their facing sides on the main line, else
 /// from the port of its first face to its lane, along it, and into the port of its second face.
 fn points(
-    band: Band,
+    side: Side,
     ends: [&Rect; 2],
     faces: [Face; 2],
     ports: [f32; 2],
@@ -513,7 +606,7 @@ fn points(
 ) -> Vec<Point> {
     let [from, to] = ends;
 
-    if band == Band::Main {
+    if side == Side::Main {
         return vec![
             Point {
                 x: from.right(),

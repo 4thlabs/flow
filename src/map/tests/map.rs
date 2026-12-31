@@ -9,6 +9,7 @@ use std::{fs, path::Path};
 use flow_api::{WorkflowDetail, WorkflowState, WorkflowTransition};
 use flow_core::Workflow;
 use flow_map::{Map, MapError, Point, Problem, Rect, Side, Size, Text, lay_out};
+use flow_test::Draw;
 
 /// A measure of the boxes, as a UI with a fixed font would give it.
 fn measure(text: &str, _: Text) -> Size {
@@ -220,17 +221,23 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
             }
         }
 
-        // A skip runs above the row of the first state, and a way back below.
+        // A skip runs above the row of the first state, and a way back below; a line to or from a station off that
+        // row, on the side of that station.
         let on_row =
             |rect: &Rect| first_row.is_some_and(|row| (rect.centre().y - row).abs() < EPSILON);
         let (from_x, to_x) = (from.at.centre().x, to.at.centre().x);
         let between = map.stations.iter().any(|station| {
             on_row(&station.at) && station.at.centre().x > from_x && station.at.centre().x < to_x
         });
-        let side = match (on_row(&from.at) && on_row(&to.at), to_x > from_x, between) {
-            (true, true, false) => Side::Main,
-            (true, true, true) => Side::Above,
-            _ => Side::Below,
+        let off_row = [from, to].into_iter().find(|station| !on_row(&station.at));
+        let side = match (off_row, to_x > from_x, between) {
+            (Some(off), _, _) if first_row.is_some_and(|row| off.at.centre().y < row) => {
+                Side::Above
+            }
+            (Some(_), _, _) => Side::Below,
+            (None, true, false) => Side::Main,
+            (None, true, true) => Side::Above,
+            (None, false, _) => Side::Below,
         };
 
         if line.side != side {
@@ -507,13 +514,20 @@ fn the_main_line_is_the_longest_way_to_an_end_in_the_order_of_next() {
 }
 
 #[test]
-fn every_name_that_names_no_state_is_given() {
-    let detail = made_up("wrong", "Nowhere", &[("A", &[("a1", "B"), ("a2", "Gone")])]);
+fn every_wrong_name_is_given() {
+    let detail = made_up(
+        "wrong",
+        "Nowhere",
+        &[("A", &[("a1", "B"), ("a2", "Gone")]), ("A", &[])],
+    );
 
     assert_eq!(
         lay_out(&detail, measure),
         Err(MapError {
             problems: vec![
+                Problem::Twice {
+                    state: "A".to_owned()
+                },
                 Problem::First {
                     first: "Nowhere".to_owned()
                 },
@@ -532,22 +546,39 @@ fn every_name_that_names_no_state_is_given() {
     );
 }
 
-/// Numbers drawn from a seed, always the same for one seed.
-struct Draw(u64);
+#[test]
+fn a_dense_workflow_is_laid_out_in_a_bounded_time() {
+    // Every state goes to every other, but the last, which ends: the ways from the first are too many to try them
+    // all, and the search of the main line stops at its limit of steps.
+    let names: Vec<String> = (0..25).map(|i| format!("S{i:02}")).collect();
+    let mut detail = made_up("dense", "S00", &[]);
 
-impl Draw {
-    /// A number under `limit`.
-    fn under(&mut self, limit: u64) -> u64 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        self.0 % limit
-    }
+    detail.states = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| WorkflowState {
+            name: name.clone(),
+            task: None,
+            agent: None,
+            next: names
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| i != j && i + 1 < names.len())
+                .map(|(j, to)| WorkflowTransition {
+                    id: format!("t{i}_{j}"),
+                    guard: None,
+                    to: to.clone(),
+                })
+                .collect(),
+        })
+        .collect();
+
+    assert_checked(&detail, "dense");
 }
 
 /// A made-up workflow of up to 12 states, each with up to 3 ways out to any state, its names of several lengths.
 fn random(seed: u64) -> WorkflowDetail {
-    let mut draw = Draw(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut draw = Draw::new(seed);
     let count = 1 + draw.under(12) as usize;
     let names: Vec<String> = (0..count)
         .map(|i| format!("S{i:02}{}", "x".repeat(draw.under(8) as usize)))
@@ -592,7 +623,7 @@ fn random_workflows_keep_the_rules_of_a_map() {
 
             seed..=seed
         }
-        Err(_) => 1..=2000,
+        Err(_) => 0..=1999,
     };
 
     for seed in seeds {

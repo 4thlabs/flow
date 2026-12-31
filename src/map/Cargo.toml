@@ -12,6 +12,8 @@ flow-api = { path = "../api", default-features = false }
 [dev-dependencies]
 # The workflows of `workflows/`, read as the server reads them, which the tests lay out.
 flow-core = { path = "../core", default-features = false }
+# The numbers drawn from a seed, for the made-up workflows of the random test.
+flow-test = { path = "../test", default-features = false }
 
 [lints]
 workspace = true
