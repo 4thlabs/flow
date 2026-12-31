@@ -139,6 +139,9 @@ pub(crate) fn neighbours(pairs: &[Pair], state: usize) -> impl Iterator<Item = u
 /// `wanted`: pushed right past each station of its side in `taken`, as left and right edges, so that a line into one
 /// never crosses another; and past each port of the main line in `avoid`, on the faces of its side, so that no two
 /// verticals run along each other and each line has room for its corners.
+///
+/// Each step goes right past a station, or past a port of the main line for good: so there are at most as many steps
+/// as obstacles, whatever the sizes.
 pub(crate) fn settle(
     wanted: f32,
     width: f32,
@@ -148,7 +151,7 @@ pub(crate) fn settle(
 ) -> f32 {
     let mut left = wanted.max(MARGIN);
 
-    loop {
+    for _ in 0..=taken.len() + ports * avoid.len() {
         let past_box = taken
             .iter()
             .filter(|&&(other_left, other_right)| {
@@ -174,7 +177,9 @@ pub(crate) fn settle(
 
         match past_port {
             Some(shift) => left += shift,
-            None => return left,
+            None => break,
         }
     }
+
+    left
 }

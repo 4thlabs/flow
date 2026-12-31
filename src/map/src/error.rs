@@ -1,14 +1,20 @@
-//! Why a workflow cannot be laid out: a name that names nothing, or two states, as the detail comes over the wire.
+//! Why a workflow cannot be laid out: a name that names nothing, or two states, as the detail comes over the wire, or
+//! a size that the measure gives wrong.
 
 use std::{error::Error, fmt};
 
-/// A name of the workflow that names nothing, or that two states share.
+/// What keeps a workflow from its map.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Problem {
     /// Two states or more have this name.
     Twice {
         /// The name.
         state: String,
+    },
+    /// The size that the measure gives to a text is not a number, is negative, or is too large to lay out.
+    Size {
+        /// The text.
+        text: String,
     },
     /// The first state names no state.
     First {
@@ -30,6 +36,7 @@ impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Twice { state } => write!(f, "two states are named `{state}`"),
+            Self::Size { text } => write!(f, "the size measured for `{text}` cannot be laid out"),
             Self::First { first } => write!(f, "the first state `{first}` is no state"),
             Self::To { from, id, to } => {
                 write!(f, "`{id}` of `{from}` goes to `{to}`, which is no state")

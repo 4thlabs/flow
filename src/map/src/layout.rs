@@ -35,6 +35,10 @@ pub(crate) const COLUMN_GAP: f32 = 64.0;
 /// The space around the map.
 pub(crate) const MARGIN: f32 = 24.0;
 
+/// The largest side of a box that a measure may give: far above any text, it keeps the sums of the layout exact
+/// enough to move a station by a pixel.
+const LARGEST: f32 = 1e5;
+
 /// What a text of the map is, which the UI measures.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Text {
@@ -117,12 +121,13 @@ pub(crate) struct Pair {
 ///
 /// # Errors
 ///
-/// When two states have the same name, or when the first state or a way out names no state, with each of them.
+/// When two states have the same name, when the first state or a way out names no state, or when `measure` gives a
+/// size that is not a number, negative or over 100000: with each of them.
 pub fn lay_out(
     workflow: &WorkflowDetail,
     measure: impl Fn(&str, Text) -> Size,
 ) -> Result<Map, MapError> {
-    let (first, pairs) = pairs(workflow)?;
+    let (first, pairs, measured) = read(workflow, &measure)?;
     let count = workflow.states.len();
     let mut next = vec![Vec::new(); count];
 
@@ -139,7 +144,7 @@ pub fn lay_out(
         .map(|(pair, &side)| faces(&place, pair, side))
         .collect();
     let ports_on = |state: usize, face: Face| ends_at(&pairs, &faces, state, face).len();
-    let sizes = sizes(workflow, &measure, &ports_on);
+    let sizes = sizes(&measured, &ports_on);
     let lefts = lefts(&pairs, &faces, &place, &main, &order, &sizes);
     let extents: Vec<(f32, f32)> = pairs
         .iter()
@@ -259,9 +264,12 @@ pub fn lay_out(
     })
 }
 
-/// The first state of `workflow`, and its pairs of states joined by ways out, each with their ids in the order of the
-/// detail.
-fn pairs(workflow: &WorkflowDetail) -> Result<(usize, Vec<Pair>), MapError> {
+/// The first state of `workflow`, its pairs of states joined by ways out, each with their ids in the order of the
+/// detail, and the size of each station as `measure` gives it: each problem of the detail, else.
+fn read(
+    workflow: &WorkflowDetail,
+    measure: &impl Fn(&str, Text) -> Size,
+) -> Result<(usize, Vec<Pair>, Vec<Size>), MapError> {
     let mut index = BTreeMap::new();
     let mut problems = Vec::new();
 
@@ -314,8 +322,25 @@ fn pairs(workflow: &WorkflowDetail) -> Result<(usize, Vec<Pair>), MapError> {
         }
     }
 
+    let measured: Vec<Size> = workflow
+        .states
+        .iter()
+        .map(|state| {
+            let size = measure(&state.name, Text::Station);
+            let is_right = |side: f32| side.is_finite() && (0.0..=LARGEST).contains(&side);
+
+            if !is_right(size.width) || !is_right(size.height) {
+                problems.push(Problem::Size {
+                    text: state.name.clone(),
+                });
+            }
+
+            size
+        })
+        .collect();
+
     match first {
-        Some(first) if problems.is_empty() => Ok((first, pairs)),
+        Some(first) if problems.is_empty() => Ok((first, pairs, measured)),
         _ => Err(MapError { problems }),
     }
 }
@@ -365,26 +390,18 @@ fn ends_at(pairs: &[Pair], faces: &[[Face; 2]], state: usize, face: Face) -> Vec
         .collect()
 }
 
-/// The size of each station: its text as measured, widened so that the ports of each face, as `ports_on` counts them,
-/// are `PORT_GAP` apart from each other and from its ends.
-fn sizes(
-    workflow: &WorkflowDetail,
-    measure: &impl Fn(&str, Text) -> Size,
-    ports_on: &impl Fn(usize, Face) -> usize,
-) -> Vec<Size> {
-    workflow
-        .states
+/// The size of each station: its text as `measured`, widened so that the ports of each face, as `ports_on` counts
+/// them, are `PORT_GAP` apart from each other and from its ends.
+fn sizes(measured: &[Size], ports_on: &impl Fn(usize, Face) -> usize) -> Vec<Size> {
+    measured
         .iter()
         .enumerate()
-        .map(|(state, detail)| {
-            let measured = measure(&detail.name, Text::Station);
+        .map(|(state, measured)| {
             let ports = ports_on(state, Face::Top).max(ports_on(state, Face::Bottom));
-            // `max` with 0 also turns a NaN, which a measure could give, into 0.
-            let room = (ports + 1) as f32 * PORT_GAP;
 
             Size {
-                width: measured.width.max(0.0).max(room),
-                height: measured.height.max(0.0),
+                width: measured.width.max((ports + 1) as f32 * PORT_GAP),
+                height: measured.height,
             }
         })
         .collect()
@@ -413,24 +430,25 @@ fn lefts(
     // which run outside the others on that face, and so take the middle of its ports, left of them those that go left,
     // right of them those that go right. The others go down only to lanes nearer the main line than those of the
     // station, as their lines are placed first: a port of the station on their x runs along none of them.
+    let centres: Vec<f32> = (0..place.len())
+        .map(|state| lefts[state] + sizes[state].width / 2.0)
+        .collect();
     let avoid = |face: Face| -> Vec<f32> {
         main.iter()
             .flat_map(|&state| {
-                let others = ends_at(pairs, faces, state, face);
-                let centre = |other: usize| lefts[other] + sizes[other].width / 2.0;
-                let is_main = |other: usize| matches!(place[other], Place::Column(_));
-                let going_left = others
-                    .iter()
-                    .filter(|&&other| is_main(other) && centre(other) < centre(state))
-                    .count();
-                let middle = others
-                    .iter()
-                    .filter(|&&other| !is_main(other) || other == state)
-                    .count();
+                let ways: Vec<Way> = ends_at(pairs, faces, state, face)
+                    .into_iter()
+                    .map(|other| match place[other] {
+                        Place::Column(_) => way(&centres, state, other, 0.0),
+                        _ => Way::Middle,
+                    })
+                    .collect();
+                let order = slots(&ways);
 
-                spread(lefts[state], sizes[state].width, others.len())
-                    .skip(going_left)
-                    .take(middle)
+                spread(lefts[state], sizes[state].width, ways.len())
+                    .zip(order)
+                    .filter(move |&(_, end)| ways[end] == Way::Middle)
+                    .map(|(x, _)| x)
             })
             .collect()
     };
@@ -537,11 +555,8 @@ fn face_y(rect: &Rect, face: Face) -> f32 {
     }
 }
 
-/// The x of the ports of each line that runs in a lane, where it leaves and where it comes in.
-///
-/// The ports of a face are spread evenly, none at its ends. From left to right: the lines going left, the farthest
-/// lane last; the line that comes back to its station; the lines going right, the farthest lane first. So the lines
-/// that leave a face never cross near it.
+/// The x of the ports of each line that runs in a lane, where it leaves and where it comes in: spread evenly on each
+/// face, none at its ends, in the order of `slots`.
 fn ports(pairs: &[Pair], faces: &[[Face; 2]], rects: &[Rect], lane_ys: &[f32]) -> Vec<[f32; 2]> {
     let mut on_face: BTreeMap<(usize, Face), Vec<(usize, usize)>> = BTreeMap::new();
 
@@ -562,37 +577,84 @@ fn ports(pairs: &[Pair], faces: &[[Face; 2]], rects: &[Rect], lane_ys: &[f32]) -
 
     let mut ports = vec![[0.0; 2]; pairs.len()];
 
-    for ((state, face), mut ends) in on_face {
+    let centres: Vec<f32> = rects.iter().map(|rect| rect.centre().x).collect();
+
+    for ((state, face), ends) in on_face {
         let rect = &rects[state];
-        let key = |&(line, end): &(usize, usize)| {
-            let other = if end == 0 {
-                pairs[line].to
-            } else {
-                pairs[line].from
-            };
-            let distance = (lane_ys[line] - face_y(rect, face)).abs();
+        let ways: Vec<Way> = ends
+            .iter()
+            .map(|&(line, end)| {
+                let other = if end == 0 {
+                    pairs[line].to
+                } else {
+                    pairs[line].from
+                };
 
-            match rects[other].centre().x.total_cmp(&rect.centre().x) {
-                std::cmp::Ordering::Less => (0, distance),
-                std::cmp::Ordering::Equal => (1, end as f32),
-                std::cmp::Ordering::Greater => (2, -distance),
-            }
-        };
-
-        ends.sort_by(|a, b| {
-            let (a, b) = (key(a), key(b));
-
-            a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
-        });
-
+                way(
+                    &centres,
+                    state,
+                    other,
+                    (lane_ys[line] - face_y(rect, face)).abs(),
+                )
+            })
+            .collect();
         let xs = spread(rect.left(), rect.size.width, ends.len());
 
-        for ((line, end), x) in ends.into_iter().zip(xs) {
-            ports[line][end] = x;
+        for (end, x) in slots(&ways).into_iter().zip(xs) {
+            let (line, which) = ends[end];
+
+            ports[line][which] = x;
         }
     }
 
     ports
+}
+
+/// Which way a line goes from a face, which orders its port among those of the face.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Way {
+    /// Toward a station on the left, its lane this far from the face.
+    Left(f32),
+    /// Back to its own station, or, before the lanes, toward a station not placed yet: between the others.
+    Middle,
+    /// Toward a station on the right, its lane this far from the face.
+    Right(f32),
+}
+
+/// The way from `state` to `other`, after their `centres`, its lane `distance` from the face: a tie of centres goes
+/// by their indices, so that one end of a line sees the other on its left, and the other on its right.
+fn way(centres: &[f32], state: usize, other: usize, distance: f32) -> Way {
+    if other == state {
+        return Way::Middle;
+    }
+
+    match centres[other]
+        .total_cmp(&centres[state])
+        .then(other.cmp(&state))
+    {
+        std::cmp::Ordering::Less => Way::Left(distance),
+        _ => Way::Right(distance),
+    }
+}
+
+/// The order of the ports of a face, from left to right, as indices of its `ways`: the lines going left, the farthest
+/// lane last; those in the middle, in their order; the lines going right, the farthest lane first. So the lines that
+/// leave a face never cross near it.
+fn slots(ways: &[Way]) -> Vec<usize> {
+    let key = |way: Way| match way {
+        Way::Left(distance) => (0, distance),
+        Way::Middle => (1, 0.0),
+        Way::Right(distance) => (2, -distance),
+    };
+    let mut order: Vec<usize> = (0..ways.len()).collect();
+
+    order.sort_by(|&a, &b| {
+        let (a, b) = (key(ways[a]), key(ways[b]));
+
+        a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+    });
+
+    order
 }
 
 /// The path of a line on `side` between the boxes `ends`: straight between their facing sides on the main line, else

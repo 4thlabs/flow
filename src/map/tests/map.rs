@@ -38,6 +38,25 @@ fn segments(map: &Map) -> Vec<Vec<Segment>> {
         .collect()
 }
 
+/// Whether two axis-aligned segments cross: one horizontal and one vertical, each passing strictly inside the other.
+fn cross(a: Segment, b: Segment) -> bool {
+    let is_horizontal =
+        |(p, q): Segment| (p.y - q.y).abs() < EPSILON && (p.x - q.x).abs() > EPSILON;
+    let is_vertical = |(p, q): Segment| (p.x - q.x).abs() < EPSILON && (p.y - q.y).abs() > EPSILON;
+    let (horizontal, vertical) = if is_horizontal(a) && is_vertical(b) {
+        (a, b)
+    } else if is_vertical(a) && is_horizontal(b) {
+        (b, a)
+    } else {
+        return false;
+    };
+    let inside =
+        |value: f32, p: f32, q: f32| value > p.min(q) + EPSILON && value < p.max(q) - EPSILON;
+
+    inside(vertical.0.x, horizontal.0.x, horizontal.1.x)
+        && inside(horizontal.0.y, vertical.0.y, vertical.1.y)
+}
+
 /// The part of `rect` that the axis-aligned `segment` touches, as the range of its axis that is in it, edges
 /// included: `None` when it does not touch.
 fn touched(segment: Segment, rect: &Rect) -> Option<(f32, f32)> {
@@ -263,6 +282,24 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
         }
     }
 
+    // Two lines between the same two stations never cross.
+    for (i, one) in map.lines.iter().enumerate() {
+        for (j, two) in map.lines.iter().enumerate().skip(i + 1) {
+            let same_ends = (one.from == two.from && one.to == two.to)
+                || (one.from == two.to && one.to == two.from);
+            let crossing = segments[i]
+                .iter()
+                .any(|&a| segments[j].iter().any(|&b| cross(a, b)));
+
+            if same_ends && crossing {
+                problems.push(format!(
+                    "the two lines between {} and {} cross",
+                    one.from, one.to
+                ));
+            }
+        }
+    }
+
     // No two lines share a collinear piece.
     let all: Vec<(usize, usize, Segment)> = segments
         .iter()
@@ -432,6 +469,16 @@ fn made_up_workflows_keep_the_rules_of_a_map() {
             ],
         ),
         made_up(
+            "a state centred under a long one",
+            "S",
+            &[
+                ("E", &[]),
+                ("M".repeat(30).as_str(), &[("m1", "E"), ("m2", "X")]),
+                ("S", &[("s1", &"M".repeat(30))]),
+                ("X", &[("x1", &"M".repeat(30))]),
+            ],
+        ),
+        made_up(
             "states off the main line",
             "A",
             &[
@@ -510,6 +557,49 @@ fn the_main_line_is_the_longest_way_to_an_end_in_the_order_of_next() {
     assert_eq!(
         map.words,
         "The workflow order as a line of stations: A, C, B, D. Above: A to B, C to D."
+    );
+}
+
+#[test]
+fn a_size_that_cannot_be_laid_out_is_refused() {
+    // Seed 2 once looped for ever with these sizes, as a station far right could no longer move by a pixel.
+    let huge = |text: &str, kind: Text| {
+        let size = measure(text, kind);
+
+        Size {
+            width: size.width * 1e7,
+            height: size.height,
+        }
+    };
+    let detail = random(2);
+    let Err(error) = lay_out(&detail, huge) else {
+        panic!("the sizes are refused");
+    };
+
+    assert_eq!(error.problems.len(), detail.states.len());
+    assert!(
+        error
+            .problems
+            .iter()
+            .all(|problem| matches!(problem, Problem::Size { .. }))
+    );
+
+    let wrong = |text: &str, _: Text| Size {
+        width: if text == "B" { f32::NAN } else { 40.0 },
+        height: if text == "C" { -1.0 } else { 38.0 },
+    };
+    let detail = made_up("wrong sizes", "A", &[("A", &[]), ("B", &[]), ("C", &[])]);
+
+    assert_eq!(
+        lay_out(&detail, wrong).map_err(|error| error.problems),
+        Err(vec![
+            Problem::Size {
+                text: "B".to_owned()
+            },
+            Problem::Size {
+                text: "C".to_owned()
+            },
+        ])
     );
 }
 
