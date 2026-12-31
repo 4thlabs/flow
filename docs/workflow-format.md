@@ -114,8 +114,8 @@ does not have it.
 
 No expression reads it: flow rebuilds from it the memory of the run, which they read.
 
-An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`: see "The
-tools".
+An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`, and
+the journal of another run too: see "The tools".
 
 `runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a list of kinds of points
 such as `["question", "finding"]`, it gives only the reports that hold a point of one of these kinds, in order, each
@@ -478,10 +478,16 @@ are no tools: the agent does not see them.
   hooks, and the name of its conversation in `X-Flow-Conversation`, of its tools: its hooks have it in their address.
   The name is encoded as in a URL, in both places, as a header holds ASCII only and a task may have another name.
   Neither is an argument of a tool, so the model never writes them, and a report never says its run. They are no
-  credential either: flow has none.
-- **`task_journal` gives the journal of the agent's own run, in parts**, as the answer of a tool has a limit too. flow
-  knows the run from `X-Flow-Run`, so an agent reads its own run only. It reads no `X-Flow-Conversation`: a read changes
-  nothing, and an agent that another task asked reads too. With neither `to` nor `points`, it gives the index from
+  credential either: flow has none. `run` of `task_journal` is an argument, which names a run to read, never the
+  agent's own.
+- **`task_journal` gives the journal of a run, in parts**, as the answer of a tool has a limit too. With no `run`, it
+  reads the agent's own, which flow knows from `X-Flow-Run`. With the name of a run, it reads that one, under way,
+  ended or cleaned, as `runs_journal` finds it, a cleaned run by the last part of its folder in `cleaned/`, such as
+  `{"run": "flow-12", "to": 40}`: an agent that takes up the work of another run reads what it did. A name that no
+  run has is refused, and the refusal names it. It only reads: the agent still reports to its own run alone, and a
+  limit on what it reads would protect nothing, as it can read the files of the runs. Its own run must still be in
+  the list. It reads no `X-Flow-Conversation`: a read changes nothing, and an agent that another task asked reads too.
+  The rest is the same for any run. With neither `to` nor `points`, it gives the index from
   `from`, 1 by default: for each entry its `n`, `from`, `at`, the task and outcome of a report, and `first`, the first
   line of its summary, of the maintainer's words or of why a conversation was lost, cut with `…` past 200 characters.
   With `to` or `points`, it gives whole entries from `from` to `to`, the last entry by default: a `to` past the last
@@ -491,7 +497,7 @@ are no tools: the agent does not see them.
   as in `?points=question&points=finding`. An answer holds 32 KiB of JSON at most, `BUDGET` in
   `src/core/src/journal.rs`, but its first item is always whole, so an entry over it comes alone and is never cut.
   `next` is then the `n` to give as `from` for the rest, with the other arguments the same; it is left out when nothing
-  is left. A range that holds no entry gives an empty part. A cleaned run is not served: its agents are gone.
+  is left. A range that holds no entry gives an empty part. An agent of a cleaned run is not served: its run is gone.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,

@@ -407,8 +407,9 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
             .collect::<Vec<_>>()
     };
 
+    // `run` of `task_journal` names a run to read: the report goes to the agent's own run alone.
     assert_eq!(arguments("task_report"), ["body"]);
-    assert_eq!(arguments("task_journal"), ["from", "points", "to"]);
+    assert_eq!(arguments("task_journal"), ["from", "points", "run", "to"]);
 
     // `points` is a list of kinds, for the agent and for the maintainer.
     let maintainer = flow.ask(Caller::Maintainer, "tools/list", json!({})).await;
@@ -905,6 +906,174 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
         .expect_err("no run");
 
     assert!(error.contains("no header `X-Flow-Run`"), "{error}");
+}
+
+/// The entries of the journal of a run, as flow wrote them, in the folder `folder` of the runs.
+fn written(place: &Place, folder: &str) -> Vec<Value> {
+    let journal = fs::read_to_string(place.path(&format!("runs/{folder}/journal.jsonl")));
+
+    journal
+        .expect("the journal")
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect()
+}
+
+/// Waits until the run `name` is in the state `state`, with the status `status`.
+async fn wait_for(flow: &Flow, name: &str, state: &str, status: &str) {
+    loop {
+        let run = json!({"run": name});
+        let shown = flow
+            .call(Caller::Maintainer, "runs_show", run)
+            .await
+            .expect("the run");
+
+        if shown["run"]["state"] == state && shown["run"]["status"] == status {
+            return;
+        }
+    }
+}
+
+/// An agent reads its own run with no `run`, and with one another run, under way, ended, then cleaned. It still
+/// reports to its own run alone.
+#[tokio::test]
+async fn an_agent_reads_the_journal_of_another_run() {
+    let place = Place::new();
+    let settings = fs::read_to_string(place.path("flow.toml")).expect("the settings");
+
+    fs::write(
+        place.path("flow.toml"),
+        settings.replace("parallel  = 1", "parallel  = 3"),
+    )
+    .expect("it writes");
+
+    for worktree in ["other", "third"] {
+        fs::create_dir(place.path(worktree)).expect("a folder");
+        place.repository(worktree);
+    }
+
+    let flow = place.serve().await;
+
+    for (subject, worktree) in [("#12", "worktree"), ("#13", "other"), ("#14", "third")] {
+        let new = json!({"body": {
+            "workflow": "small", "repo": "4thlabs/flow", "subject": subject, "brief": subject,
+            "worktree": place.path(worktree),
+        }});
+
+        flow.call(Caller::Maintainer, "runs_start", new)
+            .await
+            .expect("it is taken");
+    }
+
+    for name in ["flow-12", "flow-13", "flow-14"] {
+        wait_for(&flow, name, "Write", "working").await;
+    }
+
+    let finding = |text: &str| json!([{"kind": "finding", "text": text}]);
+    let agent = Caller::Agent(Some(("flow-12", "1-write")));
+
+    // flow-13 is under way, at its second task, and flow-14 comes to its end.
+    for (name, conversation, task, then) in [
+        ("flow-13", "1-write", "write", ("Read", "working")),
+        ("flow-14", "1-write", "write", ("Read", "working")),
+        ("flow-14", "2-read", "read", ("End", "ended")),
+    ] {
+        let done = place.report(task, "done", finding(&format!("{task} of {name}")));
+
+        flow.call(
+            Caller::Agent(Some((name, conversation))),
+            "task_report",
+            done,
+        )
+        .await
+        .expect("it is taken");
+        wait_for(&flow, name, then.0, then.1).await;
+    }
+
+    // Its own run, with no `run`: none of the others.
+    assert_eq!(
+        flow.call(agent, "task_journal", json!({"to": 99})).await,
+        Ok(json!({}))
+    );
+
+    // Another run under way, by its index and by its entries, with its points too.
+    let under_way = written(&place, "flow-13");
+    let index = flow
+        .call(agent, "task_journal", json!({"run": "flow-13"}))
+        .await
+        .expect("its index");
+
+    assert_eq!(index["index"][0]["n"], 1);
+    assert_eq!(index["index"][0]["task"], "write");
+    assert_eq!(
+        flow.call(agent, "task_journal", json!({"run": "flow-13", "to": 99}))
+            .await,
+        Ok(json!({"entries": under_way}))
+    );
+    assert_eq!(
+        flow.call(
+            agent,
+            "task_journal",
+            json!({"run": "flow-13", "points": ["finding"]})
+        )
+        .await,
+        Ok(json!({"entries": under_way}))
+    );
+
+    // One that ended, then the same once cleaned, by the name of its folder in `cleaned/`.
+    let ended = written(&place, "flow-14");
+    let read_ended = json!({"run": "flow-14", "to": 99});
+
+    assert_eq!(ended.len(), 2);
+    assert_eq!(
+        flow.call(agent, "task_journal", read_ended.clone()).await,
+        Ok(json!({"entries": ended}))
+    );
+
+    let cleaned = flow
+        .call(Caller::Maintainer, "runs_clean", json!({"run": "flow-14"}))
+        .await
+        .expect("it is cleaned");
+
+    assert!(
+        cleaned
+            .as_str()
+            .is_some_and(|folder| folder.ends_with("cleaned/flow-14")),
+        "{cleaned}"
+    );
+    assert_eq!(written(&place, "cleaned/flow-14"), ended);
+    assert_eq!(
+        flow.call(agent, "task_journal", read_ended).await,
+        Ok(json!({"entries": ended}))
+    );
+
+    // A name that no run has is refused, and named.
+    let error = flow
+        .call(agent, "task_journal", json!({"run": "flow-99"}))
+        .await
+        .expect_err("no such run");
+
+    assert!(error.contains(r#"flow has no run \"flow-99\""#), "{error}");
+
+    // The agent that read the others reports to its own run alone.
+    let done = place.report("write", "done", finding("write of flow-12"));
+
+    flow.call(agent, "task_report", done)
+        .await
+        .expect("it is taken");
+
+    let own = written(&place, "flow-12");
+
+    assert_eq!(own.len(), 1);
+    assert_eq!(
+        own[0]["report"]["points"][0]["text"], "write of flow-12",
+        "{own:?}"
+    );
+    assert_eq!(written(&place, "flow-13"), under_way);
+    assert_eq!(
+        flow.call(agent, "task_journal", json!({"to": 99})).await,
+        Ok(json!({"entries": own}))
+    );
 }
 
 /// A workflow whose task has a name that is not ASCII, as a header cannot hold it.

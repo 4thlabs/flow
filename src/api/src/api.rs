@@ -22,8 +22,11 @@ quoll::api! {
     /// What an agent does. The header `X-Flow-Run` is the name of its run, and `X-Flow-Conversation` the name of its
     /// conversation, which flow both writes in its settings: neither is an argument of a tool.
     pub group Task {
-        /// Reads the journal of your run, in parts: every report of its agents, every message of the maintainer and
-        /// every conversation lost, in order, each numbered by `n` from 1. It reads your own run only. With neither
+        /// Reads the journal of a run, in parts: every report of its agents, every message of the maintainer and
+        /// every conversation lost, in order, each numbered by `n` from 1. With no `run`, it reads your own run. With
+        /// the name of a run, it reads that one, under way, ended or cleaned, named as `runs_journal` names it: a
+        /// cleaned run by the last part of its folder in `cleaned/`. It only reads: your report still goes to your own
+        /// run alone. The rest is the same for any run. With neither
         /// `to` nor `points`, it gives the index, from the entry `from`, 1 when it is left out: for each entry its `n`,
         /// who it is from, its time, the task and outcome of a report, and `first`, the first line of its summary, of
         /// the maintainer's words or of why a conversation was lost. With `to` or `points`, it gives whole entries
@@ -33,8 +36,9 @@ quoll::api! {
         /// only, in their own order. An answer holds 32 KiB of JSON at most, and an entry is never cut: one over that
         /// comes alone. When more is left, `next` is the `n` to give as `from` for the rest, with the other arguments
         /// the same. A range that holds no entry gives an empty part.
-        GET "/journal?from={from}&to={to}&points={points}" => journal(
-            header("X-Flow-Run") run: String,
+        GET "/journal?run={run}&from={from}&to={to}&points={points}" => journal(
+            header("X-Flow-Run") own: String,
+            run: Option<String>,
             from: Option<i64>,
             to: Option<i64>,
             points: Vec<String>,
