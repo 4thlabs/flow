@@ -109,8 +109,8 @@ jobs:
           name: page
           path: web/dist
 
-  # The UI, in src/ui: its code for the web and that of flow-map, linted, then its page, which nsh's CLI builds, kept as the artifact
-  # `ui-page` for who wants to open it. The UI has no window of its own yet, so nothing here links GTK.
+  # The UI, in src/ui: its code for the web and that of flow-map, linted, then its page, which nsh's CLI builds, kept as
+  # the artifact `ui-page` for who wants to open it. The UI has no window of its own yet, so nothing here links GTK.
   ui:
     name: the UI for the web
     runs-on: ubuntu-latest

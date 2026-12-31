@@ -1,5 +1,5 @@
-//! What the tests give the UI: made-up runs and workflows, and a scene that draws the shell on them, as the stream would
-//! give them.
+//! What the tests give the UI: made-up runs and workflows, and a scene that draws the shell on them, as the stream
+//! would give them.
 
 use flow_api::{
     Parallel, Run, Status, Theme, WorkflowAsk, WorkflowDetail, WorkflowState, WorkflowTask,
@@ -12,6 +12,7 @@ use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root_with};
 
 use crate::components::map;
+use crate::fonts;
 use crate::shell::shell;
 use crate::store::{self, Feed};
 
@@ -169,6 +170,9 @@ pub(crate) struct SceneProps {
     pub(crate) workflows: Vec<WorkflowDetail>,
     /// A workflow whose map is drawn alone in place of the shell, with no run.
     pub(crate) alone: Option<WorkflowDetail>,
+    /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
+    /// start: until it is pressed, the text is in the platform's font.
+    pub(crate) fonts: bool,
 }
 
 /// Props that only the test sets, from Rust: no JS sees the scene.
@@ -194,8 +198,8 @@ impl Props for SceneProps {
     }
 }
 
-/// The shell, drawn with the theme of flow, on what the test gives the store, and the button that changes the runs; or
-/// the map of a workflow alone.
+/// The shell, drawn with the theme of flow, on what the test gives the store, or the map of a workflow alone; and the
+/// buttons that change the runs and register the fonts, when the test asks for them.
 pub(crate) struct Scene;
 
 impl Component for Scene {
@@ -205,44 +209,56 @@ impl Component for Scene {
     fn view(props: SceneProps, _: Scope<NoEvent>) -> impl IntoElement {
         provide_context(Theme::default());
 
-        if let Some(workflow) = props.alone {
-            return map(&workflow).into_element();
-        }
+        let content = if let Some(workflow) = props.alone {
+            map(&workflow).into_element()
+        } else {
+            store::set_runs(props.runs);
+            store::set_workflows(props.workflows);
 
-        store::set_runs(props.runs);
-        store::set_workflows(props.workflows);
+            if let Some(parallel) = props.parallel {
+                store::set_parallel(parallel);
+            }
 
-        if let Some(parallel) = props.parallel {
-            store::set_parallel(parallel);
-        }
-
-        store::set_feed(props.feed);
-
-        let Some(then) = props.then else {
-            return shell().into_element();
+            store::set_feed(props.feed);
+            shell().into_element()
         };
+        let change = props.then.map(|then| {
+            button()
+                .accessibility_label("Change the runs")
+                .on_press(move |_: &()| store::set_runs(then.clone()))
+                .child(text("Change the runs"))
+        });
+        let register = props.fonts.then(|| {
+            button()
+                .accessibility_label("Register the fonts")
+                .on_press(|_: &()| fonts::register())
+                .child(text("Register the fonts"))
+        });
+
+        if change.is_none() && register.is_none() {
+            return content;
+        }
 
         view()
             .flex_1()
-            .child(shell())
-            .child(
-                button()
-                    .accessibility_label("Change the runs")
-                    .on_press(move |_: &()| store::set_runs(then.clone()))
-                    .child(text("Change the runs")),
-            )
+            .child(content)
+            .children(change)
+            .children(register)
             .into_element()
     }
 }
 
-/// The scene on a headless engine, with `props`, in a window of the size of the mock-up.
-pub(crate) fn start(props: SceneProps) -> Headless {
+/// The engine's settings for the scene with `props`, in a window of the size of the mock-up.
+pub(crate) fn config(props: SceneProps) -> EngineConfig {
     let root = windowed_root_with::<Scene>(move || props.clone());
-
     let mut config = EngineConfig::new(root);
 
     // The size of the mock-up: the runs and the open run side by side.
     config.viewport = size(px(1440.0), px(1080.0));
+    config
+}
 
-    Headless::start(config).expect("the scene starts")
+/// The scene on a headless engine, with `props`.
+pub(crate) fn start(props: SceneProps) -> Headless {
+    Headless::start(config(props)).expect("the scene starts")
 }

@@ -191,7 +191,8 @@ cargo test -p flow-ui
 
 `scene::Scene` provides flow's theme, gives the store made-up runs, the places and where the stream is, then draws the
 shell. Given other runs, it draws a button `Change the runs` too, which gives them to the store as the stream would.
-Given a workflow `alone`, it draws its map in place of the shell. The made-up workflows are `scene::workflow`, which
+Given a workflow `alone`, it draws its map in place of the shell. Given `fonts`, it draws a button `Register the fonts`,
+which registers the fonts of the UI as the app does at its start. The made-up workflows are `scene::workflow`, which
 the made-up runs follow, and `scene::row`, states in a row.
 `scene::start` mounts it at the size of the mock-up, 1440 by 1080, and the test presses, types and reads what is on the
 screen. Every made-up run comes from the one function `scene::run`. `tests/app.rs` mounts the root itself, with no flow
@@ -209,6 +210,10 @@ cargo test -p flow-server --test page
 `src/server/tests/remote.rs` as `flow window --server` does, on a flow that starts after the window: each is a process
 of its own, as the client the UI is launched with is a static. Neither needs GTK: they mount the UI on the headless
 engine.
+
+The headless engine measures every family alike, each character 0.55 of the size of its font. The test that the map is
+measured again in the fonts of the UI starts the scene from `scene::config` with an engine of its own, a tenth wider in
+Overpass.
 
 The code for the web is linked with this lint, with flow-map, which the UI draws, and without `--all-targets`, as
 nsh's headless engine is not built for the web:
