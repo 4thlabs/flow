@@ -35,6 +35,7 @@ you asked for read it and found no `high`. A review that you ask about a part, w
 that part: when you ask the last one, say that the work is done, else report and let the review of the end read it.
 
 The first line of `summary` is the title of the pull request, and the rest its description: the parts, and what was
-decided. Give each `departure`, the developer's too, and each `follow_up`.
+decided. Give each `departure`, the developer's too, and each `follow_up`: all those of the run, as the pull request
+lists those of your last report alone.
 
 Questions: in {{run.language}}.

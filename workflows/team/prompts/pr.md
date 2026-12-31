@@ -9,9 +9,11 @@ The title of the pull request is the first line of this, and its description the
 The description then says what the reviews found, each `departure` and `follow_up`, and the points left open. The
 maintainer reads it before the merge. Open no issue for them.
 
-- What the reviews found, each `departure` and each `follow_up` of the run: read them in its journal with the tool
-  `task_journal`, one call for each kind, with `points` set to `finding`, then `departure`, then `follow_up`, and
-  `from` set to the `next` of the part until no `next` is left. The findings are those of the reports of `review`.
+- Each `departure` and each `follow_up` of the lead, which gives the developer's too:
+  {{last.lead.points('departure') + last.lead.points('follow_up')}}
+- What the reviews found, and each `follow_up` that a review or the architect gave: read them in the journal of the run
+  with the tool `task_journal`, one call for each kind, with `points` set to `finding`, then `follow_up`, and `from` set
+  to the `next` of the part until no `next` is left. The findings are those of the reports of `review`.
 - The points left open, what the last review found, which read the last commit: {{last.review.points('finding')}}
 
 Also:
