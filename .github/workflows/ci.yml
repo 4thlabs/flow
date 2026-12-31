@@ -107,6 +107,50 @@ jobs:
           name: page
           path: web/dist
 
+  # The UI, in src/ui: its code for the web, linted, then its page, which nsh's CLI builds, kept as the artifact
+  # `ui-page` for who wants to open it. The UI has no window of its own yet, so nothing here links GTK.
+  ui:
+    name: the UI for the web
+    runs-on: ubuntu-latest
+    # The version, the digest of its nsh-linux-x86_64.tar.gz and the nsh-* dependencies of src/ui/Cargo.toml change
+    # together.
+    env:
+      NSH_VERSION: 0.12.0
+      NSH_SHA256: 51bfac1ad4a0cda659142aa786fb90de2f141ef26c8c93571348c13a9a693cb0
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup update stable --no-self-update && rustup default stable && rustup target add wasm32-unknown-unknown
+      # The root's target, where the lint builds, and src/ui's, where nsh builds the page.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32
+          workspaces: |
+            . -> target
+            src/ui -> target
+      # The version src/ui/Cargo.toml pins with `=`: nsh runs the `wasm-bindgen` CLI of that version on the page.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      # nsh's CLI, from its release, checked against the digest pinned above: an asset replaced in the release fails.
+      - run: |
+          mkdir -p "$RUNNER_TEMP/nsh"
+          cd "$RUNNER_TEMP/nsh"
+          curl -fsSLO "https://github.com/longbridge/nsh/releases/download/v$NSH_VERSION/nsh-linux-x86_64.tar.gz"
+          echo "$NSH_SHA256  nsh-linux-x86_64.tar.gz" | sha256sum -c
+          tar -xzf nsh-linux-x86_64.tar.gz
+          echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+      # Without `--all-targets`: nsh's headless engine, which the tests run on, is not built for the web.
+      - run: cargo clippy -p flow-ui --target wasm32-unknown-unknown --locked -- -D warnings
+      # The version of Cargo.toml, which flow-ui inherits from the workspace: nsh.json writes none.
+      - run: |
+          version="$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "flow-ui") | .version')"
+          nsh package --target web --out dist --app-version "$version"
+        working-directory: src/ui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ui-page
+          path: src/ui/dist
+
   # The binaries of a commit of main whose checks pass: for each machine, an archive of the program, its page and the
   # workflows of `workflows/`.
   binaries:

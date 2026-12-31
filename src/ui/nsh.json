@@ -1,0 +1,7 @@
+{
+  "name": "flow",
+  "id": "io.github.fourthlabs.flow",
+  "rust": ".",
+  "root": "App",
+  "appearance": "dark"
+}

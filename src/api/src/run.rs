@@ -91,6 +91,15 @@ pub enum Status {
     Stopped,
 }
 
+impl Status {
+    /// Whether the run takes one of the places of [`Parallel`]: it does while its agent is at work, and while it is
+    /// paused, as it keeps its own. A run that asks takes none.
+    #[must_use]
+    pub fn takes_place(&self) -> bool {
+        matches!(self, Self::Working | Self::Paused { .. })
+    }
+}
+
 impl fmt::Display for Status {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -100,6 +109,30 @@ impl fmt::Display for Status {
             Self::Paused { why } => write!(f, "paused ({why})"),
             Self::Ended => f.write_str("ended"),
             Self::Stopped => f.write_str("stopped"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_at_work_or_paused_takes_a_place() {
+        let paused = Status::Paused {
+            why: "a limit".to_owned(),
+        };
+
+        assert!(Status::Working.takes_place());
+        assert!(paused.takes_place());
+
+        for status in [
+            Status::Queued,
+            Status::Asking,
+            Status::Ended,
+            Status::Stopped,
+        ] {
+            assert!(!status.takes_place(), "{status}");
         }
     }
 }

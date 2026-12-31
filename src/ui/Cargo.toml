@@ -1,0 +1,29 @@
+[package]
+name = "flow-ui"
+description = "The UI of flow in nsh, native and web from one source: its theme and its frame."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+# The runs that the frame shows, and the theme it is drawn with.
+flow-api = { path = "../api", default-features = false }
+# What a font that the platform refuses says: the text falls back to the platform's font.
+log = { version = "0.4", default-features = false }
+# The button of a run's card, which has no look of its own.
+nsh-base = { version = "0.12.0", default-features = false }
+# The views, their styles, the signals and the window.
+nsh-core = { version = "0.12.0", default-features = false }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# The glue's version: nsh runs the `wasm-bindgen` CLI of this one on the web runtime.
+wasm-bindgen = { version = "=0.2.130", default-features = false }
+
+[dev-dependencies]
+# The engine that the headless tests mount the frame on.
+nsh-engine = { version = "0.12.0", default-features = false }
+# The headless tests: they press, type and read what is on the screen.
+nsh-testing = { version = "0.12.0", default-features = false }
+
+[lints]
+workspace = true

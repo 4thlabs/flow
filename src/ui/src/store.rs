@@ -1,0 +1,93 @@
+//! The state of the UI that flow gives, and the run open in it. Its signal stays private: the views read and change it
+//! through these functions, which track it where they are read. A global is per surface, so each test has its own.
+
+use flow_api::{Parallel, Run};
+use nsh_core::prelude::*;
+
+/// Where the stream of the runs is. The UI's own: flow does not send it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "the second part of #118 sets `Live` and `Lost` from the stream, and only the tests do here"
+    )
+)]
+pub(crate) enum Feed {
+    /// The stream is not answered yet, or the runs not read yet.
+    #[default]
+    Connecting,
+    /// The runs are read, and their changes come.
+    Live,
+    /// The stream failed, for this reason: it is called again after a wait.
+    Lost(String),
+}
+
+/// The runs as flow gives them, its places, where their stream is, and the name of the run open.
+#[derive(Debug, Clone, Default)]
+struct Store {
+    runs: Vec<Run>,
+    parallel: Option<Parallel>,
+    feed: Feed,
+    opened: Option<String>,
+}
+
+fn store() -> Signal<Store> {
+    global::<Store>()
+}
+
+/// The runs, in the order flow gives them.
+pub(crate) fn runs() -> Vec<Run> {
+    store().with(|store| store.runs.clone())
+}
+
+/// The places of flow, or none while it has not said them.
+pub(crate) fn parallel() -> Option<Parallel> {
+    store().with(|store| store.parallel)
+}
+
+/// Where the stream of the runs is.
+pub(crate) fn feed() -> Feed {
+    store().with(|store| store.feed.clone())
+}
+
+/// The run open, or none: none either once it has left the runs, so that a run that leaves the list closes.
+pub(crate) fn open_run() -> Option<Run> {
+    store().with(|store| {
+        let name = store.opened.as_deref()?;
+
+        store.runs.iter().find(|run| run.name == name).cloned()
+    })
+}
+
+/// Opens the run named `name`. Opening only reads, so it works while the stream is lost.
+pub(crate) fn open(name: String) {
+    store().update(|store| store.opened = Some(name));
+}
+
+/// Sets the runs, as flow gives them.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the second part of #118 sets it from the stream")
+)]
+pub(crate) fn set_runs(runs: Vec<Run>) {
+    store().update(|store| store.runs = runs);
+}
+
+/// Sets the places of flow.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the second part of #118 sets it from the stream")
+)]
+pub(crate) fn set_parallel(parallel: Parallel) {
+    store().update(|store| store.parallel = Some(parallel));
+}
+
+/// Sets where the stream of the runs is.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the second part of #118 sets it from the stream")
+)]
+pub(crate) fn set_feed(feed: Feed) {
+    store().update(|store| store.feed = feed);
+}

@@ -1,1 +1,4 @@
 target/
+# What nsh's CLI writes in the UI's folder: its caches and the page.
+src/ui/.nsh/
+src/ui/dist/
