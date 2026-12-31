@@ -658,6 +658,22 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     let reports = questions.as_array().expect("a list");
 
     assert!(!reports.is_empty(), "{questions}");
+
+    // A lone text is a list of one kind, and a kind with a comma is refused.
+    let lone = json!({"run": "flow-12", "points": "question"});
+
+    assert_eq!(
+        flow.call(Caller::Maintainer, "runs_journal", lone).await,
+        Ok(questions.clone())
+    );
+
+    let joined = json!({"run": "flow-12", "points": "question,finding"});
+    let error = flow
+        .call(Caller::Maintainer, "runs_journal", joined)
+        .await
+        .expect_err("a comma");
+
+    assert!(error.contains("Give each kind apart"), "{error}");
     assert!(reports.iter().all(|entry| {
         let points = entry["report"]["points"].as_array().expect("points");
 
@@ -853,6 +869,24 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
         .expect("the findings");
 
     assert_eq!(findings, json!({"entries": [written[0], written[1]]}));
+
+    // A lone text is a list of one kind, as a prompt may write it, and a kind with a comma is refused.
+    let lone = flow
+        .call(
+            agent,
+            "task_journal",
+            json!({"from": 1, "to": 2, "points": "finding"}),
+        )
+        .await;
+
+    assert_eq!(lone, Ok(findings));
+
+    let error = flow
+        .call(agent, "task_journal", json!({"points": "question,finding"}))
+        .await
+        .expect_err("a comma");
+
+    assert!(error.contains("Give each kind apart"), "{error}");
 
     // Two kinds, over several parts: each entry once, with its points in their order, and none with a note only.
     let two = parts(&flow, agent, json!({"points": ["question", "finding"]})).await;

@@ -145,10 +145,34 @@ pub fn with_points(entries: Vec<Entry>, kinds: &[String]) -> Vec<Entry> {
     kept.collect()
 }
 
-/// The part of `entries` that `task_journal` gives, from the entry `from` on, 1 when it is `None`. With neither `to` nor
-/// a kind of `points`, it is the index; else whole entries up to `to`, the last one when it is `None`, and with kinds
-/// only the reports that [`with_points`] keeps. It takes them in order while its JSON stays within [`BUDGET`], and the first one
-/// always, so that nothing is cut inside an entry. Its `next` is where the rest starts.
+/// What is wrong in `kinds`, the kinds of points that a read of the journal takes, `None` when nothing is. A kind
+/// written with a comma, as `question,finding`, holds several, which go apart in the list: no kind has a comma, so it
+/// would match nothing, and the agent would take an empty answer for no point.
+pub fn kinds_problem(kinds: &[String]) -> Option<String> {
+    let joined: Vec<&String> = kinds.iter().filter(|kind| kind.contains(',')).collect();
+
+    if joined.is_empty() {
+        return None;
+    }
+
+    let written: Vec<String> = joined.iter().map(|kind| format!("{kind:?}")).collect();
+    let apart: Vec<String> = joined
+        .iter()
+        .flat_map(|kind| kind.split(','))
+        .map(|kind| format!("{:?}", kind.trim()))
+        .collect();
+
+    Some(format!(
+        "a kind of point holds a comma: {}. Give each kind apart, as [{}]",
+        written.join(", "),
+        apart.join(", ")
+    ))
+}
+
+/// The part of `entries` that `task_journal` gives, from the entry `from` on, 1 when it is `None`. With neither `to`
+/// nor a kind of `points`, it is the index; else whole entries up to `to`, the last one when it is `None`, and with
+/// kinds only the reports that [`with_points`] keeps. It takes them in order while its JSON stays within [`BUDGET`],
+/// and the first one always, so that nothing is cut inside an entry. Its `next` is where the rest starts.
 pub fn part(
     entries: Vec<Entry>,
     from: Option<i64>,
@@ -360,7 +384,7 @@ pub(crate) fn is_finished(outcome: Outcome) -> bool {
 mod tests {
     use flow_api::{Outcome, Point, Report, Said};
 
-    use super::{BUDGET, Entry, Journal, JournalPart, Line, MAINTAINER, What, part};
+    use super::{BUDGET, Entry, Journal, JournalPart, Line, MAINTAINER, What, kinds_problem, part};
 
     /// The entry `n`, a report of `task` whose summary is `summary`, with a point of each kind of `kinds`.
     fn report(n: i64, task: &str, summary: &str, kinds: &[&str]) -> Entry {
@@ -594,6 +618,19 @@ mod tests {
 
         assert_eq!(part.entries, [report(2, "write", "Two.", &["question"])]);
         assert_eq!(part.next, None);
+    }
+
+    #[test]
+    fn a_kind_with_a_comma_is_wrong() {
+        assert_eq!(kinds_problem(&kinds(&["question", "finding"])), None);
+        assert_eq!(kinds_problem(&[]), None);
+        assert_eq!(
+            kinds_problem(&kinds(&["question,finding", "reply", "a, b"])).as_deref(),
+            Some(concat!(
+                r#"a kind of point holds a comma: "question,finding", "a, b". "#,
+                r#"Give each kind apart, as ["question", "finding", "a", "b"]"#,
+            ))
+        );
     }
 
     /// An entry with both kinds comes once, with its points in their order, and one with a third kind only is left out.

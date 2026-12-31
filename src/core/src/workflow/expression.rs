@@ -528,8 +528,8 @@ impl<'a, 'l, 'f> Walk<'a, 'l, 'f> {
         }
     }
 
-    /// What `r.points('a', 'b')` gives: the points of kinds that the workflow declares, of a report or of each report of
-    /// a list, and with no kind all their points.
+    /// What `r.points('a', 'b')` gives: the points of kinds that the workflow declares, of a report or of each report
+    /// of a list, and with no kind all their points.
     fn points_of(&mut self, call: &CallExpr, values: &[Shape]) -> Shape {
         let points = Shape::list(Object::Point);
 

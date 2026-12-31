@@ -1,5 +1,6 @@
 //! What the handlers share.
 
+use flow_core::journal;
 use flow_core::run::RunError;
 use http::StatusCode;
 use quoll::{Error, Result};
@@ -24,4 +25,12 @@ pub(crate) fn refused(error: RunError) -> Error {
 
 pub(crate) fn no_run(name: &str) -> Error {
     Error::not_found(format!("flow has no run {name:?}"))
+}
+
+/// Refuses kinds of points that a read of the journal cannot take, as `journal::kinds_problem` finds them.
+pub(crate) fn kinds_of_points(kinds: &[String]) -> Result<()> {
+    match journal::kinds_problem(kinds) {
+        Some(problem) => Err(Error::new(StatusCode::UNPROCESSABLE_ENTITY, problem)),
+        None => Ok(()),
+    }
 }

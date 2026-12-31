@@ -8,7 +8,7 @@ use http::StatusCode;
 use quoll::{Error, Response, Result};
 
 use crate::App;
-use crate::utils::{no_run, refused, to_its_end};
+use crate::utils::{kinds_of_points, no_run, refused, to_its_end};
 
 impl RunsServer for App {
     async fn join(&self, terminal: String) -> Result<Response<Vec<String>>> {
@@ -85,6 +85,8 @@ impl RunsServer for App {
     }
 
     async fn journal(&self, name: String, points: Vec<String>) -> Result<Response<Vec<Entry>>> {
+        kinds_of_points(&points)?;
+
         let journal = self.runs.journal(&name, &points).await;
         let entries = journal.ok_or_else(|| no_run(&name))?.map_err(refused)?;
 

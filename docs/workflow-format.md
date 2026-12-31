@@ -333,15 +333,15 @@ What the maintainer said: {{all.maintainer}}
   `{{ run.stateless ? last.write : [] }}`, and reads the rest of the journal with `task_journal`: a prompt says so.
 - **A prompt gives one report of a task at most**, the last one, such as `last.write`, and the points that are still
   open: those of the last reports, or of the reports since one that the loop comes back to, such as
-  `all.check.since(last.write).points('finding')`. The journal grows with the run, and a prompt has 120 KiB at most,
-  as "The agents" says, so a prompt that gives each report would stop a long run, and one that gives the points of
-  every report grows with the run as it does. The rest of the journal the agent reads with `task_journal`, which its
-  prompt names, and the points of the whole run with its `points`, one kind or more in one call. The simulation fails
-  a prompt that gives two reports of the same task, such as `all.write`, `{{all}}` or `all.write.map(r, r.summary)`
-  once the task has reported twice: see "The cases". It counts reports, not points: a point carries no marker, and a window such
-  as `since(last.write)` lawfully gives points of several reports of one task, so the workflow keeps them to what is
-  open. `previous` and `last.write` are one report only while `write` has answered no question since its step; after an
-  answer they are two, and the simulation fails the prompt.
+  `all.check.since(last.write).points('finding')`. The journal grows with the run, and a prompt has 120 KiB at most, as
+  "The agents" says, so a prompt that gives each report would stop a long run, and one that gives the points of every
+  report grows with the run as it does. The rest of the journal the agent reads with `task_journal`, which its prompt
+  names, and the points of the whole run with its `points`, one kind or more in one call. The simulation fails a prompt
+  that gives two reports of the same task, such as `all.write`, `{{all}}` or `all.write.map(r, r.summary)` once the task
+  has reported twice: see "The cases". It counts reports, not points: a point carries no marker, and a window such as
+  `since(last.write)` lawfully gives points of several reports of one task, so the workflow keeps them to what is open.
+  `previous` and `last.write` are one report only while `write` has answered no question since its step; after an answer
+  they are two, and the simulation fails the prompt.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
@@ -494,7 +494,9 @@ are no tools: the agent does not see them.
   entry reads to the end. With `points`, a list of kinds, it gives only the reports that hold a point of one of them,
   each once, with its points of those kinds only, in their order, as `runs_journal` does: an empty list is none. A
   call writes it as a list, such as `{"to": 40, "points": ["question", "finding"]}`, and the query repeats its key,
-  as in `?points=question&points=finding`. An answer holds 32 KiB of JSON at most, `BUDGET` in
+  as in `?points=question&points=finding`; a lone text is a list of one kind. A kind with a comma, such as
+  `"question,finding"`, is refused, with a 422 that says to give each kind apart: no kind has one, and it would match
+  nothing, both here and in `runs_journal`. An answer holds 32 KiB of JSON at most, `BUDGET` in
   `src/core/src/journal.rs`, but its first item is always whole, so an entry over it comes alone and is never cut.
   `next` is then the `n` to give as `from` for the rest, with the other arguments the same; it is left out when nothing
   is left. A range that holds no entry gives an empty part. An agent of a cleaned run is not served: its run is gone.

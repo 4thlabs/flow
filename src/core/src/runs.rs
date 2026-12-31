@@ -403,8 +403,8 @@ impl<R: Runner> Runs<R> {
     }
 
     /// The journal of the run `name`: one of the list, else one cleaned, in `cleaned/`, named as its folder there. With
-    /// kinds in `points`, only the reports that [`journal::with_points`] keeps. `None` when there is no such run: a name
-    /// that is not one plain part of a path is none, so no file out of `cleaned/` is read.
+    /// kinds in `points`, only the reports that [`journal::with_points`] keeps. `None` when there is no such run: a
+    /// name that is not one plain part of a path is none, so no file out of `cleaned/` is read.
     ///
     /// # Errors
     ///

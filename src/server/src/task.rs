@@ -7,7 +7,7 @@ use flow_core::workflow::Given;
 use quoll::{Response, Result};
 
 use crate::App;
-use crate::utils::{no_run, refused, to_its_end};
+use crate::utils::{kinds_of_points, no_run, refused, to_its_end};
 
 impl TaskServer for App {
     async fn report(
@@ -49,6 +49,8 @@ impl TaskServer for App {
         to: Option<i64>,
         points: Vec<String>,
     ) -> Result<Response<JournalPart>> {
+        kinds_of_points(&points)?;
+
         // The caller's own run is of the list: an agent has no run once it is cleaned. Not with the lock of the run,
         // which waits for the turn of this agent to end while it sends a prompt: the agent would wait for itself.
         let Some(name) = run else {

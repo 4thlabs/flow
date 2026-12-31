@@ -262,11 +262,11 @@ keys.detail = "text?: What shows it."
 
 - **A state does a task, then takes the first line of `next` whose `if` holds.** The last line has none.
 - **An `if` is a [CEL](https://cel.dev) expression on the memory that flow keeps of the run**: `report`, the one that
-  comes, `previous`, the one that led to the state, `last.<task>` and `all.<task>`, and your messages in `last.maintainer` and
-  `all.maintainer`. `xs.since(r)` gives those of a list that came after `r`, `latest(a, b)` the one that came last, and
-  `xs.points('a', 'b')` the points of these kinds of every report of a list, in the order of the journal, and
-  `xs.points()` all of them. flow rebuilds it from the journal. Every task ends with the same form of report: an outcome, a
-  summary, and points such as a `finding` or a `question`.
+  comes, `previous`, the one that led to the state, `last.<task>` and `all.<task>`, and your messages in
+  `last.maintainer` and `all.maintainer`. `xs.since(r)` gives those of a list that came after `r`, `latest(a, b)` the
+  one that came last, and `xs.points('a', 'b')` the points of these kinds of every report of a list, in the order of the
+  journal, and `xs.points()` all of them. flow rebuilds it from the journal. Every task ends with the same form of
+  report: an outcome, a summary, and points such as a `finding` or a `question`.
 - **`[points]` declares the kinds of points**, with their keys and what they mean: flow tells the agents, and refuses
   any other. `question` is flow's own.
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{last.check.points('finding')}}`, as the last report of
