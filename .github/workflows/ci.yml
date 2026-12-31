@@ -131,12 +131,6 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: wasm-bindgen-cli@0.2.130
-      # The page's runtime may compile C for wasm32 with the runner's LLVM, whose clang and llvm-ar are on the PATH
-      # under their versioned names alone: the newest is taken.
-      - run: |
-          llvm="$(ls -d /usr/lib/llvm-*/bin | sort -V | tail -n 1)"
-          echo "CC_wasm32_unknown_unknown=$llvm/clang" >> "$GITHUB_ENV"
-          echo "AR_wasm32_unknown_unknown=$llvm/llvm-ar" >> "$GITHUB_ENV"
       # nsh's CLI, from its release, checked against the digest pinned above: an asset replaced in the release fails.
       - run: |
           mkdir -p "$RUNNER_TEMP/nsh"

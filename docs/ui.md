@@ -118,8 +118,6 @@ Building the page takes, beside Rust:
 
 - the target `wasm32-unknown-unknown`, from `rustup target add wasm32-unknown-unknown`;
 - the `wasm-bindgen` CLI 0.2.130, the version that `src/ui/Cargo.toml` pins with `=`, which nsh runs on the page;
-- a clang with its `llvm-ar`, as a dependency of nsh compiles C for wasm32. When they are not on the `PATH` under these
-  names, `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown` name them;
 - nsh's CLI 0.12.0, from its [release](https://github.com/longbridge/nsh/releases/tag/v0.12.0);
 - `jq`, which reads the version below.
 
