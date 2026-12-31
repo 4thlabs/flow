@@ -656,7 +656,7 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let worktree = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = listener.local_addr().expect("its address");
-    let prompt = format!("Run `curl -s http://{address}/first`, then stop.");
+    let prompt = format!("Run `curl -s http://{address}/first`.");
 
     fs::write(desk.path("prompt.md"), prompt).expect("it writes");
 
@@ -673,8 +673,9 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     };
     let terminal = orca.start(start).await.expect("it starts");
     let found = orca.find(start.worktree, start.conversation).await;
-    let message = format!("Then run `curl -s http://{address}/second`.");
-    // At once: an agent that has not begun would lose it.
+    let message = format!("Then run `curl -s http://{address}/second`, then stop.");
+    // At once: an agent that has not begun would lose it. It reads the message with its prompt, before its first
+    // command, so a prompt that said to stop after `/first` would tell it not to run `/second`.
     let sent = orca.send(&terminal, &message).await;
     // Its first command waits for the answer of `called`.
     let at_work = orca.is_at_rest(&terminal).await;
