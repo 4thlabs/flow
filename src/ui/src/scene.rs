@@ -1,6 +1,7 @@
 //! What the tests give the UI: made-up runs, and a scene that draws the shell on them, as the stream would give them.
 
 use flow_api::{Parallel, Run, Status, Theme};
+use nsh_base::button;
 use nsh_core::element::{AnyValue, NoEvent, PropError, PropSpec, Props, Slot, TsTypes};
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
@@ -43,6 +44,9 @@ pub(crate) struct SceneProps {
     pub(crate) runs: Vec<Run>,
     pub(crate) parallel: Option<Parallel>,
     pub(crate) feed: Feed,
+    /// The runs that the button `Change the runs` gives the store, as the stream would: no button without them. The
+    /// test thread cannot reach the engine's signals, so a press is its way in.
+    pub(crate) then: Option<Vec<Run>>,
 }
 
 /// Props that only the test sets, from Rust: no JS sees the scene.
@@ -68,7 +72,7 @@ impl Props for SceneProps {
     }
 }
 
-/// The shell alone, drawn with the theme of flow, on what the test gives the store.
+/// The shell, drawn with the theme of flow, on what the test gives the store, and the button that changes the runs.
 pub(crate) struct Scene;
 
 impl Component for Scene {
@@ -85,7 +89,20 @@ impl Component for Scene {
 
         store::set_feed(props.feed);
 
-        shell()
+        let Some(then) = props.then else {
+            return shell().into_element();
+        };
+
+        view()
+            .flex_1()
+            .child(shell())
+            .child(
+                button()
+                    .accessibility_label("Change the runs")
+                    .on_press(move |_: &()| store::set_runs(then.clone()))
+                    .child(text("Change the runs")),
+            )
+            .into_element()
     }
 }
 

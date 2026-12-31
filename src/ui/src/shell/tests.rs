@@ -95,6 +95,29 @@ fn a_press_opens_a_run() -> Result<(), String> {
 }
 
 #[test]
+fn a_run_that_leaves_the_list_closes() -> Result<(), String> {
+    let then = runs()
+        .into_iter()
+        .filter(|run| run.name != "api-6")
+        .collect();
+    let mut app = start(SceneProps {
+        runs: runs(),
+        feed: Feed::Live,
+        then: Some(then),
+        ..SceneProps::default()
+    });
+
+    app.wait_for("label:api-6, Stopped")?;
+    app.press("label:api-6, Stopped")?;
+    app.wait_for("text:fix-login")?;
+    app.press("label:Change the runs")?;
+    app.wait_for("text:Open a run to see it here.")?;
+
+    assert!(!app.shows("fix-login"));
+    Ok(())
+}
+
+#[test]
 fn a_run_that_waits_has_an_edge_in_attention_and_the_open_one_in_text() -> Result<(), String> {
     let theme = Theme::default();
     let mut app = start(SceneProps {
@@ -187,6 +210,7 @@ fn the_places_taken_are_those_of_the_runs_at_work_and_paused() -> Result<(), Str
         runs: runs(),
         parallel: Some(parallel),
         feed: Feed::Live,
+        ..SceneProps::default()
     });
 
     app.wait_for("text:2 of 3 places taken")
