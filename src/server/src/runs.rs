@@ -1,17 +1,19 @@
 //! What the maintainer does.
 
-use flow_api::{Entry, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
+use flow_api::{Change, JournalPart, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
 use flow_core::channel::ChannelError;
+use flow_core::journal::moment;
 use flow_core::run::Opening;
 use flow_core::{Channel, OpeningError, Run, Runner};
+use futures_util::stream;
 use http::StatusCode;
-use quoll::{Error, Response, Result};
+use quoll::{Error, Events, Response, Result};
 
-use crate::App;
-use crate::utils::{kinds_of_points, no_run, refused, to_its_end};
+use crate::utils::{no_run, refused, to_its_end};
+use crate::{App, User};
 
 impl RunsServer for App {
-    async fn join(&self, terminal: String) -> Result<Response<Vec<String>>> {
+    async fn join(&self, _: &User, terminal: String) -> Result<Response<Vec<String>>> {
         let failed = |error: ChannelError| Error::new(StatusCode::CONFLICT, error.to_string());
         let mut names = Vec::new();
 
@@ -25,7 +27,7 @@ impl RunsServer for App {
         Ok(Response::new(names))
     }
 
-    async fn start(&self, new: NewRun) -> Result<Response<RunView>> {
+    async fn start(&self, _: &User, new: NewRun) -> Result<Response<RunView>> {
         let app = self.clone();
         let wrong =
             |error: OpeningError| Error::new(StatusCode::UNPROCESSABLE_ENTITY, error.to_string());
@@ -46,11 +48,11 @@ impl RunsServer for App {
         .await
     }
 
-    async fn parallel(&self) -> Result<Response<Parallel>> {
+    async fn parallel(&self, _: &User) -> Result<Response<Parallel>> {
         Ok(Response::new(self.runs.parallel().await))
     }
 
-    async fn set_parallel(&self, count: Option<u32>) -> Result<Response<Parallel>> {
+    async fn set_parallel(&self, _: &User, count: Option<u32>) -> Result<Response<Parallel>> {
         let app = self.clone();
 
         to_its_end(async move {
@@ -61,7 +63,7 @@ impl RunsServer for App {
         .await
     }
 
-    async fn list(&self) -> Result<Response<Vec<RunView>>> {
+    async fn list(&self, _: &User) -> Result<Response<Vec<RunView>>> {
         let mut views = Vec::new();
 
         // One cleaned meanwhile is no longer there.
@@ -74,7 +76,7 @@ impl RunsServer for App {
         Ok(Response::new(views))
     }
 
-    async fn show(&self, name: String) -> Result<Response<RunDetail>> {
+    async fn show(&self, _: &User, name: String) -> Result<Response<RunDetail>> {
         let run = self.run(&name).await?;
         Ok(Response::new(RunDetail {
             run: view(&name, &run),
@@ -84,16 +86,18 @@ impl RunsServer for App {
         }))
     }
 
-    async fn journal(&self, name: String, points: Vec<String>) -> Result<Response<Vec<Entry>>> {
-        kinds_of_points(&points)?;
-
-        let journal = self.runs.journal(&name, &points).await;
-        let entries = journal.ok_or_else(|| no_run(&name))?.map_err(refused)?;
-
-        Ok(Response::new(entries))
+    async fn journal(
+        &self,
+        _: &User,
+        name: String,
+        from: Option<i64>,
+        to: Option<i64>,
+        points: Vec<String>,
+    ) -> Result<Response<JournalPart>> {
+        self.journal_part(&name, true, from, to, &points).await
     }
 
-    async fn say(&self, name: String, words: String) -> Result<Response<RunView>> {
+    async fn say(&self, _: &User, name: String, words: String) -> Result<Response<RunView>> {
         let app = self.clone();
 
         to_its_end(async move {
@@ -107,6 +111,7 @@ impl RunsServer for App {
 
     async fn restart(
         &self,
+        _: &User,
         name: String,
         state: Option<String>,
         words: Option<String>,
@@ -125,7 +130,7 @@ impl RunsServer for App {
         .await
     }
 
-    async fn stop(&self, name: String) -> Result<Response<RunView>> {
+    async fn stop(&self, _: &User, name: String) -> Result<Response<RunView>> {
         let app = self.clone();
 
         to_its_end(async move {
@@ -137,7 +142,7 @@ impl RunsServer for App {
         .await
     }
 
-    async fn clean(&self, name: String) -> Result<Response<String>> {
+    async fn clean(&self, _: &User, name: String) -> Result<Response<String>> {
         let app = self.clone();
 
         to_its_end(async move {
@@ -147,6 +152,19 @@ impl RunsServer for App {
             Ok(Response::new(folder.display().to_string()))
         })
         .await
+    }
+
+    async fn events(&self, _: &User) -> Result<Response<Events<Change>>> {
+        // Before the answer: what the client reads once it has it is no older than the stream.
+        let changes = self.runs.changes();
+        // It ends once the client is too late, or flow stops: the client then reads everything again.
+        let changes = stream::unfold(changes, async |mut changes| {
+            let change = changes.recv().await.ok()?;
+
+            Some((change, changes))
+        });
+
+        Ok(Response::new(Events::new(changes)))
     }
 }
 
@@ -160,5 +178,6 @@ fn view<R: Runner>(name: &str, run: &Run<R>) -> RunView {
         subject: opening.subject.to_string(),
         state: run.state().to_owned(),
         status: run.status().clone(),
+        since: moment(run.since()),
     }
 }

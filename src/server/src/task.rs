@@ -1,13 +1,12 @@
 //! What an agent does.
 
 use flow_api::{JournalPart, Report, TaskServer};
-use flow_core::journal;
 use flow_core::runner::decode_conversation;
 use flow_core::workflow::Given;
 use quoll::{Response, Result};
 
 use crate::App;
-use crate::utils::{kinds_of_points, no_run, refused, to_its_end};
+use crate::utils::{no_run, refused, to_its_end};
 
 impl TaskServer for App {
     async fn report(
@@ -49,26 +48,17 @@ impl TaskServer for App {
         to: Option<i64>,
         points: Vec<String>,
     ) -> Result<Response<JournalPart>> {
-        kinds_of_points(&points)?;
-
-        // The caller's own run is of the list: an agent has no run once it is cleaned. Not with the lock of the run,
-        // which waits for the turn of this agent to end while it sends a prompt: the agent would wait for itself.
+        // The caller's own run is of the list: an agent has no run once it is cleaned.
         let Some(name) = run else {
-            let entries = self.runs.entries(&own).await.ok_or_else(|| no_run(&own))?;
-
-            return Ok(Response::new(journal::part(entries, from, to, &points)));
+            return self.journal_part(&own, false, from, to, &points).await;
         };
 
         if !self.runs.names().contains(&own) {
             return Err(no_run(&own));
         }
 
-        // Another run is read as `runs_journal` reads it, with no lock either, a cleaned one too: a read changes
-        // nothing.
-        let journal = self.runs.journal(&name, &[]).await;
-        let entries = journal.ok_or_else(|| no_run(&name))?.map_err(refused)?;
-
-        Ok(Response::new(journal::part(entries, from, to, &points)))
+        // Another run is read as `runs_journal` reads it, a cleaned one too: a read changes nothing.
+        self.journal_part(&name, true, from, to, &points).await
     }
 }
 

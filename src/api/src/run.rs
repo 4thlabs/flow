@@ -44,6 +44,23 @@ pub struct Run {
     pub state: String,
     /// What it does there.
     pub status: Status,
+    /// Since when it is in its status, in RFC 3339 to the second, such as `2026-12-23T10:04:05Z`.
+    pub since: String,
+}
+
+/// What changed in the runs. It carries no state: the client reads again what changed, and reads everything once it
+/// has lost the stream, as it may have missed a change meanwhile.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Change {
+    /// The run `name` changed: a report, its state, its status, words of the user, a run put in the queue, one
+    /// that ended, or one that was cleaned. The client reads it again: when it is not found, it has left the list.
+    Run {
+        /// Its name.
+        name: String,
+    },
+    /// The number of the runs that work at once changed.
+    Parallel,
 }
 
 /// A run, with what its agents said last.

@@ -1,8 +1,11 @@
-//! The routes. Each one of `Api` is an MCP tool, whose description is its doc: the agents get those of `Task`, and the
-//! maintainer those of the other groups. The doc of the api goes to both. `Page` is what the page of a browser reads.
+//! The routes. Each one of `Api` is a route over HTTP, for the UI, and an MCP tool, for the session of the user,
+//! whose description is its doc: one handler for both. Those of `Agents` are the tools of the agents only. `Page` is the
+//! document that the page of a browser is written from.
+
+use quoll::Events;
 
 use crate::{
-    Entry, JournalPart, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary,
+    Change, JournalPart, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary,
 };
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
@@ -16,8 +19,86 @@ pub const CONVERSATION: &str = "X-Flow-Conversation";
 
 quoll::api! {
     /// flow takes issues through workflows, with a team of coding agents. The session of the maintainer starts with
-    /// `runs_join`, which says how to use it.
+    /// `runs_join`, which says how to use it. Each tool of the runs takes flow's token, which the MCP settings of flow
+    /// send in the header `Authorization`, as `Bearer <token>`.
     pub api Api = "/api" { Workflows };
+
+    /// What the maintainer does.
+    #[auth(Bearer)]
+    pub group Runs {
+        /// Has flow write to your session from now on, when a run asks, is paused or ends: do not poll. A run that ended
+        /// waits for the maintainer until `runs_clean`. Call it before
+        /// you start a run, and again when `ORCA_TERMINAL_HANDLE` has changed, such as after a restart of Orca. Gives the
+        /// runs that wait for the maintainer, the user of your session. Their questions come to you: show each one in
+        /// full, and never answer in their place. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
+        POST "/join" => join(terminal: String) -> Vec<String>;
+        /// Puts a run in the queue, on an issue or on an instruction, given in its `brief`. It starts as soon as there
+        /// is a place, so you can give many at once. Join first, else nobody is told of its questions. A subject can
+        /// have several runs: `flow-12`, then `flow-12-2`. For an issue that spans several repositories, start one run
+        /// in each, with the same issue, and say in each brief the part that it takes.
+        POST "/runs" => start(run: NewRun) -> Run;
+        /// How many runs work at once.
+        GET "/parallel" => parallel() -> Parallel;
+        /// Changes how many runs work at once, from now on and after flow restarts. With no `count`, it is the number of
+        /// the settings again. A smaller one stops no run, and 0 only keeps the queue from going on.
+        PUT "/parallel?count={count}" => set_parallel(count: Option<u32>) -> Parallel;
+        /// Every run, the ended ones too.
+        GET "/runs" => list() -> Vec<Run>;
+        /// A run, with the last report of its agents and the questions that wait for the maintainer.
+        GET "/runs/{run}" => show(run: String) -> RunDetail;
+        /// Reads the journal of a run, under way, ended or cleaned, in parts: every report of its agents, every message
+        /// of the user and every conversation lost, in order, each numbered by `n` from 1, as flow wrote them. It
+        /// summarizes nothing. A cleaned run is named as `runs_clean` named its folder: the last part of the folder that
+        /// it gave. With neither `to` nor `points`, it gives the index, from the entry `from`, 1 when it is left out: for
+        /// each entry its `n`, who it is from, its time, the task and outcome of a report, and `first`, the first line of
+        /// its summary, of the user's words or of why a conversation was lost. With `to` or `points`, it gives
+        /// whole entries instead, with `at`, the time flow wrote each one, when it has one, from `from` to `to`, the last
+        /// entry when it is left out: a `to` past the last entry reads to the end. With `points`, a list of kinds of
+        /// points such as `["question", "finding"]`, it gives only the reports of that range that hold a point of one of
+        /// these kinds, in order, each once, with its points of those kinds only, in their own order. An answer holds
+        /// 32 KiB of JSON at most, and an entry is never cut: one over that comes alone. When more is left, `next` is the
+        /// `n` to give as `from` for the rest, with the other arguments the same. A range that holds no entry gives an
+        /// empty part.
+        GET "/runs/{run}/journal?from={from}&to={to}&points={points}" => journal(
+            run: String,
+            from: Option<i64>,
+            to: Option<i64>,
+            points: Vec<String>,
+        ) -> JournalPart;
+        /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
+        /// works. `body` is the maintainer's words, as they are. A paused run goes on with them when its agent is still
+        /// there, or keeps its conversation: a new process of the agent then goes on with it, and reads them first. Else
+        /// they are refused, and the run needs `runs_restart`. Words with nothing but blanks are refused too.
+        POST "/runs/{run}/say" => say(run: String, words: String) -> Run;
+        /// Starts the task of a paused run again, or goes on from its report when the task was done. An agent that keeps
+        /// its conversation goes on with it, in a new process. Another has a new conversation: while the one of the task is
+        /// still there, `runs_say` keeps what it knows. With a `state` of its
+        /// workflow, the run goes on at that state instead, with its journal, and does its task there: its agent is
+        /// stopped first, when one is at work, asks or is paused, and a run that ended goes back to the queue, at the place
+        /// it had in its order, and goes on in its worktree, so in its pull request. `body` is then the maintainer's words, as they are, for the agents: why
+        /// the run goes there. Only a stopped run is refused.
+        POST "/runs/{run}/restart?state={state}"
+            => restart(run: String, state: Option<String>, words: Option<String>) -> Run;
+        /// Stops a run and its agents for good, so only when the maintainer says to. Its branch, its worktree and its
+        /// pull request stay.
+        POST "/runs/{run}/stop" => stop(run: String) -> Run;
+        /// The end of a run that ended or was stopped, once the maintainer is done with it: flow removes the worktree that
+        /// it made, without force, and the run leaves every list. Its folder, with its journal, is kept in `cleaned/`, in
+        /// the folder of the runs. A worktree with changes in no commit stays, and the run with it; a worktree of the
+        /// maintainer is never removed. A run that flow could not read is cleaned too, from the worktree that its file
+        /// names. Gives the folder where its journal is kept.
+        POST "/runs/{run}/clean" => clean(run: String) -> String;
+        /// Each change of the runs from now on, for the UI: no tool. It carries no state: subscribe, then read what is
+        /// needed. The stream ends when the client is too late for the changes that flow keeps, or flow stops: the
+        /// client then reads everything again.
+        GET "/events" => events() -> Events<Change>;
+    }
+}
+
+quoll::api! {
+    /// flow gives you a task of a run. Report it with `task_report`, and read the journal of your run, or of another one,
+    /// with `task_journal`.
+    pub api Agents = "/agent";
 
     /// What an agent does. The header `X-Flow-Run` is the name of its run, and `X-Flow-Conversation` the name of its
     /// conversation, which flow both writes in its settings: neither is an argument of a tool.
@@ -51,65 +132,12 @@ quoll::api! {
             report: Report,
         ) -> String;
     }
-
-    /// What the maintainer does.
-    pub group Runs {
-        /// Has flow write to your session from now on, when a run asks, is paused or ends: do not poll. A run that ended
-        /// waits for the maintainer until `runs_clean`. Call it before
-        /// you start a run, and again when `ORCA_TERMINAL_HANDLE` has changed, such as after a restart of Orca. Gives the
-        /// runs that wait for the maintainer, the user of your session. Their questions come to you: show each one in
-        /// full, and never answer in their place. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
-        POST "/join" => join(terminal: String) -> Vec<String>;
-        /// Puts a run in the queue, on an issue or on an instruction, given in its `brief`. It starts as soon as there
-        /// is a place, so you can give many at once. Join first, else nobody is told of its questions. A subject can
-        /// have several runs: `flow-12`, then `flow-12-2`. For an issue that spans several repositories, start one run
-        /// in each, with the same issue, and say in each brief the part that it takes.
-        POST "/runs" => start(run: NewRun) -> Run;
-        /// How many runs work at once.
-        GET "/parallel" => parallel() -> Parallel;
-        /// Changes how many runs work at once, from now on and after flow restarts. With no `count`, it is the number of
-        /// the settings again. A smaller one stops no run, and 0 only keeps the queue from going on.
-        PUT "/parallel?count={count}" => set_parallel(count: Option<u32>) -> Parallel;
-        /// Every run, the ended ones too.
-        GET "/runs" => list() -> Vec<Run>;
-        /// A run, with the last report of its agents and the questions that wait for the maintainer.
-        GET "/runs/{run}" => show(run: String) -> RunDetail;
-        /// The journal of a run, under way, ended or cleaned: every report of its agents, every message of the
-        /// maintainer, and each conversation of an agent that was lost, in order, as flow wrote them, with `at`, the
-        /// time flow wrote each one, when it has one. It summarizes nothing. With `points`, a list of kinds of points
-        /// such as `["question", "finding"]`, it gives only the reports that hold a point of one of these kinds, in
-        /// order, each once, with its points of those kinds only, in their own order, over the whole run. A cleaned run
-        /// is named as `runs_clean` named its folder: the last part of the folder that it gave.
-        GET "/runs/{run}/journal?points={points}"
-            => journal(run: String, points: Vec<String>) -> Vec<Entry>;
-        /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
-        /// works. `body` is the maintainer's words, as they are. A paused run goes on with them when its agent is still
-        /// there, or keeps its conversation: a new process of the agent then goes on with it, and reads them first. Else
-        /// they are refused, and the run needs `runs_restart`. Words with nothing but blanks are refused too.
-        POST "/runs/{run}/say" => say(run: String, words: String) -> Run;
-        /// Starts the task of a paused run again, or goes on from its report when the task was done. An agent that keeps
-        /// its conversation goes on with it, in a new process. Another has a new conversation: while the one of the task is
-        /// still there, `runs_say` keeps what it knows. With a `state` of its
-        /// workflow, the run goes on at that state instead, with its journal, and does its task there: its agent is
-        /// stopped first, when one is at work, asks or is paused, and a run that ended goes back to the queue, at the place
-        /// it had in its order, and goes on in its worktree, so in its pull request. `body` is then the maintainer's words, as they are, for the agents: why
-        /// the run goes there. Only a stopped run is refused.
-        POST "/runs/{run}/restart?state={state}"
-            => restart(run: String, state: Option<String>, words: Option<String>) -> Run;
-        /// Stops a run and its agents for good, so only when the maintainer says to. Its branch, its worktree and its
-        /// pull request stay.
-        POST "/runs/{run}/stop" => stop(run: String) -> Run;
-        /// The end of a run that ended or was stopped, once the maintainer is done with it: flow removes the worktree that
-        /// it made, without force, and the run leaves every list. Its folder, with its journal, is kept in `cleaned/`, in
-        /// the folder of the runs. A worktree with changes in no commit stays, and the run with it; a worktree of the
-        /// maintainer is never removed. A run that flow could not read is cleaned too, from the worktree that its file
-        /// names. Gives the folder where its journal is kept.
-        POST "/runs/{run}/clean" => clean(run: String) -> String;
-    }
 }
 
 quoll::group! {
-    /// The workflows, for the maintainer and the page.
+    /// The workflows, for the user and the page. They take the token, and the page of a browser reads them with
+    /// none.
+    #[auth(Bearer, optional)]
     pub group Workflows {
         /// The workflows that a run can take, with what each one is for.
         GET "/workflows" => list() -> Vec<WorkflowSummary>;
@@ -119,7 +147,6 @@ quoll::group! {
 }
 
 quoll::api! {
-    /// What the page of flow reads. Its routes only read: flow asks for no password, and a page of any site may send to
-    /// it.
+    /// What the page of flow reads, which `Api` serves: this api is only the document that the page is written from.
     pub api Page = "/api" { Workflows };
 }

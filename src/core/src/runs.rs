@@ -7,10 +7,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-use flow_api::{Entry, Parallel, WorkflowDetail, WorkflowSummary};
+use flow_api::{Change, Entry, Parallel, WorkflowDetail, WorkflowSummary};
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
-use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
+use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, broadcast, watch};
 
 use crate::journal::{self, Journal};
 use crate::news::News;
@@ -43,6 +43,8 @@ pub struct Runs<R: Runner> {
     apart: Mutex<BTreeMap<String, Apart>>,
     /// The runs that were over and that flow could not read: the maintainer can still clean them.
     unread: Mutex<BTreeSet<String>>,
+    /// Where each change is told, once it is written: a run tells its own.
+    changes: broadcast::Sender<Change>,
 }
 
 type Shared<R> = Arc<AsyncMutex<Run<R>>>;
@@ -94,6 +96,9 @@ const CLEANED: &str = "cleaned";
 
 /// A run that went wrong, by its name, and why.
 pub type Failure = (String, RunError);
+
+/// How many changes wait for a reader that is late, before it loses the first ones: it then reads everything again.
+const CHANGES: usize = 256;
 
 /// The time before flow looks again at an agent, when the runner could not tell how it is, or not for sure.
 const AGAIN: Duration = Duration::from_secs(60);
@@ -150,11 +155,13 @@ impl<R: Runner> Runs<R> {
             news,
             apart: Mutex::default(),
             unread: Mutex::new(left_out.iter().map(|(name, _)| name.clone()).collect()),
+            changes: broadcast::channel(CHANGES).0,
         };
 
-        for (name, run) in opened {
+        for (name, mut run) in opened {
             let (at_work, told) = (run.at_work(), mark(&run));
 
+            run.tell_changes(runs.changes.clone(), name.clone());
             runs.map_apart().insert(name.clone(), Apart::of(&run));
 
             let run = Arc::new(AsyncMutex::new(run));
@@ -191,7 +198,7 @@ impl<R: Runner> Runs<R> {
             opening,
             earlier,
         );
-        let run = match created.await {
+        let mut run = match created.await {
             Ok(run) => run,
             Err(error) => {
                 // It is empty when nothing of the run was written. The error to tell is the first one.
@@ -202,6 +209,7 @@ impl<R: Runner> Runs<R> {
         };
         let (at_work, told) = (run.at_work(), mark(&run));
 
+        run.tell_changes(self.changes.clone(), name.clone());
         self.map_apart().insert(name.clone(), Apart::of(&run));
 
         let shared = Arc::new(AsyncMutex::new(run));
@@ -209,6 +217,7 @@ impl<R: Runner> Runs<R> {
 
         self.watch(&name, &shared, at_work, told);
         self.map().insert(name.clone(), shared);
+        self.changed(&name);
         self.moved.notify_one();
         Ok((name, held))
     }
@@ -430,8 +439,24 @@ impl<R: Runner> Runs<R> {
 
         kept.map_err(in_file(&file))?;
         places.wanted = wanted;
+
+        let _ = self.changes.send(Change::Parallel);
+
         self.moved.notify_one();
         Ok(places.parallel())
+    }
+
+    /// Each change of the runs from now on, once it is written: a reader that reads everything after it subscribed misses
+    /// none. One that is late by more changes than flow keeps loses the first ones, and is told so.
+    pub fn changes(&self) -> broadcast::Receiver<Change> {
+        self.changes.subscribe()
+    }
+
+    /// Tells that the run `name` changed. With nobody to read it, nobody needs it.
+    fn changed(&self, name: &str) {
+        let _ = self.changes.send(Change::Run {
+            name: name.to_owned(),
+        });
     }
 
     /// The name of each run, in order.
@@ -446,24 +471,18 @@ impl<R: Runner> Runs<R> {
         Some(run.lock_owned().await)
     }
 
-    /// The journal of the run `name`: one of the list, else one cleaned, in `cleaned/`, named as its folder there. With
-    /// kinds in `points`, only the reports that [`journal::with_points`] keeps. `None` when there is no such run: a
-    /// name that is not one plain part of a path is none, so no file out of `cleaned/` is read.
+    /// The journal of the run `name`: one of the list, else one cleaned, in `cleaned/`, named as its folder there. `None`
+    /// when there is no such run: a name that is not one plain part of a path is none, so no file out of `cleaned/` is
+    /// read.
     ///
     /// # Errors
     ///
     /// When the journal of a cleaned run cannot be read, or is wrong.
-    pub async fn journal(
-        &self,
-        name: &str,
-        points: &[String],
-    ) -> Option<Result<Vec<Entry>, RunError>> {
-        let entries = match self.entries(name).await {
-            Some(entries) => Ok(entries),
-            None => self.cleaned_journal(name).await?,
-        };
-
-        Some(entries.map(|entries| journal::with_points(entries, points)))
+    pub async fn journal(&self, name: &str) -> Option<Result<Vec<Entry>, RunError>> {
+        match self.entries(name).await {
+            Some(entries) => Some(Ok(entries)),
+            None => self.cleaned_journal(name).await,
+        }
     }
 
     /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list. It does not wait for the
@@ -577,6 +596,7 @@ impl<R: Runner> Runs<R> {
             self.map().remove(name);
             self.map_apart().remove(name);
             self.set_unread().remove(name);
+            self.changed(name);
             Ok(put_away)
         };
 

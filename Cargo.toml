@@ -13,7 +13,7 @@ missing_docs = "warn"
 
 [workspace.dependencies]
 # The contract: its routes, the server's traits, and the client.
-quoll = { git = "https://github.com/4thlabs/quoll", tag = "v0.18.0" }
+quoll = { git = "https://github.com/4thlabs/quoll", tag = "v0.20.0" }
 
 # The config of `cargo quoll`, run from the root, its paths relative to it. The contract's binary writes the document of
 # the page's routes, and orval the page's TypeScript from it, both gitignored.

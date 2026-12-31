@@ -4,6 +4,7 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::time::SystemTime;
 
 pub use flow_api::{Entry, JournalPart, Line, What};
 use flow_api::{Outcome, Report};
@@ -24,6 +25,22 @@ const FIRST: usize = 200;
 
 /// What a [`JournalPart`] holds besides its items, and more: its braces, the name of its list, and `next`.
 const FRAME: usize = 64;
+
+/// `at` in RFC 3339 to the second, such as `2026-12-23T10:04:05Z`, as an entry of the journal tells when it was written.
+/// A moment out of the years that it can write is given as the nearest one that it can.
+pub fn moment(at: SystemTime) -> String {
+    let at = Timestamp::try_from(at).unwrap_or_else(|_| match at < SystemTime::UNIX_EPOCH {
+        true => Timestamp::MIN,
+        false => Timestamp::MAX,
+    });
+
+    format!("{at:.0}")
+}
+
+/// The moment `at` of an entry, `None` when it is not one that [`moment`] writes.
+pub(crate) fn read_moment(at: &str) -> Option<SystemTime> {
+    SystemTime::try_from(at.parse::<Timestamp>().ok()?).ok()
+}
 
 /// The journal of a run, kept in a file with one entry on each line.
 #[derive(Debug)]
@@ -79,7 +96,7 @@ impl Journal {
         let entry = Entry {
             n: self.entries.len() as i64 + 1,
             from: from.into(),
-            at: Some(format!("{:.0}", Timestamp::now())),
+            at: Some(moment(SystemTime::now())),
             what,
         };
         let mut line = serde_json::to_vec(&entry)?;

@@ -1,12 +1,19 @@
 //! Runs the program, with a made-up `orca`, and calls its tools as an agent and as the maintainer.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use flow_api::{Api, CONVERSATION, Page, RUN};
+use flow_api::{
+    Agents, Api, ApiClient, CONVERSATION, Change, NewRun, Page, Parallel, RUN, RunDetail,
+    Runs as _, Status,
+};
 use flow_core::journal::BUDGET;
+use futures_util::{Stream, StreamExt};
+use quoll::client::{self, Followed};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Child;
@@ -47,13 +54,19 @@ language  = 'French'
 orca      = './orca'
 ";
 
-/// The folders of a test: the settings, a workflow and a worktree.
-struct Place(TempDir);
+/// The folders of a test: the settings, a workflow and a worktree, and the token whose hash the settings hold.
+struct Place {
+    folder: TempDir,
+    token: String,
+}
 
 /// Who calls flow.
 #[derive(Debug, Clone, Copy)]
 enum Caller<'a> {
+    /// The session of the user, which sends the token.
     Maintainer,
+    /// A session at the tools of the user, which sends this `Authorization`, such as `Bearer <token>`, or none.
+    Session(Option<&'a str>),
     /// An agent, which says its run and its conversation if they are given.
     Agent(Option<(&'a str, &'a str)>),
 }
@@ -62,18 +75,25 @@ enum Caller<'a> {
 struct Flow {
     program: Child,
     url: String,
+    /// The second address, of the UI alone, when the settings ask for it.
+    remote: Option<String>,
+    token: String,
 }
 
 impl Place {
     fn new() -> Self {
-        let place = Self(tempfile::tempdir().expect("a folder"));
+        let (token, line) = made_token();
+        let place = Self {
+            folder: tempfile::tempdir().expect("a folder"),
+            token,
+        };
         let orca = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/orca.sh");
         fs::create_dir_all(place.path("workflows/small")).expect("a folder");
         fs::create_dir(place.path("worktree")).expect("a folder");
         std::os::unix::fs::symlink(orca, place.path("orca")).expect("a link");
 
         for (file, text) in [
-            ("flow.toml", SETTINGS),
+            ("flow.toml", format!("{line}\n{SETTINGS}").as_str()),
             ("workflows/small/workflow.toml", WORKFLOW),
             (
                 "workflows/small/write.md",
@@ -107,7 +127,27 @@ impl Place {
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.0.path().join(name)
+        self.folder.path().join(name)
+    }
+
+    /// Adds `text` at the end of the settings.
+    fn add_settings(&self, text: &str) {
+        let file = self.path("flow.toml");
+        let settings = fs::read_to_string(&file).expect("the settings");
+
+        fs::write(&file, format!("{settings}{text}")).expect("it writes");
+    }
+
+    /// Takes the hash of the token out of the settings: flow then has none.
+    fn forget_token(&self) {
+        let file = self.path("flow.toml");
+        let settings = fs::read_to_string(&file).expect("the settings");
+        let kept: Vec<&str> = settings
+            .lines()
+            .filter(|line| !line.starts_with("token_hash"))
+            .collect();
+
+        fs::write(&file, kept.join("\n")).expect("it writes");
     }
 
     /// Runs git in the folder `worktree` of the place.
@@ -140,8 +180,13 @@ impl Place {
             .expect("it starts");
         let mut log = BufReader::new(program.stderr.take().expect("its log")).lines();
 
+        let mut remote = None;
         let url = loop {
             let line = log.next_line().await.expect("UTF-8").expect("it listens");
+
+            if let Some((_, url)) = line.split_once("the UI of flow is also at ") {
+                remote = Some(url.trim_end_matches("/api").to_owned());
+            }
 
             if let Some((_, url)) = line.split_once("the tools of flow are at ") {
                 break url.trim_end_matches("/mcp").to_owned();
@@ -150,7 +195,12 @@ impl Place {
 
         // The program goes on writing its log, to nobody.
         tokio::spawn(async move { while let Ok(Some(_)) = log.next_line().await {} });
-        Flow { program, url }
+        Flow {
+            program,
+            url,
+            remote,
+            token: self.token.clone(),
+        }
     }
 
     fn report(&self, task: &str, outcome: &str, points: Value) -> Value {
@@ -168,11 +218,45 @@ impl Place {
 }
 
 impl Flow {
+    /// How many sockets the program listens on: those of its descriptors that the kernel's tables of TCP say listen.
+    fn listening(&self) -> usize {
+        let pid = self.program.id().expect("it runs");
+        let descriptors = fs::read_dir(format!("/proc/{pid}/fd")).expect("its descriptors");
+        let sockets: BTreeSet<String> = descriptors
+            .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+            .filter_map(|link| {
+                let inode = link.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?;
+
+                Some(inode.to_owned())
+            })
+            .collect();
+        let tables = ["tcp", "tcp6"].map(|table| {
+            fs::read_to_string(format!("/proc/{pid}/net/{table}")).expect("the table")
+        });
+
+        tables
+            .iter()
+            .flat_map(|table| table.lines().skip(1))
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            // `0A` is the state of a socket that listens, and the tenth field its inode.
+            .filter(|fields| fields.get(3) == Some(&"0A"))
+            .filter(|fields| fields.get(9).is_some_and(|inode| sockets.contains(*inode)))
+            .count()
+    }
+
+    /// The client of the api, as the UI calls it, with `token`.
+    fn ui(&self, token: &str) -> ApiClient {
+        let ui = client::builder().with(client::bearer(token));
+
+        ui.build::<Api>(&*self.url).expect("a client")
+    }
+
     /// The result of `method`, for `caller`.
     async fn ask(&self, caller: Caller<'_>, method: &str, params: Value) -> Value {
-        let path = match caller {
-            Caller::Agent(_) => "/agent/mcp",
-            Caller::Maintainer => "/mcp",
+        let (path, token) = match caller {
+            Caller::Agent(_) => ("/agent/mcp", None),
+            Caller::Maintainer => ("/mcp", Some(format!("Bearer {}", self.token))),
+            Caller::Session(authorization) => ("/mcp", authorization.map(str::to_owned)),
         };
         let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
         let mut request = reqwest::Client::new()
@@ -183,6 +267,10 @@ impl Flow {
 
         if let Caller::Agent(Some((run, conversation))) = caller {
             request = request.header(RUN, run).header(CONVERSATION, conversation);
+        }
+
+        if let Some(authorization) = token {
+            request = request.header("authorization", authorization);
         }
 
         let answer = request.send().await.expect("it answers");
@@ -575,17 +663,25 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         json!({"n": last["n"], "from": "maintainer", "state": "Write", "words": "Write it again."})
     );
 
-    // Its journal, as flow wrote it, with the time of each entry.
-    let entries = flow
+    // Its journal, as flow wrote it, with the time of each entry: its index, then whole entries.
+    let index = flow
         .call(Caller::Maintainer, "runs_journal", run.clone())
+        .await
+        .expect("the index");
+    let whole = json!({"run": "flow-12", "to": 999});
+    let entries = flow
+        .call(Caller::Maintainer, "runs_journal", whole.clone())
         .await
         .expect("the journal");
     let written: Vec<Value> = journal
         .lines()
         .map(|line| serde_json::from_str(line).expect("JSON"))
         .collect();
-    let entries = entries.as_array().expect("a list");
+    let lines = index["index"].as_array().expect("an index");
+    let entries = entries["entries"].as_array().expect("a list");
 
+    assert_eq!(lines.len(), written.len());
+    assert_eq!(index["next"], Value::Null);
     assert_eq!(*entries, written);
     assert!(
         entries.iter().all(|entry| entry["at"].is_string()),
@@ -645,18 +741,18 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     // Its journal is still read, from `cleaned/`, and with the points of a kind only.
     let cleaned = flow
-        .call(Caller::Maintainer, "runs_journal", run.clone())
+        .call(Caller::Maintainer, "runs_journal", whole)
         .await
         .expect("the journal of a cleaned run");
 
-    assert_eq!(cleaned.as_array(), Some(entries));
+    assert_eq!(cleaned["entries"].as_array(), Some(entries));
 
     let questions = json!({"run": "flow-12", "points": ["question"]});
     let questions = flow
         .call(Caller::Maintainer, "runs_journal", questions)
         .await
         .expect("the questions");
-    let reports = questions.as_array().expect("a list");
+    let reports = questions["entries"].as_array().expect("a list");
 
     assert!(!reports.is_empty(), "{questions}");
 
@@ -733,13 +829,13 @@ fn add_reports(place: &Place, name: &str, summaries: &[String]) {
     fs::write(&kept, run.to_string()).expect("it writes");
 }
 
-/// Every part that `task_journal` gives to `agent` with `arguments`, from the first, by following `next`.
-async fn parts(flow: &Flow, agent: Caller<'_>, mut arguments: Value) -> Vec<Value> {
+/// Every part that the tool `tool` gives to `caller` with `arguments`, from the first, by following `next`.
+async fn parts(flow: &Flow, caller: Caller<'_>, tool: &str, mut arguments: Value) -> Vec<Value> {
     let mut parts = Vec::new();
 
     loop {
         let part = flow
-            .call(agent, "task_journal", arguments.clone())
+            .call(caller, tool, arguments.clone())
             .await
             .expect("a part");
         let next = part["next"].clone();
@@ -818,7 +914,7 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
     let size = |part: &Value| part.to_string().len();
 
     // The index, with no argument.
-    let index = parts(&flow, agent, json!({})).await;
+    let index = parts(&flow, agent, "task_journal", json!({})).await;
     let lines: Vec<&Value> = index
         .iter()
         .flat_map(|part| part["index"].as_array().expect("an index"))
@@ -838,7 +934,7 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
 
     // Then whole entries: each part within the budget, but for the big one, alone.
     let last = written.len();
-    let whole = parts(&flow, agent, json!({"to": last})).await;
+    let whole = parts(&flow, agent, "task_journal", json!({"to": last})).await;
     let entries: Vec<Value> = whole
         .iter()
         .flat_map(|part| part["entries"].as_array().expect("entries").clone())
@@ -858,6 +954,16 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
     }
 
     assert!(whole.iter().any(|part| size(part) > BUDGET));
+
+    // The user reads it in the same parts.
+    for (arguments, expected) in [
+        (json!({"run": "flow-12"}), &index),
+        (json!({"run": "flow-12", "to": last}), &whole),
+    ] {
+        let theirs = parts(&flow, Caller::Maintainer, "runs_journal", arguments).await;
+
+        assert_eq!(theirs, *expected);
+    }
 
     // A kind of point, within a range.
     let findings = flow
@@ -890,7 +996,13 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
     assert!(error.contains("Give each kind apart"), "{error}");
 
     // Two kinds, over several parts: each entry once, with its points in their order, and none with a note only.
-    let two = parts(&flow, agent, json!({"points": ["question", "finding"]})).await;
+    let two = parts(
+        &flow,
+        agent,
+        "task_journal",
+        json!({"points": ["question", "finding"]}),
+    )
+    .await;
     let entries: Vec<Value> = two
         .iter()
         .flat_map(|part| part["entries"].as_array().expect("entries").clone())
@@ -1309,27 +1421,28 @@ async fn a_page_of_a_browser_is_refused() {
 
     assert_eq!(hook.send().await.expect("it answers").status(), 403);
 
-    // The routes of the tools are not served, as they would not refuse it, but those of the page, which only read.
-    let paths = |document| {
-        let document = serde_json::to_value(document).expect("it is JSON");
+    // The page reads routes that ask for no token, and that only read.
+    let document = serde_json::to_value(Page::openapi()).expect("it is JSON");
 
-        document["paths"].as_object().expect("the paths").clone()
-    };
-    let page = paths(Page::openapi());
-
-    for (path, methods) in &page {
+    for (path, methods) in document["paths"].as_object().expect("the paths") {
         let methods: Vec<_> = methods.as_object().expect("its methods").keys().collect();
 
         assert_eq!(methods, ["get"], "{path}");
     }
 
-    for path in paths(Api::openapi())
-        .keys()
-        .filter(|path| !page.contains_key(*path))
-    {
-        let route = reqwest::get(format!("{}{path}", flow.url)).await;
+    // The routes of the agents are tools only: they take no token.
+    let document = serde_json::to_value(Agents::openapi()).expect("it is JSON");
+    let paths = document["paths"].as_object().expect("the paths").keys();
 
-        assert_eq!(route.expect("it answers").status(), 404, "{path}");
+    for path in paths.chain(&["/api/report".to_owned(), "/api/journal".to_owned()]) {
+        for request in [
+            reqwest::Client::new().get(format!("{}{path}", flow.url)),
+            reqwest::Client::new().post(format!("{}{path}", flow.url)),
+        ] {
+            let answer = request.send().await.expect("it answers");
+
+            assert_eq!(answer.status(), 404, "{path}");
+        }
     }
 }
 
@@ -1419,30 +1532,681 @@ fn wrong_settings_are_refused() {
     let place = Place::new();
     let file = place.path("flow.toml");
     let right = fs::read_to_string(&file).expect("the settings");
+    let hash = right.lines().next().expect("the line of the hash");
 
-    for (from, to, expected) in [
+    let without_hash = right.replace(&format!("{hash}\n"), "");
+    let ui = "\n[ui]\nlisten = '127.0.0.1:0'\n";
+    let hosts =
+        "hosts = ['https://flow.example.com', 'flow.example.com:443', 'flow.example.com']\n";
+
+    for (settings, expected) in [
         (
-            "127.0.0.1:0",
-            "0.0.0.0:0",
-            "other machines could reach flow",
+            right.replace("127.0.0.1:0", "0.0.0.0:0"),
+            vec!["other machines could reach flow"],
         ),
-        ("language", "langage", "unknown field `langage`"),
         (
-            "parallel  = 1",
-            "parallel  = 1\npage = 'nowhere'",
-            "`page` has no",
+            right.replace(hash, "token_hash = 'abc'"),
+            vec![
+                "`token_hash` is the SHA-256 of the token, in 64 hex digits: `flow token` gives one",
+            ],
+        ),
+        (
+            right.replace("language", "langage"),
+            vec!["unknown field `langage`"],
+        ),
+        (
+            right.replace("parallel  = 1", "parallel  = 1\npage = 'nowhere'"),
+            vec!["`page` has no"],
+        ),
+        (
+            format!("{without_hash}{ui}"),
+            vec!["`[ui]` needs `token_hash`"],
+        ),
+        (
+            format!("{right}{ui}").replace("127.0.0.1:0", "127.0.0.1:4999"),
+            vec!["`ui.listen` is the `listen` of flow"],
+        ),
+        // Each problem is told.
+        (
+            format!("{right}{ui}{hosts}"),
+            vec![
+                "`ui.hosts` takes names of host alone, with no scheme, port or path: \"https://flow.example.com\"",
+                "\"flow.example.com:443\" is not one",
+            ],
         ),
     ] {
-        fs::write(&file, right.replace(from, to)).expect("it writes");
+        fs::write(&file, &settings).expect("it writes");
 
         let mut program = Command::new(env!("CARGO_BIN_EXE_flow"));
         let output = program.arg("serve").arg(&file).output().expect("it runs");
         let error = String::from_utf8(output.stderr).expect("UTF-8");
 
-        assert!(!output.status.success());
-        assert!(error.contains(expected), "{error}");
+        assert!(!output.status.success(), "{settings}");
+
+        for expected in expected {
+            assert!(error.contains(expected), "{error}");
+        }
+
+        assert!(!error.contains("\"flow.example.com\" is not"), "{error}");
     }
 
     // Refused before flow opens its runs.
     assert!(!place.path("runs").exists());
+}
+
+/// What `flow token` prints: the token, and the line of the settings.
+fn made_token() -> (String, String) {
+    let output = Command::new(env!("CARGO_BIN_EXE_flow"))
+        .arg("token")
+        .output();
+    let output = output.expect("it runs");
+
+    assert!(output.status.success(), "{output:?}");
+
+    let printed = String::from_utf8(output.stdout).expect("UTF-8");
+    let lines: Vec<&str> = printed.lines().collect();
+    let [said, token, where_, line] = lines.as_slice() else {
+        panic!("{printed}");
+    };
+
+    assert_eq!(
+        *said,
+        "The token, which flow keeps nowhere: give it to your session and to the UI."
+    );
+    assert_eq!(*where_, "The line of the settings, at their root:");
+    (token.trim().to_owned(), line.trim().to_owned())
+}
+
+#[test]
+fn flow_token_prints_a_token_and_the_line_of_its_hash() {
+    let (token, line) = made_token();
+    let hash: String = Sha256::digest(token.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+
+    assert_eq!(token.len(), 64);
+    assert!(
+        token.bytes().all(|byte| byte.is_ascii_hexdigit()),
+        "{token}"
+    );
+    assert_eq!(line, format!("token_hash = \"{hash}\""));
+    assert_ne!(made_token().0, token);
+}
+
+/// What `url` answers to a `GET` of `path`, with `headers`: its status and its text.
+async fn get(url: &str, path: &str, headers: &[(&str, &str)]) -> (u16, String) {
+    let mut request = reqwest::Client::new().get(format!("{url}{path}"));
+
+    for (name, value) in headers {
+        request = request.header(*name, *value);
+    }
+
+    let answer = request.send().await.expect("it answers");
+    let status = answer.status().as_u16();
+
+    (status, answer.text().await.expect("it ends"))
+}
+
+/// What flow tells a caller that sends no token, for a flow at `url` with a hash in its settings or not.
+fn send_the_token(url: &str, has_hash: bool) -> String {
+    let send = format!(
+        "send it as `Authorization: Bearer <token>`, in the MCP settings of this session for the tools of flow, at \
+         `{url}/mcp`, with the token that `flow token` printed"
+    );
+
+    match has_hash {
+        true => format!("this tool takes flow's token: {send}"),
+        false => format!(
+            "flow has no token yet: run `flow token`, put the line `token_hash = ...` that it prints at the root of \
+             flow's settings, restart flow, then {send}"
+        ),
+    }
+}
+
+/// Values of `Authorization` of another scheme than `Bearer`, which carry no token.
+const OTHER_SCHEMES: [&str; 2] = ["Basic eDp5", "Bearerx"];
+
+/// What flow tells a caller that sends another token than its own.
+const WRONG: &str = "this is not the token whose hash is in flow's settings: send the one that `flow token` printed, \
+                     or make a new one with it";
+
+/// The detail of the problem that `text` holds.
+fn detail(text: &str) -> String {
+    let problem: Value = serde_json::from_str(text).unwrap_or_else(|_| panic!("{text}"));
+
+    problem["detail"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{text}"))
+        .to_owned()
+}
+
+/// Each route of `Api` over HTTP, with its group: its operation, its method and its path, for a run `flow-99`.
+fn routes(url: &str) -> Vec<(String, reqwest::Method, String)> {
+    let document = serde_json::to_value(Api::openapi()).expect("it is JSON");
+    let mut routes = Vec::new();
+
+    for (path, methods) in document["paths"].as_object().expect("the paths") {
+        for (method, operation) in methods.as_object().expect("its methods") {
+            let id = operation["operationId"].as_str().expect("an operation");
+            let method = reqwest::Method::from_bytes(method.to_uppercase().as_bytes());
+            let path = path
+                .replace("{run}", "flow-99")
+                .replace("{workflow}", "small");
+
+            routes.push((
+                id.to_owned(),
+                method.expect("a method"),
+                format!("{url}{path}"),
+            ));
+        }
+    }
+
+    routes
+}
+
+/// What a route over HTTP answers with `authorization`: its status and its text.
+async fn call_route(
+    method: &reqwest::Method,
+    url: &str,
+    authorization: Option<&str>,
+) -> (u16, String) {
+    let mut request = reqwest::Client::new().request(method.clone(), url);
+
+    if let Some(authorization) = authorization {
+        request = request.header("authorization", authorization);
+    }
+
+    let answer = request.send().await.expect("it answers");
+    let status = answer.status().as_u16();
+
+    // A stream that is answered is not read to its end.
+    if status == 200 && method == reqwest::Method::GET && url.ends_with("/events") {
+        return (status, String::new());
+    }
+
+    (status, answer.text().await.expect("it ends"))
+}
+
+/// The arguments of the tool `name` of the user, for a run `flow-99`.
+fn arguments(name: &str) -> Value {
+    match name {
+        "runs_join" => json!({"body": "/nowhere"}),
+        "runs_start" => json!({"body": {
+            "workflow": "none", "repo": "4thlabs/flow", "subject": "#1", "brief": "#1",
+        }}),
+        "runs_set_parallel" => json!({"count": 2}),
+        "runs_parallel" | "runs_list" => json!({}),
+        "runs_say" => json!({"run": "flow-99", "body": "x"}),
+        _ => json!({"run": "flow-99"}),
+    }
+}
+
+#[tokio::test]
+async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
+    let place = Place::new();
+    let flow = place.serve().await;
+    let right = format!("Bearer {}", flow.token);
+    let mut runs = 0;
+
+    for (id, method, url) in routes(&flow.url) {
+        let (none, wrong) = (
+            call_route(&method, &url, None).await,
+            call_route(&method, &url, Some("Bearer a-wrong-one")).await,
+        );
+        let (status, _) = call_route(&method, &url, Some(&right)).await;
+
+        assert!(
+            ![401, 403].contains(&status),
+            "{id} with the token: {status}"
+        );
+        assert_eq!(wrong.0, 401, "{id} with a wrong token: {}", wrong.1);
+        assert_eq!(detail(&wrong.1), WRONG, "{id}");
+
+        // The page reads the workflows with no token.
+        if id.starts_with("workflows_") {
+            assert!(
+                ![401, 403].contains(&none.0),
+                "{id} with no token: {}",
+                none.1
+            );
+            continue;
+        }
+
+        runs += 1;
+        assert_eq!(none.0, 401, "{id} with no token");
+        assert_eq!(detail(&none.1), send_the_token(&flow.url, true), "{id}");
+
+        // An `Authorization` of another scheme carries no token, as quoll reads it.
+        for other in OTHER_SCHEMES {
+            let (status, text) = call_route(&method, &url, Some(other)).await;
+
+            assert_eq!(
+                (status, detail(&text)),
+                (401, send_the_token(&flow.url, true)),
+                "{id} with {other}"
+            );
+        }
+    }
+
+    assert_eq!(runs, 12);
+
+    // With no `[ui]`, flow opens one address only.
+    assert_eq!(flow.listening(), 1);
+    assert_eq!(flow.remote, None);
+
+    // The same tools, over MCP: the handshake and the list need no token.
+    let tools = flow.tools(Caller::Session(None)).await;
+    let tools: Vec<&String> = tools
+        .iter()
+        .filter(|name| name.starts_with("runs_"))
+        .collect();
+
+    assert_eq!(tools.len(), 11);
+
+    for name in tools {
+        // The error of the tool is the problem of the route, whole.
+        let session = async |token| {
+            let called = flow
+                .call(Caller::Session(token), name, arguments(name))
+                .await;
+
+            called.map_err(|problem| detail(&problem))
+        };
+
+        assert_eq!(
+            session(None).await,
+            Err(send_the_token(&flow.url, true)),
+            "{name} with no token"
+        );
+        assert_eq!(
+            session(Some("Bearer a-wrong-one")).await,
+            Err(WRONG.to_owned()),
+            "{name}"
+        );
+
+        for other in OTHER_SCHEMES {
+            assert_eq!(
+                session(Some(other)).await,
+                Err(send_the_token(&flow.url, true)),
+                "{name} with {other}"
+            );
+        }
+
+        if let Err(error) = flow.call(Caller::Maintainer, name, arguments(name)).await {
+            assert!(!error.contains("token"), "{name}: {error}");
+        }
+    }
+
+    assert!(
+        flow.call(Caller::Session(None), "workflows_list", json!({}))
+            .await
+            .is_ok()
+    );
+}
+
+#[tokio::test]
+async fn with_no_token_in_the_settings_flow_says_how_to_make_one() {
+    let place = Place::new();
+
+    place.forget_token();
+
+    let flow = place.serve().await;
+    let expected = send_the_token(&flow.url, false);
+
+    for authorization in [None, Some("Bearer x")] {
+        let (status, text) = call_route(
+            &reqwest::Method::GET,
+            &format!("{}/api/runs", flow.url),
+            authorization,
+        )
+        .await;
+
+        assert_eq!(
+            (status, detail(&text)),
+            (401, expected.clone()),
+            "{authorization:?}"
+        );
+    }
+
+    for token in [None, Some("Bearer x")] {
+        let listed = flow
+            .call(Caller::Session(token), "runs_list", json!({}))
+            .await;
+
+        assert_eq!(
+            listed.map_err(|problem| detail(&problem)),
+            Err(expected.clone()),
+            "{token:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_routes_refuse_another_machine_and_another_site() {
+    let place = Place::new();
+    let flow = place.serve().await;
+    let bearer = format!("Bearer {}", flow.token);
+    let host = flow.url.trim_start_matches("http://").to_owned();
+    let own = format!("http://{host}");
+
+    for (header, expected) in [
+        (None, 200),
+        (Some(("sec-fetch-site", "same-origin")), 200),
+        (Some(("origin", own.as_str())), 200),
+        (Some(("host", "evil.example")), 403),
+        (Some(("origin", "https://example.com")), 403),
+        (Some(("sec-fetch-site", "cross-site")), 403),
+        (Some(("origin", "null")), 403),
+    ] {
+        let mut headers = vec![("authorization", bearer.as_str())];
+
+        headers.extend(header);
+        assert_eq!(
+            get(&flow.url, "/api/runs", &headers).await.0,
+            expected,
+            "{header:?}"
+        );
+    }
+}
+
+/// What the UI knows of the runs: each one, and how many work at once.
+#[derive(Debug, Default, PartialEq)]
+struct Seen {
+    runs: BTreeMap<String, RunDetail>,
+    parallel: Option<Parallel>,
+}
+
+impl Seen {
+    /// Everything, as the UI reads it once it follows the changes.
+    async fn read(ui: &ApiClient) -> Self {
+        let mut runs = BTreeMap::new();
+
+        for run in ui.runs().list().await.expect("the runs") {
+            let detail = ui.runs().show(run.name.clone()).await.expect("the run");
+
+            runs.insert(run.name, detail);
+        }
+
+        let parallel = Some(ui.runs().parallel().await.expect("the number"));
+
+        Self { runs, parallel }
+    }
+
+    /// Takes the changes of `changes` until `done` holds, reading what each one says changed.
+    async fn until(
+        &mut self,
+        ui: &ApiClient,
+        changes: &mut (impl Stream<Item = Followed<Change>> + Unpin),
+        done: impl Fn(&Self) -> bool,
+    ) {
+        loop {
+            match changes.next().await.expect("it follows") {
+                Followed::Connected => *self = Self::read(ui).await,
+                Followed::Item(Change::Run { name }) => match ui.runs().show(name.clone()).await {
+                    Ok(detail) => {
+                        self.runs.insert(name, detail);
+                    }
+                    Err(error) if error.status() == Some(http::StatusCode::NOT_FOUND) => {
+                        self.runs.remove(&name);
+                    }
+                    Err(error) => panic!("{error}"),
+                },
+                Followed::Item(Change::Parallel) => {
+                    self.parallel = Some(ui.runs().parallel().await.expect("the number"));
+                }
+                other => panic!("{other:?}"),
+            }
+
+            if done(self) {
+                return;
+            }
+        }
+    }
+
+    /// The state and the status of the run `name`.
+    fn of(&self, name: &str) -> Option<(&str, &Status)> {
+        let run = &self.runs.get(name)?.run;
+
+        Some((run.state.as_str(), &run.status))
+    }
+}
+
+/// The changes, as the UI follows them.
+fn follow(ui: &ApiClient) -> impl Stream<Item = Followed<Change>> + Unpin {
+    let ui = ui.clone();
+
+    Box::pin(client::follow(async move || ui.runs().events().await))
+}
+
+#[tokio::test]
+async fn the_ui_follows_a_run_and_finds_it_again_after_a_cut() {
+    let place = Place::new();
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let mut seen = Seen::default();
+    let mut changes = follow(&ui);
+    let writer = Caller::Agent(Some(("flow-12", "1-write")));
+
+    seen.until(&ui, &mut changes, |_| true).await;
+    assert!(seen.runs.is_empty());
+
+    let new = NewRun {
+        workflow: "small".to_owned(),
+        repo: "4thlabs/flow".to_owned(),
+        subject: "#12".to_owned(),
+        brief: "#12".to_owned(),
+        worktree: Some(place.path("worktree").display().to_string()),
+    };
+
+    assert_eq!(
+        ui.runs().start(new).await.expect("it is taken").status,
+        Status::Queued
+    );
+    seen.until(&ui, &mut changes, |seen| {
+        seen.of("flow-12") == Some(("Write", &Status::Working))
+    })
+    .await;
+
+    let question = json!([{"kind": "question", "text": "Which one?", "options": ["a", "b"]}]);
+
+    flow.call(
+        writer,
+        "task_report",
+        place.report("write", "needs_decision", question),
+    )
+    .await
+    .expect("it is taken");
+    seen.until(&ui, &mut changes, |seen| {
+        seen.of("flow-12") == Some(("Write", &Status::Asking))
+    })
+    .await;
+
+    // The stream is cut, and the run goes on meanwhile.
+    drop(changes);
+    ui.runs()
+        .say("flow-12".to_owned(), "a".to_owned())
+        .await
+        .expect("it is said");
+    ui.runs().set_parallel(Some(3)).await.expect("it is kept");
+
+    let mut changes = follow(&ui);
+
+    seen.until(&ui, &mut changes, |_| true).await;
+    assert_eq!(seen.of("flow-12"), Some(("Write", &Status::Working)));
+    assert_eq!(seen.parallel.map(|parallel| parallel.count), Some(3));
+    assert_eq!(seen, Seen::read(&ui).await);
+
+    for (agent, task, next) in [
+        (writer, "write", ("Read", Status::Working)),
+        (
+            Caller::Agent(Some(("flow-12", "4-read"))),
+            "read",
+            ("End", Status::Ended),
+        ),
+    ] {
+        flow.call(agent, "task_report", place.report(task, "done", json!([])))
+            .await
+            .expect("it is taken");
+        seen.until(&ui, &mut changes, |seen| {
+            seen.of("flow-12") == Some((next.0, &next.1))
+        })
+        .await;
+    }
+
+    assert_eq!(seen, Seen::read(&ui).await);
+
+    ui.runs()
+        .clean("flow-12".to_owned())
+        .await
+        .expect("it is cleaned");
+    seen.until(&ui, &mut changes, |seen| seen.runs.is_empty())
+        .await;
+    assert_eq!(seen, Seen::read(&ui).await);
+}
+
+/// The settings of a second address, at the end of the settings of a place.
+const UI: &str = "\n[ui]\nlisten = '127.0.0.1:0'\nhosts = ['Flow.Example.com']\n";
+
+#[tokio::test]
+async fn the_second_address_serves_the_routes_of_the_ui_alone_behind_the_token() {
+    let place = Place::new();
+
+    place.add_settings(UI);
+
+    let flow = place.serve().await;
+    let remote = flow.remote.clone().expect("a second address");
+    let bearer = format!("Bearer {}", flow.token);
+    let authorized = [("authorization", bearer.as_str())];
+
+    assert_eq!(flow.listening(), 2);
+
+    // What takes no token is never there.
+    for path in ["/mcp", "/agent/mcp", "/hooks/turns/1-write"] {
+        let answer = reqwest::Client::new()
+            .post(format!("{remote}{path}"))
+            .header("content-type", "application/json")
+            .body("{}")
+            .send()
+            .await
+            .expect("it answers");
+
+        assert_eq!(answer.status(), 404, "{path}");
+    }
+
+    // No route answers without the token there, not even the workflows: an `Authorization` of another scheme is none.
+    for path in ["/api/runs", "/api/workflows"] {
+        for authorization in [None, Some(OTHER_SCHEMES[0]), Some(OTHER_SCHEMES[1])] {
+            let headers: Vec<_> = authorization
+                .map(|value| ("authorization", value))
+                .into_iter()
+                .collect();
+            let (status, text) = get(&remote, path, &headers).await;
+
+            assert_eq!(status, 401, "{path} with {authorization:?}");
+            assert_eq!(
+                detail(&text),
+                "this route takes flow's token: send it as `Authorization: Bearer <token>`, with the token that `flow \
+                 token` printed",
+                "{path} with {authorization:?}"
+            );
+        }
+
+        let (status, text) = get(&remote, path, &[("authorization", "Bearer a-wrong-one")]).await;
+
+        assert_eq!((status, detail(&text)), (401, WRONG.to_owned()), "{path}");
+        assert_eq!(get(&remote, path, &authorized).await.0, 200, "{path}");
+    }
+
+    // A name of `hosts`, with its port or not, but on the second address only.
+    for (url, host, expected) in [
+        (&remote, "flow.example.com", 200),
+        (&remote, "FLOW.example.com:443", 200),
+        (&remote, "evil.example", 403),
+        (&flow.url, "flow.example.com", 403),
+    ] {
+        let headers = [authorized[0], ("host", host)];
+
+        assert_eq!(
+            get(url, "/api/runs", &headers).await.0,
+            expected,
+            "{url} {host}"
+        );
+    }
+
+    // A page of another site, as on `listen`.
+    let headers = [
+        authorized[0],
+        ("host", "flow.example.com"),
+        ("origin", "https://evil.example"),
+    ];
+
+    assert_eq!(get(&remote, "/api/runs", &headers).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_flow_with_a_second_address_stops_on_sigterm() {
+    let place = Place::new();
+
+    place.add_settings(UI);
+
+    let mut flow = place.serve().await;
+    let remote = flow.remote.clone().expect("a second address");
+    let pid = flow.program.id().expect("it runs");
+
+    // A stream stays open on the second address while flow stops.
+    let events = reqwest::Client::new()
+        .get(format!("{remote}/api/events"))
+        .header("authorization", format!("Bearer {}", flow.token))
+        .send()
+        .await
+        .expect("it answers");
+
+    assert_eq!(events.status(), 200);
+
+    let killed = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .status();
+
+    assert!(killed.expect("kill runs").success());
+
+    let stopped = flow.program.wait().await.expect("it stops");
+
+    assert!(stopped.success(), "{stopped:?}");
+    drop(events);
+}
+
+#[tokio::test]
+async fn an_address_that_flow_cannot_take_is_named() {
+    let place = Place::new();
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("an address");
+    let address = taken.local_addr().expect("its address").to_string();
+    let file = place.path("flow.toml");
+    let right = fs::read_to_string(&file).expect("the settings");
+
+    for (settings, expected) in [
+        (
+            right.replace("127.0.0.1:0", &address),
+            format!("flow cannot listen on `listen`, {address}"),
+        ),
+        (
+            format!("{right}\n[ui]\nlisten = '{address}'\n"),
+            format!("flow cannot listen on `ui.listen`, {address}"),
+        ),
+    ] {
+        fs::write(&file, &settings).expect("it writes");
+
+        let output = Command::new(env!("CARGO_BIN_EXE_flow"))
+            .arg("serve")
+            .arg(&file)
+            .output();
+        let output = output.expect("it runs");
+        let error = String::from_utf8(output.stderr).expect("UTF-8");
+
+        assert!(!output.status.success(), "{settings}");
+        assert!(error.contains(&expected), "{error}");
+    }
+
+    drop(taken);
 }

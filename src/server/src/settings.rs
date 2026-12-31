@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::TokenHash;
+
 /// What the file of the settings holds. A relative path starts from the folder of the file.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +28,12 @@ pub struct Settings {
     /// The folder of the page that `cargo quoll build` writes, `web/dist`, which flow serves. Left out, it serves none.
     #[serde(default)]
     pub page: Option<PathBuf>,
+    /// The SHA-256 of the token of flow, in hex, as `flow token` gives it. Left out, every route of the runs refuses.
+    #[serde(default)]
+    pub token_hash: Option<TokenHash>,
+    /// A second address, which serves the routes of the UI alone, and the page. Left out, flow opens none.
+    #[serde(default)]
+    pub ui: Option<UiSettings>,
 }
 
 /// Why the settings cannot be used, with their file.
@@ -37,18 +45,20 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// When the file cannot be read, is wrong, has flow listen to other machines, or names a page with no `index.html`.
+    /// When the file cannot be read, is wrong, has flow listen to other machines, names a page with no `index.html`, or
+    /// has a `[ui]` that is wrong: each problem is told, with its place.
     pub fn read(file: &Path) -> Result<Self, SettingsError> {
         let wrong = |why: String| SettingsError(format!("{}: {why}", file.display()));
         let text = std::fs::read_to_string(file).map_err(|error| wrong(error.to_string()))?;
         let mut settings: Self = toml::from_str(&text).map_err(|error| wrong(error.to_string()))?;
         let folder = file.parent().unwrap_or(Path::new(""));
+        let mut problems = Vec::new();
 
         // Who reaches flow can have an agent run any command: it asks for no password.
         if !settings.listen.ip().is_loopback() {
-            let why = "other machines could reach flow: `listen` takes 127.0.0.1 or [::1]";
-
-            return Err(wrong(why.to_owned()));
+            problems.push(
+                "other machines could reach flow: `listen` takes 127.0.0.1 or [::1]".to_owned(),
+            );
         }
 
         settings.workflows = folder.join(settings.workflows);
@@ -60,13 +70,15 @@ impl Settings {
             let index = page.join("index.html");
 
             if !index.is_file() {
-                let why = format!(
+                problems.push(format!(
                     "`page` has no {}: build the page with `cargo quoll build`, or leave `page` out",
                     index.display()
-                );
-
-                return Err(wrong(why));
+                ));
             }
+        }
+
+        if let Some(ui) = &mut settings.ui {
+            problems.extend(ui.check(settings.listen, settings.token_hash.is_some()));
         }
 
         // A name alone is looked for in the `PATH`.
@@ -74,7 +86,71 @@ impl Settings {
             settings.orca = folder.join(settings.orca);
         }
 
-        Ok(settings)
+        if problems.is_empty() {
+            return Ok(settings);
+        }
+
+        let lines: Vec<String> = problems
+            .iter()
+            .map(|why| format!("{}: {why}", file.display()))
+            .collect();
+
+        Err(SettingsError(lines.join("\n")))
+    }
+}
+
+/// The second address of flow, which serves the routes of the UI alone, and the page: other machines may reach it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiSettings {
+    /// Where it listens: any address, as a reverse proxy or a tunnel may lead to it.
+    pub listen: SocketAddr,
+    /// The names of host that it answers to besides those of this machine, in lowercase, such as the name of a reverse
+    /// proxy. Left out, it answers this machine only, as for a tunnel to 127.0.0.1.
+    #[serde(default)]
+    pub hosts: Vec<String>,
+}
+
+impl UiSettings {
+    /// The problems of these settings, beside the `listen` of flow and whether flow has a token. The names of `hosts`
+    /// are put in lowercase.
+    fn check(&mut self, listen: SocketAddr, has_token: bool) -> Vec<String> {
+        let mut problems = Vec::new();
+
+        if !has_token {
+            problems.push(
+                "`[ui]` needs `token_hash`, as other machines may reach it: make one with `flow token`".to_owned(),
+            );
+        }
+
+        // Each one listens on a port of its own when the port is 0.
+        if self.listen == listen && listen.port() != 0 {
+            problems.push(
+                "`ui.listen` is the `listen` of flow: give the UI an address of its own".to_owned(),
+            );
+        }
+
+        for host in &mut self.hosts {
+            let is_name = !host.is_empty()
+                && host
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.'));
+
+            match is_name {
+                true => host.make_ascii_lowercase(),
+                false => problems.push(format!(
+                    "`ui.hosts` takes names of host alone, with no scheme, port or path: {host:?} is not one"
+                )),
+            }
+        }
+
+        problems
+    }
+}
+
+impl SettingsError {
+    pub(crate) fn new(why: &str) -> Self {
+        Self(why.to_owned())
     }
 }
 

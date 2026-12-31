@@ -31,8 +31,11 @@ state, task or guard.
    guard then reads its outcome or its points.
 10. **An MCP tool is a route of the contract**, declared with [quoll](https://github.com/4thlabs/quoll) in `flow-api`,
     which serves it as a tool. flow has no MCP code of its own.
-11. **The page of a browser only reads.** Its routes are those of `Page`, in the contract, all `GET`: flow asks for no
-    password, and a page of any site may send to it. See "The page".
+11. **The routes of the runs take a token, and a UI acts through them as the session of the user does.** One api,
+    `Api`, holds them, in the group `Runs`, with `#[auth(Bearer)]`: the UI calls them over HTTP, and the session over
+    MCP, with one handler for each. The settings hold the hash of the token. The tools of the agents and the hooks take
+    none, as their agents can run any command. The workflows only read, and the page of a browser reads them with no
+    token. See "The tools" and "The page".
 
 ## The file
 
@@ -117,10 +120,10 @@ No expression reads it: flow rebuilds from it the memory of the run, which they 
 An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`, and
 the journal of another run too: see "The tools".
 
-`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a list of kinds of points
-such as `["question", "finding"]`, it gives only the reports that hold a point of one of these kinds, in order, each
-once, with its points of those kinds only, in their own order, over the whole run: the messages are left out. An empty
-list is no filter, as when `points` is left out.
+`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`, in the same parts as `task_journal`.
+With `points`, a list of kinds of points such as `["question", "finding"]`, it gives only the reports that hold a point
+of one of these kinds, in order, each once, with its points of those kinds only, in their own order: the messages are
+left out. An empty list is no filter, as when `points` is left out.
 
 What flow needs to go on after a stop, such as the task under way and its terminal, is kept apart: no guard sees it.
 
@@ -418,10 +421,13 @@ It has a folder of its own:
 | In the folder | What it is |
 | --- | --- |
 | `journal.jsonl` | the journal |
-| `run.json` | what flow needs to go on after a stop: the state, its agents, and the last report that it acted on |
+| `run.json` | what flow needs to go on after a stop: the state, its agents, the last report that it acted on, and since when the run is in its status |
 | `prompts/`, `systems/` | what each agent was given |
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
+- **A run tells since when it is in its status**, which `run.json` keeps: the journal cannot tell it, as a run that
+  leaves the queue writes no entry there. A run kept by an older flow has the moment of the last entry of its journal, or else the
+  one when it was put in the queue.
 - **Each conversation has an id**, which flow gives, and under which Claude keeps it on the disk. `run.json` keeps the id
   of each agent that keeps its conversation, after the end of its process too.
 - **A report is kept, then acted on**, in two steps: the agent does not wait for what comes next.
@@ -449,7 +455,8 @@ It has a folder of its own:
 
 ## The tools
 
-`flow serve flow.toml` serves the runs, on this machine only:
+`flow serve flow.toml` serves the runs, on this machine only: `listen` takes 127.0.0.1 or [::1]. `[ui]` gives a second
+address, for a UI on another machine, which serves the routes of `Api` alone, behind the token.
 
 ```toml
 listen    = "127.0.0.1:4170"
@@ -459,11 +466,16 @@ parallel  = 2            # how many runs work at once
 language  = "French"
 orca      = "orca"       # the program of Orca
 page      = "web/dist"   # the page it serves, if any
+token_hash = "…"         # the SHA-256 of flow's token, in hex, as `flow token` gives it
+
+[ui]                     # a second address, for the UI alone: left out, flow opens none
+listen = "0.0.0.0:4171"
+hosts  = ["flow.example.com"]
 ```
 
-Each tool is a route of the contract, in `src/api/src/api.rs`. There are two addresses:
+Each tool is a route of the contract, in `src/api/src/api.rs`. There are two paths:
 
-| Address | For | Tools |
+| Path | For | Tools |
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report`, `task_journal` |
 | `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_journal`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
@@ -471,19 +483,90 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
 are no tools: the agent does not see them.
 
-- **`runs_join` tells the session of the maintainer how to use flow.** The instructions of the server only name it, as the
-  agents get them too.
+The tools of the user are the routes of `Api`, which are served under `/api` too, for a UI:
+
+| Route | Tool |
+| --- | --- |
+| `POST /api/join` | `runs_join` |
+| `GET /api/runs`, `POST /api/runs` | `runs_list`, `runs_start` |
+| `GET /api/runs/{run}` | `runs_show` |
+| `GET /api/runs/{run}/journal?from&to&points` | `runs_journal` |
+| `POST /api/runs/{run}/say`, `/restart?state`, `/stop`, `/clean` | `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
+| `GET /api/parallel`, `PUT /api/parallel?count` | `runs_parallel`, `runs_set_parallel` |
+| `GET /api/events` | none: the changes of the runs, as server-sent events of `Change`, for a UI |
+| `GET /api/workflows`, `GET /api/workflows/{workflow}` | `workflows_list`, `workflows_show` |
+
+The tools of the agents are the routes of `Agents`, which are served as tools only: an agent's request is no request of
+a browser, and needs no route.
+
+- **Each route of `Runs` takes flow's token**, over HTTP and over MCP, the stream too: `#[auth(Bearer)]` on the group.
+  The session of the user sends it in a header of its MCP settings:
+
+  ```bash
+  claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp --header "Authorization: Bearer <token>"
+  ```
+
+  The handshake and the list of the tools need none. The settings hold its SHA-256, `token_hash`, never the token,
+  which `flow token` makes and prints with the line of the settings, and writes nowhere:
+
+  ```text
+  The token, which flow keeps nowhere: give it to your session and to the UI.
+    <64 hex digits>
+  The line of the settings, at their root:
+    token_hash = "<64 hex digits>"
+  ```
+
+  The hash of the token given is compared in constant time, and the token is in no log, nor in an answer. A request
+  with no `Bearer` token, as quoll reads it, gets a 401 that says how to send it, in the MCP settings: an
+  `Authorization` of another scheme, such as `Basic`, is none. One with another token gets a 401 that says it is not
+  the one of the settings. With no `token_hash`, flow starts, and each route of `Runs` answers a 401 that
+  says how to make one, put its hash in the settings, and send it.
+- **The token is needed on this machine too**: a page of any site, open in a browser of the machine, can send to
+  127.0.0.1. So the routes under `/api` answer a `Host` of this machine only, against a site whose name was made to
+  lead to it, and a page of their origin only: a `Sec-Fetch-Site` that is neither `same-origin` nor `none` is refused,
+  and without it an `Origin` that is not the `Host`, `null` too. A request with neither header comes from no browser,
+  and passes. There is no CORS. A refusal is a 403. `/mcp`, `/agent/mcp` and the hooks refuse any `Origin`.
+- **The workflows take the token, and need none**: `#[auth(Bearer, optional)]`, as the page reads them with none. A
+  wrong token is refused all the same.
+- **`/api/events` says what changed, and carries no state**, for a UI: no tool. `{"kind": "run", "name": …}` once a
+  run has written a change, a report, a state, a status, the user's words, a run put in the queue, ended or
+  cleaned, and `{"kind": "parallel"}` once the number changed. The client reads again what changed: a run that it no
+  longer finds has left the list. Each change is sent after it is written, and the stream subscribes before it
+  answers: a client that reads everything once it is answered misses none. The stream ends when the client is late by
+  more than the 256 changes that flow keeps, or when flow stops: the client follows it again, and reads everything
+  again.
+- **A run says since when it is in its status**, in `since`, in RFC 3339 to the second, as the journal says its times.
+- **A server in process serves them with the token alone**: `flow_server::api` gives the router of `Api` with no guard
+  of `Host`, for a window that holds flow and calls no port.
+- **The routes of `Api` are on `listen`, and on a second address when `[ui]` asks**, as for a window on a flow of
+  another machine. That address serves them and the page alone, and other machines may reach it. The MCP tools, the
+  tools of the agents and the hooks are never served there: the agents and the hooks take no token, and `/mcp` is for
+  the session of this machine. No route answers there without the token, the workflows too: a request under `/api`
+  that carries no `Bearer` token, as quoll reads it, gets the 401 of flow, an `Authorization` of another scheme too,
+  and quoll checks the value of one that it carries. That layer goes once the page of the UI takes the token. `[ui]` needs
+  `token_hash`, and flow does not start without it. Its `listen` is any address but the `listen` of flow. Its `hosts`
+  are the names of host that it answers to besides this machine, names alone, compared to the `Host` with no case and
+  no port: left out, it answers this machine only, as through a tunnel to 127.0.0.1. On `listen`, a name of `hosts` is
+  refused.
+- **The second address goes behind a reverse proxy with TLS, or a tunnel**: else the token would go in clear. The proxy
+  passes on the `Host` of the browser, as nginx does with `proxy_set_header Host $host`: `X-Forwarded-Host` is not read.
+- **The page is served there too, but does not work**: it reads the workflows with no token, which that address
+  refuses. It works on `listen` until the UI replaces it.
+
+- **`runs_join` tells the session of the user how to use flow.** The instructions of `Api` at `/mcp` only name it,
+  and say that its tools take the token. The agents get those of `Agents` at `/agent/mcp`, which name their two tools.
 - **`workflows_list` reads the files at each call.** It gives, for a workflow that flow takes, its description and its
   numbers of states, of agents and of tasks asked, and a workflow that flow refuses too, with its problems.
   `workflows_show` gives one, with its states and their guards, its tasks with the tasks that each may ask, and its
   agents: what the page draws.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
-  maintainer. It is against a mistake only: flow asks for no password, and an agent can run any command.
+  maintainer. It is against a mistake only: the agents take no token, and an agent can run any command, so it could
+  read the token in the MCP settings of the user's session: those of flow hold only its hash.
 - **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
   hooks, and the name of its conversation in `X-Flow-Conversation`, of its tools: its hooks have it in their address.
   The name is encoded as in a URL, in both places, as a header holds ASCII only and a task may have another name.
   Neither is an argument of a tool, so the model never writes them, and a report never says its run. They are no
-  credential either: flow has none. `run` of `task_journal` is an argument, which names a run to read, never the
+  credential either: the tools of the agents take none. `run` of `task_journal` is an argument, which names a run to read, never the
   agent's own.
 - **`task_journal` gives the journal of a run, in parts**, as the answer of a tool has a limit too. With no `run`, it
   reads the agent's own, which flow knows from `X-Flow-Run`. With the name of a run, it reads that one, under way,
@@ -505,6 +588,9 @@ are no tools: the agent does not see them.
   `src/core/src/journal.rs`, but its first item is always whole, so an entry over it comes alone and is never cut.
   `next` is then the `n` to give as `from` for the rest, with the other arguments the same; it is left out when nothing
   is left. A range that holds no entry gives an empty part. An agent of a cleaned run is not served: its run is gone.
+- **`runs_journal` gives the journal of any run in the same parts**, with the same arguments and the same rules, in one
+  function of the server: the answer of a tool has a limit for the user's session too. It reads a cleaned run as
+  well, by the name of its folder in `cleaned/`.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
@@ -548,16 +634,16 @@ out of each one and their guards, and the tasks that are asked, with who asks th
 now. flow does not start when that folder has no `index.html`, as before `cargo quoll build`: it says so before it opens
 the runs.
 
-- **It reads the routes of `Page`**, a second api of the contract, under `/api`. It lists the group `Workflows`, which
-  `Api` lists too, so that a route of the page is a tool of the maintainer as well. The tools stay at `/mcp`, and refuse
-  a browser.
-- **Its routes are all `GET`**, and a test holds it: flow asks for no password, and a page of any site may send to it.
-  It cannot read the answer, which has no CORS header.
-- **Its routes answer a `Host` of this machine only**: `localhost`, or an address of loopback. A site whose name was
-  made to lead to 127.0.0.1 would be of the same origin as flow, and could read the workflows and the paths that a
-  refusal gives. Its `Host` is its own name, and it gets a 403.
+- **It reads the routes of the group `Workflows`**, which `Api` serves under `/api`, and which are tools of the
+  user as well. They take an optional token, as "The tools" says, and only read: the page sends none, and a page
+  of any site may send to them.
+  It cannot read the answer, which has no CORS header. The tools stay at `/mcp`, and refuse a browser.
+- **Its routes answer a `Host` of this machine only**, as every route under `/api`: `localhost`, or an address of
+  loopback. A site whose name was made to lead to 127.0.0.1 would be of the same origin as flow, and could read the
+  workflows and the paths that a refusal gives. Its `Host` is its own name, and it gets a 403.
 - **Its TypeScript is written from the contract**: `cargo quoll gen` prints the OpenAPI document of `Page`, from the
-  binary `openapi` of `flow-api`, and orval writes the hooks of TanStack Query from it. Neither is committed.
+  binary `openapi` of `flow-api`, and orval writes the hooks of TanStack Query from it. Neither is committed. `Page` is
+  only that document now, all `GET`, which a test holds: `Api` serves its routes.
 - **Its stack is Hangar's**: Vite, React with its compiler, TanStack Router and Query, Tailwind and shadcn, Paraglide
   for the words, Vitest with msw, oxlint, ESLint and Prettier. React Flow draws the workflow, on the layout of dagre,
   as mermaid does. [`web.md`](web.md) says how to work on it.

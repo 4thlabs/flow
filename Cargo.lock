@@ -792,6 +792,9 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+dependencies = [
+ "getrandom 0.4.4",
+]
 
 [[package]]
 name = "fdeflate"
@@ -904,11 +907,15 @@ dependencies = [
  "flow-api",
  "flow-core",
  "flow-test",
+ "futures-util",
+ "getrandom 0.4.4",
  "http",
  "quoll",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2",
+ "subtle",
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
@@ -2364,8 +2371,8 @@ dependencies = [
 
 [[package]]
 name = "quoll"
-version = "0.18.0"
-source = "git+https://github.com/4thlabs/quoll?tag=v0.18.0#0c33c07bacd159a197276441c2cf24314e5655a1"
+version = "0.20.0"
+source = "git+https://github.com/4thlabs/quoll?tag=v0.20.0#942c20bd639ffaf449d6401757cd954447739b0c"
 dependencies = [
  "axum",
  "backon",
@@ -2376,6 +2383,7 @@ dependencies = [
  "futures-util",
  "http",
  "httpdate",
+ "js-sys",
  "percent-encoding",
  "pin-project-lite",
  "quoll-cache",
@@ -2386,6 +2394,7 @@ dependencies = [
  "reqwest-tracing",
  "rmcp",
  "schemars",
+ "send_wrapper",
  "serde",
  "serde_html_form",
  "serde_json",
@@ -2396,12 +2405,13 @@ dependencies = [
  "tower-service",
  "tracing",
  "url",
+ "wasmtimer",
 ]
 
 [[package]]
 name = "quoll-cache"
-version = "0.18.0"
-source = "git+https://github.com/4thlabs/quoll?tag=v0.18.0#0c33c07bacd159a197276441c2cf24314e5655a1"
+version = "0.20.0"
+source = "git+https://github.com/4thlabs/quoll?tag=v0.20.0#942c20bd639ffaf449d6401757cd954447739b0c"
 dependencies = [
  "futures-util",
  "hashbrown",
@@ -2411,8 +2421,8 @@ dependencies = [
 
 [[package]]
 name = "quoll-macros"
-version = "0.18.0"
-source = "git+https://github.com/4thlabs/quoll?tag=v0.18.0#0c33c07bacd159a197276441c2cf24314e5655a1"
+version = "0.20.0"
+source = "git+https://github.com/4thlabs/quoll?tag=v0.20.0#942c20bd639ffaf449d6401757cd954447739b0c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2421,8 +2431,8 @@ dependencies = [
 
 [[package]]
 name = "quoll-redact"
-version = "0.18.0"
-source = "git+https://github.com/4thlabs/quoll?tag=v0.18.0#0c33c07bacd159a197276441c2cf24314e5655a1"
+version = "0.20.0"
+source = "git+https://github.com/4thlabs/quoll?tag=v0.20.0#942c20bd639ffaf449d6401757cd954447739b0c"
 
 [[package]]
 name = "quote"
@@ -2596,6 +2606,7 @@ dependencies = [
  "base64 0.23.1",
  "bytes",
  "futures-core",
+ "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -2613,12 +2624,14 @@ dependencies = [
  "sync_wrapper",
  "tokio",
  "tokio-rustls",
+ "tokio-util",
  "tower",
  "tower-http",
  "tower-service",
  "url",
  "wasm-bindgen",
  "wasm-bindgen-futures",
+ "wasm-streams",
  "web-sys",
 ]
 
@@ -2987,6 +3000,15 @@ name = "semver"
 version = "1.0.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8a7852d02fc848982e0c167ef163aaff9cd91dc640ba85e263cb1ce46fae51cd"
+
+[[package]]
+name = "send_wrapper"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cd0b0ec5f1c1ca621c432a25813d8d60c88abe6d3e08a3eb9cf37d97a0fe3d73"
+dependencies = [
+ "futures-core",
+]
 
 [[package]]
 name = "serde"
@@ -4062,6 +4084,32 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
+]
+
+[[package]]
+name = "wasm-streams"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d1ec4f6517c9e11ae630e200b2b65d193279042e28edd4a2cda233e46670bbb"
+dependencies = [
+ "futures-util",
+ "js-sys",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
+name = "wasmtimer"
+version = "0.4.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40b1426e555d2fbdeabacce5725a6b7e0c2d9c95bd29ef166cd2c513a1539a57"
+dependencies = [
+ "futures",
+ "js-sys",
+ "parking_lot",
+ "pin-project-lite",
+ "wasm-bindgen",
 ]
 
 [[package]]

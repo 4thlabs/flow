@@ -10,14 +10,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime};
 
 pub use flow_api::Status;
-use flow_api::{Outcome, Report};
+use flow_api::{Change, Outcome, Report};
 use serde::{Deserialize, Serialize};
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 use crate::check::{CheckError, Checked, Refused, check};
 use crate::git::{self, GitError};
-use crate::journal::{Entry, Journal, What, asked, is_finished};
+use crate::journal::{Entry, Journal, What, asked, is_finished, read_moment};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
 use crate::subject::{Brief, Subject};
@@ -49,6 +49,8 @@ pub struct Run<R: Runner> {
     /// The moment just before [`Run::look`] asked the agent at work for its report.
     asked: Option<Instant>,
     turns: Turns,
+    /// Where to tell that the run changed, and its name there: [`crate::Runs`] sets it for the runs of its list.
+    changes: Option<(broadcast::Sender<Change>, String)>,
 }
 
 /// What a run works on.
@@ -154,6 +156,10 @@ struct Kept<S> {
     /// The `n` of the last report that the run acted on.
     seen: i64,
     status: Status,
+    /// Since when it is in its status. A launch from the queue writes no entry in the journal, which cannot tell it. A
+    /// run kept before flow kept it has none, until [`Run::open`] takes it from the journal.
+    #[serde(default)]
+    since: Option<SystemTime>,
     /// When it was put in the queue.
     queued: SystemTime,
     /// Whether the agent of the task has got it.
@@ -173,6 +179,16 @@ struct Kept<S> {
     /// before flow gave them has none.
     #[serde(default)]
     earlier: Vec<String>,
+}
+
+impl<S> Kept<S> {
+    /// Puts the run in `status`, since now when it was in another one.
+    fn put(&mut self, status: Status) {
+        if self.status != status {
+            self.status = status;
+            self.since = Some(SystemTime::now());
+        }
+    }
 }
 
 /// A start of an agent, under way.
@@ -239,13 +255,15 @@ impl<R: Runner> Run<R> {
             )));
         }
 
+        let queued = SystemTime::now();
         let kept = Kept {
             worktree: opening.worktree.clone(),
             opening,
             state: loaded.workflow.first.clone(),
             seen: 0,
             status: Status::Queued,
-            queued: SystemTime::now(),
+            since: Some(queued),
+            queued,
             given: false,
             sessions: BTreeMap::new(),
             conversations: BTreeMap::new(),
@@ -264,6 +282,7 @@ impl<R: Runner> Run<R> {
             looks: 0,
             asked: None,
             turns: Turns::default(),
+            changes: None,
         };
 
         run.save().await?;
@@ -309,6 +328,15 @@ impl<R: Runner> Run<R> {
         };
         let last = lock(&journal).entries().last().cloned();
 
+        // The last thing that happened to the run is the nearest moment that flow knows.
+        if kept.since.is_none() {
+            let at = last
+                .as_ref()
+                .and_then(|entry| read_moment(entry.at.as_deref()?));
+
+            kept.since = Some(at.unwrap_or(kept.queued));
+        }
+
         // flow stopped after it wrote that the maintainer sent the run to a state, and before it kept it there.
         // With no workflow, it was not sent: the maintainer sends it again.
         if let Some(Entry {
@@ -325,7 +353,7 @@ impl<R: Runner> Run<R> {
                 .get(state)
                 .map(|state| state.task.is_some());
 
-            kept.status = match kept.status {
+            let status = match kept.status {
                 // `advance` removes its worktree.
                 _ if has_task == Some(false) => Status::Ended,
                 // It keeps its place in the order of the queue.
@@ -335,6 +363,8 @@ impl<R: Runner> Run<R> {
                     why: format!("flow stopped while it sent the run to {state}: restart its task"),
                 },
             };
+
+            kept.put(status);
             kept.state.clone_from(state);
             kept.seen = *n;
             kept.given = false;
@@ -356,7 +386,7 @@ impl<R: Runner> Run<R> {
         if kept.status == Status::Asking
             && last.is_some_and(|entry| matches!(entry.what, What::Answer { .. }))
         {
-            kept.status = Status::Working;
+            kept.put(Status::Working);
         }
 
         let mut run = Self {
@@ -371,6 +401,7 @@ impl<R: Runner> Run<R> {
             looks: 0,
             asked: None,
             turns: Turns::default(),
+            changes: None,
         };
 
         // The report of an agent of a paused run starts it again, and flow stopped before it kept that.
@@ -378,7 +409,7 @@ impl<R: Runner> Run<R> {
             && run.conversation().is_some()
             && run.unseen().is_some()
         {
-            run.kept.status = Status::Working;
+            run.kept.put(Status::Working);
         }
 
         // The turn of a report that flow had no time to act on, or of a question, may still be under way.
@@ -401,9 +432,19 @@ impl<R: Runner> Run<R> {
         &self.kept.status
     }
 
+    /// Since when it is in its status.
+    pub fn since(&self) -> SystemTime {
+        self.kept.since.unwrap_or(self.kept.queued)
+    }
+
     /// When it was put in the queue.
     pub(crate) fn queued(&self) -> SystemTime {
         self.kept.queued
+    }
+
+    /// Has the run tell each change to `changes`, under the name `name`, once it is written.
+    pub(crate) fn tell_changes(&mut self, changes: broadcast::Sender<Change>, name: String) {
+        self.changes = Some((changes, name));
     }
 
     /// The name of its state.
@@ -565,7 +606,7 @@ impl<R: Runner> Run<R> {
 
         // Not saved here: the report is kept, so it must not be refused any more. `advance` saves what comes of it.
         if matches!(self.kept.status, Status::Paused { .. }) {
-            self.kept.status = Status::Working;
+            self.kept.put(Status::Working);
             self.tell();
         }
 
@@ -906,7 +947,7 @@ impl<R: Runner> Run<R> {
         }
 
         if self.unseen().is_some() {
-            self.kept.status = Status::Working;
+            self.kept.put(Status::Working);
 
             return self.advance().await;
         }
@@ -1564,7 +1605,7 @@ impl<R: Runner> Run<R> {
     }
 
     async fn set(&mut self, status: Status) -> Result<(), RunError> {
-        self.kept.status = status;
+        self.kept.put(status);
         self.tell();
         self.save().await
     }
@@ -1596,14 +1637,26 @@ impl<R: Runner> Run<R> {
         let text =
             serde_json::to_vec_pretty(&self.kept).map_err(|error| in_file(&file)(error.into()))?;
 
-        replace(&file, text).await.map_err(in_file(&file))
+        let replaced = replace(&file, text).await;
+
+        self.changed();
+        replaced.map_err(in_file(&file))
     }
 
     async fn push(&self, from: String, what: What) -> Result<(), RunError> {
         let journal = Arc::clone(&self.journal);
         let pushed = blocking(move || lock(&journal).push(from, what).map(drop)).await;
 
+        self.changed();
         pushed.map_err(in_file(&self.folder))
+    }
+
+    /// Tells that the run changed, after a write, whether it went well or not: what is read then is what flow has. With
+    /// nobody to read it, nobody needs it.
+    fn changed(&self) {
+        if let Some((changes, name)) = &self.changes {
+            let _ = changes.send(Change::Run { name: name.clone() });
+        }
     }
 
     fn journal(&self) -> MutexGuard<'_, Journal> {
