@@ -74,21 +74,27 @@ impl Orca {
     async fn begun(&self, terminal: &Terminal) -> Result<(), String> {
         let begins = async {
             loop {
-                let Some(agent) = self.agent(terminal).await? else {
-                    if !self.is_running(terminal).await? {
-                        return Ok(Some("it ended at once"));
-                    }
+                let agent = self.agent(terminal).await?;
+                let state = agent
+                    .as_ref()
+                    .map(|agent| text(agent, "/state"))
+                    .transpose()?;
+                let last = agent
+                    .as_ref()
+                    .and_then(|agent| agent.get("lastAssistantMessage"));
 
-                    tokio::time::sleep(LOOK).await;
-                    continue;
-                };
-                let last = agent.get("lastAssistantMessage").and_then(Value::as_str);
-
-                match (text(&agent, "/state")?.as_str(), last) {
+                match (state.as_deref(), last.and_then(Value::as_str)) {
                     // With a last message, its first turn ended between two looks.
-                    ("working", _) | ("done", Some(_)) => return Ok(None),
-                    // Orca lists it as done from its SessionStart, before it has taken its prompt.
-                    ("done", None) => tokio::time::sleep(LOOK).await,
+                    (Some("working"), _) | (Some("done"), Some(_)) => return Ok(None),
+                    // Orca lists nothing before its SessionStart, and `done` from it until it has taken its prompt. It
+                    // may end meanwhile, and Orca may keep its row.
+                    (None | Some("done"), None) => {
+                        if !self.is_running(terminal).await? {
+                            return Ok(Some("it ended at once"));
+                        }
+
+                        tokio::time::sleep(LOOK).await;
+                    }
                     // Such as whether it can trust the folder, when Claude was never opened in the repository.
                     _ => return Ok(Some("it asks something in its terminal")),
                 }

@@ -275,6 +275,12 @@ async fn an_agent_that_does_not_begin_is_stopped() {
             GONE,
             "the agent did not start: it ended at once",
         ),
+        // It ended after its SessionStart, and Orca keeps its row.
+        (
+            r#"{"result": {"agents": [{"paneKey": "pane", "state": "done", "lastAssistantMessage": null}]}}"#,
+            r#"{"result": {"terminal": {"connected": false}}}"#,
+            "the agent did not start: it ended at once",
+        ),
     ] {
         let desk = Desk::new();
 
