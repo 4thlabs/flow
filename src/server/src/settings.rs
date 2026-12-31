@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use flow_api::Theme;
 use quoll::server;
 use serde::Deserialize;
+use url::Url;
 
 use crate::TokenHash;
 
@@ -91,16 +92,12 @@ impl Settings {
             }
         }
 
-        for origin in &settings.origins {
-            // The guard of flow compares the origin of a page with these, as a browser writes it.
-            match server::cors([origin]) {
-                Err(error) => problems.push(format!("`origins`: {error}")),
-                Ok(_) if origin.contains('*') => problems.push(format!(
-                    "`origins` takes origins, with no pattern: `{origin}` is one"
-                )),
-                Ok(_) => {}
-            }
-        }
+        problems.extend(
+            settings
+                .origins
+                .iter()
+                .filter_map(|origin| wrong_origin(origin)),
+        );
 
         if let Some(file) = &settings.theme_file {
             match theme(&folder.join(file)) {
@@ -128,6 +125,30 @@ impl Settings {
             .collect();
 
         Err(SettingsError(lines.join("\n")))
+    }
+}
+
+/// What is wrong with `origin`, an entry of `origins`, if anything. The guard of flow compares the `Origin` of a page
+/// with it as it is: it must be written as a browser writes it, as quoll's CORS would read it.
+fn wrong_origin(origin: &str) -> Option<String> {
+    if let Err(error) = server::cors([origin]) {
+        return Some(format!("`origins`: {error}"));
+    }
+
+    if origin.contains('*') {
+        return Some(format!(
+            "`origins` takes origins, with no pattern: `{origin}` is one"
+        ));
+    }
+
+    let written = Url::parse(origin).map(|url| url.origin().ascii_serialization());
+
+    match written {
+        Ok(written) if written == origin => None,
+        Ok(written) => Some(format!(
+            "`origins`: a browser writes `{origin}` as `{written}`: write it so"
+        )),
+        Err(error) => Some(format!("`origins`: `{origin}` is not an origin: {error}")),
     }
 }
 

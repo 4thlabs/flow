@@ -38,6 +38,8 @@ subtle = { version = "2", default-features = false }
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync"] }
 # The settings.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# What a browser writes of an origin, which each one of the settings' `origins` must be.
+url = { version = "2", default-features = false, features = ["std"] }
 # The log, on the standard error.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }

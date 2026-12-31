@@ -138,9 +138,12 @@ impl Flow {
         }
 
         tracing::info!("the tools of flow are at {url}{}", crate::MAINTAINER);
-        tokio::try_join!(server().serve_on(listener, router), ui)?;
+        let served = tokio::try_join!(server().serve_on(listener, router), ui);
+
+        // Closed even when an address failed, and only then given to another flow.
         runs.close().await;
         drop(lock);
+        served?;
         Ok(())
     }
 }

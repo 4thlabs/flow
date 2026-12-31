@@ -608,7 +608,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     // The run goes on once the agent has its answer, and is read meanwhile. flow stops once the start has ended: a stop
     // during the start would leave the run held.
-    has_given(&place, "flow-12").await;
+    has_given(&place, "flow-12", "Read").await;
 
     // flow stops, and finds its run again. Its agent ended its turn meanwhile, and is asked for its report.
     flow.program.kill().await.expect("it stops");
@@ -1078,13 +1078,13 @@ fn kept(place: &Place, name: &str) -> Value {
     serde_json::from_str(&text).expect("JSON")
 }
 
-/// Waits until the agent of the run `name` has its task: its file says so once the start has ended, and holds the run
-/// while it is under way.
-async fn has_given(place: &Place, name: &str) {
+/// Waits until the agent of the run `name` has its task at `state`: its file says so once the start has ended, and holds
+/// the run while it is under way.
+async fn has_given(place: &Place, name: &str, state: &str) {
     loop {
         let kept = kept(place, name);
 
-        if kept["status"] == "working" && kept["given"] == true {
+        if kept["state"] == state && kept["status"] == "working" && kept["given"] == true {
             return;
         }
 
@@ -1195,7 +1195,7 @@ async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
         tokio::task::yield_now().await;
     }
 
-    has_given(&place, "flow-12").await;
+    has_given(&place, "flow-12", "Read").await;
 }
 
 /// The same while flow gives the answer of a task asked to the agent that asked, which is still there: the list and
@@ -1250,7 +1250,7 @@ async fn the_runs_are_read_while_an_answer_waits_for_the_turn_of_its_agent() {
         tokio::task::yield_now().await;
     }
 
-    has_given(&place, "flow-12").await;
+    has_given(&place, "flow-12", "Write").await;
 
     let sage = Caller::Agent(Some(("flow-12", "2-advise")));
 
@@ -1318,7 +1318,7 @@ async fn the_runs_are_read_while_an_answer_waits_for_the_turn_of_its_agent() {
         tokio::task::yield_now().await;
     }
 
-    has_given(&place, "flow-12").await;
+    has_given(&place, "flow-12", "Write").await;
 }
 
 /// An agent reads its own run with no `run`, and with one another run, under way, ended, then cleaned. It still
@@ -1898,12 +1898,16 @@ fn wrong_settings_are_refused() {
         // Each origin that is not one is told.
         (
             format!(
-                "{right}origins = ['*', 'http://127.0.0.1:8790/app', 'https://*.example.com', 'http://127.0.0.1:8790']\n"
+                "{right}origins = ['*', 'http://127.0.0.1:8790/app', 'https://*.example.com', 'http://127.0.0.1:8790', \
+                 'HTTP://LocalHost:8790', 'http://localhost:80', 'https://[0:0::1]:8790']\n"
             ),
             vec![
                 "`origins`: `*` is not an origin",
                 "`origins`: `http://127.0.0.1:8790/app` is not an origin",
                 "`origins` takes origins, with no pattern: `https://*.example.com` is one",
+                "`origins`: a browser writes `HTTP://LocalHost:8790` as `http://localhost:8790`: write it so",
+                "`origins`: a browser writes `http://localhost:80` as `http://localhost`: write it so",
+                "`origins`: a browser writes `https://[0:0::1]:8790` as `https://[::1]:8790`: write it so",
             ],
         ),
         // Each problem of a theme is told, with its line.
