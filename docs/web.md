@@ -10,7 +10,7 @@ and so are its rules, which this file gives in short. Why flow serves a page, an
 You need Node 24 and `cargo quoll`, at the tag of the quoll that the contract uses:
 
 ```bash
-cargo install --git https://github.com/4thlabs/quoll --tag v0.18.0 quoll-cli --locked
+cargo install --git https://github.com/4thlabs/quoll --tag v0.20.0 quoll-cli --locked
 npm ci --prefix web
 cargo quoll dev
 ```
