@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use uuid::Uuid;
 
 use crate::workflow::Agent;
 
@@ -44,14 +45,34 @@ pub trait Runner: Clone + Send + Sync + 'static {
 
     /// Starts an agent, and returns once it has begun its first prompt. Its files are no longer read then.
     ///
+    /// With [`Start::resume`], the agent goes on with the conversation that its program kept under [`Start::id`], and
+    /// its first prompt is the next message of it. Else it begins a new conversation, kept under that id.
+    ///
+    /// flow keeps that a start is under way, with its conversation, until it returns. When flow stopped during it, or it
+    /// gave no answer, flow has [`Runner::find`] the agent that it may have left, and stops it before any new start, or
+    /// any stop of the agents of the run: the agent must be found by its worktree and [`Start::conversation`] alone.
+    ///
     /// # Errors
     ///
-    /// When one of its files is wrong, or the agent does not begin: it is then stopped. After a
-    /// [`RunnerError::NoAnswer`], it may have started all the same.
+    /// When one of its files is wrong, or the agent does not begin: it is then stopped. A [`RunnerError::Start`] says
+    /// that the agent does not run. After another error, it may have started all the same.
     fn start(
         &self,
         start: Start<'_>,
     ) -> impl Future<Output = Result<Self::Session, RunnerError>> + Send;
+
+    /// The agent that a [`Runner::start`] of `conversation` in `worktree` left running, when that start was cut or gave no
+    /// answer. `None` when none runs: a worktree that is gone has none. A runner whose agents end with flow gives `None`
+    /// once flow has started again.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot say.
+    fn find(
+        &self,
+        worktree: &Path,
+        conversation: &str,
+    ) -> impl Future<Output = Result<Option<Self::Session>, RunnerError>> + Send;
 
     /// Sends `text` to an agent. One that works reads it without stopping.
     ///
@@ -115,6 +136,10 @@ pub struct Start<'a> {
     pub worktree: &'a Path,
     /// The name of this conversation, under which its program tells flow the end of its turns, and gives its reports.
     pub conversation: &'a str,
+    /// The id of this conversation, under which its program keeps it on the disk. flow gives it, not the runner.
+    pub id: Uuid,
+    /// Whether the agent goes on with the conversation kept under `id`, rather than starting a new one.
+    pub resume: bool,
     /// The agent, from the workflow.
     pub agent: &'a Agent,
     /// The file of what is added to its system prompt, by its absolute path.
@@ -135,7 +160,7 @@ pub enum RunnerError {
     },
     /// It gave no answer that flow can read: what was asked may be done or not.
     NoAnswer(String),
-    /// The agent did not start.
+    /// The agent did not start, and does not run: one that may still be there is a [`RunnerError::NoAnswer`].
     Start(String),
 }
 

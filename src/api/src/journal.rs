@@ -1,5 +1,5 @@
-//! The entries of the journal of a run: the reports of its agents and the messages of the maintainer, as flow keeps
-//! them, one on each line.
+//! The entries of the journal of a run: the reports of its agents, the messages of the maintainer, and each conversation
+//! of an agent that was lost, as flow keeps them, one on each line.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -55,5 +55,11 @@ pub enum What {
         state: String,
         /// The maintainer's words, empty when they said none.
         words: String,
+    },
+    /// The agent lost its conversation, which its program could not take on again, such as when it no longer had it: a
+    /// new one began, with the prompt of the task, then what waited for the agent.
+    Lost {
+        /// What the runner said, when the agent did not take the conversation on again.
+        why: String,
     },
 }

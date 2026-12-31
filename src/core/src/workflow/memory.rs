@@ -112,7 +112,7 @@ fn remembered(entry: &Entry) -> Option<Remembered<'_>> {
                 is_answer: answers.is_some(),
             }))
         }
-        What::Report { .. } => None,
+        What::Report { .. } | What::Lost { .. } => None,
         What::Message { .. } | What::Answer { .. } | What::Restart { .. } => {
             Some(Remembered::Message(Message {
                 n: entry.n,

@@ -13,6 +13,7 @@ pub use flow_api::Status;
 use flow_api::{Outcome, Report};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
+use uuid::Uuid;
 
 use crate::check::{CheckError, Checked, Refused, check};
 use crate::git::{self, GitError};
@@ -159,6 +160,23 @@ struct Kept<S> {
     given: bool,
     /// The agent at work, and those that keep their conversation, by name.
     sessions: BTreeMap<String, Talk<S>>,
+    /// The id of the conversation of each agent that keeps it, by name, under which its program keeps it on the disk. It
+    /// stays when the process of the agent ends, so that a new one goes on with it. A run kept before flow gave ids has
+    /// none.
+    #[serde(default)]
+    conversations: BTreeMap<String, Uuid>,
+    /// The start under way, until the runner says how it went. One that a stop of flow cut, or that gave no answer, may
+    /// have left an agent that flow does not know: it is found and stopped before any other start or stop.
+    #[serde(default)]
+    starting: Option<Starting>,
+}
+
+/// A start of an agent, under way.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Starting {
+    agent: String,
+    /// The name of the conversation, by which the runner finds the agent.
+    conversation: String,
 }
 
 /// The last report, which the run did not act on yet.
@@ -174,7 +192,8 @@ struct Unseen {
 /// A conversation with an agent.
 #[derive(Debug, Serialize, Deserialize)]
 struct Talk<S> {
-    /// Its name, which no other one of the run has.
+    /// Its name, which no other one of the run has. Each process of an agent has its own, as the end of its turns and
+    /// its reports are those of that process.
     name: String,
     session: S,
 }
@@ -224,6 +243,8 @@ impl<R: Runner> Run<R> {
             queued: SystemTime::now(),
             given: false,
             sessions: BTreeMap::new(),
+            conversations: BTreeMap::new(),
+            starting: None,
         };
         let run = Self {
             runner,
@@ -580,9 +601,10 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Gives the report `n`, the answer of a task that was asked, to the agent that asked, which goes on with its task.
-    /// The agent that answered is stopped first, unless it keeps its conversation. While one is not, or the answer does
-    /// not reach the one that asked, the run is paused with the answer to give.
+    /// Gives the report `n`, the answer of a task that was asked, to the agent that asked, which goes on with its task: in
+    /// its conversation, which a new process takes on when the agent keeps it and its process has ended. The agent that
+    /// answered is stopped first, unless it keeps its conversation. While one is not, or the answer does not reach the one
+    /// that asked, the run is paused with the answer to give.
     async fn answer(&mut self, n: i64) -> Result<(), RunError> {
         let (from, text) = {
             let journal = self.journal();
@@ -613,17 +635,17 @@ impl<R: Runner> Run<R> {
             .is_some_and(|agent| !agent.stateless);
 
         if !is_kept && let Err(error) = self.dismiss(vec![from]).await {
-            return self.hold_answer(error.to_string()).await;
+            return self.hold(error.to_string()).await;
         }
 
         let (task, asker) = self.task()?;
         let is_there = match self.is_there(&asker).await {
             Ok(is_there) => is_there,
-            Err(error) => return self.hold_answer(error.to_string()).await,
+            Err(error) => return self.hold(error.to_string()).await,
         };
 
         // Its task starts again in a new conversation, which reads the answer in the memory.
-        if !is_there {
+        if !is_there && self.resumable(&asker).is_none() {
             self.kept.sessions.remove(&asker);
             self.kept.seen = n;
             self.kept.given = false;
@@ -635,22 +657,36 @@ impl<R: Runner> Run<R> {
                 .await;
         }
 
-        // What the run is when flow stops during the send: the agent may have the answer, and must not get it twice. Its
-        // report goes on from there, as for any agent of a paused run.
-        let before = self.kept.seen;
+        if is_there {
+            // What the run is when flow stops during the send: the agent may have the answer, and must not get it
+            // twice. Its report goes on from there, as for any agent of a paused run.
+            let before = self.kept.seen;
 
-        self.kept.seen = n;
-        self.kept.given = true;
-        self.pause(format!(
-            "flow stopped while it gave the agent of {task} the answer to its question, which it may have: tell it to \
-             go on, or restart its task"
-        ))
-        .await?;
+            self.kept.seen = n;
+            self.kept.given = true;
+            self.pause(format!(
+                "flow stopped while it gave the agent of {task} the answer to its question, which it may have: tell it \
+                 to go on, or restart its task"
+            ))
+            .await?;
 
-        if let Err(error) = self.send(&self.kept.sessions[&asker], &text).await {
-            self.kept.seen = before;
+            if let Err(error) = self.reach(&task, &asker, true, Some(&text)).await {
+                self.kept.seen = before;
 
-            return self.hold_answer(error.to_string()).await;
+                return self.hold(error.to_string()).await;
+            }
+        } else {
+            // The answer stays to give until the new process has it: after an error, a restart gives it.
+            let why = format!(
+                "flow stopped while the agent of {task} started again with the answer to its question: it may be \
+                 there, unknown to flow: restart its task"
+            );
+
+            if self.start_again(&task, &asker, &text, why).await?.is_err() {
+                return Ok(());
+            }
+
+            self.kept.seen = n;
         }
 
         self.reminders = 0;
@@ -658,35 +694,78 @@ impl<R: Runner> Run<R> {
         self.set(Status::Working).await
     }
 
-    /// Pauses the run with the answer still to give, which a restart gives. Until then, no report starts the run again,
-    /// as one of an agent of a paused run does: the agent that answered may still be there.
-    async fn hold_answer(&mut self, why: String) -> Result<(), RunError> {
+    /// Pauses the run with `why`, its task not given: as it is while an agent starts, and after a start or an answer that
+    /// failed. No report starts the run again then, as one of an agent of a paused run does: an agent that flow does not
+    /// know may be there, and a restart stops the one it knows first.
+    async fn hold(&mut self, why: String) -> Result<(), RunError> {
         self.kept.given = false;
         self.pause(why).await
     }
 
-    /// Gives the words of the maintainer to the agent: the answer to its question, or a message while it works. A paused run
-    /// whose agent is still there goes on with it.
+    /// Gives `first` to `agent`, whose process has ended, in a new one, as [`Run::reach`] does. The run is held with
+    /// `why` while it starts, as flow that stops then leaves an agent that it does not know, and its task is given once
+    /// it has started. When the start fails, the run stays held with its error, which it gives.
     ///
     /// # Errors
     ///
-    /// When no agent is there to read them, or they did not reach it. They are then not in the journal.
-    pub async fn say(&mut self, words: &str) -> Result<(), RunError> {
-        self.refuse_unless_waiting("no agent is there to read it")?;
+    /// When a file of the run cannot be written.
+    async fn start_again(
+        &mut self,
+        task: &str,
+        agent: &str,
+        first: &str,
+        why: String,
+    ) -> Result<Result<(), RunError>, RunError> {
+        self.hold(why).await?;
 
-        let (_, agent) = self.floor()?;
-        let is_answer = self.kept.status == Status::Asking;
+        if let Err(error) = self.reach(task, agent, false, Some(first)).await {
+            self.hold(error.to_string()).await?;
 
-        // Nobody watches the agent of a paused run.
-        if matches!(self.kept.status, Status::Paused { .. }) && !self.is_there(&agent).await? {
-            return Err(self.not_now("its agent has ended, restart its task or stop the run"));
+            return Ok(Err(error));
         }
 
-        let Some(talk) = self.kept.sessions.get(&agent) else {
-            return Err(RunError::NotNow("its agent is not there".to_owned()));
-        };
+        self.kept.given = true;
+        Ok(Ok(()))
+    }
 
-        self.send(talk, words).await?;
+    /// Gives the words of the maintainer to the agent: the answer to its question, or a message while it works. A paused run
+    /// whose agent is still there goes on with it. So does one whose agent keeps its conversation, and has ended: a new
+    /// process goes on with it, with the words as its first message.
+    ///
+    /// # Errors
+    ///
+    /// When they have nothing but blanks, no agent is there to read them, or they did not reach it. They are then not in
+    /// the journal. When a new process did not start, the run is paused, and its task is no longer given: a restart gives
+    /// it again.
+    pub async fn say(&mut self, words: &str) -> Result<(), RunError> {
+        // A new process would get no first prompt, and its runner would take it for a conversation that it no longer has.
+        if words.trim().is_empty() {
+            return Err(self.not_now("the words have nothing but blanks"));
+        }
+
+        // Before its agent has its task, it may be there, unknown to flow.
+        let has_task = !self.is_over() && self.kept.given && self.unseen().is_none();
+
+        if !has_task {
+            return Err(self.not_now("no agent is there to read it"));
+        }
+
+        let (task, agent) = self.floor()?;
+        let is_answer = self.kept.status == Status::Asking;
+
+        let is_there = self.is_there(&agent).await?;
+
+        if is_there {
+            self.reach(&task, &agent, true, Some(words)).await?;
+        } else if self.resumable(&agent).is_some() {
+            let why = format!(
+                "flow stopped while the agent of {task} started again: it may be there, unknown to flow: restart its task"
+            );
+
+            self.start_again(&task, &agent, words, why).await??;
+        } else {
+            return Err(self.not_now("its agent has ended, restart its task or stop the run"));
+        }
 
         self.reminders = 0;
         self.looks = 0;
@@ -804,8 +883,8 @@ impl<R: Runner> Run<R> {
         Ok(None)
     }
 
-    /// Starts the task of a paused run again, with a new conversation of its agent. When the task was done, and the run
-    /// could not leave its state, goes on from its report instead.
+    /// Starts the task of a paused run again: its agent is stopped, then goes on in its conversation when it keeps it, else
+    /// starts a new one. When the task was done, and the run could not leave its state, goes on from its report instead.
     ///
     /// # Errors
     ///
@@ -996,12 +1075,10 @@ impl<R: Runner> Run<R> {
                 .get(name)
                 .is_some_and(|agent| !agent.stateless)
         };
-        let agents = self.kept.sessions.keys();
+        let mut agents = self.agents();
 
+        agents.retain(|name| is_end || !is_kept(name));
         agents
-            .filter(|name| is_end || !is_kept(name))
-            .cloned()
-            .collect()
     }
 
     /// Starts the task under way, the one of the state or one that its agent asked, or ends the run when the state has
@@ -1015,19 +1092,18 @@ impl<R: Runner> Run<R> {
         // What the run is when flow stops before the end of the start.
         let why = "flow stopped while the task started: its agent may be there, unknown to flow";
 
-        self.kept.given = false;
-        self.pause(why.to_owned()).await?;
+        self.hold(why.to_owned()).await?;
 
         match self.begin().await {
             Ok(()) => {
                 self.kept.given = true;
                 self.set(Status::Working).await
             }
-            Err(error) => self.pause(error.to_string()).await,
+            Err(error) => self.hold(error.to_string()).await,
         }
     }
 
-    /// Gives the task under way to its agent: to the one that kept its conversation, or to a new one.
+    /// Gives the task under way to its agent.
     async fn begin(&mut self) -> Result<(), RunError> {
         self.reminders = 0;
         self.looks = 0;
@@ -1043,37 +1119,146 @@ impl<R: Runner> Run<R> {
         self.check_worktree().await?;
 
         let (task, agent) = self.floor()?;
-        let name = format!("{}-{task}", self.journal().entries().len() + 1);
-        let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
-        let prompt = self.folder.join("prompts").join(format!("{name}.md"));
         let is_there = self.is_there(&agent).await?;
-        let text = self.fill(&task, &scratch, !is_there).await?;
 
-        write(&prompt, &text).await?;
+        self.reach(&task, &agent, is_there, None).await
+    }
 
+    /// Gives `first`, or else the prompt of `task`, to `agent`: to its process when it still runs; else to its
+    /// conversation, which a new process goes on with, when the agent keeps it; else to a new conversation, which reads
+    /// the prompt of `task`, then `first`. The prompt is filled for a new conversation only.
+    ///
+    /// A conversation that cannot be taken on again, as its program no longer has it, is lost: a new one begins, and the
+    /// journal says so. Only once the runner says that the agent did not start, as it would else run twice.
+    ///
+    /// No agent runs twice: a new process starts only once the last one has ended, as `is_there` says.
+    async fn reach(
+        &mut self,
+        task: &str,
+        agent: &str,
+        is_there: bool,
+        first: Option<&str>,
+    ) -> Result<(), RunError> {
         if is_there {
-            return self.send(&self.kept.sessions[&agent], &text).await;
+            let text = match first {
+                Some(first) => first.to_owned(),
+                None => self.prompt(task, None, true).await?.2,
+            };
+
+            return self.send(&self.kept.sessions[agent], &text).await;
         }
 
-        let system = &self.loaded().systems[&agent];
+        let Some(id) = self.resumable(agent) else {
+            return self.start(task, agent, first, None).await;
+        };
+
+        match self.start(task, agent, first, Some(id)).await {
+            Err(RunError::Runner(error @ RunnerError::Start(_))) => {
+                self.start(task, agent, first, None).await?;
+
+                let why = error.to_string();
+
+                self.push(agent.to_owned(), What::Lost { why }).await
+            }
+            started => started,
+        }
+    }
+
+    /// Starts a process of `agent`, whose first prompt is `first`, or else the prompt of `task`: in the conversation
+    /// `resumed`, or else in a new one, which reads the prompt of `task`, then `first`.
+    async fn start(
+        &mut self,
+        task: &str,
+        agent: &str,
+        first: Option<&str>,
+        resumed: Option<Uuid>,
+    ) -> Result<(), RunError> {
+        self.settle().await?;
+
+        let (name, prompt, _) = self.prompt(task, first, resumed.is_some()).await?;
+        let system = &self.loaded().systems[agent];
         let file = self.folder.join("systems").join(format!("{agent}.md"));
 
         write(&file, system).await?;
 
+        let has_system = !system.is_empty();
+
+        self.kept.starting = Some(Starting {
+            agent: agent.to_owned(),
+            conversation: name.clone(),
+        });
+        self.save().await?;
+
         let opening = &self.kept.opening;
+        let id = resumed.unwrap_or_else(Uuid::new_v4);
+        let settings = &self.loaded().workflow.agents[agent];
         let start = Start {
             run: &self.name(),
             title: &format!("{} {} {task}", opening.repo, opening.subject),
             worktree: self.desk()?,
             conversation: &name,
-            agent: &self.loaded().workflow.agents[&agent],
-            system: (!system.is_empty()).then_some(file.as_path()),
+            id,
+            resume: resumed.is_some(),
+            agent: settings,
+            system: has_system.then_some(file.as_path()),
             prompt: &prompt,
         };
-        let session = self.runner.start(start).await.map_err(RunError::Runner)?;
+        let is_kept = !settings.stateless;
+        let started = self.runner.start(start).await;
 
-        self.kept.sessions.insert(agent, Talk { name, session });
+        // After another error, the agent may run.
+        if matches!(started, Ok(_) | Err(RunnerError::Start(_))) {
+            self.kept.starting = None;
+        }
+
+        let session = started.map_err(RunError::Runner)?;
+
+        // Only once it has started: one that a stop of flow cuts leaves no conversation to go on with.
+        if is_kept {
+            self.kept.conversations.insert(agent.to_owned(), id);
+        }
+
+        self.kept
+            .sessions
+            .insert(agent.to_owned(), Talk { name, session });
         Ok(())
+    }
+
+    /// Writes the prompt of a try of `task`, with a folder of its own: `first`, or else the prompt of `task`, to a
+    /// conversation that `goes_on`; else the prompt of `task`, filled for a new conversation, then `first`. Gives the name
+    /// of the conversation of the try, its file, and its text.
+    async fn prompt(
+        &self,
+        task: &str,
+        first: Option<&str>,
+        goes_on: bool,
+    ) -> Result<(String, PathBuf, String), RunError> {
+        let name = format!("{}-{task}", self.journal().entries().len() + 1);
+        let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
+        let file = self.folder.join("prompts").join(format!("{name}.md"));
+        let text = match first {
+            Some(first) if goes_on => first.to_owned(),
+            Some(first) => format!("{}\n\n{first}", self.fill(task, &scratch, true).await?),
+            None => self.fill(task, &scratch, !goes_on).await?,
+        };
+
+        write(&file, &text).await?;
+        Ok((name, file, text))
+    }
+
+    /// The id of the conversation that a new process of `agent` would go on with: when it keeps it, and flow knows its id.
+    fn resumable(&self, agent: &str) -> Option<Uuid> {
+        let workflow = &self.loaded().workflow;
+        let is_kept = workflow
+            .agents
+            .get(agent)
+            .is_some_and(|agent| !agent.stateless);
+
+        self.kept
+            .conversations
+            .get(agent)
+            .copied()
+            .filter(|_| is_kept)
     }
 
     /// Sends `text` to an agent, in a turn of its own after a report.
@@ -1208,9 +1393,50 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Stops each of `agents` that has a conversation. One that cannot be stopped does not keep the others from it.
+    /// Stops the agent that a start cut by a stop of flow, or that gave no answer, may have left. flow never takes it on:
+    /// what its first prompt says may be past. Once it is stopped, or none runs, the start is no longer under way.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot say whether it runs, or it cannot be stopped: the start is then still under way.
+    async fn settle(&mut self) -> Result<(), RunError> {
+        let Some(Starting {
+            agent,
+            conversation,
+        }) = self.kept.starting.clone()
+        else {
+            return Ok(());
+        };
+        let found = self.runner.find(self.desk()?, &conversation).await;
+
+        if let Some(session) = found.map_err(RunError::Runner)? {
+            let stopped = self.runner.stop(&session).await;
+
+            stopped.map_err(|error| RunError::Stop(vec![(agent, error)]))?;
+            self.turns.end(&conversation);
+        }
+
+        self.kept.starting = None;
+        self.save().await
+    }
+
+    /// Stops each of `agents` that has a conversation, and the one that a start may have left. One that cannot be stopped
+    /// does not keep the others from it.
     async fn dismiss(&mut self, agents: Vec<String>) -> Result<(), RunError> {
         let mut left = Vec::new();
+        let starting = self.kept.starting.as_ref();
+
+        if let Some(agent) = starting
+            .map(|starting| starting.agent.clone())
+            .filter(|agent| agents.contains(agent))
+        {
+            match self.settle().await {
+                Ok(()) => {}
+                Err(RunError::Stop(stays)) => left.extend(stays),
+                Err(RunError::Runner(error)) => left.push((agent, error)),
+                Err(error) => return Err(error),
+            }
+        }
 
         for agent in agents {
             let Some(talk) = self.kept.sessions.get(&agent) else {
@@ -1340,9 +1566,16 @@ impl<R: Runner> Run<R> {
         self.at_work.send_replace(session);
     }
 
-    /// The agents that have a conversation.
+    /// The agents that have a conversation, and the one of the start under way, which may have left one.
     fn agents(&self) -> Vec<String> {
-        self.kept.sessions.keys().cloned().collect()
+        let mut agents: Vec<String> = self.kept.sessions.keys().cloned().collect();
+        let starting = self.kept.starting.as_ref();
+
+        if let Some(starting) = starting.filter(|starting| !agents.contains(&starting.agent)) {
+            agents.push(starting.agent.clone());
+        }
+
+        agents
     }
 
     /// Writes what is kept.

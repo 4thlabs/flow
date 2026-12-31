@@ -22,6 +22,8 @@ tokio = { version = "1", default-features = false, features = ["fs", "macros", "
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 # A workflow file, with the place of each value.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# The id of a conversation, under which its program keeps it on the disk.
+uuid = { version = "1", default-features = false, features = ["serde", "v4"] }
 
 [dev-dependencies]
 # The cases and the simulation of the workflows, which the tests `cases` and `simulation` call. It depends on flow-core:

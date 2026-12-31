@@ -12,6 +12,12 @@ for arg in "$@"; do
   esac
 done
 
+# As Orca, which does not know a worktree that is gone.
+if [ ! -d "$folder" ]; then
+  printf '{"ok": false, "error": {"code": "selector_not_found", "message": "selector_not_found"}}'
+  exit
+fi
+
 printf '%s\n' "$@" >> "$folder/calls"
 
 if [ -f "$folder/$1-$2.json" ]; then

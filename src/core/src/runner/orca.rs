@@ -204,11 +204,7 @@ impl Runner for Orca {
         let args = [in_worktree(worktree), "--delete-branch".into()];
 
         match self.program.call(["worktree", "rm"], &args).await {
-            Err(RunnerError::Refused { code, .. })
-                if code == "selector_not_found" && !worktree.exists() =>
-            {
-                Ok(())
-            }
+            Err(error) if is_worktree_gone(&error, worktree) => Ok(()),
             result => result.map(drop),
         }
     }
@@ -216,9 +212,13 @@ impl Runner for Orca {
     async fn start(&self, start: Start<'_>) -> Result<Terminal, RunnerError> {
         check_files(start).await?;
 
+        // The name of the conversation finds the agent again, when flow stops before Orca has told its terminal.
         let args = [
             in_worktree(start.worktree),
-            flag("--title=", start.title),
+            flag(
+                "--title=",
+                format!("{} ({})", start.title, start.conversation),
+            ),
             flag("--command=", command(start, &self.tools, &self.turns)?),
         ];
         let result = self.program.call(["terminal", "create"], &args).await?;
@@ -233,12 +233,52 @@ impl Runner for Orca {
         let Err(why) = self.begun(&terminal).await else {
             return Ok(terminal);
         };
-        let stopped = match self.stop(&terminal).await {
-            Ok(()) => String::new(),
-            Err(error) => format!("; and it may still be there: {error}"),
+
+        // A start error says that the agent does not run.
+        match self.stop(&terminal).await {
+            Ok(()) => Err(RunnerError::Start(why)),
+            Err(error) => Err(RunnerError::NoAnswer(format!(
+                "the agent did not start: {why}; and it may still be there: {error}"
+            ))),
+        }
+    }
+
+    /// A worktree that is gone has no agent: Orca no longer knows it, and refuses to list its terminals.
+    async fn find(
+        &self,
+        worktree: &Path,
+        conversation: &str,
+    ) -> Result<Option<Terminal>, RunnerError> {
+        let listed = match self
+            .program
+            .call(["terminal", "list"], &[in_worktree(worktree)])
+            .await
+        {
+            Err(error) if is_worktree_gone(&error, worktree) => return Ok(None),
+            listed => listed?,
+        };
+        let terminals = value(&listed, "/terminals", Value::as_array)?;
+        // The ` (` before the name keeps `23-x` from matching `123-x`.
+        let end = format!(" ({conversation})");
+        // An agent that ended has no process, and is no longer connected.
+        let is_its_agent = |terminal: &&Value| {
+            let title = terminal.get("title").and_then(Value::as_str);
+
+            title.is_some_and(|title| title.ends_with(&end))
+                && terminal.get("connected").and_then(Value::as_bool) == Some(true)
+                && terminal.get("incarnationId").is_some_and(Value::is_string)
+        };
+        let Some(found) = terminals.iter().find(is_its_agent) else {
+            return Ok(None);
         };
 
-        Err(RunnerError::Start(format!("{why}{stopped}")))
+        Ok(Some(Terminal {
+            handle: text(found, "/handle")?,
+            // As `paneKey`, which `orca agent list` gives.
+            pane: format!("{}:{}", text(found, "/tabId")?, text(found, "/leafId")?),
+            incarnation: text(found, "/incarnationId")?,
+            worktree: worktree.to_owned(),
+        }))
     }
 
     async fn send(&self, terminal: &Terminal, text: &str) -> Result<(), RunnerError> {
@@ -319,6 +359,12 @@ fn is_of(setup: &Value, repo: &str) -> bool {
             .is_some_and(|start| start.ends_with([':', '/']))
 }
 
+/// Whether `error` refuses `worktree` as Orca does not know it, and it is gone from the disk: then nothing is in it.
+fn is_worktree_gone(error: &RunnerError, worktree: &Path) -> bool {
+    matches!(error, RunnerError::Refused { code, .. } if code == "selector_not_found")
+        && !worktree.exists()
+}
+
 /// The option that names `worktree`.
 fn in_worktree(worktree: &Path) -> OsString {
     flag("--worktree=path:", worktree)
@@ -394,10 +440,15 @@ fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerE
     let settings = quote(settings.to_string())?;
     let tools = quote(tools.to_string())?;
     let (model, prompt) = (quote(model)?, quote(start.prompt)?);
+    // Claude keeps the conversation under this id, and takes it again from there.
+    let id = match start.resume {
+        true => format!("--resume {}", start.id),
+        false => format!("--session-id {}", start.id),
+    };
 
     Ok(format!(
         "exec {program} --model {model} --effort {effort}{system} --settings {settings} --strict-mcp-config \
-         --mcp-config {tools} -- \"$(cat {prompt})\" || exit 127"
+         --mcp-config {tools} {id} -- \"$(cat {prompt})\" || exit 127"
     ))
 }
 
