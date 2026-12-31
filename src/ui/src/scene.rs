@@ -22,7 +22,7 @@ pub(crate) fn run(name: &str, subject: &str, status: Status) -> Run {
     }
 }
 
-/// A run of each group, mixed, and two that wait for the maintainer.
+/// A run of each group, mixed, and two that wait for the user.
 pub(crate) fn runs() -> Vec<Run> {
     let paused = Status::Paused {
         why: "a limit of the API".to_owned(),

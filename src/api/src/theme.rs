@@ -102,7 +102,7 @@ pub struct Theme {
     pub track: Colour,
     /// What works.
     pub working: Colour,
-    /// What waits for the maintainer: an outline, a button, a station or a text, never the ground of a panel.
+    /// What waits for the user: an outline, a button, a station or a text, never the ground of a panel.
     pub attention: Colour,
     /// A line that a change adds.
     pub added: Colour,

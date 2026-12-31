@@ -6,7 +6,7 @@ use flow_api::{Run, Status};
 /// The three groups of runs, in the order they show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Group {
-    /// A run that waits for the maintainer.
+    /// A run that waits for the user.
     Waits,
     /// A run that goes on with no one.
     UnderWay,

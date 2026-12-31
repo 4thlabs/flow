@@ -37,6 +37,7 @@ file, the report, the journal, the memory and the prompts. Read both before any 
 src/api/      flow-api: the contract, declared with quoll: the routes and their types, with no logic
 src/core/     flow-core: the engine, with the workflows, their guards and the journal, and what runs the agents
 src/server/   flow-server: the program `flow`, which implements the contract on the engine
+src/ui/       flow-ui: the UI in nsh, native and web from one source
 workflows/    examples of workflows, and the maintainer's, each in its folder, and what they share: the texts of the agents
 docs/         the design and the coding rules
 ```

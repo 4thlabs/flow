@@ -7,7 +7,7 @@ frame with no run, and says that it connects.
 
 ## The look
 
-The maintainer validated this mock-up. It shows the whole UI, with sample runs. The frame of `flow-ui` draws its top,
+The user validated this mock-up. It shows the whole UI, with sample runs. The frame of `flow-ui` draws its top,
 its left side and the heading of the open run.
 
 ![The mock-up, with a run that asks a question open](ui/quiet.png)
@@ -40,7 +40,9 @@ Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers the
 - **Beside them**: the place of the open run. It shows the subject of the run as its title, then its repository, its
   workflow, its state and what it does there. With no run open, it says `Open a run to see it here.` A run that leaves
   the list closes.
-- **On a narrow screen**, the runs come first, then the open run, and both scroll.
+- **On a narrow screen**, narrower than the runs and the open run side by side, the runs come first, then the open
+  run just below them, and both scroll. On a wide one, the column of the runs and its line reach the bottom of the
+  window.
 - **While the stream is lost**, a line under the top says `Not live, trying again: <why>`. The runs stay, and a run can
   still be opened, which only reads. Before the stream answers, the line says `Connecting to flow…`. Once it is live and
   flow has no run, the left side says `No run yet.`
@@ -62,7 +64,7 @@ Every colour of the UI has a name. A component reads a colour by its name, and n
 | `quiet` | `#b9bac0` | the second text |
 | `track` | `#4c4f59` | the lines of the map |
 | `working` | `#86c8ff` | what works |
-| `attention` | `#ff7a5c` | what waits for the maintainer |
+| `attention` | `#ff7a5c` | what waits for the user |
 | `added` | `#17324a` | a line that a change adds |
 | `removed` | `#46211a` | a line that a change removes |
 
@@ -84,18 +86,36 @@ text and an unknown name, each with its name and its line, and gives every probl
 
 ```
 src/ui/
-  nsh.json        the app for nsh: its name, its id, its root `App`, dark, and no version
-  fonts/          Overpass and Overpass Mono, and their licence
-  src/app.rs      the root: the theme, the fonts, and the window `main` that shows the frame
-  src/theme.rs    `colour`, which reads a colour of the theme by its name
-  src/fonts.rs    the fonts, registered as the UI starts
-  src/feed.rs     where the stream of the runs is
-  src/frame.rs    the frame; its tests are in frame/tests.rs
-  src/open.rs     the place of the open run
+  nsh.json            the app for nsh: its name, its id, its root `App`, dark, and no version
+  fonts/              Overpass and Overpass Mono, and their licence
+  src/lib.rs          the crate: its modules, and the components that nsh describes
+  src/app.rs          the root: the theme, the fonts, and the window `main` that shows the shell
+  src/shell.rs        the shell, with no logic of a page: the top, the line of the stream, and the two panes, side
+                      by side or one above the other
+  src/pages/          the panes, one file each: `list.rs`, the runs in their groups; `run.rs`, the open run
+  src/components/     what two places share: the search, the places, the line of the stream, the card of a run
+  src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says
+  src/store.rs        what the stream feeds, and the run open, read and changed through its functions
+  src/theme.rs        `colour`, which reads a colour of the theme by its name
+  src/fonts.rs        the fonts, registered as the UI starts
+  src/scene.rs        what the tests mount: made-up runs, and the shell on them
 ```
 
-One source makes the window and the page. A component reads a colour with `theme::colour`, such as
-`.bg(colour(|theme| theme.panel))`, and writes no colour, nor reads nsh's own theme.
+Where a new part goes:
+
+- **A page is a pane**, and goes in `pages/`, declared in `pages.rs`. The shell places it.
+- **A part of the open run** goes in a file of its own in `pages/run/`, with one line in `pages/run.rs` that places it.
+- **What two places share** goes in `components/`, declared in `components.rs`.
+- **A rule with no view** goes in `runs.rs`, with its tests.
+- **State that the stream feeds** goes in `store.rs`. Its signal stays private: the views read and change it through
+  its functions. What a view alone keeps, such as the text of the search, stays with the view that makes it.
+- **A colour** comes only through `theme::colour`, such as `.bg(colour(|theme| theme.panel))`. A component writes no
+  colour, nor reads nsh's own theme.
+- **A test** goes beside what it tests: inline, or in `name/tests.rs` beside `name.rs`. A headless one mounts
+  `scene::Scene`.
+
+A module is `name.rs`, with its submodules in `name/`, and no `mod.rs`, unlike nsh's examples. One source makes the
+window and the page.
 
 The tests run the UI on nsh's headless engine, with no window and no browser:
 
@@ -103,9 +123,10 @@ The tests run the UI on nsh's headless engine, with no window and no browser:
 cargo test -p flow-ui
 ```
 
-A scene of `frame/tests.rs` is a component that provides flow's theme and gives the frame made-up runs, the places and
-where the stream is. It is mounted at the size of the mock-up, 1440 by 1080, and the test presses, types and reads what
-is on the screen. Every made-up run comes from the one function `run`. `tests/app.rs` mounts the root itself.
+`scene::Scene` provides flow's theme, gives the store made-up runs, the places and where the stream is, then draws the
+shell. Given other runs, it draws a button `Change the runs` too, which gives them to the store as the stream would.
+`scene::start` mounts it at the size of the mock-up, 1440 by 1080, and the test presses, types and reads what is on the
+screen. Every made-up run comes from the one function `scene::run`. `tests/app.rs` mounts the root itself.
 
 The code for the web is linked with this lint, without `--all-targets`, as nsh's headless engine is not built for the
 web:

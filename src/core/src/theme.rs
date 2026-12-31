@@ -1,4 +1,4 @@
-//! The reader of `theme.toml`, the colours that a maintainer gives the window and the page in place of flow's.
+//! The reader of `theme.toml`, the colours that a user gives the window and the page in place of flow's.
 
 use std::collections::BTreeMap;
 use std::iter;
