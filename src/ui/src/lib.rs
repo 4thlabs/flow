@@ -4,6 +4,7 @@
 
 mod app;
 mod feed;
+mod fonts;
 mod frame;
 mod open;
 mod theme;
