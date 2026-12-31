@@ -62,7 +62,8 @@ pub trait Runner: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Self::Session, RunnerError>> + Send;
 
     /// The agent that a [`Runner::start`] of `conversation` in `worktree` left running, when that start was cut or gave no
-    /// answer. `None` when none runs. A runner whose agents end with flow gives `None` once flow has started again.
+    /// answer. `None` when none runs: a worktree that is gone has none. A runner whose agents end with flow gives `None`
+    /// once flow has started again.
     ///
     /// # Errors
     ///

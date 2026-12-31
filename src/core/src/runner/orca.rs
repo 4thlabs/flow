@@ -204,11 +204,7 @@ impl Runner for Orca {
         let args = [in_worktree(worktree), "--delete-branch".into()];
 
         match self.program.call(["worktree", "rm"], &args).await {
-            Err(RunnerError::Refused { code, .. })
-                if code == "selector_not_found" && !worktree.exists() =>
-            {
-                Ok(())
-            }
+            Err(error) if is_worktree_gone(&error, worktree) => Ok(()),
             result => result.map(drop),
         }
     }
@@ -247,15 +243,20 @@ impl Runner for Orca {
         }
     }
 
+    /// A worktree that is gone has no agent: Orca no longer knows it, and refuses to list its terminals.
     async fn find(
         &self,
         worktree: &Path,
         conversation: &str,
     ) -> Result<Option<Terminal>, RunnerError> {
-        let listed = self
+        let listed = match self
             .program
             .call(["terminal", "list"], &[in_worktree(worktree)])
-            .await?;
+            .await
+        {
+            Err(error) if is_worktree_gone(&error, worktree) => return Ok(None),
+            listed => listed?,
+        };
         let terminals = value(&listed, "/terminals", Value::as_array)?;
         // The ` (` before the name keeps `23-x` from matching `123-x`.
         let end = format!(" ({conversation})");
@@ -356,6 +357,12 @@ fn is_of(setup: &Value, repo: &str) -> bool {
         && id
             .strip_suffix(&repo)
             .is_some_and(|start| start.ends_with([':', '/']))
+}
+
+/// Whether `error` refuses `worktree` as Orca does not know it, and it is gone from the disk: then nothing is in it.
+fn is_worktree_gone(error: &RunnerError, worktree: &Path) -> bool {
+    matches!(error, RunnerError::Refused { code, .. } if code == "selector_not_found")
+        && !worktree.exists()
 }
 
 /// The option that names `worktree`.

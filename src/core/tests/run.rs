@@ -272,6 +272,11 @@ impl Runner for Stage {
             return Err(RunnerError::NoAnswer("it cannot tell".to_owned()));
         }
 
+        // As the runner says: a worktree that is gone has no agent.
+        if !worktree.exists() {
+            return Ok(None);
+        }
+
         let session = scene.names.get(conversation).copied();
 
         Ok(session.filter(|session| scene.there.contains(session)))
@@ -1037,6 +1042,26 @@ async fn a_stop_stops_the_process_that_a_cut_start_left() {
     run.stop().await.expect("it stops");
     assert_eq!(stage.calls(), ["stop 1"]);
     assert_eq!(stage.there(), Vec::<u32>::new());
+    assert_eq!(run.status(), &Status::Stopped);
+}
+
+/// The worktree of a run whose start was cut is removed: the run is stopped all the same.
+#[tokio::test]
+async fn a_run_whose_cut_start_lost_its_worktree_is_stopped() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let opening = place.opening();
+    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let mut run = made.unwrap_or_else(|error| panic!("{error}"));
+
+    cut(&stage, run.launch()).await;
+    drop(run);
+    stage.calls();
+    fs::remove_dir_all(place.path("worktree")).expect("it is removed");
+
+    let mut run = place.reopen(&stage).await;
+
+    run.stop().await.expect("it stops");
+    assert_eq!(stage.calls(), Vec::<String>::new());
     assert_eq!(run.status(), &Status::Stopped);
 }
 

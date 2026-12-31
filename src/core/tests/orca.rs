@@ -351,6 +351,25 @@ async fn the_agent_that_a_start_left_is_found_by_its_conversation() {
     assert_eq!(orca().find(folder, "3-x").await, Ok(None));
 }
 
+/// No agent runs in a worktree that is gone, which Orca no longer knows.
+#[tokio::test]
+async fn no_agent_is_found_in_a_worktree_that_is_gone() {
+    let desk = Desk::new();
+    let gone = desk.path("gone");
+
+    assert_eq!(orca().find(&gone, "23-x").await, Ok(None));
+
+    // Orca no longer knows it, and its folder is there.
+    desk.answers(
+        "terminal-list",
+        r#"{"ok": false, "error": {"code": "selector_not_found", "message": "selector_not_found"}}"#,
+    );
+    orca()
+        .find(desk.folder.path(), "23-x")
+        .await
+        .expect_err("it is there");
+}
+
 #[tokio::test]
 async fn an_agent_that_ended_is_seen() {
     let desk = Desk::new();
