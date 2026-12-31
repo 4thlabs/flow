@@ -606,8 +606,9 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     );
     assert_eq!(flow.show().await["last_report"]["points"][1]["id"], "F2");
 
-    // The run goes on once the agent has its answer, and is read meanwhile.
-    while flow.show().await["run"]["state"] != "Read" {}
+    // The run goes on once the agent has its answer, and is read meanwhile. flow stops once the start has ended: a stop
+    // during the start would leave the run held.
+    has_given(&place, "flow-12").await;
 
     // flow stops, and finds its run again. Its agent ended its turn meanwhile, and is asked for its report.
     flow.program.kill().await.expect("it stops");
@@ -1069,6 +1070,28 @@ fn written(place: &Place, folder: &str) -> Vec<Value> {
         .collect()
 }
 
+/// What the file `run.json` of the run `name` keeps.
+fn kept(place: &Place, name: &str) -> Value {
+    let file = place.path(&format!("runs/{name}/run.json"));
+    let text = fs::read_to_string(file).expect("its file");
+
+    serde_json::from_str(&text).expect("JSON")
+}
+
+/// Waits until the agent of the run `name` has its task: its file says so once the start has ended, and holds the run
+/// while it is under way.
+async fn has_given(place: &Place, name: &str) {
+    loop {
+        let kept = kept(place, name);
+
+        if kept["status"] == "working" && kept["given"] == true {
+            return;
+        }
+
+        tokio::task::yield_now().await;
+    }
+}
+
 /// Waits until the run `name` is in the state `state`, with the status `status`.
 async fn wait_for(flow: &Flow, name: &str, state: &str, status: &str) {
     loop {
@@ -1091,12 +1114,12 @@ async fn wait_for(flow: &Flow, name: &str, state: &str, status: &str) {
 async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
     let place = Place::new();
     // The writer keeps its conversation: `read` goes to the process that reported `write`, once its turn is over.
-    let kept = WORKFLOW.replace(
+    let workflow = WORKFLOW.replace(
         r#"effort = "high" }"#,
         r#"effort = "high", stateless = false }"#,
     );
 
-    fs::write(place.path("workflows/small/workflow.toml"), kept).expect("it writes");
+    fs::write(place.path("workflows/small/workflow.toml"), workflow).expect("it writes");
 
     let flow = place.serve().await;
     let ui = flow.ui(&flow.token);
@@ -1149,8 +1172,7 @@ async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
     assert_eq!(shown.run.status, Status::Working, "the start is no pause");
     assert!(!calls().contains("--text=Read."), "the run still waits");
 
-    let kept = fs::read_to_string(place.path("runs/flow-12/run.json")).expect("its file");
-    let kept: Value = serde_json::from_str(&kept).expect("JSON");
+    let kept = kept(&place, "flow-12");
 
     assert_eq!(
         kept["status"]["paused"]["why"],
@@ -1167,16 +1189,13 @@ async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
         flow.turn("flow-12", "1-write", over).await,
         (200, json!({}))
     );
-    wait_for(&flow, "flow-12", "Read", "working").await;
-    assert!(calls().contains("--text=Read."), "{}", calls());
 
-    let kept = fs::read_to_string(place.path("runs/flow-12/run.json")).expect("its file");
-    let kept: Value = serde_json::from_str(&kept).expect("JSON");
+    // The view showed Read and working during the whole start: what ends it is the prompt sent, then the file.
+    while !calls().contains("--text=Read.") {
+        tokio::task::yield_now().await;
+    }
 
-    assert_eq!(
-        (&kept["status"], &kept["given"]),
-        (&json!("working"), &json!(true))
-    );
+    has_given(&place, "flow-12").await;
 }
 
 /// An agent reads its own run with no `run`, and with one another run, under way, ended, then cleaned. It still
