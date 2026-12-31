@@ -2682,6 +2682,52 @@ async fn a_run_is_cleaned_once_the_maintainer_is_done_with_it() {
     assert!(place.path("runs/cleaned/flow-12-2/journal.jsonl").exists());
 }
 
+/// The names of the earlier runs that a new run keeps for its prompts, as its file holds them.
+fn earlier_of(place: &Place, name: &str) -> serde_json::Value {
+    let kept = fs::read_to_string(place.path(&format!("runs/{name}/run.json"))).expect("the run");
+    let kept: serde_json::Value = serde_json::from_str(&kept).expect("JSON");
+
+    kept["earlier"].clone()
+}
+
+/// A run that flow left out at its start is in no list, and `task_journal` would refuse its name: a new run does not
+/// name it, and names the others.
+#[tokio::test]
+async fn a_run_that_flow_left_out_is_no_earlier_run() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+
+    for expected in [serde_json::json!([]), serde_json::json!(["flow-12"])] {
+        let name = start(&runs, place.opening()).await.expect("it starts");
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+        give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+        drop(run);
+        assert_eq!(earlier_of(&place, &name), expected, "{name}");
+    }
+
+    leave(runs, "flow-12-2").await;
+
+    // The journal of the first one is wrong, and its file still says its subject: flow leaves it out, as it is over.
+    let journal = place.path("runs/flow-12/journal.jsonl");
+    let text = fs::read_to_string(&journal).expect("the journal");
+
+    fs::write(&journal, text + "not an entry\n").expect("it writes");
+
+    let folder = place.path("runs");
+    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let (runs, left_out) = opened.expect("the folder");
+    let left_out: Vec<&str> = left_out.iter().map(|(name, _)| name.as_str()).collect();
+
+    assert_eq!(left_out, ["flow-12"]);
+
+    let name = start(&runs, place.opening()).await.expect("it starts");
+
+    assert_eq!(name, "flow-12-3");
+    assert_eq!(earlier_of(&place, &name), serde_json::json!(["flow-12-2"]));
+}
+
 #[tokio::test]
 async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     let (place, stage) = (Place::new(), Stage::default());

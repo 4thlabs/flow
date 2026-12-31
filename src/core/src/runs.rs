@@ -215,10 +215,12 @@ impl<R: Runner> Runs<R> {
 
     /// The names of the runs of the repository and the subject of `opening`, but the one in the folder `made`, oldest
     /// first: a run of the list by its name, a cleaned one by its folder in `cleaned/`, as `runs_journal` takes them.
-    /// It reads their files, and takes no lock of a run. A run whose file cannot be read is left out: the names are a
-    /// help to the prompts, and a new run starts without them.
+    /// It reads their files, and takes no lock of a run. A run that flow left out at its start is not named, nor one
+    /// whose file cannot be read: the names are a help to the prompts, and a new run starts without them.
     async fn earlier(&self, opening: &Opening, made: &str) -> Vec<String> {
         let cleaned = self.folder.join(CLEANED);
+        // A run that flow left out at its start is in no list, and `task_journal` would refuse its name.
+        let left_out = self.set_unread().clone();
         let mut found = Vec::new();
 
         for folder in [&self.folder, &cleaned] {
@@ -229,7 +231,7 @@ impl<R: Runner> Runs<R> {
             };
 
             for name in names {
-                if *folder == self.folder && name == made {
+                if *folder == self.folder && (name == made || left_out.contains(&name)) {
                     continue;
                 }
 
