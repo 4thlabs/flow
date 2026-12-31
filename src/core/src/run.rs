@@ -547,10 +547,14 @@ impl<R: Runner> Run<R> {
         self.kept.given.then_some(talk.name.as_str())
     }
 
-    /// The task that the agent of the state asked, while the run waits for its answer: none once a task has reported
-    /// its end, such as the answer, or the maintainer sent the run to a state.
+    /// The task that the agent of the state asked, while the task asked is the one under way: once the run has acted on
+    /// the report that asks, until a task reports its end, such as the answer, or the user sends the run to a state.
+    /// None while no agent has the run, as when it is paused or over.
     pub fn asked(&self) -> Option<String> {
-        asked(self.journal().entries()).map(|(to, _)| to.to_owned())
+        let (under_way, _) = self.floor().ok().filter(|_| self.has_agent())?;
+        let (of_state, _) = self.task().ok()?;
+
+        (under_way != of_state).then_some(under_way)
     }
 
     /// What it works on.
@@ -1105,7 +1109,8 @@ impl<R: Runner> Run<R> {
         // once the run gave it. One that is over has no task.
         if !self.is_over() {
             let unseen = self.unseen();
-            let question = self.asked();
+            // The whole journal: a question that the run has not acted on yet is there too, and its agent waits.
+            let question = asked(self.journal().entries()).map(|(to, _)| to.to_owned());
             let waits = question.is_some() || unseen.as_ref().is_none_or(|unseen| unseen.is_answer);
             let is_given = unseen
                 .as_ref()

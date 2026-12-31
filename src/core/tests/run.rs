@@ -4077,22 +4077,27 @@ async fn the_agent_that_asked_does_not_report_for_the_task_asked() {
     assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
 }
 
-/// The run says the task asked while it works, and no more once it has answered, or the maintainer sent the run to a
-/// state.
+/// The run says the task asked while it is the task under way, once the run has acted on the report that asks, and no
+/// more once it has answered, the user sent the run to a state, or stopped it.
 #[tokio::test]
 async fn a_run_says_the_task_asked_until_its_answer() {
     let (place, stage) = (team(), Stage::default());
     let mut run = place.start(&stage).await.expect("it starts");
 
     assert_eq!(run.asked(), None);
-    give(
-        &mut run,
-        &place,
-        "write",
-        Outcome::NeedsAnswer,
-        asks("advise"),
-    )
-    .await;
+
+    // Until the run acts on the report, the agent of the state has the run.
+    let report = place.report("write", Outcome::NeedsAnswer, asks("advise"));
+    let writer = conversation(&run);
+
+    run.report(&writer, report)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(run.asked(), None);
+    assert!(run.turns().end(&writer), "{writer} has reported");
+    sendable(run.advance())
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
     assert_eq!(run.asked().as_deref(), Some("advise"));
     give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
     assert_eq!(run.asked(), None);
@@ -4107,6 +4112,20 @@ async fn a_run_says_the_task_asked_until_its_answer() {
     .await;
     assert_eq!(run.asked().as_deref(), Some("read"));
     run.restart_at("Write", "").await.expect("it goes on");
+    assert_eq!(run.asked(), None);
+
+    // A stop writes no report: the question stays the last one of the journal.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    assert_eq!(run.asked().as_deref(), Some("advise"));
+    run.stop().await.expect("it stops");
+    assert_eq!(run.status(), &Status::Stopped);
     assert_eq!(run.asked(), None);
 }
 

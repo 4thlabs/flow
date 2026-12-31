@@ -556,8 +556,10 @@ a browser, and needs no route.
   again.
 - **A run says since when it is in its status**, or, while it works, since it began the task of its state, in `since`, in
   RFC 3339 to the second, as the journal says its times.
-- **A run says the task that its agent asked**, in `asked`, while it waits for the answer, and leaves it out otherwise:
-  the rule that says who is at work, read from the journal.
+- **A run says the task that its agent asked**, in `asked`, while that task is the one under way: once flow has acted
+  on the report that asks, until a task reports its end, such as the answer, or the run is sent to a state. It is left
+  out otherwise, and while no agent has the run, as when it is paused or over. It is the task that flow says is at
+  work, from the reports that it acted on.
 - **A server in process serves them with the token alone**: `flow_server::api` gives the router of `Api` with no guard
   of `Host`, for the window that holds flow and calls no port. `Flow::local` serves it in the process, behind a token
   that it makes at each start and gives the window alone: the hash of the settings is not that token's.
