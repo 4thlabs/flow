@@ -127,7 +127,6 @@ fn a_change_of_flow_shows_live() -> Result<(), String> {
 
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
-    page.wait_for_gone("label:flow-12", WAIT)?;
 
     served.queue(12);
     page.wait_for("label:flow-12, In the queue")?;
@@ -146,7 +145,17 @@ fn a_change_of_flow_shows_live() -> Result<(), String> {
     let at = |name: &str| texts.iter().position(|text| *text == name);
 
     assert!(at("flow-11") < at("flow-12"), "{texts:?}");
-    Ok(())
+
+    // A run cleaned is no longer in flow: it leaves the page.
+    served
+        .runtime
+        .block_on(async { served.ui.runs().clean("flow-12".to_owned()).await })
+        .map_err(|error| error.to_string())?;
+    // A label is matched whole: the name is looked for among the texts.
+    page.wait_until("the card of flow-12 gone", WAIT, |screen| {
+        !screen.texts().contains(&"flow-12")
+    })?;
+    page.wait_for("label:flow-11, In the queue")
 }
 
 #[test]
