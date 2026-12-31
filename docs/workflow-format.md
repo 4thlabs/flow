@@ -446,8 +446,9 @@ It has a folder of its own:
 - **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the
   agent is still there, and asks one at rest for its report. When flow stopped while it started an agent, for a task, an
   answer or the maintainer's words, the run is paused, as that agent may be there with flow not knowing it: it never
-  starts a second one on its own. So it is when the start fails: the run waits for a restart, and refuses words until
-  then.
+  starts a second one on its own. That pause is written in `run.json` alone while the start is under way: the list and
+  the view of the run keep its status until the start ends. So it is when the start fails: the run waits for a restart,
+  and refuses words until then.
 - **`run.json` keeps the start under way**, with the name of its conversation, until the runner says how it went. Before
   any new start, and before it stops the agents of the run, flow has the runner find the agent that a start cut by a
   stop of flow, or that gave no answer, left running, and stops it: it never takes it on. When the runner cannot say,

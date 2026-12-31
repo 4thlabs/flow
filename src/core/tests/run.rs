@@ -1029,7 +1029,10 @@ async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
 
     let mut run = place.reopen(&stage).await;
 
-    assert!(matches!(run.status(), Status::Paused { .. }));
+    assert_eq!(
+        run.status(),
+        &paused("flow stopped while the task started: its agent may be there, unknown to flow")
+    );
     run.restart().await.expect("it restarts");
     assert_eq!(
         stage.calls(),

@@ -1085,7 +1085,8 @@ async fn wait_for(flow: &Flow, name: &str, state: &str, status: &str) {
 }
 
 /// A run that sends a prompt to an agent whose turn gave a report holds its lock until that turn ends, up to 20 s: the
-/// list and the view of the runs never wait for it.
+/// list and the view of the runs never wait for it. They show the run as it is, while its file holds it as a flow that
+/// stops during the start must find it.
 #[tokio::test]
 async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
     let place = Place::new();
@@ -1120,25 +1121,42 @@ async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
 
     // Only so that a read that waits for the run fails, rather than hangs.
     let unheld = Duration::from_secs(5);
+    // The run is at Read once it has written the hold of the start, which it holds until it has sent `read`.
+    let shown = loop {
+        let shown = tokio::time::timeout(unheld, ui.runs().show("flow-12".to_owned())).await;
+        let shown = shown
+            .expect("it does not wait for the run")
+            .expect("the run");
+
+        if shown.run.state == "Read" {
+            break shown;
+        }
+    };
     let listed = tokio::time::timeout(unheld, ui.runs().list()).await;
-    let shown = tokio::time::timeout(unheld, ui.runs().show("flow-12".to_owned())).await;
-    let shown = shown
-        .expect("it does not wait for the run")
-        .expect("the run");
     let calls = || fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
 
     assert_eq!(
         listed
             .expect("it does not wait for the run")
             .expect("the runs"),
-        [shown.run]
+        std::slice::from_ref(&shown.run)
     );
     assert_eq!(
         shown.last_report.expect("the report").task,
         "write",
         "it is read as it is now"
     );
+    assert_eq!(shown.run.status, Status::Working, "the start is no pause");
     assert!(!calls().contains("--text=Read."), "the run still waits");
+
+    let kept = fs::read_to_string(place.path("runs/flow-12/run.json")).expect("its file");
+    let kept: Value = serde_json::from_str(&kept).expect("JSON");
+
+    assert_eq!(
+        kept["status"]["paused"]["why"],
+        "flow stopped while the task started: its agent may be there, unknown to flow"
+    );
+    assert_eq!(kept["given"], false);
 
     let over = json!({
         "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Done.",
@@ -1151,6 +1169,14 @@ async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
     );
     wait_for(&flow, "flow-12", "Read", "working").await;
     assert!(calls().contains("--text=Read."), "{}", calls());
+
+    let kept = fs::read_to_string(place.path("runs/flow-12/run.json")).expect("its file");
+    let kept: Value = serde_json::from_str(&kept).expect("JSON");
+
+    assert_eq!(
+        (&kept["status"], &kept["given"]),
+        (&json!("working"), &json!(true))
+    );
 }
 
 /// An agent reads its own run with no `run`, and with one another run, under way, ended, then cleaned. It still
