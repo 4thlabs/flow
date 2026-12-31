@@ -1,0 +1,21 @@
+//! The UI of flow in nsh: one source for the window and the page. `nsh run`, `nsh package` and `nsh test` make the
+//! runner of each target, and mount [`App`], which `nsh.json` names. Every colour comes from the theme of flow-api, and
+//! the frame shows the runs as flow-api gives them.
+
+mod app;
+mod feed;
+mod frame;
+mod open;
+mod theme;
+
+pub use app::App;
+
+// Linked for its version alone, which Cargo.toml pins: nsh runs the `wasm-bindgen` CLI of this one on the web runtime.
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen as _;
+
+/// The UI's components, for `nsh`, which describes them, and for a TSX entry, which would import them.
+#[nsh_core::prelude::native_module("flow/native")]
+fn native(registry: &mut nsh_core::prelude::Registry) {
+    registry.register::<App>();
+}

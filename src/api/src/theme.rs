@@ -14,6 +14,14 @@ use serde::{Deserialize, Serialize};
 #[serde(try_from = "String", into = "String")]
 pub struct Colour([u8; 3]);
 
+impl Colour {
+    /// Its red, green and blue, from 0 to 255, for what draws with it.
+    #[must_use]
+    pub fn rgb(self) -> [u8; 3] {
+        self.0
+    }
+}
+
 impl FromStr for Colour {
     type Err = ColourError;
 
