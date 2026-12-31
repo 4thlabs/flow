@@ -647,7 +647,7 @@ a browser, and needs no route.
 
 flow serves a page for a browser, in `web/`, when `page` names its folder. It draws each workflow: its states, the ways
 out of each one and their guards, and the tasks that are asked, with who asks them and how many times, as the files are
-now. flow does not start when that folder has no `index.html`, as before `cargo quoll build`: it says so before it opens
+now. flow does not start when that folder has no `index.html`, as before the page is built: it says so before it opens
 the runs.
 
 - **It reads the routes of the group `Workflows`**, which `Api` serves under `/api`, and which are tools of the
@@ -657,8 +657,8 @@ the runs.
 - **Its routes answer a `Host` of this machine only**, as every route under `/api`: `localhost`, or an address of
   loopback. A site whose name was made to lead to 127.0.0.1 would be of the same origin as flow, and could read the
   workflows and the paths that a refusal gives. Its `Host` is its own name, and it gets a 403.
-- **Its TypeScript is written from the contract**: `cargo quoll gen` prints the OpenAPI document of `Page`, from the
-  binary `openapi` of `flow-api`, and orval writes the hooks of TanStack Query from it. Neither is committed. `Page` is
+- **Its TypeScript is written from the contract**: the binary `openapi` of `flow-api` prints the OpenAPI
+  document of `Page`, and orval writes the hooks of TanStack Query from it. Neither is committed. `Page` is
   only that document now, all `GET`, which a test holds: `Api` serves its routes.
 - **Its stack is Hangar's**: Vite, React with its compiler, TanStack Router and Query, Tailwind and shadcn, Paraglide
   for the words, Vitest with msw, oxlint, ESLint and Prettier. React Flow draws the workflow, on the layout of dagre,

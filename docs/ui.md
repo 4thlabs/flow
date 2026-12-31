@@ -169,6 +169,17 @@ web:
 cargo clippy -p flow-ui --target wasm32-unknown-unknown --locked -- -D warnings
 ```
 
+To work on it, `cargo quoll dev`, from the root, starts a flow with `src/ui/dev.toml`, on 4172, beside a flow on 4170:
+it reads the workflows of this repository, keeps its runs in `target/dev/runs`, and starts none. Then nsh serves the
+page at <http://127.0.0.1:8790/>, built with `FLOW_URL=http://127.0.0.1:4172`, and builds it again as its sources
+change. The page asks for the token of these settings, which only that flow takes: `flow-dev-token-not-a-secret`.
+`cargo quoll` is the CLI of quoll, at the tag that the contract uses:
+
+```bash
+cargo install --git https://github.com/4thlabs/quoll --tag v0.20.0 quoll-cli --locked
+cargo quoll dev
+```
+
 Building the page takes, beside Rust:
 
 - the target `wasm32-unknown-unknown`, from `rustup target add wasm32-unknown-unknown`;
@@ -177,6 +188,9 @@ Building the page takes, beside Rust:
 - `jq`, which reads the version below.
 
 nsh.json writes no version: the page takes the one of the root `Cargo.toml`, which `flow-ui` inherits.
+
+`cargo quoll build` runs `nsh package --target web --out dist` in `src/ui`, with no version. The CI gives it the one of
+the crate:
 
 ```bash
 cd src/ui

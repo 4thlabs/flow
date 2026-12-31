@@ -1,0 +1,11 @@
+# The settings of the flow that `cargo quoll dev` starts, beside a flow on 4170: it reads the workflows of this
+# repository, keeps its runs under `target/`, and starts none. The page of nsh, at the origins below, calls it with the
+# token `flow-dev-token-not-a-secret`, which only this flow takes, and which docs/ui.md gives.
+token_hash = "e8d2443e31eae98467b6c0edd89a87ac92df0ab8b5a379bb7bfe93c5f8ad8dc4"
+listen     = "127.0.0.1:4172"
+workflows  = "../../workflows"
+runs       = "../../target/dev/runs"
+parallel   = 0
+language   = "English"
+orca       = "orca"
+origins    = ["http://127.0.0.1:8790", "http://localhost:8790"]

@@ -68,10 +68,11 @@ stop them, before such an update.
 
 ### Build it
 
-You need the latest stable Rust, and for its page, which draws the workflows, Node 24 and [`cargo quoll`](docs/web.md).
+You need the latest stable Rust, and for its page, which draws the workflows, Node 24, as [its notes](docs/web.md) say.
 
 1. Build the program: `cargo build --release -p flow-server`.
-2. Build its page: `npm ci --prefix web && cargo quoll build`, which writes it in `web/dist`.
+2. Build its page, in `web/`: `npm ci`, then `cargo run --locked -p flow-api --bin openapi > openapi.json`,
+   `npx --no orval` and `npm run build`, which write it in `web/dist`.
 3. Write its settings, `flow.toml`, at the root of the repository, as above, with `page = "web/dist"`.
 4. Start it: `target/release/flow serve flow.toml`.
 

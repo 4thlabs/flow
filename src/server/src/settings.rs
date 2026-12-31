@@ -28,7 +28,7 @@ pub struct Settings {
     pub language: String,
     /// The program of Orca: its path, or its name in the `PATH`.
     pub orca: PathBuf,
-    /// The folder of the page that `cargo quoll build` writes, `web/dist`, which flow serves. Left out, it serves none.
+    /// The folder of the page that the build of `web/` writes, `web/dist`, which flow serves. Left out, it serves none.
     #[serde(default)]
     pub page: Option<PathBuf>,
     /// The SHA-256 of the token of flow, in hex, as `flow token` gives it. Left out, every route of the runs refuses.
@@ -86,7 +86,7 @@ impl Settings {
 
             if !index.is_file() {
                 problems.push(format!(
-                    "`page` has no {}: build the page with `cargo quoll build`, or leave `page` out",
+                    "`page` has no {}: build the page as docs/web.md says, or leave `page` out",
                     index.display()
                 ));
             }

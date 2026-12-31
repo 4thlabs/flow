@@ -19,7 +19,7 @@ async function withoutTypeCheck(files: unknown): Promise<void> {
 
 export default defineConfig({
   flow: {
-    // The document `cargo quoll gen` writes from `flow-api`'s `Page`, the api's `output` seen from `web/`.
+    // The document that the binary `openapi` of `flow-api` prints from `Page`, written here as docs/web.md says.
     input: "./openapi.json",
     output: {
       target: "./src/libs/api/generated.ts",

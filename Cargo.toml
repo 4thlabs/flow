@@ -15,24 +15,22 @@ missing_docs = "warn"
 # The contract: its routes, the server's traits, and the client.
 quoll = { git = "https://github.com/4thlabs/quoll", tag = "v0.20.0" }
 
-# The config of `cargo quoll`, run from the root, its paths relative to it. The contract's binary writes the document of
-# the page's routes, and orval the page's TypeScript from it, both gitignored.
-[[workspace.metadata.quoll.api]]
-package = "flow-api"
-bin = "openapi"
-output = "web/openapi.json"
-# Run in `web/`. `--no`: the orval of the page's package-lock.json, which `npm ci` installs, never one npx downloads.
-after = [["npx", "--no", "orval"]]
-
-# Run by `cargo quoll dev`, ready once its url accepts a connection, beside a flow that serves on 4170. Its settings,
-# `web/dev.toml`, listen on this url, and the page's vite.config.ts proxies `/api` to it: the three change together.
+# The config of `cargo quoll`, run from the root, its paths relative to it. It has no `api`: the UI calls the contract's
+# own client, and nothing reads an OpenAPI document. The page of `web/` is built by hand until it goes, as
+# `docs/web.md` says.
+#
+# Run by `cargo quoll dev`, ready once its url accepts a connection: a flow with the settings `src/ui/dev.toml`, which
+# listen on this url, beside a flow on 4170. Those settings name the origins of nsh's page, which call it.
 [[workspace.metadata.quoll.server]]
 package = "flow-server"
-url = "http://127.0.0.1:4171"
-args = ["serve", "web/dev.toml"]
+url = "http://127.0.0.1:4172"
+args = ["serve", "src/ui/dev.toml"]
 
-# The page: `dev` runs beside the server in `cargo quoll dev`, `build` after the document in `cargo quoll build`.
+# The UI: `dev` runs beside the server in `cargo quoll dev`, its page at http://127.0.0.1:8790/, and `build` in
+# `cargo quoll build`, which writes the page to `src/ui/dist/flow`, both in `dir`. `env` is set for `dev` alone: the UI
+# built with FLOW_URL calls the flow there, and one built without it calls the origin of its page.
 [workspace.metadata.quoll.web]
-dir = "web"
-dev = ["npm", "run", "dev"]
-build = ["npm", "run", "build"]
+dir = "src/ui"
+dev = ["nsh", "run", "--target", "web", "--port", "8790", "--auto-reload"]
+build = ["nsh", "package", "--target", "web", "--out", "dist"]
+env = { FLOW_URL = "http://127.0.0.1:4172" }
