@@ -367,7 +367,7 @@ impl<R: Runner> Runs<R> {
 
             match run.status() {
                 // What stops one, such as a limit of the API, may stop each one: the rest of the queue waits with it.
-                Status::Working | Status::Paused { .. } => taken += 1,
+                status if status.takes_place() => taken += 1,
                 Status::Queued => queue.push((run.queued(), name, Arc::clone(&shared))),
                 _ => {}
             }
