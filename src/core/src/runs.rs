@@ -403,8 +403,8 @@ impl<R: Runner> Runs<R> {
     }
 
     /// The journal of the run `name`: one of the list, else one cleaned, in `cleaned/`, named as its folder there. With
-    /// `points`, only the reports that hold points of that kind, each with those points only. `None` when there is no
-    /// such run: a name that is not one plain part of a path is none, so no file out of `cleaned/` is read.
+    /// kinds in `points`, only the reports that [`journal::with_points`] keeps. `None` when there is no such run: a name
+    /// that is not one plain part of a path is none, so no file out of `cleaned/` is read.
     ///
     /// # Errors
     ///
@@ -412,17 +412,14 @@ impl<R: Runner> Runs<R> {
     pub async fn journal(
         &self,
         name: &str,
-        points: Option<&str>,
+        points: &[String],
     ) -> Option<Result<Vec<Entry>, RunError>> {
         let entries = match self.entries(name).await {
             Some(entries) => Ok(entries),
             None => self.cleaned_journal(name).await?,
         };
 
-        Some(entries.map(|entries| match points {
-            Some(kind) => journal::with_points(entries, kind),
-            None => entries,
-        }))
+        Some(entries.map(|entries| journal::with_points(entries, points)))
     }
 
     /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list. It does not wait for the

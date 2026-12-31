@@ -115,9 +115,10 @@ No expression reads it: flow rebuilds from it the memory of the run, which they 
 An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`: see "The
 tools".
 
-`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a kind of point, it gives
-only the reports that hold points of that kind, each with those points only, over the whole run: the messages are left
-out.
+`runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a list of kinds of points
+such as `["question", "finding"]`, it gives only the reports that hold a point of one of these kinds, in order, each
+once, with its points of those kinds only, in their own order, over the whole run: the messages are left out. An empty
+list is no filter, as when `points` is left out.
 
 What flow needs to go on after a stop, such as the task under way and its terminal, is kept apart: no guard sees it.
 
@@ -333,9 +334,9 @@ What the maintainer said: {{all.maintainer}}
   `all.check.since(last.write).points('finding')`. The journal grows with the run, and a prompt has 120 KiB at most,
   as "The agents" says, so a prompt that gives each report would stop a long run, and one that gives the points of
   every report grows with the run as it does. The rest of the journal the agent reads with `task_journal`, which its
-  prompt names, and the points of the whole run with its `points`, one kind at a time. The simulation fails a prompt
-  that gives two reports of the same task, such as `all.write`, `{{all}}` or `all.write.map(r, r.summary)` once the
-  task has reported twice: see "The cases". It counts reports, not points: a point carries no marker, and a window such
+  prompt names, and the points of the whole run with its `points`, one kind or more in one call. The simulation fails
+  a prompt that gives two reports of the same task, such as `all.write`, `{{all}}` or `all.write.map(r, r.summary)`
+  once the task has reported twice: see "The cases". It counts reports, not points: a point carries no marker, and a window such
   as `since(last.write)` lawfully gives points of several reports of one task, so the workflow keeps them to what is
   open. `previous` and `last.write` are one report only while `write` has answered no question since its step; after an
   answer they are two, and the simulation fails the prompt.
@@ -482,11 +483,13 @@ are no tools: the agent does not see them.
   `from`, 1 by default: for each entry its `n`, `from`, `at`, the task and outcome of a report, and `first`, the first
   line of its summary, of the maintainer's words or of why a conversation was lost, cut with `…` past 200 characters.
   With `to` or `points`, it gives whole entries from `from` to `to`, the last entry by default: a `to` past the last
-  entry reads to the end. With `points`, it gives only the reports that hold points of that kind, each with those
-  points only, as `runs_journal` does. An answer holds 32 KiB of JSON at most, `BUDGET` in `src/core/src/journal.rs`,
-  but its first item is always whole, so an entry over it comes alone and is never cut. `next` is then the `n` to give
-  as `from` for the rest, with the other arguments the same; it is left out when nothing is left. A range that holds no
-  entry gives an empty part. A cleaned run is not served: its agents are gone.
+  entry reads to the end. With `points`, a list of kinds, it gives only the reports that hold a point of one of them,
+  each once, with its points of those kinds only, in their order, as `runs_journal` does: an empty list is none. A
+  call writes it as a list, such as `{"to": 40, "points": ["question", "finding"]}`, and the query repeats its key,
+  as in `?points=question&points=finding`. An answer holds 32 KiB of JSON at most, `BUDGET` in
+  `src/core/src/journal.rs`, but its first item is always whole, so an entry over it comes alone and is never cut.
+  `next` is then the `n` to give as `from` for the rest, with the other arguments the same; it is left out when nothing
+  is left. A range that holds no entry gives an empty part. A cleaned run is not served: its agents are gone.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,

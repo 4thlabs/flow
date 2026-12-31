@@ -46,7 +46,7 @@ impl TaskServer for App {
         name: String,
         from: Option<i64>,
         to: Option<i64>,
-        points: Option<String>,
+        points: Vec<String>,
     ) -> Result<Response<JournalPart>> {
         // Only a run of the list: an agent has no run once it is cleaned. Not with the lock of the run, which waits for
         // the turn of this agent to end while it sends a prompt: the agent would wait for itself.
@@ -56,12 +56,7 @@ impl TaskServer for App {
             .await
             .ok_or_else(|| no_run(&name))?;
 
-        Ok(Response::new(journal::part(
-            entries,
-            from,
-            to,
-            points.as_deref(),
-        )))
+        Ok(Response::new(journal::part(entries, from, to, &points)))
     }
 }
 

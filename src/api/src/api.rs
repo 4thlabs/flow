@@ -28,15 +28,16 @@ quoll::api! {
         /// who it is from, its time, the task and outcome of a report, and `first`, the first line of its summary, of
         /// the maintainer's words or of why a conversation was lost. With `to` or `points`, it gives whole entries
         /// instead, from `from` to `to`, the last entry when it is left out: a `to` past the last entry reads to the
-        /// end. With `points`, a kind of point such as `question`, it gives only the reports of that range that hold
-        /// points of that kind, each with those points only. An answer holds 32 KiB of JSON at most, and an entry is
-        /// never cut: one over that comes alone. When more is left, `next` is the `n` to give as `from` for the rest,
-        /// with the other arguments the same. A range that holds no entry gives an empty part.
+        /// end. With `points`, a list of kinds of points such as `["question", "finding"]`, it gives only the reports
+        /// of that range that hold a point of one of these kinds, in order, each once, with its points of those kinds
+        /// only, in their own order. An answer holds 32 KiB of JSON at most, and an entry is never cut: one over that
+        /// comes alone. When more is left, `next` is the `n` to give as `from` for the rest, with the other arguments
+        /// the same. A range that holds no entry gives an empty part.
         GET "/journal?from={from}&to={to}&points={points}" => journal(
             header("X-Flow-Run") run: String,
             from: Option<i64>,
             to: Option<i64>,
-            points: Option<String>,
+            points: Vec<String>,
         ) -> JournalPart;
         /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again, unless the
         /// refusal says to send no other. Taken, it says the ids that flow gave to the points that left theirs out.
@@ -71,11 +72,11 @@ quoll::api! {
         GET "/runs/{run}" => show(run: String) -> RunDetail;
         /// The journal of a run, under way, ended or cleaned: every report of its agents, every message of the
         /// maintainer, and each conversation of an agent that was lost, in order, as flow wrote them, with `at`, the time
-        /// flow wrote each one, when it has one. It summarizes nothing. With `points`, a kind of point such as `question`,
-        /// it gives only the reports that hold points of that kind, each with those points only, over the whole run. A
-        /// cleaned run is named as `runs_clean` named its folder: the last part of the folder that it gave.
+        /// flow wrote each one, when it has one. It summarizes nothing. With `points`, a list of kinds of points such as
+        /// `["question", "finding"]`, it gives only the reports that hold a point of one of these kinds, in order, each
+        /// once, with its points of those kinds only, in their own order, over the whole run. A cleaned run is named as `runs_clean` named its folder: the last part of the folder that it gave.
         GET "/runs/{run}/journal?points={points}"
-            => journal(run: String, points: Option<String>) -> Vec<Entry>;
+            => journal(run: String, points: Vec<String>) -> Vec<Entry>;
         /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
         /// works. `body` is the maintainer's words, as they are. A paused run goes on with them when its agent is still
         /// there, or keeps its conversation: a new process of the agent then goes on with it, and reads them first. Else

@@ -2657,17 +2657,18 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     give(&mut run, &place, "write", Outcome::Done, vec![finding()]).await;
     drop(run);
 
-    let journal = |points: Option<&'static str>| {
+    let journal = |points: &[&str]| {
         let runs = &runs;
         let name = name.clone();
+        let points: Vec<String> = points.iter().map(|kind| (*kind).to_owned()).collect();
 
         async move {
-            let journal = runs.journal(&name, points).await;
+            let journal = runs.journal(&name, &points).await;
 
             journal.expect("it is there").expect("it reads")
         }
     };
-    let under_way = journal(None).await;
+    let under_way = journal(&[]).await;
 
     assert_eq!(under_way.len(), 1);
     assert!(under_way[0].at.is_some());
@@ -2679,9 +2680,9 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     let whole = run.entries();
 
     drop(run);
-    assert_eq!(journal(None).await, whole);
-    assert_eq!(journal(Some("finding")).await, whole[..1]);
-    assert_eq!(journal(Some("follow_up")).await, []);
+    assert_eq!(journal(&[]).await, whole);
+    assert_eq!(journal(&["finding"]).await, whole[..1]);
+    assert_eq!(journal(&["follow_up"]).await, []);
 
     runs.clean(&name)
         .await
@@ -2690,8 +2691,8 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
 
     // The run is in no list, and its journal is read from `cleaned/`.
     assert!(runs.names().is_empty());
-    assert_eq!(journal(None).await, whole);
-    assert_eq!(journal(Some("finding")).await, whole[..1]);
+    assert_eq!(journal(&[]).await, whole);
+    assert_eq!(journal(&["finding"]).await, whole[..1]);
 
     for name in [
         "flow-13",
@@ -2703,7 +2704,7 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
         "a/b",
         "",
     ] {
-        assert!(runs.journal(name, None).await.is_none(), "{name:?}");
+        assert!(runs.journal(name, &[]).await.is_none(), "{name:?}");
     }
 }
 
@@ -2729,7 +2730,7 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
         Some(whole.clone())
     );
 
-    let journal = tokio::time::timeout(unheld, runs.journal(&name, None)).await;
+    let journal = tokio::time::timeout(unheld, runs.journal(&name, &[])).await;
 
     assert_eq!(
         journal
@@ -2744,7 +2745,7 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     let runs = open(&place, &stage).await;
     let mut run = runs.run(&name).await.expect("it is there");
     let entries = tokio::time::timeout(unheld, runs.entries(&name)).await;
-    let journal = tokio::time::timeout(unheld, runs.journal(&name, None)).await;
+    let journal = tokio::time::timeout(unheld, runs.journal(&name, &[])).await;
 
     assert_eq!(
         entries.expect("it does not wait for the lock"),
@@ -2807,7 +2808,7 @@ async fn a_cleaned_run_never_takes_the_name_of_a_run_in_the_list() {
         Some(place.path("runs/cleaned").as_path())
     );
 
-    let journal = runs.journal(cleaned, None).await;
+    let journal = runs.journal(cleaned, &[]).await;
 
     assert_eq!(journal.expect("it is there").expect("it reads"), first);
 }

@@ -84,8 +84,8 @@ impl RunsServer for App {
         }))
     }
 
-    async fn journal(&self, name: String, points: Option<String>) -> Result<Response<Vec<Entry>>> {
-        let journal = self.runs.journal(&name, points.as_deref()).await;
+    async fn journal(&self, name: String, points: Vec<String>) -> Result<Response<Vec<Entry>>> {
+        let journal = self.runs.journal(&name, &points).await;
         let entries = journal.ok_or_else(|| no_run(&name))?.map_err(refused)?;
 
         Ok(Response::new(entries))

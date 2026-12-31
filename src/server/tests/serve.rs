@@ -410,6 +410,18 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     assert_eq!(arguments("task_report"), ["body"]);
     assert_eq!(arguments("task_journal"), ["from", "points", "to"]);
 
+    // `points` is a list of kinds, for the agent and for the maintainer.
+    let maintainer = flow.ask(Caller::Maintainer, "tools/list", json!({})).await;
+
+    for (list, name) in [(&list, "task_journal"), (&maintainer, "runs_journal")] {
+        let tools = list["tools"].as_array().expect("tools");
+        let tool = tools.iter().find(|tool| tool["name"] == name);
+        let points = &tool.expect("the tool")["inputSchema"]["properties"]["points"];
+
+        assert_eq!(points["type"], "array", "{name}: {points}");
+        assert_eq!(points["items"]["type"], "string", "{name}: {points}");
+    }
+
     let error = flow
         .call(Caller::Agent(None), "task_report", says_its_run)
         .await
@@ -637,7 +649,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     assert_eq!(cleaned.as_array(), Some(entries));
 
-    let questions = json!({"run": "flow-12", "points": "question"});
+    let questions = json!({"run": "flow-12", "points": ["question"]});
     let questions = flow
         .call(Caller::Maintainer, "runs_journal", questions)
         .await
@@ -664,12 +676,20 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         .expect_err("it is gone");
 }
 
-/// Adds to the journal of the run `name` a report of `write` for each of `summaries`, each with a finding, as flow would
-/// have kept them: the run has seen them, and does not act on them.
+/// Adds to the journal of the run `name` a report of `write` for each of `summaries`, as flow would have kept them: the
+/// run has seen them, and does not act on them. Each has a finding, the entry `n` that is a multiple of 3 a question
+/// before it, and the one that is a multiple of 5 a note only.
 fn add_reports(place: &Place, name: &str, summaries: &[String]) {
     let file = place.path(&format!("runs/{name}/journal.jsonl"));
     let mut journal = fs::read_to_string(&file).unwrap_or_default();
     let mut n = journal.lines().count();
+
+    let point = |kind: &str, n: usize| json!({"kind": kind, "text": format!("{kind} of {n}")});
+    let points = |n: usize| match (n % 3, n % 5) {
+        (_, 0) => json!([point("note", n)]),
+        (0, _) => json!([point("question", n), point("finding", n)]),
+        _ => json!([point("finding", n)]),
+    };
 
     for summary in summaries {
         n += 1;
@@ -678,7 +698,7 @@ fn add_reports(place: &Place, name: &str, summaries: &[String]) {
             "n": n, "from": "writer", "at": "2026-12-23T10:04:05Z",
             "report": {
                 "task": "write", "outcome": "needs_decision", "head": "3e03", "summary": summary,
-                "points": [{"kind": "finding", "text": format!("finding of {n}")}],
+                "points": points(n),
             },
         });
 
@@ -826,12 +846,32 @@ async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
         .call(
             agent,
             "task_journal",
-            json!({"from": 3, "to": 4, "points": "finding"}),
+            json!({"from": 1, "to": 2, "points": ["finding"]}),
         )
         .await
         .expect("the findings");
 
-    assert_eq!(findings, json!({"entries": [written[2], written[3]]}));
+    assert_eq!(findings, json!({"entries": [written[0], written[1]]}));
+
+    // Two kinds, over several parts: each entry once, with its points in their order, and none with a note only.
+    let two = parts(&flow, agent, json!({"points": ["question", "finding"]})).await;
+    let entries: Vec<Value> = two
+        .iter()
+        .flat_map(|part| part["entries"].as_array().expect("entries").clone())
+        .collect();
+    let expected: Vec<Value> = written
+        .iter()
+        .filter(|entry| entry["n"].as_u64().is_some_and(|n| n % 5 != 0))
+        .cloned()
+        .collect();
+
+    assert!(two.len() > 2, "{}", two.len());
+    assert!(
+        expected
+            .iter()
+            .any(|entry| entry["report"]["points"][1]["kind"] == "finding")
+    );
+    assert_eq!(entries, expected);
 
     // The other run gives its own journal.
     let other = Caller::Agent(Some(("flow-13", "1-lead")));
