@@ -221,7 +221,10 @@ impl Component for Scene {
             map(&workflow, || None).into_element()
         } else {
             store::set_runs(props.runs);
-            store::set_workflows(props.workflows);
+
+            for workflow in props.workflows {
+                store::set_workflow(workflow);
+            }
 
             if let Some(parallel) = props.parallel {
                 store::set_parallel(parallel);

@@ -95,13 +95,18 @@ pub(crate) fn set_run(name: &str, run: Option<Run>) {
     });
 }
 
-/// Sets the workflows, as flow gives them.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the second part of #118 sets it from the stream")
-)]
-pub(crate) fn set_workflows(workflows: Vec<WorkflowDetail>) {
-    store().update(|store| store.workflows = workflows);
+/// Sets a workflow as flow gives it: it replaces the one of its name, or is added.
+pub(crate) fn set_workflow(workflow: WorkflowDetail) {
+    store().update(|store| {
+        match store
+            .workflows
+            .iter_mut()
+            .find(|known| known.name == workflow.name)
+        {
+            Some(known) => *known = workflow,
+            None => store.workflows.push(workflow),
+        }
+    });
 }
 
 /// Sets the places of flow.

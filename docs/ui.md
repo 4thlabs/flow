@@ -66,6 +66,11 @@ each second. Once it has, the UI follows the stream of the runs, `/api/events`. 
 and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer has
 it. A change of the places reads them. A read that fails reads everything again.
 
+The map of a run needs its workflow, `GET /api/workflows/{workflow}`. Each time the UI reads all the runs, it reads
+again each workflow that they follow, as its files may have changed. A run read alone, whose workflow the UI lacks, has
+it read too. A workflow that cannot be read is left as it was: a run whose workflow the UI never read has no map, and
+neither the line of the stream nor the runs change.
+
 ## The window
 
 `flow window` shows the same UI in a window, through nsh's runner of the system, in `src/server/src/window.rs`. It is
@@ -158,7 +163,8 @@ src/ui/
                       token, or the shell once flow has answered
   src/address.rs      where the UI calls flow: the client a window was launched with, `FLOW_URL`, or its page
   src/token.rs        the token, in nsh's storage, and why it was refused
-  src/live.rs         what feeds the store: the call that waits for flow, then the stream of the runs
+  src/live.rs         what feeds the store: the call that waits for flow, then the stream of the runs, and the
+                      workflows they follow
   src/clock.rs        the time that the age of a run counts to, moved on each minute
   src/shell.rs        the shell, with no logic of a page: the top, the line of the stream, and the two panes, side
                       by side or one above the other

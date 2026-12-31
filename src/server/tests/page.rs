@@ -159,6 +159,25 @@ fn a_change_of_flow_shows_live() -> Result<(), String> {
 }
 
 #[test]
+fn an_open_run_shows_the_map_of_its_workflow() -> Result<(), String> {
+    let served = Served::start();
+
+    served.queue(12);
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("label:flow-12, In the queue")?;
+
+    for state in ["Write", "Read", "End"] {
+        page.wait_for(&format!("id:map >> text:/^{state}$/"))?;
+    }
+
+    Ok(())
+}
+
+#[test]
 fn a_wrong_token_is_refused_and_another_is_given() -> Result<(), String> {
     let served = Served::start();
 
