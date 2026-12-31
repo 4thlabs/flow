@@ -83,8 +83,9 @@ pub(crate) fn doing(run: &Run) -> String {
     }
 }
 
-/// How long ago `since`, the time since when a run is in its status or at its task, as flow writes it, was at `now_ms`, in milliseconds since the
-/// epoch: `now` under a minute, then in whole minutes, hours or days. `None` when `since` is not a time.
+/// How long ago `since`, the time since when a run is in its status, or at the task of its state while it works, as
+/// flow writes it, was at `now_ms`, in milliseconds since the epoch: `now` under a minute, then in whole minutes, hours
+/// or days. `None` when `since` is not a time.
 pub(crate) fn age(since: &str, now_ms: f64) -> Option<String> {
     let since = since.parse::<Timestamp>().ok()?;
     // A clock a little behind flow's makes a run of the last seconds a little ahead: it is `now` too.

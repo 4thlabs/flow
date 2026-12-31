@@ -1953,34 +1953,6 @@ async fn a_run_tells_since_when_it_is_in_its_status() {
 }
 
 #[tokio::test]
-async fn since_is_the_start_of_the_task_under_way() {
-    let (place, stage) = (Place::new(), Stage::default());
-    let run = place.start(&stage).await.expect("it starts");
-    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
-
-    drop(run);
-    kept(&place, "since", |kept| {
-        kept["since"] = serde_json::to_value(long_ago).expect("JSON");
-    });
-
-    // A report that the run does not act on leaves it at the same task.
-    let mut run = place.reopen(&stage).await;
-    let report = place.report("write", Outcome::Done, vec![]);
-
-    commit(&place.path("worktree"));
-    run.report(&conversation(&run), report)
-        .await
-        .expect_err("an old head");
-    run.advance().await.expect("there is nothing to do");
-    assert_eq!((run.state(), run.since()), ("Write", long_ago));
-
-    // The task of the next state starts, with the run at work all along.
-    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
-    assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
-    assert!(run.since() > long_ago);
-}
-
-#[tokio::test]
 async fn a_run_kept_with_no_moment_takes_it_from_its_journal() {
     let (place, stage) = (Place::new(), Stage::default());
     let run = place.start(&stage).await.expect("it starts");
@@ -3924,6 +3896,48 @@ fn asks(to: &str) -> Vec<Point> {
 
     point.keys.insert("to".to_owned(), to.into());
     vec![point]
+}
+
+#[tokio::test]
+async fn since_is_the_start_of_the_task_of_the_state() {
+    let (place, stage) = (team(), Stage::default());
+    let run = place.start(&stage).await.expect("it starts");
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+
+    drop(run);
+    kept(&place, "since", |kept| {
+        kept["since"] = serde_json::to_value(long_ago).expect("JSON");
+    });
+
+    // A report that the run does not act on leaves it at the same task.
+    let mut run = place.reopen(&stage).await;
+    let report = place.report("write", Outcome::Done, vec![]);
+
+    commit(&place.path("worktree"));
+    run.report(&conversation(&run), report)
+        .await
+        .expect_err("an old head");
+    run.advance().await.expect("there is nothing to do");
+    assert_eq!((run.state(), run.since()), ("Write", long_ago));
+
+    // A task asked starts, and its answer reaches the agent that asked: the task of the state goes on all along.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    assert_eq!((run.status(), run.since()), (&Status::Working, long_ago));
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(stage.calls().last().map(String::as_str), Some(ADVICE));
+    assert_eq!((run.status(), run.since()), (&Status::Working, long_ago));
+
+    // The task of the next state starts, with the run at work all along.
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
+    assert!(run.since() > long_ago);
 }
 
 #[tokio::test]

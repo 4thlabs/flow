@@ -1227,6 +1227,8 @@ impl<R: Runner> Run<R> {
         }
 
         let why = "flow stopped while the task started: its agent may be there, unknown to flow";
+        // The run is at the task of its state while a task that its agent asked works for it.
+        let is_of_state = self.floor()? == self.task()?;
 
         self.hold_in_file(why.to_owned(), false).await?;
 
@@ -1237,8 +1239,12 @@ impl<R: Runner> Run<R> {
         match begun {
             Ok(()) => {
                 self.kept.given = true;
-                // The task of this state is under way from now on, though the run was at work before it.
-                self.kept.since = Some(SystemTime::now());
+
+                // The task of the state is under way from now on, though the run was at work before it.
+                if is_of_state {
+                    self.kept.since = Some(SystemTime::now());
+                }
+
                 self.set(Status::Working).await
             }
             Err(error) => self.hold(error.to_string()).await,
