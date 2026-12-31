@@ -2,7 +2,7 @@
 //! would give them.
 
 use flow_api::{
-    Parallel, Run, Status, Theme, WorkflowAsk, WorkflowDetail, WorkflowState, WorkflowTask,
+    Colour, Parallel, Run, Status, Theme, WorkflowAsk, WorkflowDetail, WorkflowState, WorkflowTask,
     WorkflowTransition,
 };
 use nsh_base::button;
@@ -15,6 +15,13 @@ use crate::components::map;
 use crate::fonts;
 use crate::shell::shell;
 use crate::store::{self, Feed};
+
+/// A colour of the theme as the screen gives it, `0xRRGGBBAA`.
+pub(crate) fn packed(colour: Colour) -> u32 {
+    let [red, green, blue] = colour.rgb();
+
+    u32::from_be_bytes([red, green, blue, u8::MAX])
+}
 
 /// A made-up run of flow.
 pub(crate) fn run(name: &str, subject: &str, status: Status) -> Run {
@@ -211,7 +218,7 @@ impl Component for Scene {
         provide_context(Theme::default());
 
         let content = if let Some(workflow) = props.alone {
-            map(&workflow).into_element()
+            map(&workflow, || None).into_element()
         } else {
             store::set_runs(props.runs);
             store::set_workflows(props.workflows);

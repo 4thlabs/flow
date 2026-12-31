@@ -21,13 +21,14 @@ fn alone(workflow: WorkflowDetail) -> Headless {
 }
 
 #[test]
-fn the_map_alone_shows_each_station_and_each_stop() -> Result<(), String> {
+fn the_map_alone_shows_each_station_and_each_stop_and_no_train() -> Result<(), String> {
     let mut app = alone(workflow());
 
     for name in STATES.iter().chain(&STOPS) {
         app.wait_for(&format!("text:{name}"))?;
     }
 
+    assert_eq!(app.screen().count("id:train")?, 0);
     Ok(())
 }
 

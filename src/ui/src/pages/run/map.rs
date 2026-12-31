@@ -1,15 +1,25 @@
-//! The map of the open run's workflow, under its heading.
+//! The map of the open run's workflow, with the run on it, under its heading.
 
 use nsh_core::prelude::*;
 
 use crate::{components, store};
 
-/// The map of the open run's workflow, drawn again only when that workflow changes, not at each change of the run:
-/// nothing while the store lacks it.
+/// The map of the open run's workflow, with the run on it: made again only when that workflow changes or another run
+/// opens, so that the train slides while the run goes from state to state. Nothing while the store lacks the workflow.
 pub(crate) fn map() -> impl IntoElement {
-    let workflow = computed(|| store::open_run().and_then(|run| store::workflow(&run.workflow)));
+    let workflow = computed(|| {
+        let run = store::open_run()?;
 
-    dynamic(move || workflow.with(|workflow| workflow.as_ref().map(components::map)))
+        Some((run.name, store::workflow(&run.workflow)?))
+    });
+
+    dynamic(move || {
+        workflow.with(|workflow| {
+            workflow
+                .as_ref()
+                .map(|(_, workflow)| components::map(workflow, store::open_run))
+        })
+    })
 }
 
 #[cfg(test)]

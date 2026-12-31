@@ -1,7 +1,7 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, the places they take,
-//! what a card says a run does, and for how long.
+//! what a card says a run does, and for how long, its tone, and the task asked that the map lights.
 
-use flow_api::{Run, Status};
+use flow_api::{Colour, Run, Status, Theme};
 use jiff::Timestamp;
 
 /// The three groups of runs, in the order they show.
@@ -97,6 +97,23 @@ pub(crate) fn age(since: &str, now_ms: f64) -> Option<String> {
         ..1440.0 => format!("{} h", (minutes / 60.0).floor()),
         _ => format!("{} d", (minutes / 1440.0).floor()),
     })
+}
+
+/// The colour of the theme that tells what a run that does `status` is at: `working` while it works, `attention` while
+/// it waits for the user, and `quiet` otherwise.
+pub(crate) fn tone(status: &Status) -> fn(&Theme) -> Colour {
+    match (status, Group::of(status)) {
+        (Status::Working, _) => |theme| theme.working,
+        (_, Group::Waits) => |theme| theme.attention,
+        _ => |theme| theme.quiet,
+    }
+}
+
+/// The task that the agent of `run` asked, while the task asked works: none while the run does anything else.
+pub(crate) fn lit(run: &Run) -> Option<&str> {
+    run.asked
+        .as_deref()
+        .filter(|_| run.status == Status::Working)
 }
 
 #[cfg(test)]
@@ -211,5 +228,35 @@ mod tests {
         for since in ["", "yesterday", "2026-12-23"] {
             assert_eq!(age(since, 0.0), None, "{since}");
         }
+    }
+
+    #[test]
+    fn a_run_takes_the_tone_of_what_it_does() {
+        let theme = Theme::default();
+        let tones: Vec<_> = runs().iter().map(|run| tone(&run.status)(&theme)).collect();
+
+        assert_eq!(
+            tones,
+            [
+                theme.quiet,
+                theme.working,
+                theme.attention,
+                theme.quiet,
+                theme.attention,
+                theme.quiet,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_task_asked_is_lit_only_while_the_run_works() {
+        let asked = |status| Run {
+            asked: Some("advise".to_owned()),
+            ..run("flow-2", "#2", status)
+        };
+
+        assert_eq!(lit(&asked(Status::Working)), Some("advise"));
+        assert_eq!(lit(&asked(Status::Asking)), None);
+        assert_eq!(lit(&run("flow-2", "#2", Status::Working)), None);
     }
 }

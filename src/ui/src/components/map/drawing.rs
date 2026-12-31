@@ -1,4 +1,5 @@
-//! The lines and the ties of a map, drawn on a canvas below its stations and its stops.
+//! The lines and the ties of a map, drawn on a canvas below its stations and its stops, and the wire of the stop at
+//! work.
 
 use flow_map::{Map, Side};
 use nsh_core::canvas::LineCap;
@@ -37,6 +38,19 @@ pub(super) fn drawing(map: &Map) -> Painter {
     map.stops
         .iter()
         .fold(painter, |painter, stop| path(painter, &stop.tie, radius))
+}
+
+/// The tie of the stop at work, in `working` and dashed, its dashes flowing as `offset` moves: over the ties of
+/// [`drawing`].
+pub(super) fn wire(tie: &[flow_map::Point], radius: Points, offset: &AnimatedValue) -> Painter {
+    let painter = Painter::new()
+        .line_cap(LineCap::Round)
+        .stroke_color(colour(|theme| theme.working).dark)
+        .line_width(px(4.0))
+        .line_dash(&[px(14.0), px(14.0)])
+        .line_dash_offset(offset);
+
+    path(painter, tie, radius)
 }
 
 /// Strokes the path through `points`, from the first to the last, each corner between rounded with `radius`: the map

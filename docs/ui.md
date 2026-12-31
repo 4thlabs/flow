@@ -41,8 +41,9 @@ Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers the
 - **Beside them**: the place of the open run. It shows the subject of the run as its title, then its repository, its
   workflow, its state and what it does there. With no run open, it says `Open a run to see it here.` A run that leaves
   the list closes.
-- **Under the heading**: the map of the run's workflow, once the UI knows the workflow. It is drawn again only when
-  the workflow of the open run changes. The map of a workflow alone, with no run, is the same component.
+- **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow. It is
+  made again only when the workflow of the open run changes or another run opens. The map of a workflow alone, with no
+  run, is the same component, with no train.
 - **On a narrow screen**, narrower than the runs and the open run side by side, the runs come first, then the open
   run just below them, and both scroll. On a wide one, the column of the runs and its line reach the bottom of the
   window.
@@ -93,8 +94,19 @@ map out again once the font is registered.
   `edge` and its name in `quiet`, 15 px at the weight 700. A dotted line in `edge` ties it to its station.
 - **It is drawn at its full size, never scaled**: when it is wider than its place, on a phone or for a long workflow,
   it scrolls sideways.
-- **A screen reader reads it in words**, the words that `lay_out` gives: the drawing is one image with them as its
-  label, and the stops are hidden from it, as the words say them.
+- **The train is the run on the map**: a halo around the station of its state, 8 px beyond it on each side, in the
+  tone of what the run does at 0.32 opacity. The tone is `working` while the run works, `attention` while it waits for
+  the user, asking or paused, and `quiet` otherwise. The station of the run takes the tone as its ground, its name in
+  `ground`. While the run works, the train rings. When the state changes, it slides to the next station in 800 ms.
+- **The stop of the task asked is lit** while the run works: a run says in `asked` the task that the agent of its state
+  asked, until the answer. The stop of that task at the station of the run takes `working` as its ground and its
+  edge, its name in `ground`, and its tie is a wire over the dotted line, in `working`, 4 px wide, dashed, whose dashes
+  flow toward the station.
+- **With less motion**, as the user asks the system, the train is at its station at once, nothing rings, and the wire
+  stays still.
+- **A screen reader reads it in words**, the words that `lay_out` gives, then where the run is: `<name> is at <state>,
+  <what it does>`, and `, with <task>` while a stop is lit. The drawing is one image with them as its label. The
+  stops and the train are hidden from it, as the words say them.
 - **A workflow that cannot be laid out** shows why, in `quiet`, in place of its map.
 
 ## The theme
@@ -156,10 +168,10 @@ src/ui/
                       the map of a workflow
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
-                      `drawing.rs`, its lines and its ties on a canvas
+                      `drawing.rs`, its lines, its ties and the wire on canvases
   src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says,
-                      and its age
+                      its age, the tone of a run and the task asked that the map lights
   src/store.rs        what the stream feeds, the runs and their workflows, and the run open, read and changed
                       through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name
