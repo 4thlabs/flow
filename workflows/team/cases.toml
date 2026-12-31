@@ -291,7 +291,7 @@ journal = [
 has = ["F2"]
 lacks = ["F1"]
 
-# What the maintainer answered `stuck` goes to the lead, until the next look.
+# What the maintainer answered `stuck` goes to the lead, until the lead reports.
 [[value]]
 of = "advice"
 journal = [
@@ -324,15 +324,35 @@ journal = [
 ]
 lacks = ["\"task\":\"stuck\""]
 
-# A lead that lost its conversation, after it asked a review, reads the red job and what `stuck` said in the journal,
-# with `task_journal`: the review that it asked is the last look.
+# A lead that asked a review after `stuck` gets the red job of the pull request, which the review that it asked does not
+# check again, and what the maintainer answered `stuck`: its turn is still under way.
 [[value]]
-of = "look.points('finding')"
+of = "pr_open"
 journal = [
   { task = "lead", head = 2 },
   { task = "review", head = 2 },
   { task = "pr", head = 2, points = [{ kind = "finding", severity = "high" }] },
   { task = "stuck", head = 2 },
   { task = "review", head = 2, answers = "lead" },
+]
+has = ["F1"]
+
+[[value]]
+of = "advice"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", severity = "high" }] },
+  { task = "stuck", head = 2 },
+  { task = "review", head = 2, answers = "lead" },
+]
+has = ["\"task\":\"stuck\""]
+
+# When the pull request is the last look, `look` gives its findings, and `pr_open` none.
+[[value]]
+of = "pr_open"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
 ]
 lacks = ["F1"]

@@ -18,7 +18,9 @@ run: read them with the tool `task_journal`, its index first.
 
 What the last review found, and nobody fixed since: {{left}}
 
-What the developer did not take of a finding, and why: {{(all.code + all.fix).points('departure')}}
+What the developer did not take of a finding since the last review, and why:
+{{(all.code + all.fix).since(last.review).points('departure')}}. The earlier departures are in the journal: read them
+with `task_journal`, `points` set to `departure`.
 
 The last advice it followed, from a study or from the maintainer: {{[last.study, last.stuck].filter(r, r.n > 0)}}
 

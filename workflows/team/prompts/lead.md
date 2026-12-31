@@ -15,6 +15,9 @@ You decide, and the others do: change no file yourself.
 
 What the last look at the branch found, a review or its pull request, for you to have fixed: {{look.points('finding')}}
 
+What the pull request found at its last look, when a review came after it: still open until its next look, as a
+review checks only that a fix mends their cause: {{pr_open}}
+
 - `conflict`: the developer rebases on main.
 - `thread <id>`: give an `answer` too. It is posted for you.
 
@@ -25,8 +28,7 @@ What the maintainer said{{run.stateless ? '' : ' since your last report'}}: {{ru
 What you did last: {{run.stateless ? last.lead : 'it is in your conversation'}}.
 
 The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
-first. A review that you asked for may be the last look above: the looks at the pull request and the answers of `stuck`
-are in the journal too.
+first.
 
 Report once the work is done and committed: a review reads your last commit before the pull request, when none that
 you asked for read it and found no `high`. A review that you ask about a part, with more to come, checks no more than

@@ -5,9 +5,8 @@ The last look at the branch {{run.branch}} of {{run.repo}}, a review or its pull
 Say whether one of them is of the family of a `high` found before, by a review or by the pull request: the same bug,
 still there or back, or another bug of the same root. Read the code in {{run.worktree}}, and change nothing there.
 
-What the reviews so far found: {{all.review.points('finding')}}
-
-What the looks at the pull request found, such as its red jobs: {{all.pr.points('finding')}}
+What the earlier looks found, the reviews and the pull request, such as its red jobs, is in the journal of the run:
+read it with the tool `task_journal`, `points` set to `finding`, and compare with their `high` findings.
 
 What the last fix did, and the last advice, from a study or from the maintainer:
 {{[last.fix, last.study, last.stuck].filter(r, r.n > 0)}}

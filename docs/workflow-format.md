@@ -328,12 +328,17 @@ What the maintainer said: {{all.maintainer}}
   the earlier ones, and its prompt need not give them again: so it is for an agent whose process ended, and which a new
   process takes on in its conversation. A new one gets the last report of its task, such as
   `{{ run.stateless ? last.write : [] }}`, and reads the rest of the journal with `task_journal`: a prompt says so.
-- **A prompt gives one report of a task at most**, the last one, such as `last.write`, and points of any number: the
-  journal grows with the run, and a prompt has 120 KiB at most, as "The agents" says, so a prompt that gives each
-  report would stop a long run. The rest of the journal the agent reads with `task_journal`, which its prompt names.
-  The simulation fails a prompt that gives two reports of the same task, such as `all.write`, `{{all}}` or
-  `all.write.map(r, r.summary)` once the task has reported twice: see "The cases". The same report given twice, as
-  `previous` and `last.write`, is one.
+- **A prompt gives one report of a task at most**, the last one, such as `last.write`, and the points that are still
+  open: those of the last reports, or of the reports since one that the loop comes back to, such as
+  `all.write.since(last.check).points('departure')`. The journal grows with the run, and a prompt has 120 KiB at most,
+  as "The agents" says, so a prompt that gives each report would stop a long run, and one that gives the points of
+  every report grows with the run as it does. The rest of the journal the agent reads with `task_journal`, which its
+  prompt names, and the points of the whole run with its `points`, one kind at a time. The simulation fails a prompt
+  that gives two reports of the same task, such as `all.write`, `{{all}}` or `all.write.map(r, r.summary)` once the
+  task has reported twice: see "The cases". It counts reports, not points: a point carries no marker, and a window such
+  as `since(last.check)` lawfully gives points of several reports of one task, so the workflow keeps them to what is
+  open. `previous` and `last.write` are one report only while `write` has answered no question since its step; after an
+  answer they are two, and the simulation fails the prompt.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.

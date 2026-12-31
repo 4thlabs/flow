@@ -5,6 +5,9 @@ nothing there. What was asked:
 
 What the last look at the branch found, a review or its pull request, still open: {{look.points('finding')}}
 
+What the pull request found at its last look, when a review came after it: still open until its next look, as a
+review checks only that a fix mends their cause: {{pr_open}}
+
 What you answered last: {{run.stateless ? last.stuck : 'it is in your conversation'}}
 
 What the maintainer said: {{all.maintainer}}

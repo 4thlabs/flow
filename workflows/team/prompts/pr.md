@@ -9,16 +9,17 @@ The title of the pull request is the first line of this, and its description the
 The description then says what the reviews found, each `departure` and `follow_up`, and the points left open. The
 maintainer reads it before the merge. Open no issue for them.
 
-- What the reviews found: {{all.review.points('finding')}}
-- Each `departure`: {{(all.lead + all.code).points('departure')}}
-- Each `follow_up`: {{(all.lead + all.code + all.architect + all.review).points('follow_up')}}
+- What the reviews found, each `departure` and each `follow_up` of the run: read them in its journal with the tool
+  `task_journal`, one call for each kind, with `points` set to `finding`, then `departure`, then `follow_up`, and
+  `from` set to the `next` of the part until no `next` is left. The findings are those of the reports of `review`.
 - The points left open, what the last review found, which read the last commit: {{last.review.points('finding')}}
 
 Also:
 
 - Name the issue of the brief, when it names one: `Closes #12` when the branch does all of it, else `Refs #12`, and
   `Refs 4thlabs/api#12` for one of another repository. The brief: {{run.brief}}
-- Post each `answer` that is not posted yet in its thread, and resolve the thread: {{all.lead.points('answer')}}
+- Post each `answer` that is not posted yet in its thread, and resolve the thread:
+  {{all.lead.since(last.pr).points('answer')}}
 - A bare `@name` notifies that person: write none by accident.
 
 Then wait until the CI has ended, and the review of a bot when the repository has one. Report what keeps the pull request

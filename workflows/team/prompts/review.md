@@ -20,7 +20,9 @@ first.
 
 What the last look at the branch found, a review or its pull request: {{look.points('finding')}}
 
-What the lead and the developer did not take of a finding, and why: {{(all.lead + all.code).points('departure')}}
+What the lead and the developer did not take of a finding of the last look, and why:
+{{(all.lead + all.code).since(look).points('departure')}}. Their earlier departures are in the journal: read them with
+`task_journal`, `points` set to `departure`.
 
 Report each finding of the last look that is still there, with its `id`. A reason that shows a finding was false
 settles it, and so does the maintainer's word; a reason that only declines it does not. A new finding leaves its `id`

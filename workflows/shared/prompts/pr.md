@@ -9,12 +9,12 @@ The title of the pull request is the first line of this, and its description the
 The description then says what each review found, what was fixed, each `departure` and `follow_up`, and the points
 left open. The maintainer reads it before the merge. Open no issue for them.
 
-- What the reviews found: {{all.review.points('finding')}}
-- What was fixed: {{all.fix.points('fixed')}}
+- What the reviews found, what was fixed, each `departure` and each `follow_up` of the run: read them in its journal
+  with the tool `task_journal`, one call for each kind, with `points` set to `finding`, then `fixed`, then `departure`,
+  then `follow_up`, and `from` set to the `next` of the part until no `next` is left. The findings are those of the
+  reports of `review`.
 - What each fix did, as the maintainer may have asked for more than a finding: read the summary of each report of `fix`
-  in the journal of the run, with the tool `task_journal`, its index first.
-- Each `departure`: {{(all.code + all.fix).points('departure')}}
-- Each `follow_up`: {{(all.code + all.review + all.fix).points('follow_up')}}
+  in the journal, its index first.
 - The points left open: {{left}}
 
 Also:
@@ -22,7 +22,7 @@ Also:
 - Name the issue of the brief, when it names one: `Closes #12` when the branch does all of it, else `Refs #12`, and
   `Refs 4thlabs/api#12` for one of another repository. The brief: {{run.brief}}
 - Post each `answer` that is not posted yet in its thread, and resolve the thread:
-  {{all.fix.points('answer')}}
+  {{all.fix.since(last.pr).points('answer')}}
 - A bare `@name` notifies that person: write none by accident.
 
 Then wait until the CI has ended, and the review of a bot when the repository has one. Report what keeps the pull request
