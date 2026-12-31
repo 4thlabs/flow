@@ -508,7 +508,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     flow.program.kill().await.expect("it stops");
     fs::write(
         place.path("worktree/agent-list.json"),
-        r#"{"result": {"agents": [{"paneKey": "pane", "state": "done"}]}}"#,
+        r#"{"result": {"agents": [{"paneKey": "pane", "state": "done", "lastAssistantMessage": "ok"}]}}"#,
     )
     .expect("it writes");
 
