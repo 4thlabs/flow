@@ -27,7 +27,10 @@ highs      = "findings.filter(p, p.severity == 'high')"
 # a study on its highs: neither is a look, so it stays the same until the next one.
 look       = "latest(last.review, last.pr)"
 to_fix     = "look.points('finding')"
-advice     = "(all.study + all.stuck).since(look)"  # what to do about them, for the fix
+# What to do about them, for the fix: the last study and the maintainer's last answer to `stuck`, since the look.
+# The latest advice supersedes an earlier one, and a prompt gives one report of a task at most: the others are in the
+# journal, which the agent reads with `task_journal`.
+advice     = "[last.study, last.stuck].filter(r, r.n > look.n)"
 # The findings of the last review that no fix since fixed: the pull request lists them, for the maintainer.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"
 left       = "last.review.points('finding').filter(p, !(p.id in fixed))"

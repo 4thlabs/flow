@@ -1,12 +1,13 @@
 //! What an agent does.
 
-use flow_api::{Report, TaskServer};
+use flow_api::{JournalPart, Report, TaskServer};
+use flow_core::journal;
 use flow_core::runner::decode_conversation;
 use flow_core::workflow::Given;
 use quoll::{Response, Result};
 
 use crate::App;
-use crate::utils::{refused, to_its_end};
+use crate::utils::{no_run, refused, to_its_end};
 
 impl TaskServer for App {
     async fn report(
@@ -38,6 +39,29 @@ impl TaskServer for App {
             Ok(Response::new(answer.to_owned() + &said(&given)))
         })
         .await
+    }
+
+    async fn journal(
+        &self,
+        name: String,
+        from: Option<i64>,
+        to: Option<i64>,
+        points: Option<String>,
+    ) -> Result<Response<JournalPart>> {
+        // Only a run of the list: an agent has no run once it is cleaned. Not with the lock of the run, which waits for
+        // the turn of this agent to end while it sends a prompt: the agent would wait for itself.
+        let entries = self
+            .runs
+            .entries(&name)
+            .await
+            .ok_or_else(|| no_run(&name))?;
+
+        Ok(Response::new(journal::part(
+            entries,
+            from,
+            to,
+            points.as_deref(),
+        )))
     }
 }
 

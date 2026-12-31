@@ -3,9 +3,14 @@ nothing there. What was asked:
 
 {{run.brief}}
 
-The reports so far, by task, and what the maintainer said:
+What the last look at the branch found, a review or its pull request, still open: {{look.points('finding')}}
 
-{{all}}
+What you answered last: {{run.stateless ? last.stuck : 'it is in your conversation'}}
+
+What the maintainer said: {{all.maintainer}}
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first. Read it before you say what keeps failing.
 
 Find what does not work, then always ask the maintainer what to do, in {{run.language}}: what keeps failing, why, and
 the options. With the answer, `summary` tells the developer what to do.

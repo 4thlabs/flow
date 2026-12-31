@@ -11,10 +11,10 @@ use flow_api::{Entry, Parallel, WorkflowDetail, WorkflowSummary};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, watch};
 
-use crate::journal;
+use crate::journal::{self, Journal};
 use crate::news::News;
 use crate::run::{
-    JOURNAL, Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file,
+    JOURNAL, Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file, lock,
     new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
@@ -38,7 +38,8 @@ pub struct Runs<R: Runner> {
     /// Whether flow stops: no run leaves the queue any more.
     closes: AtomicBool,
     news: UnboundedSender<News>,
-    turns: Mutex<BTreeMap<String, Turns>>,
+    /// What each run of the list keeps apart from its lock, by its name: it enters and leaves with the run.
+    apart: Mutex<BTreeMap<String, Apart>>,
     /// The runs that were over and that flow could not read: the maintainer can still clean them.
     unread: Mutex<BTreeSet<String>>,
 }
@@ -47,6 +48,25 @@ type Shared<R> = Arc<AsyncMutex<Run<R>>>;
 
 /// A run that one caller has alone, until it drops it.
 pub type Held<R> = OwnedMutexGuard<Run<R>>;
+
+/// What a run shares out of its lock, for a caller that must not wait for who has the run: a run that sends a prompt
+/// holds it while it waits for the turn of the agent to end.
+#[derive(Debug, Clone)]
+struct Apart {
+    /// The turns of its agents, which end while the run waits.
+    turns: Turns,
+    /// Its journal, which its agents read during their turn.
+    journal: Arc<Mutex<Journal>>,
+}
+
+impl Apart {
+    fn of<R: Runner>(run: &Run<R>) -> Self {
+        Self {
+            turns: run.turns(),
+            journal: run.shared_journal(),
+        }
+    }
+}
 
 /// How many runs work at once.
 #[derive(Debug)]
@@ -127,14 +147,14 @@ impl<R: Runner> Runs<R> {
             places: AsyncMutex::new(places),
             closes: AtomicBool::new(false),
             news,
-            turns: Mutex::default(),
+            apart: Mutex::default(),
             unread: Mutex::new(left_out.iter().map(|(name, _)| name.clone()).collect()),
         };
 
         for (name, run) in opened {
             let (at_work, told) = (run.at_work(), mark(&run));
 
-            runs.map_turns().insert(name.clone(), run.turns());
+            runs.map_apart().insert(name.clone(), Apart::of(&run));
 
             let run = Arc::new(AsyncMutex::new(run));
 
@@ -179,7 +199,7 @@ impl<R: Runner> Runs<R> {
         };
         let (at_work, told) = (run.at_work(), mark(&run));
 
-        self.map_turns().insert(name.clone(), run.turns());
+        self.map_apart().insert(name.clone(), Apart::of(&run));
 
         let shared = Arc::new(AsyncMutex::new(run));
         let held = Arc::clone(&shared).lock_owned().await;
@@ -394,8 +414,8 @@ impl<R: Runner> Runs<R> {
         name: &str,
         points: Option<&str>,
     ) -> Option<Result<Vec<Entry>, RunError>> {
-        let entries = match self.run(name).await {
-            Some(run) => Ok(run.entries()),
+        let entries = match self.entries(name).await {
+            Some(entries) => Ok(entries),
             None => self.cleaned_journal(name).await?,
         };
 
@@ -403,6 +423,16 @@ impl<R: Runner> Runs<R> {
             Some(kind) => journal::with_points(entries, kind),
             None => entries,
         }))
+    }
+
+    /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list. It does not wait for the
+    /// lock of the run: a run that sends a prompt holds it until the turn of its agent ends, up to a while, and an agent
+    /// that reads its journal during its turn would keep that turn from ending. The copy is made on a thread of its own,
+    /// as a push holds the journal while it syncs its file.
+    pub async fn entries(&self, name: &str) -> Option<Vec<Entry>> {
+        let journal = Arc::clone(&self.map_apart().get(name)?.journal);
+
+        Some(copy(journal).await)
     }
 
     /// The journal of the cleaned run `name`, `None` when there is none.
@@ -436,7 +466,7 @@ impl<R: Runner> Runs<R> {
     ) -> Option<Result<Option<String>, RunError>> {
         let came = Instant::now();
         // Before the run, which may be waiting for it to write to the agent.
-        let turns = self.map_turns().get(name).cloned();
+        let turns = self.map_apart().get(name).map(|apart| apart.turns.clone());
 
         if turns.is_some_and(|turns| turns.end(conversation)) {
             return Some(Ok(None));
@@ -504,7 +534,7 @@ impl<R: Runner> Runs<R> {
                 .await
                 .map_err(in_file(&put_away))?;
             self.map().remove(name);
-            self.map_turns().remove(name);
+            self.map_apart().remove(name);
             self.set_unread().remove(name);
             Ok(put_away)
         };
@@ -590,8 +620,8 @@ impl<R: Runner> Runs<R> {
         self.unread.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn map_turns(&self) -> MutexGuard<'_, BTreeMap<String, Turns>> {
-        self.turns.lock().unwrap_or_else(PoisonError::into_inner)
+    fn map_apart(&self) -> MutexGuard<'_, BTreeMap<String, Apart>> {
+        self.apart.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn map(&self) -> MutexGuard<'_, BTreeMap<String, Shared<R>>> {
@@ -703,4 +733,64 @@ async fn names(folder: &Path) -> io::Result<Vec<String>> {
 
     names.sort();
     Ok(names)
+}
+
+/// Every entry of `journal`, copied on a thread of its own: a push holds it while it syncs its file, which would block
+/// the runtime.
+async fn copy(journal: Arc<Mutex<Journal>>) -> Vec<Entry> {
+    blocking(move || Ok(lock(&journal).entries().to_vec()))
+        .await
+        .expect("a copy of the journal does not panic, and the runtime runs while it is awaited")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex, mpsc};
+    use std::thread;
+    use std::time::Duration;
+
+    use flow_api::What;
+    use tokio::sync::oneshot;
+
+    use super::copy;
+    use crate::journal::Journal;
+    use crate::run::lock;
+
+    /// A push holds the journal while it syncs its file. On a runtime of one thread, a read that waited for it there
+    /// would keep the runtime from anything else until the push ends: here, from the task that lets it end.
+    #[tokio::test]
+    async fn a_read_of_the_journal_leaves_the_runtime_free_while_a_push_holds_it() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let mut journal = Journal::open(&folder.path().join("journal.jsonl")).expect("it opens");
+        let said = What::Message {
+            to: "writer".to_owned(),
+            words: "x".to_owned(),
+        };
+
+        journal.push("maintainer", said).expect("it is written");
+
+        let whole = journal.entries().to_vec();
+        let journal = Arc::new(Mutex::new(journal));
+        let (held, is_held) = oneshot::channel();
+        let (end, ends) = mpsc::channel::<()>();
+        let (came, has_come) = oneshot::channel();
+        let pushing = Arc::clone(&journal);
+
+        thread::spawn(move || {
+            let _push = lock(&pushing);
+
+            held.send(()).expect("the test waits for it");
+            // Only so that a read that blocks the runtime fails, rather than hangs.
+            came.send(ends.recv_timeout(Duration::from_secs(5)).is_ok())
+                .expect("the test waits for it");
+        });
+        is_held.await.expect("the journal is held");
+        tokio::spawn(async move { end.send(()).expect("the push waits for it") });
+
+        assert_eq!(copy(journal).await, whole);
+        assert!(
+            has_come.await.expect("the push ends"),
+            "the read blocked the runtime"
+        );
+    }
 }

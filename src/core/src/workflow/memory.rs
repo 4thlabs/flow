@@ -576,4 +576,41 @@ keys = { id = "text: Its name." }
             );
         }
     }
+
+    /// A conversation lost is neither a report nor a message: `last`, `all` and `previous` are those of the journal
+    /// without it.
+    #[test]
+    fn a_lost_conversation_is_not_in_the_memory() {
+        let workflow = Workflow::parse(WORKFLOW).expect("a workflow");
+        let entry = |n: i64, what: What| Entry {
+            n,
+            from: "writer".to_owned(),
+            at: None,
+            what,
+        };
+        let written = [entry(1, report("write", Outcome::Done, None))];
+        let lost = What::Lost {
+            why: "it no longer had it".to_owned(),
+        };
+        let journal = [written[0].clone(), entry(2, lost)];
+        let value = |map: &CelMap<'static>| {
+            Value::try_from(map as &dyn Val).expect("the memory converts to a value")
+        };
+        let (mut before, mut after) = (workflow.memory(), workflow.memory());
+
+        before.follow(&written);
+        after.follow(&journal);
+
+        assert_eq!(value(&after.all), value(&before.all));
+        assert_eq!(value(&after.last), value(&before.last));
+
+        for place in [At::Guard, At::Prompt] {
+            assert_eq!(
+                after.report_and_previous(&place),
+                before.report_and_previous(&place)
+            );
+        }
+
+        assert!(after.report_and_previous(&At::Prompt).1.is_some());
+    }
 }

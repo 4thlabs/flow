@@ -30,7 +30,15 @@ highs    = "findings.filter(p, p.severity == 'high')"
 # The last look at the branch, a review, at its state or asked by the lead, or the pull request: the lead works on
 # its findings.
 look     = "latest(last.review, last.pr)"
-advice   = "all.stuck.since(look)"  # what to do about them, from the maintainer
+# The findings of the last look at the pull request, when a review came after it. They stay open until the next look at
+# the pull request, as a review checks only that a fix mends their cause. Empty when the pull request is the look,
+# whose points `look` gives, and when there is none.
+pr_open  = "[last.pr].filter(r, r.n < look.n).points('finding')"
+# What to do about them, from the maintainer: their last answer to `stuck`, while the turn of the lead that it led to is
+# under way, the reviews that the lead asks in that turn too. Once the lead has reported, it has acted on it.
+# The latest advice supersedes an earlier one, and a prompt gives one report of a task at most: the others are in the
+# journal, which the agent reads with `task_journal`.
+advice   = "[last.stuck].filter(r, r.n > last.lead.n)"
 # A review read the commit that the lead ends on, and found no high: the one that the lead asked counts as any other.
 reviewed = "last.review.head == report.head && !last.review.points('finding').exists(p, p.severity == 'high')"
 # The turns of the lead since the maintainer said where the run goes: they sent it to a state, or answered `stuck`.

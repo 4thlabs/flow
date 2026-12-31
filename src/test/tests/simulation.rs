@@ -353,3 +353,76 @@ fn a_line_never_taken_keeps_the_summary() {
         format!("{}\nnever: never taken: [\"W1\"]", line(&summary))
     );
 }
+
+/// A workflow that writes 3 times, its prompt given by each test.
+const THRICE: &str = r#"description = "Writes 3 times."
+first = "Write"
+
+[state.Write]
+do = "write"
+next = [
+  { id = "W1", if = "size(all.write) < 3", to = "Write" },
+  { id = "W2", to = "End" },
+]
+
+[state.End]
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high", stateless = false }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+
+[points.finding]
+about = "Something to fix."
+keys = { id = "text: Its name." }
+"#;
+
+#[test]
+fn a_prompt_that_gives_two_reports_of_a_task_gives_its_seed() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let simulated = |prompt: &str| {
+        write(
+            folder.path(),
+            &[("workflow.toml", THRICE), ("write.md", prompt)],
+        );
+
+        let loaded = Loaded::open(folder.path()).unwrap_or_else(|error| panic!("{error}"));
+        let cases = Cases::parse("").expect("cases");
+
+        simulate("thrice", &loaded, &cases, Seeds::One(7))
+    };
+
+    // The same report given twice is one entry, and the points of every report are no report.
+    for prompt in [
+        "Write. {{ last.write }} {{ latest(last.write, last.write) }}",
+        "Write. {{ all.write.points('finding') }}",
+    ] {
+        simulated(prompt).unwrap_or_else(|failures| panic!("{prompt}: {}", failures[0]));
+    }
+
+    for prompt in [
+        "Write. {{ all.write }}",
+        "Write. {{ run.stateless ? 'new' : all.write.map(r, r.summary) }}",
+        "Write. {{ all }}",
+    ] {
+        let failures = simulated(prompt).expect_err("the prompt gives each write");
+
+        assert_eq!(failures.len(), 1, "{prompt}");
+        assert!(
+            matches!(
+                &failures[0],
+                Failure::Run { seed: 7, wrong, .. }
+                    if matches!(&**wrong, Wrong::Twice { task, twice, entries }
+                        if task == "write" && twice == "write" && entries.len() == 2)
+            ),
+            "{prompt}: {:?}",
+            failures[0]
+        );
+        assert!(
+            failures[0]
+                .to_string()
+                .starts_with("thrice, seed 7: the prompt of write gives the reports [")
+        );
+    }
+}

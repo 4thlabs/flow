@@ -12,11 +12,18 @@ that is to come is no finding. Else the work is done, and what it lacks is a fin
 - `high`: it must be fixed before the merge, such as a bug. `medium`: it weakens the code without breaking it, such as
   a missing test. `low`: the rest, such as a matter of form.
 - What the maintainer settled is not a finding: {{all.maintainer}}
-- The design that the architect gave is not a finding either, unless it breaks what is asked: {{all.architect.map(r, r.summary)}}
+- No design that the architect gave in this run is a finding either, unless it breaks what is asked, and a later one
+  replaces an earlier one on the same subject. The last: {{last.architect.summary}}
+  Before you report a choice of design, read the earlier ones in the journal: the entries of the task `architect`.
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first.
 
 What the last look at the branch found, a review or its pull request: {{look.points('finding')}}
 
-What the lead and the developer did not take of a finding, and why: {{(all.lead + all.code).points('departure')}}
+What the lead and the developer did not take of a finding of the last look, and why:
+{{(all.lead + all.code).since(look).points('departure')}}. Their earlier departures are in the journal: read them with
+`task_journal`, `points` set to `departure`.
 
 Report each finding of the last look that is still there, with its `id`. A reason that shows a finding was false
 settles it, and so does the maintainer's word; a reason that only declines it does not. A new finding leaves its `id`

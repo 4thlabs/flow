@@ -112,6 +112,9 @@ does not have it.
 
 No expression reads it: flow rebuilds from it the memory of the run, which they read.
 
+An agent reads the journal of its run with `task_journal`, in parts, as the maintainer does with `runs_journal`: see "The
+tools".
+
 `runs_journal` gives it as it is, of a run under way, ended, or of `cleaned/`. With `points`, a kind of point, it gives
 only the reports that hold points of that kind, each with those points only, over the whole run: the messages are left
 out.
@@ -322,8 +325,20 @@ What the maintainer said: {{all.maintainer}}
   reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
 - **`run.stateless` is true when the task starts in a new conversation**, which knows nothing of the run: its agent is
   `stateless`, or flow has no id of the conversation that it kept. Else the task goes to a conversation that has done
-  the earlier ones, and its prompt need not give them again, such as `{{ run.stateless ? all.write : [] }}`: so it is
-  for an agent whose process ended, and which a new process takes on in its conversation.
+  the earlier ones, and its prompt need not give them again: so it is for an agent whose process ended, and which a new
+  process takes on in its conversation. A new one gets the last report of its task, such as
+  `{{ run.stateless ? last.write : [] }}`, and reads the rest of the journal with `task_journal`: a prompt says so.
+- **A prompt gives one report of a task at most**, the last one, such as `last.write`, and the points that are still
+  open: those of the last reports, or of the reports since one that the loop comes back to, such as
+  `all.check.since(last.write).points('finding')`. The journal grows with the run, and a prompt has 120 KiB at most,
+  as "The agents" says, so a prompt that gives each report would stop a long run, and one that gives the points of
+  every report grows with the run as it does. The rest of the journal the agent reads with `task_journal`, which its
+  prompt names, and the points of the whole run with its `points`, one kind at a time. The simulation fails a prompt
+  that gives two reports of the same task, such as `all.write`, `{{all}}` or `all.write.map(r, r.summary)` once the
+  task has reported twice: see "The cases". It counts reports, not points: a point carries no marker, and a window such
+  as `since(last.write)` lawfully gives points of several reports of one task, so the workflow keeps them to what is
+  open. `previous` and `last.write` are one report only while `write` has answered no question since its step; after an
+  answer they are two, and the simulation fails the prompt.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
@@ -438,7 +453,7 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two add
 
 | Address | For | Tools |
 | --- | --- | --- |
-| `/agent/mcp` | the agents | `task_report` |
+| `/agent/mcp` | the agents | `task_report`, `task_journal` |
 | `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_journal`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
 
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
@@ -455,8 +470,19 @@ are no tools: the agent does not see them.
 - **An agent gets its address as it starts**, with the name of its run in the header `X-Flow-Run`, of its tools and of its
   hooks, and the name of its conversation in `X-Flow-Conversation`, of its tools: its hooks have it in their address.
   The name is encoded as in a URL, in both places, as a header holds ASCII only and a task may have another name.
-  Neither is an argument of `task_report`, so the model never writes them, and a report never says its run. They are no
+  Neither is an argument of a tool, so the model never writes them, and a report never says its run. They are no
   credential either: flow has none.
+- **`task_journal` gives the journal of the agent's own run, in parts**, as the answer of a tool has a limit too. flow
+  knows the run from `X-Flow-Run`, so an agent reads its own run only. It reads no `X-Flow-Conversation`: a read changes
+  nothing, and an agent that another task asked reads too. With neither `to` nor `points`, it gives the index from
+  `from`, 1 by default: for each entry its `n`, `from`, `at`, the task and outcome of a report, and `first`, the first
+  line of its summary, of the maintainer's words or of why a conversation was lost, cut with `…` past 200 characters.
+  With `to` or `points`, it gives whole entries from `from` to `to`, the last entry by default: a `to` past the last
+  entry reads to the end. With `points`, it gives only the reports that hold points of that kind, each with those
+  points only, as `runs_journal` does. An answer holds 32 KiB of JSON at most, `BUDGET` in `src/core/src/journal.rs`,
+  but its first item is always whole, so an entry over it comes alone and is never cut. `next` is then the `n` to give
+  as `from` for the rest, with the other arguments the same; it is left out when nothing is left. A range that holds no
+  entry gives an empty part. A cleaned run is not served: its agents are gone.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
@@ -573,19 +599,22 @@ reports, whose points it draws from the kinds of the workflow, each checked as a
 rules of the workflow refuse it, as an agent mends it, then kept with the ids that flow gives. A key of the form `id` is
 most often left out, and else names a point of its kind that exists, never twice in a report. A `ref` names a point of
 its kind that exists, and with none the point is left out, or only the key when it can be; a `refs` names some of them,
-none maybe: each prompt is filled, and each run ends, or comes to the task of `stuck` more than 5 times, within `most`
-tasks when each look finds something. Before the report of a task that has `asks`, its agent asks those tasks, now and
-then: each question is checked as a real one, the prompt of the task asked is filled and must give it, and the answer is
-drawn and checked. When each look finds something, the agent asks each task as many times as `asks` says, then once
-more, which flow must refuse. Each answer is a task in `most`. Now and then, the maintainer sends a run to a state, even
-one that has ended. With `FLOW_RUNS`, each line of `next` is taken at least once: the 40 runs of the default may not try
-one that only a long way takes. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
-workflow only. The simulation goes through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS`
-is given, as its runs take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 of each
-workflow with `flow test`, in a job of their own, when a commit changes `workflows/`, `src/core/`, `src/api/`,
-`src/test/`, `src/server/`, the root `Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`. `flow test <folder>`
-does the same as the two tests for the workflow of one folder, with `--runs` and `--seed` in place of `FLOW_RUNS` and
-`FLOW_SEED`: who has the binary needs neither the sources nor Rust.
+none maybe: each prompt is filled, in a new conversation and in a kept one, and fails when it gives two reports of the
+same task, as the journal grows with the run and a prompt has 120 KiB at most. Each made-up report has the summary
+`the summary of entry #12.`, which names its entry, so the check finds the reports that a prompt gives. Each run ends,
+or comes to the task of `stuck` more than 5 times, within `most` tasks when each look finds something. Before the report
+of a task that has `asks`, its agent asks those tasks, now and then: each question is checked as a real one, the prompt
+of the task asked is filled and must give it, and the answer is drawn and checked. When each look finds something, the
+agent asks each task as many times as `asks` says, then once more, which flow must refuse. Each answer is a task in
+`most`. Now and then, the maintainer sends a run to a state, even one that has ended. With `FLOW_RUNS`, each line of
+`next` is taken at least once: the 40 runs of the default may not try one that only a long way takes. Both read
+`workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one workflow only. The simulation goes
+through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS` is given, as its runs take minutes:
+`cargo test --workspace` leaves them out, and the CI goes through 300 of each workflow with `flow test`, in a job of
+their own, when a commit changes `workflows/`, `src/core/`, `src/api/`, `src/test/`, `src/server/`, the root
+`Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`. `flow test <folder>` does the same as the two tests for the
+workflow of one folder, with `--runs` and `--seed` in place of `FLOW_RUNS` and `FLOW_SEED`: who has the binary needs
+neither the sources nor Rust.
 
 ## The maintainer
 

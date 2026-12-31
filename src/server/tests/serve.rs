@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use flow_api::{Api, CONVERSATION, Page, RUN};
+use flow_core::journal::BUDGET;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -83,18 +84,26 @@ impl Place {
             fs::write(place.path(file), text).expect("it writes");
         }
 
-        place.git(&["init", "--quiet", "--initial-branch=issue-12"]);
-        place.git(&[
-            "-c",
-            "user.name=x",
-            "-c",
-            "user.email=x@example.com",
-            "commit",
-            "--quiet",
-            "--allow-empty",
-            "--message=x",
-        ]);
+        place.repository("worktree");
         place
+    }
+
+    /// Makes the folder `worktree` of the place a repository, with one commit.
+    fn repository(&self, worktree: &str) {
+        self.git_in(worktree, &["init", "--quiet", "--initial-branch=issue-12"]);
+        self.git_in(
+            worktree,
+            &[
+                "-c",
+                "user.name=x",
+                "-c",
+                "user.email=x@example.com",
+                "commit",
+                "--quiet",
+                "--allow-empty",
+                "--message=x",
+            ],
+        );
     }
 
     fn path(&self, name: &str) -> PathBuf {
@@ -102,6 +111,11 @@ impl Place {
     }
 
     fn git(&self, args: &[&str]) -> String {
+        self.git_in("worktree", args)
+    }
+
+    /// Runs git in the folder `worktree` of the place.
+    fn git_in(&self, worktree: &str, args: &[&str]) -> String {
         let mut git = Command::new("git");
 
         // Set in a hook, they would send the commit of the test to its repository.
@@ -109,7 +123,7 @@ impl Place {
             git.env_remove(name);
         }
 
-        let output = git.arg("-C").arg(self.path("worktree")).args(args).output();
+        let output = git.arg("-C").arg(self.path(worktree)).args(args).output();
         let output = output.expect("git runs");
 
         assert!(output.status.success(), "{args:?}: {output:?}");
@@ -244,7 +258,7 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     }});
 
     // An agent cannot answer its own question, nor stop a run.
-    assert_eq!(flow.tools(agent).await, ["task_report"]);
+    assert_eq!(flow.tools(agent).await, ["task_journal", "task_report"]);
     assert_eq!(
         flow.tools(Caller::Maintainer).await,
         [
@@ -378,16 +392,23 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         "{error}"
     );
 
-    // The run is no argument of the tool: the model cannot say it, even by mistake.
+    // The run is no argument of a tool: the model cannot say it, even by mistake.
     let list = flow.ask(agent, "tools/list", json!({})).await;
     let says_its_run = json!({RUN: "flow-12", "body": nobody["body"]});
+    let arguments = |name| {
+        let tools = list["tools"].as_array().expect("tools");
+        let tool = tools.iter().find(|tool| tool["name"] == name);
+        let properties = tool.expect("the tool")["inputSchema"]["properties"].as_object();
 
-    let arguments = list["tools"][0]["inputSchema"]["properties"].as_object();
+        properties
+            .expect("its arguments")
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>()
+    };
 
-    assert_eq!(
-        arguments.expect("its arguments").keys().collect::<Vec<_>>(),
-        ["body"]
-    );
+    assert_eq!(arguments("task_report"), ["body"]);
+    assert_eq!(arguments("task_journal"), ["from", "points", "to"]);
 
     let error = flow
         .call(Caller::Agent(None), "task_report", says_its_run)
@@ -641,6 +662,209 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
     flow.call(Caller::Maintainer, "runs_clean", run)
         .await
         .expect_err("it is gone");
+}
+
+/// Adds to the journal of the run `name` a report of `write` for each of `summaries`, each with a finding, as flow would
+/// have kept them: the run has seen them, and does not act on them.
+fn add_reports(place: &Place, name: &str, summaries: &[String]) {
+    let file = place.path(&format!("runs/{name}/journal.jsonl"));
+    let mut journal = fs::read_to_string(&file).unwrap_or_default();
+    let mut n = journal.lines().count();
+
+    for summary in summaries {
+        n += 1;
+
+        let entry = json!({
+            "n": n, "from": "writer", "at": "2026-12-23T10:04:05Z",
+            "report": {
+                "task": "write", "outcome": "needs_decision", "head": "3e03", "summary": summary,
+                "points": [{"kind": "finding", "text": format!("finding of {n}")}],
+            },
+        });
+
+        journal += &format!("{entry}\n");
+    }
+
+    fs::write(&file, journal).expect("it writes");
+
+    let kept = place.path(&format!("runs/{name}/run.json"));
+    let mut run: Value =
+        serde_json::from_str(&fs::read_to_string(&kept).expect("the run")).expect("JSON");
+
+    run["seen"] = json!(n);
+    fs::write(&kept, run.to_string()).expect("it writes");
+}
+
+/// Every part that `task_journal` gives to `agent` with `arguments`, from the first, by following `next`.
+async fn parts(flow: &Flow, agent: Caller<'_>, mut arguments: Value) -> Vec<Value> {
+    let mut parts = Vec::new();
+
+    loop {
+        let part = flow
+            .call(agent, "task_journal", arguments.clone())
+            .await
+            .expect("a part");
+        let next = part["next"].clone();
+
+        parts.push(part);
+
+        if next.is_null() {
+            return parts;
+        }
+
+        arguments["from"] = next;
+    }
+}
+
+/// The lead of the issue lost its conversation, and its run has a journal over the 120 KiB of a prompt.
+#[tokio::test]
+async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
+    let place = Place::new();
+    let settings = fs::read_to_string(place.path("flow.toml")).expect("the settings");
+
+    fs::write(
+        place.path("flow.toml"),
+        settings.replace("parallel  = 1", "parallel  = 2"),
+    )
+    .expect("it writes");
+    fs::create_dir(place.path("other")).expect("a folder");
+    place.repository("other");
+
+    let mut flow = place.serve().await;
+
+    for (subject, worktree) in [("#12", "worktree"), ("#13", "other")] {
+        let new = json!({"body": {
+            "workflow": "small", "repo": "4thlabs/flow", "subject": subject, "brief": subject,
+            "worktree": place.path(worktree),
+        }});
+
+        flow.call(Caller::Maintainer, "runs_start", new)
+            .await
+            .expect("it is taken");
+    }
+
+    for name in ["flow-12", "flow-13"] {
+        let run = json!({"run": name});
+
+        while flow
+            .call(Caller::Maintainer, "runs_show", run.clone())
+            .await
+            .expect("the run")["run"]["status"]
+            == "queued"
+        {}
+    }
+
+    // flow keeps them while it is stopped: long reports for one, a short one for the other, and one alone over the
+    // budget.
+    flow.program.kill().await.expect("it stops");
+
+    let mut long: Vec<String> = (1..=40)
+        .map(|n| format!("Report {n} of flow-12.\n{}", "x".repeat(4000)))
+        .collect();
+
+    long.insert(20, format!("The big one.\n{}", "y".repeat(BUDGET + 1)));
+    add_reports(&place, "flow-12", &long);
+    add_reports(&place, "flow-13", &["Report of flow-13.".to_owned()]);
+
+    let journal =
+        fs::read_to_string(place.path("runs/flow-12/journal.jsonl")).expect("the journal");
+    let written: Vec<Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect();
+
+    assert!(journal.len() > 120 * 1024, "{}", journal.len());
+
+    let flow = place.serve().await;
+    let agent = Caller::Agent(Some(("flow-12", "1-lead")));
+    let size = |part: &Value| part.to_string().len();
+
+    // The index, with no argument.
+    let index = parts(&flow, agent, json!({})).await;
+    let lines: Vec<&Value> = index
+        .iter()
+        .flat_map(|part| part["index"].as_array().expect("an index"))
+        .collect();
+
+    assert!(index.iter().all(|part| size(part) <= BUDGET));
+    assert_eq!(lines.len(), written.len());
+    assert!(
+        lines
+            .iter()
+            .zip(&written)
+            .all(|(line, entry)| line["n"] == entry["n"])
+    );
+    assert_eq!(lines[0]["first"], "Report 1 of flow-12.");
+    assert_eq!(lines[0]["task"], "write");
+    assert_eq!(lines[0]["outcome"], "needs_decision");
+
+    // Then whole entries: each part within the budget, but for the big one, alone.
+    let last = written.len();
+    let whole = parts(&flow, agent, json!({"to": last})).await;
+    let entries: Vec<Value> = whole
+        .iter()
+        .flat_map(|part| part["entries"].as_array().expect("entries").clone())
+        .collect();
+
+    assert!(whole.len() > 4, "{}", whole.len());
+    assert_eq!(entries, written);
+
+    for part in &whole {
+        let count = part["entries"].as_array().map_or(0, Vec::len);
+
+        assert!(
+            size(part) <= BUDGET || count == 1,
+            "{count}: {}",
+            size(part)
+        );
+    }
+
+    assert!(whole.iter().any(|part| size(part) > BUDGET));
+
+    // A kind of point, within a range.
+    let findings = flow
+        .call(
+            agent,
+            "task_journal",
+            json!({"from": 3, "to": 4, "points": "finding"}),
+        )
+        .await
+        .expect("the findings");
+
+    assert_eq!(findings, json!({"entries": [written[2], written[3]]}));
+
+    // The other run gives its own journal.
+    let other = Caller::Agent(Some(("flow-13", "1-lead")));
+    let its = flow
+        .call(other, "task_journal", json!({"to": 99}))
+        .await
+        .expect("its journal");
+    let its_journal =
+        fs::read_to_string(place.path("runs/flow-13/journal.jsonl")).expect("the journal");
+    let its_written: Vec<Value> = its_journal
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("JSON"))
+        .collect();
+
+    assert_eq!(its, json!({"entries": its_written}));
+
+    let error = flow
+        .call(
+            Caller::Agent(Some(("flow-99", "1-lead"))),
+            "task_journal",
+            json!({}),
+        )
+        .await
+        .expect_err("no such run");
+
+    assert!(error.contains("flow has no run"), "{error}");
+
+    let error = flow
+        .call(Caller::Agent(None), "task_journal", json!({}))
+        .await
+        .expect_err("no run");
+
+    assert!(error.contains("no header `X-Flow-Run`"), "{error}");
 }
 
 /// A workflow whose task has a name that is not ASCII, as a header cannot hold it.

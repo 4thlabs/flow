@@ -5,14 +5,25 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
-pub use flow_api::{Entry, What};
+pub use flow_api::{Entry, JournalPart, Line, What};
 use flow_api::{Outcome, Report};
 use jiff::Timestamp;
+use serde::Serialize;
 
 use crate::workflow::{QUESTION, TO};
 
 /// The name that an entry of the maintainer is from.
 pub const MAINTAINER: &str = "maintainer";
+
+/// The most bytes of JSON that a [`JournalPart`] holds, unless its one item is over it alone: the answer of a tool has
+/// a limit too.
+pub const BUDGET: usize = 32 * 1024;
+
+/// What a [`Line`] keeps of the first line of a text, in characters, `…` included.
+const FIRST: usize = 200;
+
+/// What a [`JournalPart`] holds besides its items, and more: its braces, the name of its list, and `next`.
+const FRAME: usize = 64;
 
 /// The journal of a run, kept in a file with one entry on each line.
 #[derive(Debug)]
@@ -115,7 +126,7 @@ pub fn read(path: &Path) -> io::Result<Vec<Entry>> {
 }
 
 /// The reports of `entries` that hold points of the kind `kind`, each with those points only. The messages of the
-/// maintainer are left out, and the rest of each report stays as it is.
+/// maintainer and the conversations lost are left out, and the rest of each report stays as it is.
 pub fn with_points(entries: Vec<Entry>, kind: &str) -> Vec<Entry> {
     let kept = entries.into_iter().filter_map(|mut entry| {
         let What::Report { report, .. } = &mut entry.what else {
@@ -127,6 +138,106 @@ pub fn with_points(entries: Vec<Entry>, kind: &str) -> Vec<Entry> {
     });
 
     kept.collect()
+}
+
+/// The part of `entries` that `task_journal` gives, from the entry `from` on, 1 when it is `None`. With neither `to` nor
+/// `points`, it is the index; else whole entries up to `to`, the last one when it is `None`, and with `points` only the
+/// reports that [`with_points`] keeps. It takes them in order while its JSON stays within [`BUDGET`], and the first one
+/// always, so that nothing is cut inside an entry. Its `next` is where the rest starts.
+pub fn part(
+    entries: Vec<Entry>,
+    from: Option<i64>,
+    to: Option<i64>,
+    points: Option<&str>,
+) -> JournalPart {
+    let from = from.unwrap_or(1);
+    let in_range = |entry: &Entry| entry.n >= from && to.is_none_or(|to| entry.n <= to);
+    let entries: Vec<Entry> = entries.into_iter().filter(in_range).collect();
+
+    if to.is_none() && points.is_none() {
+        let lines = entries.iter().map(line).collect();
+        let (index, next) = within_budget(lines, |line| line.n);
+
+        return JournalPart {
+            index,
+            next,
+            ..JournalPart::default()
+        };
+    }
+
+    let entries = match points {
+        Some(kind) => with_points(entries, kind),
+        None => entries,
+    };
+    let (entries, next) = within_budget(entries, |entry| entry.n);
+
+    JournalPart {
+        entries,
+        next,
+        ..JournalPart::default()
+    }
+}
+
+/// The items at the head of `items` whose JSON stays within [`BUDGET`], one at least, and the number of the first one
+/// left, which `n` gives.
+fn within_budget<T: Serialize>(items: Vec<T>, n: impl Fn(&T) -> i64) -> (Vec<T>, Option<i64>) {
+    let mut taken = Vec::new();
+    let mut size = FRAME;
+
+    for item in items {
+        // A comma comes before each item but the first.
+        let bytes = serde_json::to_vec(&item)
+            .expect("an entry and its line are JSON, as the journal holds them")
+            .len()
+            + usize::from(!taken.is_empty());
+
+        if !taken.is_empty() && size + bytes > BUDGET {
+            return (taken, Some(n(&item)));
+        }
+
+        size += bytes;
+        taken.push(item);
+    }
+
+    (taken, None)
+}
+
+/// The line of `entry` in the index.
+fn line(entry: &Entry) -> Line {
+    let (task, outcome, text) = match &entry.what {
+        What::Report { report, .. } => (
+            Some(report.task.clone()),
+            Some(report.outcome),
+            report.summary.as_str(),
+        ),
+        What::Message { words, .. } | What::Answer { words, .. } | What::Restart { words, .. } => {
+            (None, None, words.as_str())
+        }
+        What::Lost { why } => (None, None, why.as_str()),
+    };
+
+    Line {
+        n: entry.n,
+        from: entry.from.clone(),
+        at: entry.at.clone(),
+        task,
+        outcome,
+        first: first_line(text),
+    }
+}
+
+/// The first line of `text`, cut on a character with `…` when it is longer than [`FIRST`].
+fn first_line(text: &str) -> String {
+    let first = text.lines().next().unwrap_or_default();
+
+    if first.chars().count() <= FIRST {
+        return first.to_owned();
+    }
+
+    let mut cut: String = first.chars().take(FIRST - 1).collect();
+
+    cut.push('…');
+    cut
 }
 
 /// The entries of `bytes`, the content of the journal at `path`, and the length of what holds them: a last line with no
@@ -246,7 +357,259 @@ pub(crate) fn is_finished(outcome: Outcome) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::Journal;
+    use flow_api::{Outcome, Point, Report, Said};
+
+    use super::{BUDGET, Entry, Journal, JournalPart, Line, MAINTAINER, What, part};
+
+    /// The entry `n`, a report of `task` whose summary is `summary`, with a point of each kind of `kinds`.
+    fn report(n: i64, task: &str, summary: &str, kinds: &[&str]) -> Entry {
+        let points = kinds
+            .iter()
+            .map(|kind| Point::new(kind, [("text", Said::Text(format!("{kind} of {n}")))]));
+
+        Entry {
+            n,
+            from: "writer".to_owned(),
+            at: Some("2026-12-23T10:04:05Z".to_owned()),
+            what: What::Report {
+                report: Report {
+                    task: task.to_owned(),
+                    outcome: Outcome::Done,
+                    head: "3e03".to_owned(),
+                    summary: summary.to_owned(),
+                    points: points.collect(),
+                },
+                answers: None,
+            },
+        }
+    }
+
+    /// The entry `n`, words of the maintainer to the writer.
+    fn message(n: i64, words: &str) -> Entry {
+        Entry {
+            n,
+            from: MAINTAINER.to_owned(),
+            at: None,
+            what: What::Message {
+                to: "writer".to_owned(),
+                words: words.to_owned(),
+            },
+        }
+    }
+
+    fn size(part: &JournalPart) -> usize {
+        serde_json::to_vec(part).expect("JSON").len()
+    }
+
+    #[test]
+    fn the_index_gives_a_line_for_each_entry() {
+        let long = "é".repeat(300);
+        let entries = vec![
+            report(1, "write", "It is written.\nThe rest.", &[]),
+            message(2, "Drop this paragraph.\nAnd that one."),
+            report(3, "check", &long, &[]),
+            Entry {
+                n: 4,
+                from: MAINTAINER.to_owned(),
+                at: None,
+                what: What::Restart {
+                    state: "Check".to_owned(),
+                    words: String::new(),
+                },
+            },
+        ];
+        let part = part(entries, None, None, None);
+        let cut = "é".repeat(199) + "…";
+
+        assert_eq!(
+            part.index,
+            [
+                Line {
+                    n: 1,
+                    from: "writer".to_owned(),
+                    at: Some("2026-12-23T10:04:05Z".to_owned()),
+                    task: Some("write".to_owned()),
+                    outcome: Some(Outcome::Done),
+                    first: "It is written.".to_owned(),
+                },
+                Line {
+                    n: 2,
+                    from: MAINTAINER.to_owned(),
+                    at: None,
+                    task: None,
+                    outcome: None,
+                    first: "Drop this paragraph.".to_owned(),
+                },
+                Line {
+                    n: 3,
+                    from: "writer".to_owned(),
+                    at: Some("2026-12-23T10:04:05Z".to_owned()),
+                    task: Some("check".to_owned()),
+                    outcome: Some(Outcome::Done),
+                    first: cut,
+                },
+                Line {
+                    n: 4,
+                    from: MAINTAINER.to_owned(),
+                    at: None,
+                    task: None,
+                    outcome: None,
+                    first: String::new(),
+                },
+            ]
+        );
+        assert_eq!(part.index[2].first.chars().count(), 200);
+        assert!(part.entries.is_empty());
+        assert_eq!(part.next, None);
+
+        // An empty field is left out.
+        let json = serde_json::to_value(&part).expect("JSON");
+
+        assert_eq!(json.as_object().expect("an object").len(), 1, "{json}");
+        assert_eq!(
+            json["index"][1],
+            serde_json::json!({"n": 2, "from": "maintainer", "first": "Drop this paragraph."})
+        );
+    }
+
+    /// A conversation lost is in the index, from its agent, and holds no point.
+    #[test]
+    fn the_index_gives_a_line_to_a_lost_conversation() {
+        let long = "é".repeat(300);
+        let entries = vec![
+            report(1, "write", "It is written.", &["finding"]),
+            Entry {
+                n: 2,
+                from: "writer".to_owned(),
+                at: Some("2026-12-23T10:05:00Z".to_owned()),
+                what: What::Lost {
+                    why: format!("{long}\nThe rest."),
+                },
+            },
+        ];
+        let index = part(entries.clone(), None, None, None);
+
+        assert_eq!(
+            index.index[1],
+            Line {
+                n: 2,
+                from: "writer".to_owned(),
+                at: Some("2026-12-23T10:05:00Z".to_owned()),
+                task: None,
+                outcome: None,
+                first: "é".repeat(199) + "…",
+            }
+        );
+        assert_eq!(part(entries.clone(), None, Some(2), None).entries, entries);
+        assert_eq!(
+            part(entries.clone(), None, None, Some("finding")).entries,
+            entries[..1]
+        );
+    }
+
+    #[test]
+    fn whole_entries_come_in_parts_within_the_budget() {
+        let summary = "x".repeat(1000);
+        let entries: Vec<Entry> = (1..=100)
+            .map(|n| report(n, "write", &summary, &[]))
+            .collect();
+        let mut read = Vec::new();
+        let mut from = None;
+
+        loop {
+            let part = part(entries.clone(), from, Some(100), None);
+
+            assert!(size(&part) <= BUDGET, "{}", size(&part));
+            assert!(part.index.is_empty());
+            assert!(!part.entries.is_empty());
+            read.extend(part.entries);
+
+            let Some(next) = part.next else { break };
+
+            assert_eq!(next, read.len() as i64 + 1);
+            from = Some(next);
+        }
+
+        assert_eq!(read, entries);
+
+        // The index pages so too.
+        let entries: Vec<Entry> = (1..=500)
+            .map(|n| report(n, "write", &summary, &[]))
+            .collect();
+        let mut numbers = Vec::new();
+        let mut from = None;
+        let mut parts = 0;
+
+        loop {
+            let part = part(entries.clone(), from, None, None);
+
+            parts += 1;
+
+            assert!(size(&part) <= BUDGET, "{}", size(&part));
+            numbers.extend(part.index.iter().map(|line| line.n));
+
+            let Some(next) = part.next else { break };
+
+            from = Some(next);
+        }
+
+        assert!(parts > 2, "{parts}");
+        assert_eq!(numbers, (1..=500).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn an_entry_over_the_budget_comes_whole_and_alone() {
+        let big = "x".repeat(BUDGET * 2);
+        let entries = vec![
+            report(1, "write", &big, &[]),
+            report(2, "write", "Small.", &[]),
+        ];
+        let first = part(entries.clone(), None, Some(2), None);
+
+        assert_eq!(first.entries, entries[..1]);
+        assert_eq!(first.next, Some(2));
+
+        let rest = part(entries.clone(), Some(2), Some(2), None);
+
+        assert_eq!(rest.entries, entries[1..]);
+        assert_eq!(rest.next, None);
+    }
+
+    #[test]
+    fn points_are_read_within_a_range() {
+        let entries = vec![
+            report(1, "write", "One.", &["question"]),
+            report(2, "write", "Two.", &["finding", "question"]),
+            message(3, "Keep it."),
+            report(4, "write", "Four.", &["finding"]),
+            report(5, "write", "Five.", &["question"]),
+        ];
+        let part = part(entries, Some(2), Some(4), Some("question"));
+
+        assert_eq!(part.entries, [report(2, "write", "Two.", &["question"])]);
+        assert_eq!(part.next, None);
+    }
+
+    #[test]
+    fn a_range_with_no_entry_gives_an_empty_part() {
+        let entries = vec![report(1, "write", "One.", &[]), message(2, "Two.")];
+        let empty = JournalPart::default();
+
+        for (from, to) in [(Some(3), None), (Some(2), Some(1)), (Some(5), Some(9))] {
+            assert_eq!(
+                part(entries.clone(), from, to, None),
+                empty,
+                "{from:?} {to:?}"
+            );
+        }
+
+        assert_eq!(part(entries.clone(), None, None, Some("finding")), empty);
+        assert_eq!(part(Vec::new(), None, None, None), empty);
+        assert_eq!(
+            serde_json::to_value(&empty).expect("JSON"),
+            serde_json::json!({})
+        );
+    }
 
     /// A program that flow starts has the file for an instant, as a copy of it does here.
     #[test]

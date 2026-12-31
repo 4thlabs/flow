@@ -178,6 +178,18 @@ journal = [
 ]
 has = ["\"task\":\"stuck\""]
 
+# The latest answer of an expert supersedes an earlier one: the fix reads that one in the journal.
+[[value]]
+of = "advice"
+journal = [
+  { task = "code", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "security", head = 2, answers = "dev" },
+  { task = "security", head = 2, answers = "dev" },
+]
+has = ["\"n\":4"]
+lacks = ["\"n\":3"]
+
 # What the experts answered the code is not given again to its fix.
 [[value]]
 of = "advice"

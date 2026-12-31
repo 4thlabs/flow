@@ -4,7 +4,7 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::Report;
+use crate::{Outcome, Report};
 
 /// An entry of the journal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -62,4 +62,39 @@ pub enum What {
         /// What the runner said, when the agent did not take the conversation on again.
         why: String,
     },
+}
+
+/// A part of the journal, as `task_journal` gives it: the index, or whole entries. Each field that is empty is left out.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+pub struct JournalPart {
+    /// A line for each entry, in order, when neither `to` nor `points` is given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub index: Vec<Line>,
+    /// Whole entries, in order, when `to` or `points` is given.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Entry>,
+    /// The `n` to give as `from` for the rest, with the other arguments the same. Left out when nothing is left.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<i64>,
+}
+
+/// The line of an entry, in the index of the journal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Line {
+    /// The place of the entry in the journal, from 1.
+    pub n: i64,
+    /// The agent it is from, or `maintainer`.
+    pub from: String,
+    /// The time flow wrote it, when it has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<String>,
+    /// The task of a report.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
+    /// How the task of a report ended.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Outcome>,
+    /// The first line of the summary of a report, of the maintainer's words, or of why a conversation was lost, cut
+    /// with `…` past 200 characters.
+    pub first: String,
 }

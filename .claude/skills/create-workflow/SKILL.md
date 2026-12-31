@@ -86,8 +86,13 @@ In `workflow.toml`:
 In the prompts:
 
 - **An agent knows only its prompt**, the files of its `system` and its worktree. What another one found goes in with
-  `{{ }}`. One that is not `stateless` can lose its conversation: its prompt gives what it did before when
-  `run.stateless`, such as `{{ run.stateless ? all.write : [] }}`.
+  `{{ }}`. One that is not `stateless` can lose its conversation: its prompt gives the last report of its task when
+  `run.stateless`, such as `{{ run.stateless ? last.write : [] }}`.
+- **Keep the prompt short: it has 120 KiB at most.** Give the last report of a task, and the points still open. Never
+  give every report of the run, nor every point: the prompt would grow at each step. The agent reads the rest in the
+  journal, with the tool `task_journal`, which the prompt names.
+  - Good: `all.check.since(last.write).points('finding')`, what was found since the last write.
+  - Bad: `all.check.points('finding')`, what was found since the start.
 - **Write only what the agent would get wrong without it**: the goal, what it needs, and which points to report. Not the
   form of a report, nor the rules of the repository: it has both.
 - **Say when to give each value of a key that a guard reads**, as `high` or `low`. The agent only has what `[points]`
