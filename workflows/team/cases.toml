@@ -356,3 +356,17 @@ journal = [
   { task = "pr", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
 ]
 lacks = ["F1"]
+
+# The pull request gives each `departure` and `follow_up` of the lead in one list, in the order of its report, and no
+# other kind.
+[[value]]
+of = "last.lead.points('departure', 'follow_up').map(p, p.text)"
+journal = [
+  { task = "lead", head = 2, points = [
+    { kind = "follow_up", text = "seen" },
+    { kind = "answer", text = "posted" },
+    { kind = "departure", text = "instead" },
+  ] },
+]
+has = ['["seen","instead"]']
+lacks = ["posted"]

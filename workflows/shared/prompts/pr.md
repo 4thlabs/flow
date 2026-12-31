@@ -14,8 +14,8 @@ left open. The maintainer reads it before the merge. Open no issue for them.
   - What was fixed: {{all.fix.since(last.pr).points('fixed')}}
   - Each `departure`: {{(all.code + all.fix).since(last.pr).points('departure')}}
   - Each `follow_up`: {{(all.code + all.review + all.fix).since(last.pr).points('follow_up')}}
-- What the reviews found: read it in the journal of the run with the tool `task_journal`, `points` set to `finding`, and
-  `from` set to the `next` of the part until no `next` is left. The findings are those of the reports of `review`.
+- What the reviews found: read it in the journal of the run with the tool `task_journal`, `points` set to `["finding"]`,
+  and `from` set to the `next` of the part until no `next` is left. The findings are those of the reports of `review`.
 - What each fix did, as the maintainer may have asked for more than a finding: read the summary of each report of `fix`
   in the journal, its index first.
 - The points left open: {{left}}

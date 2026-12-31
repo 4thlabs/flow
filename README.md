@@ -213,6 +213,8 @@ send the run to a state. A run ends at that pull request, and the merge is yours
 You are then told what the agents did otherwise than asked, what they saw outside their task, and what is left open:
 no issue is opened for you. For a change that you want then, `runs_restart` with the state `Fix`, or `Lead` in `team`,
 and your words has the run go on, and it ends at the pull request again.
+A run on a subject that had others, such as `flow-12-2` after `flow-12`, gives their names to its first task, the
+developer or the lead, which reads in their journals what they did, what they found and what you said.
 
 ## Write a workflow
 
