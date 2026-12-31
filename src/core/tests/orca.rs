@@ -6,6 +6,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::process::Command;
 use std::time::Duration;
 
@@ -58,9 +59,13 @@ impl Desk {
         self.folder.path().join(file)
     }
 
-    /// Makes `orca` answer `answer` to `command`, such as `terminal-show`.
+    /// Makes `orca` answer `answer` to `command`, such as `terminal-show`. At once: an `orca` that runs then reads the
+    /// old answer or the new one, never a part of it.
     fn answers(&self, command: &str, answer: &str) {
-        fs::write(self.path(&format!("{command}.json")), answer).expect("it writes");
+        let written = self.path(&format!("{command}.json.new"));
+
+        fs::write(&written, answer).expect("it writes");
+        fs::rename(written, self.path(&format!("{command}.json"))).expect("it renames");
     }
 
     /// Starts the agent in a new conversation, with its prompt in `prompt`.
@@ -83,6 +88,17 @@ impl Desk {
         };
 
         orca().start(start).await
+    }
+
+    /// How many times `orca agent list` was called since the last [`Desk::calls`].
+    fn looks(&self) -> usize {
+        let calls = fs::read_to_string(self.path("calls")).unwrap_or_default();
+        let calls: Vec<&str> = calls.lines().collect();
+
+        calls
+            .windows(2)
+            .filter(|call| call == &["agent", "list"])
+            .count()
     }
 
     /// The arguments of each call since the last time.
@@ -259,6 +275,12 @@ async fn an_agent_that_does_not_begin_is_stopped() {
             GONE,
             "the agent did not start: it ended at once",
         ),
+        // It ended after its SessionStart, and Orca keeps its row.
+        (
+            r#"{"result": {"agents": [{"paneKey": "pane", "state": "done", "lastAssistantMessage": null}]}}"#,
+            r#"{"result": {"terminal": {"connected": false}}}"#,
+            "the agent did not start: it ended at once",
+        ),
     ] {
         let desk = Desk::new();
 
@@ -269,6 +291,59 @@ async fn an_agent_that_does_not_begin_is_stopped() {
 
         assert_eq!(error.to_string(), expected);
         assert!(desk.calls().contains(&"close".to_owned()));
+    }
+}
+
+/// Orca lists a Claude as done from its SessionStart, before it has taken its prompt: a message then would be lost.
+#[tokio::test]
+async fn an_agent_begins_once_it_has_taken_its_prompt() {
+    for begun in [
+        r#""state": "working", "lastAssistantMessage": null"#,
+        r#""state": "done", "lastAssistantMessage": "ok""#,
+    ] {
+        let desk = Desk::new();
+
+        desk.answers(
+            "agent-list",
+            r#"{"result": {"agents": [{"paneKey": "pane", "state": "done", "lastAssistantMessage": null}]}}"#,
+        );
+
+        let mut start = pin!(desk.start("it's.md"));
+        let looked_twice = async {
+            while desk.looks() < 2 {
+                tokio::task::yield_now().await;
+            }
+        };
+
+        tokio::select! {
+            biased;
+            started = &mut start => panic!("it began at its SessionStart: {started:?}"),
+            () = looked_twice => {}
+        }
+
+        // As Orca, which may give no last message at all.
+        desk.answers(
+            "agent-list",
+            r#"{"result": {"agents": [{"paneKey": "pane", "state": "done"}]}}"#,
+        );
+
+        let looks = desk.looks();
+        let looked_again = async {
+            while desk.looks() < looks + 2 {
+                tokio::task::yield_now().await;
+            }
+        };
+
+        tokio::select! {
+            biased;
+            started = &mut start => panic!("it began with no last message: {started:?}"),
+            () = looked_again => {}
+        }
+
+        let agents = format!(r#"{{"result": {{"agents": [{{"paneKey": "pane", {begun}}}]}}}}"#);
+
+        desk.answers("agent-list", &agents);
+        start.await.expect(begun);
     }
 }
 
@@ -656,7 +731,7 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let worktree = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let address = listener.local_addr().expect("its address");
-    let prompt = format!("Run `curl -s http://{address}/first`, then stop.");
+    let prompt = format!("Run `curl -s http://{address}/first`.");
 
     fs::write(desk.path("prompt.md"), prompt).expect("it writes");
 
@@ -673,8 +748,9 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     };
     let terminal = orca.start(start).await.expect("it starts");
     let found = orca.find(start.worktree, start.conversation).await;
-    let message = format!("Then run `curl -s http://{address}/second`.");
-    // At once: an agent that has not begun would lose it.
+    let message = format!("Then run `curl -s http://{address}/second`, then stop.");
+    // At once: an agent that has not begun would lose it. It reads the message with its prompt, before its first
+    // command, so a prompt that said to stop after `/first` would tell it not to run `/second`.
     let sent = orca.send(&terminal, &message).await;
     // Its first command waits for the answer of `called`.
     let at_work = orca.is_at_rest(&terminal).await;

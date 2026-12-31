@@ -370,11 +370,15 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
   end: flow then pauses their runs.
 - **The first prompt is a file**, given to the agent as it starts, so no shell changes the text. It has 120 KiB at most: a longer
   one pauses the run.
-- **An agent has started once Orca sees it work.** Orca takes a message sent before, and the agent never gets it.
+- **An agent has started once it has taken its first prompt.** Orca takes a message sent before, and the agent never
+  gets it. Orca lists a Claude as `done` from its SessionStart, with no last message, before it takes its prompt: flow
+  waits until it is `working`, or `done` with a last message. `--wait-submit` of `orca terminal send` saw no turn
+  start, neither of an agent at work nor of one at rest: flow does not use it. Tried in Orca 1.4.328.
 - **A message is typed** with `orca terminal send`. An agent at work reads it without stopping. The mail of Orca needs a
   terminal that sends it, and flow has none.
 - **Orca tells when an agent ends**, with `orca terminal wait --for exit`, a crash too: flow does not ask again and again.
-  Only at the start of an agent does it look, 4 times a second, until it works: Orca has nothing sure that tells it.
+  Only at the start of an agent does it look, 4 times a second, until it has taken its prompt: Orca has nothing sure
+  that tells it.
 - **Claude tells when an agent ends a turn**, with its hooks `Stop` and `StopFailure`, which flow adds with `--settings`
   to those of the maintainer. When flow is not there, the agent goes on as if nothing were, and that end of turn is lost:
   flow makes up for it at its next start, see "An agent that stops".

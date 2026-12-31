@@ -20,7 +20,7 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The longest that Orca takes to make a worktree: one that comes later is there, and flow does not know it.
 const CREATE: Duration = Duration::from_secs(5 * 60);
 
-/// The longest that an agent takes to begin its first prompt.
+/// The longest before an agent has taken its first prompt.
 const START: Duration = Duration::from_secs(60);
 
 /// The longest that an agent waits for flow at the end of its turn. flow may be busy with the run, for some calls of Orca,
@@ -69,19 +69,34 @@ impl Orca {
         }
     }
 
-    /// Waits until the agent of `terminal` has begun its first prompt: before, a message to it would be lost. Else says
-    /// why, with what its terminal shows.
+    /// Waits until the agent of `terminal` has taken its first prompt: before, Orca takes a message to it, and the agent
+    /// never gets it. Else says why, with what its terminal shows.
     async fn begun(&self, terminal: &Terminal) -> Result<(), String> {
         let begins = async {
             loop {
-                match self.state(terminal).await?.as_deref() {
-                    Some("working" | "done") => return Ok(None),
-                    // Such as whether it can trust the folder, when Claude was never opened in the repository.
-                    Some(_) => return Ok(Some("it asks something in its terminal")),
-                    None if !self.is_running(terminal).await? => {
-                        return Ok(Some("it ended at once"));
+                let agent = self.agent(terminal).await?;
+                let state = agent
+                    .as_ref()
+                    .map(|agent| text(agent, "/state"))
+                    .transpose()?;
+                let last = agent
+                    .as_ref()
+                    .and_then(|agent| agent.get("lastAssistantMessage"));
+
+                match (state.as_deref(), last.and_then(Value::as_str)) {
+                    // With a last message, its first turn ended between two looks.
+                    (Some("working"), _) | (Some("done"), Some(_)) => return Ok(None),
+                    // Orca lists nothing before its SessionStart, and `done` from it until it has taken its prompt. It
+                    // may end meanwhile, and Orca may keep its row.
+                    (None | Some("done"), None) => {
+                        if !self.is_running(terminal).await? {
+                            return Ok(Some("it ended at once"));
+                        }
+
+                        tokio::time::sleep(LOOK).await;
                     }
-                    None => tokio::time::sleep(LOOK).await,
+                    // Such as whether it can trust the folder, when Claude was never opened in the repository.
+                    _ => return Ok(Some("it asks something in its terminal")),
                 }
             }
         };
@@ -102,13 +117,19 @@ impl Orca {
         Err(shown.map_or(why.clone(), |shown| format!("{why}: {shown}")))
     }
 
-    /// The state of the agent of `terminal`, or `None` before it has told Orca any.
-    async fn state(&self, terminal: &Terminal) -> Result<Option<String>, RunnerError> {
+    /// What Orca lists of the agent of `terminal`, or `None` before it has told Orca any state.
+    async fn agent(&self, terminal: &Terminal) -> Result<Option<Value>, RunnerError> {
         let worktree = [in_worktree(&terminal.worktree)];
         let result = self.program.call(["agent", "list"], &worktree).await?;
-        let agent = find(&result, "/agents", "paneKey", &terminal.pane)?;
 
-        agent.map(|agent| text(agent, "/state")).transpose()
+        Ok(find(&result, "/agents", "paneKey", &terminal.pane)?.cloned())
+    }
+
+    /// The state of the agent of `terminal`, or `None` before it has told Orca any.
+    async fn state(&self, terminal: &Terminal) -> Result<Option<String>, RunnerError> {
+        let agent = self.agent(terminal).await?;
+
+        agent.map(|agent| text(&agent, "/state")).transpose()
     }
 
     /// The result of `orca terminal <command>` for `terminal`.
