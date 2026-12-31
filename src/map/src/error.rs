@@ -1,0 +1,58 @@
+//! Why a workflow cannot be laid out: a name that names nothing, as the detail comes over the wire.
+
+use std::{error::Error, fmt};
+
+/// A name of the workflow that names nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Problem {
+    /// The first state names no state.
+    First {
+        /// The name it gives.
+        first: String,
+    },
+    /// A way out goes to a name that names no state.
+    To {
+        /// The state it leaves.
+        from: String,
+        /// Its id.
+        id: String,
+        /// The name it goes to.
+        to: String,
+    },
+}
+
+impl fmt::Display for Problem {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::First { first } => write!(f, "the first state `{first}` is no state"),
+            Self::To { from, id, to } => {
+                write!(f, "`{id}` of `{from}` goes to `{to}`, which is no state")
+            }
+        }
+    }
+}
+
+/// Why a workflow cannot be laid out: each of its problems, in the order of the detail.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MapError {
+    /// Its problems, at least one.
+    pub problems: Vec<Problem>,
+}
+
+impl fmt::Display for MapError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("the workflow cannot be laid out: ")?;
+
+        for (i, problem) in self.problems.iter().enumerate() {
+            if i > 0 {
+                f.write_str("; ")?;
+            }
+
+            write!(f, "{problem}")?;
+        }
+
+        Ok(())
+    }
+}
+
+impl Error for MapError {}

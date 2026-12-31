@@ -899,6 +899,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "flow-map"
+version = "0.1.0"
+dependencies = [
+ "flow-api",
+ "flow-core",
+]
+
+[[package]]
 name = "flow-server"
 version = "0.1.0"
 dependencies = [
