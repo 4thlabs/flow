@@ -1,5 +1,5 @@
-//! The journal of a run: the reports of its agents and the messages of the maintainer, in order. It is the only truth of
-//! a run: flow rebuilds from it the memory that a guard reads.
+//! The journal of a run: the reports of its agents, the messages of the maintainer, and each conversation of an agent
+//! that was lost, in order. It is the only truth of a run: flow rebuilds from it the memory that a guard reads.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};

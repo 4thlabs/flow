@@ -721,9 +721,15 @@ impl<R: Runner> Run<R> {
     ///
     /// # Errors
     ///
-    /// When no agent is there to read them, or they did not reach it. They are then not in the journal. When a new process
-    /// did not start, the run is paused, and its task is no longer given: a restart gives it again.
+    /// When they have nothing but blanks, no agent is there to read them, or they did not reach it. They are then not in
+    /// the journal. When a new process did not start, the run is paused, and its task is no longer given: a restart gives
+    /// it again.
     pub async fn say(&mut self, words: &str) -> Result<(), RunError> {
+        // A new process would get no first prompt, and its runner would take it for a conversation that it no longer has.
+        if words.trim().is_empty() {
+            return Err(self.not_now("the words have nothing but blanks"));
+        }
+
         // Before its agent has its task, it may be there, unknown to flow.
         let has_task = !self.is_over() && self.kept.given && self.unseen().is_none();
 

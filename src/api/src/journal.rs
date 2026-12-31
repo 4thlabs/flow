@@ -1,5 +1,5 @@
-//! The entries of the journal of a run: the reports of its agents and the messages of the maintainer, as flow keeps
-//! them, one on each line.
+//! The entries of the journal of a run: the reports of its agents, the messages of the maintainer, and each conversation
+//! of an agent that was lost, as flow keeps them, one on each line.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};

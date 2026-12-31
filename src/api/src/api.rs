@@ -52,16 +52,16 @@ quoll::api! {
         /// A run, with the last report of its agents and the questions that wait for the maintainer.
         GET "/runs/{run}" => show(run: String) -> RunDetail;
         /// The journal of a run, under way, ended or cleaned: every report of its agents, every message of the
-        /// maintainer, and each conversation of an agent that was lost, in order, as flow wrote them, with `at`, the time flow wrote each one, when it has one. It
-        /// summarizes nothing. With `points`, a kind of point such as `question`, it gives only the reports that hold
-        /// points of that kind, each with those points only, over the whole run. A cleaned run is named as `runs_clean`
-        /// named its folder: the last part of the folder that it gave.
+        /// maintainer, and each conversation of an agent that was lost, in order, as flow wrote them, with `at`, the time
+        /// flow wrote each one, when it has one. It summarizes nothing. With `points`, a kind of point such as `question`,
+        /// it gives only the reports that hold points of that kind, each with those points only, over the whole run. A
+        /// cleaned run is named as `runs_clean` named its folder: the last part of the folder that it gave.
         GET "/runs/{run}/journal?points={points}"
             => journal(run: String, points: Option<String>) -> Vec<Entry>;
         /// Gives the words of the maintainer to the agent of a run: the answer to its question, or a message while it
         /// works. `body` is the maintainer's words, as they are. A paused run goes on with them when its agent is still
         /// there, or keeps its conversation: a new process of the agent then goes on with it, and reads them first. Else
-        /// they are refused, and the run needs `runs_restart`.
+        /// they are refused, and the run needs `runs_restart`. Words with nothing but blanks are refused too.
         POST "/runs/{run}/say" => say(run: String, words: String) -> Run;
         /// Starts the task of a paused run again, or goes on from its report when the task was done. An agent that keeps
         /// its conversation goes on with it, in a new process. Another has a new conversation: while the one of the task is

@@ -178,6 +178,11 @@ impl Runner for Stage {
         }
 
         let prompt = fs::read_to_string(start.prompt).expect("the prompt");
+
+        // As Orca, which would else start an agent that waits for ever.
+        if prompt.trim().is_empty() {
+            return Err(RunnerError::Start("the prompt has no text".to_owned()));
+        }
         let system = start
             .system
             .expect("a system prompt, with the points at least");
@@ -861,6 +866,36 @@ async fn a_conversation_that_cannot_be_taken_on_again_starts_anew() {
     assert!(!ids[3].1);
     assert_ne!(ids[3].0, ids[2].0);
     assert_eq!(kept_conversation(&place), ids[3].0.to_string());
+}
+
+/// A new process would have no first prompt, and its runner would take its conversation for lost.
+#[tokio::test]
+async fn words_with_nothing_but_blanks_are_refused() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    stage.calls();
+    stage.crash(1);
+    run.look().await.expect("it looks");
+
+    let id = stage.ids()[0].0;
+
+    for words in ["", "  \n"] {
+        let error = run.say(words).await.expect_err("they say nothing");
+
+        assert!(error.to_string().contains("nothing but blanks"), "{error}");
+    }
+
+    assert_eq!(stage.calls(), Vec::<String>::new());
+    assert!(run.entries().is_empty());
+    assert_eq!(kept_conversation(&place), id.to_string());
+
+    run.say("Go on.").await.expect("it goes on");
+    assert_eq!(
+        stage.calls(),
+        ["resume 2 [4thlabs/flow #12 write] (Be brief.) Go on."]
+    );
+    assert_eq!(stage.ids()[1], (id, true));
 }
 
 /// The new conversation does not start either: the run is paused, and the next try goes on with the old one.
