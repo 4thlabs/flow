@@ -1,10 +1,13 @@
-//! The program flow, on its settings: it serves the runs, their tools and the routes of the UI.
+//! The program flow, on its settings: its runs, alone on their folder, which it serves with their tools and the routes
+//! of the UI.
 
+use std::fs::{File, TryLockError};
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
+use axum::Router;
 use flow_core::Runs;
 use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
@@ -13,83 +16,162 @@ use tokio::sync::mpsc;
 
 use crate::{App, Settings};
 
-/// Serves the runs until flow is told to stop. The agents go on without it, and it finds them again at its next start.
-///
-/// # Errors
-///
-/// When the settings are wrong, an address cannot be listened on, or the runs cannot be opened.
-pub async fn serve(file: &Path) -> anyhow::Result<()> {
-    let settings = Settings::read(file)?;
-    let listener = bind("listen", settings.listen).await?;
-    let url = format!("http://{}", listener.local_addr()?);
-    // Only when the settings ask: other machines may reach it.
-    let remote = match &settings.ui {
-        Some(ui) => Some((bind("ui.listen", ui.listen).await?, ui.hosts.clone())),
-        None => None,
-    };
-    let mail = OrcaMail::new(&settings.orca, settings.runs.join("maintainer"));
-    let orca = Orca::new(
-        settings.orca,
-        format!("{url}{}", crate::AGENTS),
-        format!("{url}{}", crate::TURNS),
-    );
-    let (tell, news) = mpsc::unbounded_channel();
-    let (runs, failures) = Runs::open(
-        orca,
-        &settings.workflows,
-        &settings.runs,
-        tell,
-        settings.parallel,
-    )
-    .await?;
-    let runs = Arc::new(runs);
-    let app = App {
-        runs: Arc::clone(&runs),
-        mail: mail.clone(),
-        language: settings.language,
-        token: settings.token_hash,
-    };
-    let router = crate::router(app.clone())?;
+/// The file of the folder of the runs that the flow which has them holds locked.
+const LOCK: &str = "flow.lock";
 
-    for (name, error) in failures {
-        tracing::error!("{name} is left out: {error}");
-    }
+/// flow, with its runs open and the addresses that it listens on, until it serves them.
+#[derive(Debug)]
+pub struct Flow {
+    runs: Arc<Runs<Orca>>,
+    url: String,
+    listener: TcpListener,
+    router: Router,
+    /// The second address, and what it serves.
+    remote: Option<(TcpListener, Router)>,
+    page: Option<PathBuf>,
+    /// Keeps any other flow off the runs, until they are closed: two would start the same agents.
+    lock: File,
+}
 
-    tokio::spawn(crate::forward(news, mail));
-
-    let queue = Arc::clone(&runs);
-
-    tokio::spawn(async move { queue.serve().await });
-
-    let page = settings.page;
-    let server = || match &page {
-        Some(page) => crate::server().page(page),
-        None => crate::server(),
-    };
-
-    if let Some((listener, _)) = &remote {
-        tracing::info!(
-            "the UI of flow is also at http://{}/api",
-            listener.local_addr()?
+impl Flow {
+    /// Takes the runs of `settings`, alone: first the lock of their folder, which is created when it is not there, then
+    /// the addresses, so that a second flow on the same runs says so, rather than that it cannot listen. Then it opens
+    /// the runs, and each one goes on alone: the queue starts them, and their news go to the user.
+    ///
+    /// # Errors
+    ///
+    /// When another flow has the runs, an address cannot be listened on, or the runs cannot be opened.
+    pub async fn open(settings: Settings) -> anyhow::Result<Self> {
+        let folder = settings.runs.clone();
+        let lock = tokio::task::spawn_blocking(move || lock(&folder)).await??;
+        let listener = bind("listen", settings.listen).await?;
+        let url = format!("http://{}", listener.local_addr()?);
+        // Only when the settings ask: other machines may reach it.
+        let remote = match &settings.ui {
+            Some(ui) => Some((bind("ui.listen", ui.listen).await?, ui.hosts.clone())),
+            None => None,
+        };
+        let mail = OrcaMail::new(&settings.orca, settings.runs.join("maintainer"));
+        let orca = Orca::new(
+            settings.orca,
+            format!("{url}{}", crate::AGENTS),
+            format!("{url}{}", crate::TURNS),
         );
+        let (tell, news) = mpsc::unbounded_channel();
+        let (runs, failures) = Runs::open(
+            orca,
+            &settings.workflows,
+            &settings.runs,
+            tell,
+            settings.parallel,
+        )
+        .await?;
+        let runs = Arc::new(runs);
+        let app = App {
+            runs: Arc::clone(&runs),
+            mail: mail.clone(),
+            language: settings.language,
+            token: settings.token_hash,
+        };
+        let router = crate::router(app.clone())?;
+        let remote = remote.map(|(listener, hosts)| (listener, crate::remote(app, hosts)));
+
+        for (name, error) in failures {
+            tracing::error!("{name} is left out: {error}");
+        }
+
+        tokio::spawn(crate::forward(news, mail));
+
+        let queue = Arc::clone(&runs);
+
+        tokio::spawn(async move { queue.serve().await });
+        Ok(Self {
+            runs,
+            url,
+            listener,
+            router,
+            remote,
+            page: settings.page,
+            lock,
+        })
     }
 
-    let ui = async {
-        let Some((listener, hosts)) = remote else {
-            return Ok(());
+    /// Serves the runs until flow is told to stop, by Ctrl-C or `SIGTERM`, then closes them, and only then lets another
+    /// flow have them. The agents go on without it, and it finds them again at its next start.
+    ///
+    /// # Errors
+    ///
+    /// When an address can no longer be served.
+    pub async fn serve(self) -> anyhow::Result<()> {
+        let Self {
+            runs,
+            url,
+            listener,
+            router,
+            remote,
+            page,
+            lock,
+        } = self;
+        let server = || match &page {
+            Some(page) => crate::server().page(page),
+            None => crate::server(),
         };
 
-        server().serve_on(listener, crate::remote(app, hosts)).await
-    };
+        if let Some((listener, _)) = &remote {
+            tracing::info!(
+                "the UI of flow is also at http://{}/api",
+                listener.local_addr()?
+            );
+        }
 
-    if page.is_some() {
-        tracing::info!("the page of flow is at {url}");
+        let ui = async {
+            let Some((listener, router)) = remote else {
+                return Ok(());
+            };
+
+            server().serve_on(listener, router).await
+        };
+
+        if page.is_some() {
+            tracing::info!("the page of flow is at {url}");
+        }
+
+        tracing::info!("the tools of flow are at {url}{}", crate::MAINTAINER);
+        tokio::try_join!(server().serve_on(listener, router), ui)?;
+        runs.close().await;
+        drop(lock);
+        Ok(())
     }
+}
 
-    tracing::info!("the tools of flow are at {url}{}", crate::MAINTAINER);
-    tokio::try_join!(server().serve_on(listener, router), ui)?;
-    runs.close().await;
-    Ok(())
+/// Locks the file [`LOCK`] of `folder`, which is created when it is not there, for one flow at a time: it is a file, and
+/// `Runs::open` takes only the folders that hold a run.
+fn lock(folder: &Path) -> anyhow::Result<File> {
+    std::fs::create_dir_all(folder).with_context(|| {
+        format!(
+            "flow cannot make the folder of the runs, {}",
+            folder.display()
+        )
+    })?;
+
+    let file = folder.join(LOCK);
+    let lock = File::options()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&file)
+        .with_context(|| format!("flow cannot open {}", file.display()))?;
+
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => bail!(
+            "another flow has the runs of {}: stop it first",
+            folder.display()
+        ),
+        Err(TryLockError::Error(error)) => {
+            Err(error).with_context(|| format!("flow cannot lock {}", file.display()))
+        }
+    }
 }
 
 /// Listens on `address`, which the key `key` of the settings gives, and names both when it cannot, such as when another

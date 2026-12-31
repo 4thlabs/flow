@@ -1644,6 +1644,69 @@ async fn the_page_reads_a_workflow() {
     }
 }
 
+/// Every file of `folder` and of its folders, by its path, with its bytes.
+fn files(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+
+    for entry in fs::read_dir(folder).expect("the folder") {
+        let path = entry.expect("an entry").path();
+
+        match path.is_dir() {
+            true => found.extend(files(&path)),
+            false => {
+                let bytes = fs::read(&path).expect("the file");
+
+                found.insert(path, bytes);
+            }
+        }
+    }
+
+    found
+}
+
+/// A second flow on the same runs stops with its reason before it opens a run, even before it listens: it changes no
+/// file of the runs.
+#[tokio::test]
+async fn a_second_flow_on_the_same_runs_stops_before_it_opens_them() {
+    let place = Place::new();
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let new = NewRun {
+        workflow: "small".to_owned(),
+        repo: "4thlabs/flow".to_owned(),
+        subject: "#12".to_owned(),
+        brief: "#12".to_owned(),
+        worktree: Some(place.path("worktree").display().to_string()),
+    };
+
+    // No run leaves the queue: the first flow writes nothing more meanwhile.
+    ui.runs().set_parallel(Some(0)).await.expect("it is kept");
+    ui.runs().start(new).await.expect("it is taken");
+
+    let runs = place.path("runs");
+    let before = files(&runs);
+    let second = tokio::process::Command::new(env!("CARGO_BIN_EXE_flow"))
+        .arg("serve")
+        .arg(place.path("flow.toml"))
+        .kill_on_drop(true)
+        .output();
+    // Only so that a second flow that serves fails, rather than hangs.
+    let output = tokio::time::timeout(Duration::from_secs(30), second).await;
+    let output = output.expect("it stops").expect("it runs");
+    let printed = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "{printed}");
+    assert!(
+        printed.contains(&format!(
+            "another flow has the runs of {}: stop it first",
+            runs.display()
+        )),
+        "{printed}"
+    );
+    assert!(before.contains_key(&runs.join("flow-12/run.json")));
+    assert_eq!(files(&runs), before);
+}
+
 /// A flow built without its window says how to build it, before it touches anything: it opens no run.
 #[test]
 fn a_flow_without_its_window_says_how_to_build_it() {

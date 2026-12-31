@@ -15,7 +15,7 @@ mod workflows;
 
 pub use app::{AGENTS, App, MAINTAINER, TURNS, api, forward, remote, router, server};
 pub use cli::{Cli, Command, NO_WINDOW, Serve, Test, Window};
-pub use flow::serve;
+pub use flow::Flow;
 pub use settings::{Settings, SettingsError, UiSettings};
 pub use test::{TestError, test};
 pub use token::{TokenHash, User, print_token, token};

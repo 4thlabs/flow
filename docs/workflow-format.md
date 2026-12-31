@@ -459,6 +459,11 @@ It has a folder of its own:
 `flow serve flow.toml` serves the runs, on this machine only: `listen` takes 127.0.0.1 or [::1]. `[ui]` gives a second
 address, for a UI on another machine, which serves the routes of `Api` alone, behind the token.
 
+**One flow at a time has the runs of a folder**: two would start the same agents. flow locks the file `flow.lock` of
+that folder before anything else, before it listens, and holds it until it has closed its runs. A second flow on the
+same runs stops there, with its reason, `another flow has the runs of <folder>: stop it first`, and changes no file of
+theirs. `flow.lock` is a file, and flow takes only the folders that hold a `run.json` for runs.
+
 ```toml
 listen    = "127.0.0.1:4170"
 workflows = "workflows"  # a relative path starts from the folder of this file

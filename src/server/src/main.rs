@@ -1,7 +1,7 @@
 //! The program flow: it reads its command line, and calls the library, `flow_server`.
 
 use clap::Parser;
-use flow_server::{Cli, Command, NO_WINDOW};
+use flow_server::{Cli, Command, Flow, NO_WINDOW, Settings};
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::fmt;
 use tracing_subscriber::layer::SubscriberExt;
@@ -21,7 +21,11 @@ fn main() -> anyhow::Result<()> {
         Command::Serve(serve) => {
             let runtime = tokio::runtime::Runtime::new()?;
 
-            runtime.block_on(flow_server::serve(&serve.settings))
+            runtime.block_on(async {
+                let settings = Settings::read(&serve.settings)?;
+
+                Flow::open(settings).await?.serve().await
+            })
         }
         Command::Window(_) => anyhow::bail!(NO_WINDOW),
         Command::Test(test) => Ok(flow_server::test(&test.folder, test.seeds())?),

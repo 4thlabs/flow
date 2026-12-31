@@ -53,7 +53,8 @@ You need Orca and Claude Code. For each repository:
    `claude mcp remove flow` then `claude mcp add` give.
 
 To update it, stop it with Ctrl-C, get it again in the same place, and start it: its settings and its runs stay, and it
-finds its runs again. A run reads its whole workflow when you put it in the queue, and again each time flow starts. flow
+finds its runs again. One flow at a time has a folder of runs: a second one on the same runs stops, and says that
+another flow has them. A run reads its whole workflow when you put it in the queue, and again each time flow starts. flow
 does not start when a run that is not over no longer fits its workflow, such as one whose state is gone.
 
 flow names the conversation of each agent in its settings, and takes a report only from the conversation that has the
