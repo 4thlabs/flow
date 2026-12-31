@@ -1,8 +1,11 @@
-//! The routes. Each one of `Api` is an MCP tool, whose description is its doc: the agents get those of `Task`, and the
-//! maintainer those of the other groups. The doc of the api goes to both. `Page` is what the page of a browser reads.
+//! The routes. Each one of `Api` is a route over HTTP, for the UI, and an MCP tool, for the session of the user,
+//! whose description is its doc: one handler for both. Those of `Agents` are the tools of the agents only. `Page` is the
+//! document that the page of a browser is written from.
+
+use quoll::Events;
 
 use crate::{
-    JournalPart, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary,
+    Change, JournalPart, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary,
 };
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
@@ -16,43 +19,12 @@ pub const CONVERSATION: &str = "X-Flow-Conversation";
 
 quoll::api! {
     /// flow takes issues through workflows, with a team of coding agents. The session of the maintainer starts with
-    /// `runs_join`, which says how to use it.
+    /// `runs_join`, which says how to use it. Each tool of the runs takes flow's token, which the MCP settings of flow
+    /// send in the header `Authorization`, as `Bearer <token>`.
     pub api Api = "/api" { Workflows };
 
-    /// What an agent does. The header `X-Flow-Run` is the name of its run, and `X-Flow-Conversation` the name of its
-    /// conversation, which flow both writes in its settings: neither is an argument of a tool.
-    pub group Task {
-        /// Reads the journal of a run, in parts: every report of its agents, every message of the maintainer and
-        /// every conversation lost, in order, each numbered by `n` from 1. With no `run`, it reads your own run. With
-        /// the name of a run, it reads that one, under way, ended or cleaned, named as `runs_journal` names it: a
-        /// cleaned run by the last part of its folder in `cleaned/`. It only reads: your report still goes to your own
-        /// run alone. The rest is the same for any run. With neither
-        /// `to` nor `points`, it gives the index, from the entry `from`, 1 when it is left out: for each entry its `n`,
-        /// who it is from, its time, the task and outcome of a report, and `first`, the first line of its summary, of
-        /// the maintainer's words or of why a conversation was lost. With `to` or `points`, it gives whole entries
-        /// instead, from `from` to `to`, the last entry when it is left out: a `to` past the last entry reads to the
-        /// end. With `points`, a list of kinds of points such as `["question", "finding"]`, it gives only the reports
-        /// of that range that hold a point of one of these kinds, in order, each once, with its points of those kinds
-        /// only, in their own order. An answer holds 32 KiB of JSON at most, and an entry is never cut: one over that
-        /// comes alone. When more is left, `next` is the `n` to give as `from` for the rest, with the other arguments
-        /// the same. A range that holds no entry gives an empty part.
-        GET "/journal?run={run}&from={from}&to={to}&points={points}" => journal(
-            header("X-Flow-Run") own: String,
-            run: Option<String>,
-            from: Option<i64>,
-            to: Option<i64>,
-            points: Vec<String>,
-        ) -> JournalPart;
-        /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again, unless the
-        /// refusal says to send no other. Taken, it says the ids that flow gave to the points that left theirs out.
-        POST "/report" => report(
-            header("X-Flow-Run") run: String,
-            header("X-Flow-Conversation") conversation: String,
-            report: Report,
-        ) -> String;
-    }
-
     /// What the maintainer does.
+    #[auth(Bearer)]
     pub group Runs {
         /// Has flow write to your session from now on, when a run asks, is paused or ends: do not poll. A run that ended
         /// waits for the maintainer until `runs_clean`. Call it before
@@ -116,11 +88,56 @@ quoll::api! {
         /// maintainer is never removed. A run that flow could not read is cleaned too, from the worktree that its file
         /// names. Gives the folder where its journal is kept.
         POST "/runs/{run}/clean" => clean(run: String) -> String;
+        /// Each change of the runs from now on, for the UI: no tool. It carries no state: subscribe, then read what is
+        /// needed. The stream ends when the client is too late for the changes that flow keeps, or flow stops: the
+        /// client then reads everything again.
+        GET "/events" => events() -> Events<Change>;
+    }
+}
+
+quoll::api! {
+    /// flow gives you a task of a run. Report it with `task_report`, and read the journal of your run, or of another one,
+    /// with `task_journal`.
+    pub api Agents = "/agent";
+
+    /// What an agent does. The header `X-Flow-Run` is the name of its run, and `X-Flow-Conversation` the name of its
+    /// conversation, which flow both writes in its settings: neither is an argument of a tool.
+    pub group Task {
+        /// Reads the journal of a run, in parts: every report of its agents, every message of the maintainer and
+        /// every conversation lost, in order, each numbered by `n` from 1. With no `run`, it reads your own run. With
+        /// the name of a run, it reads that one, under way, ended or cleaned, named as `runs_journal` names it: a
+        /// cleaned run by the last part of its folder in `cleaned/`. It only reads: your report still goes to your own
+        /// run alone. The rest is the same for any run. With neither
+        /// `to` nor `points`, it gives the index, from the entry `from`, 1 when it is left out: for each entry its `n`,
+        /// who it is from, its time, the task and outcome of a report, and `first`, the first line of its summary, of
+        /// the maintainer's words or of why a conversation was lost. With `to` or `points`, it gives whole entries
+        /// instead, from `from` to `to`, the last entry when it is left out: a `to` past the last entry reads to the
+        /// end. With `points`, a list of kinds of points such as `["question", "finding"]`, it gives only the reports
+        /// of that range that hold a point of one of these kinds, in order, each once, with its points of those kinds
+        /// only, in their own order. An answer holds 32 KiB of JSON at most, and an entry is never cut: one over that
+        /// comes alone. When more is left, `next` is the `n` to give as `from` for the rest, with the other arguments
+        /// the same. A range that holds no entry gives an empty part.
+        GET "/journal?run={run}&from={from}&to={to}&points={points}" => journal(
+            header("X-Flow-Run") own: String,
+            run: Option<String>,
+            from: Option<i64>,
+            to: Option<i64>,
+            points: Vec<String>,
+        ) -> JournalPart;
+        /// Ends your task, or asks the maintainer. When it is refused, mend the report and give it again, unless the
+        /// refusal says to send no other. Taken, it says the ids that flow gave to the points that left theirs out.
+        POST "/report" => report(
+            header("X-Flow-Run") run: String,
+            header("X-Flow-Conversation") conversation: String,
+            report: Report,
+        ) -> String;
     }
 }
 
 quoll::group! {
-    /// The workflows, for the maintainer and the page.
+    /// The workflows, for the user and the page. They take the token, and the page of a browser reads them with
+    /// none.
+    #[auth(Bearer, optional)]
     pub group Workflows {
         /// The workflows that a run can take, with what each one is for.
         GET "/workflows" => list() -> Vec<WorkflowSummary>;
@@ -130,7 +147,6 @@ quoll::group! {
 }
 
 quoll::api! {
-    /// What the page of flow reads. Its routes only read: flow asks for no password, and a page of any site may send to
-    /// it.
+    /// What the page of flow reads, which `Api` serves: this api is only the document that the page is written from.
     pub api Page = "/api" { Workflows };
 }

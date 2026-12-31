@@ -6,10 +6,12 @@ mod runs;
 mod settings;
 mod task;
 mod test;
+mod token;
 mod turns;
 mod utils;
 mod workflows;
 
-pub use app::{AGENTS, App, MAINTAINER, TURNS, forward, router, server};
+pub use app::{AGENTS, App, MAINTAINER, TURNS, api, forward, router, server};
 pub use settings::{Settings, SettingsError};
 pub use test::{TestError, test};
+pub use token::{TokenHash, User, token};

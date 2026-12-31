@@ -36,10 +36,21 @@ You need Orca and Claude Code. For each repository:
    language  = "English"    # the one of the questions
    orca      = "orca"       # the program of Orca
    page      = "page"       # the page it serves: leave it out for none
+   token_hash = "…"         # the line that `flow/flow token` prints
    ```
 
-3. Start it: `flow/flow serve flow/flow.toml`.
-4. Tell Claude Code, once: `claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp`.
+3. Make the token of flow: `flow/flow token` prints it, with the line `token_hash = "…"` to put at the root of the
+   settings, which keep only its hash.
+4. Start it: `flow/flow serve flow/flow.toml`.
+5. Tell Claude Code, once, with that token:
+
+   ```bash
+   claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp --header "Authorization: Bearer <token>"
+   ```
+
+   The tools of the runs take it. With no token, or another one, a tool says what to do. An update from a flow that
+   took none needs both: the line in the settings, and the header in the MCP settings of the session, which
+   `claude mcp remove flow` then `claude mcp add` give.
 
 To update it, stop it with Ctrl-C, get it again in the same place, and start it: its settings and its runs stay, and it
 finds its runs again. A run reads its whole workflow when you put it in the queue, and again each time flow starts. flow
@@ -50,7 +61,7 @@ run. An agent started by a flow from before this naming cannot report to a later
 stop them, before such an update.
 
 > [!WARNING]
-> The agents ask for no permission: they can run any command that you can. flow has no password either, so it listens on
+> The agents ask for no permission: they can run any command that you can. Their tools take no token, so flow listens on
 > your machine only.
 
 ### Build it
@@ -121,6 +132,11 @@ and restart the paused runs. An agent that keeps its conversation goes on with i
 
 With `page` in its settings, flow also serves a page at its address, such as <http://127.0.0.1:4170>: it draws each
 workflow, with the guards of its ways out, and the tasks that its tasks may ask: who asks them and how many times.
+
+The tools of your session are routes too, under `/api`, for a UI that calls them over HTTP with the same token, and
+follows the changes of the runs at `/api/events`. They answer your machine only, and a page of their own origin: a page
+of any site, open in your browser, can send to 127.0.0.1, but has no token. The tools of the agents and their hooks
+take no token, and are no routes. [The tools](docs/workflow-format.md#the-tools) says each route.
 
 ## The workflows
 

@@ -4,23 +4,26 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use axum::Router;
-use axum::extract::Request;
-use axum::middleware::{Next, from_fn};
+use axum::extract::{Request, State};
+use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use flow_api::{
-    Api, ApiServices, CONVERSATION, Hooks, HooksServices, JournalPart, Page, PageServices, RUN,
+    Agents, AgentsServices, Api, ApiServices, CONVERSATION, Hooks, HooksServices, JournalPart, RUN,
 };
 use flow_core::channel::OrcaMail;
 use flow_core::journal;
 use flow_core::runner::Orca;
 use flow_core::{Channel, Held, News, Runs};
-use http::StatusCode;
 use http::header::{HOST, ORIGIN};
+use http::request::Parts;
 use http::uri::Authority;
-use quoll::server;
+use http::{HeaderMap, StatusCode};
 use quoll::tools::Tools;
+use quoll::{Bearer, ServerScheme, server};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use crate::TokenHash;
+use crate::token::send_the_token;
 use crate::utils::{kinds_of_points, no_run, refused};
 
 /// The path where an agent finds its tools.
@@ -41,6 +44,8 @@ pub struct App {
     pub mail: OrcaMail,
     /// The language of the maintainer.
     pub language: String,
+    /// The hash of flow's token. With none, every route of the runs refuses.
+    pub token: Option<TokenHash>,
 }
 
 impl App {
@@ -86,38 +91,129 @@ pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
     }
 }
 
-/// The tools, at [`AGENTS`] and [`MAINTAINER`]. An agent does not see those of the maintainer: it could answer its own
-/// question. Their routes are not served, nor the tools to a page of a browser, as flow asks for no password. The hooks
-/// are served at [`TURNS`], as routes only. The routes of the page are served under `/api`, to a `Host` of this machine
-/// only: they change nothing.
+/// The tools, at [`AGENTS`] and [`MAINTAINER`], the hooks at [`TURNS`], and the routes of [`api`] under `/api`. An agent
+/// does not see the tools of the user: it could answer its own question. Its own are no routes over HTTP. The
+/// tools and the hooks refuse a page of a browser. The routes of `api` answer a `Host` of this machine and a page of
+/// its origin only.
 ///
 /// # Errors
 ///
-/// When the contract has no such group.
+/// When the contract has no such group or route.
 pub fn router(app: App) -> anyhow::Result<Router> {
-    let api = Api::router(ApiServices {
-        task: app.clone(),
-        runs: app.clone(),
-        workflows: app.clone(),
-    });
-    let page = Page::router(PageServices {
-        workflows: app.clone(),
-    })
-    .layer(from_fn(this_machine));
+    let api = api(app.clone());
+    let agents = Agents::router(AgentsServices { task: app.clone() });
     let hooks = Hooks::router(HooksServices { turns: app }).layer(from_fn(no_browser));
-    let tools = |groups: &[&str]| -> anyhow::Result<Tools> {
-        let tools = Tools::new(Api::openapi(), api.clone()).only(groups)?;
-
-        Ok(tools.allowed_origins(Vec::<&str>::new())?)
-    };
-    let agents = tools(&["Task"])?
+    let browsers = Vec::<&str>::new;
+    let user = Tools::new(Api::openapi(), api.clone())
+        .only(["Runs", "Workflows"])?
+        .without(["runs_events"])?
+        .allowed_origins(browsers())?
+        .mcp(MAINTAINER)?;
+    let agents = Tools::new(Agents::openapi(), agents)
+        .all()
+        .allowed_origins(browsers())?
         .from_request([RUN, CONVERSATION])?
         .mcp(AGENTS)?;
 
     Ok(agents
-        .merge(tools(&["Runs", "Workflows"])?.mcp(MAINTAINER)?)
+        .merge(user)
         .merge(hooks)
-        .merge(page))
+        .merge(api.layer(from_fn_with_state(Guard::default(), guarded))))
+}
+
+/// The routes of `Api`, under `/api`, with no guard of `Host`: [`router`] serves them over HTTP, as tools too, and a
+/// server in process to the window that holds it. A route of the runs that has no token says what to do.
+pub fn api(app: App) -> Router {
+    let has_hash = app.token.is_some();
+
+    Api::router(ApiServices {
+        runs: app.clone(),
+        workflows: app,
+    })
+    .layer(from_fn_with_state(has_hash, says_the_token))
+}
+
+/// Says what to do in the 401 of a request that sends no token, or to a flow that has no hash of one, in place of the
+/// answer of quoll, which says nothing of flow.
+async fn says_the_token(State(has_hash): State<bool>, request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+    let host = parts.headers.get(HOST).and_then(|host| host.to_str().ok());
+    let host = host.map(str::to_owned);
+    let sends = sends_a_token(&parts);
+    let response = next.run(Request::from_parts(parts, body)).await;
+
+    if response.status() != StatusCode::UNAUTHORIZED || (sends && has_hash) {
+        return response;
+    }
+
+    quoll::Error::unauthorized(send_the_token(has_hash, host.as_deref())).into_response()
+}
+
+/// Whether a request of `parts` carries a `Bearer` token, as quoll reads it: an `Authorization` of another scheme, such
+/// as `Basic`, is none. One that is not well formed is one: quoll refuses it with its own 401, which says what is wrong.
+fn sends_a_token(parts: &Parts) -> bool {
+    !matches!(Bearer::read(parts), Ok(None))
+}
+
+/// Who may call the routes of `Api` over HTTP: a `Host` of this machine, or one of `hosts`, and a page of that origin
+/// only. A page of another site can make a browser send to flow, as can one of a site whose name was made to lead to
+/// this machine, which would be of the same origin as flow.
+#[derive(Debug, Clone, Default)]
+struct Guard {
+    /// The names of host that flow answers to besides those of this machine, in lowercase.
+    hosts: Vec<String>,
+}
+
+impl Guard {
+    /// Whether a request of `headers` may go on.
+    fn admits(&self, headers: &HeaderMap) -> bool {
+        let read = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+        let Some(host) = read(HOST.as_str()) else {
+            return false;
+        };
+
+        if !self.is_known(host) {
+            return false;
+        }
+
+        // As quoll checks the origin of a cookie: only a browser sends either, and one that sends `Sec-Fetch-Site` says
+        // it there.
+        if let Some(site) = read(SEC_FETCH_SITE) {
+            return matches!(site, "same-origin" | "none");
+        }
+
+        read(ORIGIN.as_str()).is_none_or(|origin| is_of(origin, host))
+    }
+
+    /// Whether `host`, the value of a header `Host`, names this machine or one of [`Guard::hosts`].
+    fn is_known(&self, host: &str) -> bool {
+        let Ok(authority) = host.parse::<Authority>() else {
+            return false;
+        };
+        let name = authority.host().to_ascii_lowercase();
+
+        is_this_machine(host) || self.hosts.contains(&name)
+    }
+}
+
+/// The header by which a browser says where a request comes from.
+const SEC_FETCH_SITE: &str = "sec-fetch-site";
+
+/// Whether `origin`, the value of a header `Origin`, is the one of the `Host` `host`. `null` is no origin.
+fn is_of(origin: &str, host: &str) -> bool {
+    let Some((_, authority)) = origin.split_once("://") else {
+        return false;
+    };
+
+    authority.eq_ignore_ascii_case(host)
+}
+
+/// Refuses a request that [`Guard`] does not admit.
+async fn guarded(State(guard): State<Guard>, request: Request, next: Next) -> Response {
+    match guard.admits(request.headers()) {
+        true => next.run(request).await,
+        false => StatusCode::FORBIDDEN.into_response(),
+    }
 }
 
 /// Refuses a page of a browser, as the tools do: only a browser gives an `Origin`.
@@ -125,20 +221,6 @@ async fn no_browser(request: Request, next: Next) -> Response {
     match request.headers().contains_key(ORIGIN) {
         true => StatusCode::FORBIDDEN.into_response(),
         false => next.run(request).await,
-    }
-}
-
-/// Refuses a request whose `Host` is not this machine: a page of a site whose name was made to lead to this machine
-/// would be of the same origin as flow, and could read the answer.
-async fn this_machine(request: Request, next: Next) -> Response {
-    let host = request
-        .headers()
-        .get(HOST)
-        .and_then(|host| host.to_str().ok());
-
-    match host.is_some_and(is_this_machine) {
-        true => next.run(request).await,
-        false => StatusCode::FORBIDDEN.into_response(),
     }
 }
 
@@ -164,7 +246,63 @@ pub fn server() -> server::Builder {
 
 #[cfg(test)]
 mod tests {
-    use super::is_this_machine;
+    use http::HeaderMap;
+
+    use super::{Guard, is_this_machine};
+
+    /// The headers of a request, from their names and values.
+    fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
+        pairs
+            .iter()
+            .map(|(name, value)| (*name, value.parse().expect("a value")))
+            .map(|(name, value)| (http::HeaderName::from_static(name), value))
+            .collect()
+    }
+
+    #[test]
+    fn the_routes_take_this_machine_and_its_own_pages_only() {
+        let guard = Guard::default();
+        let other = Guard {
+            hosts: vec!["flow.example".to_owned()],
+        };
+        let host = ("host", "127.0.0.1:4170");
+
+        for admitted in [
+            vec![host],
+            vec![host, ("sec-fetch-site", "same-origin")],
+            vec![host, ("sec-fetch-site", "none")],
+            vec![host, ("origin", "http://127.0.0.1:4170")],
+            vec![
+                ("host", "LocalHost:4170"),
+                ("origin", "http://localhost:4170"),
+            ],
+        ] {
+            assert!(guard.admits(&headers(&admitted)), "{admitted:?}");
+        }
+
+        for refused in [
+            vec![],
+            vec![("host", "evil.example")],
+            vec![("host", "flow.example")],
+            vec![host, ("sec-fetch-site", "cross-site")],
+            vec![host, ("sec-fetch-site", "same-site")],
+            vec![
+                host,
+                ("sec-fetch-site", "cross-site"),
+                ("origin", "http://127.0.0.1:4170"),
+            ],
+            vec![host, ("origin", "https://example.com")],
+            vec![host, ("origin", "http://127.0.0.1:4171")],
+            vec![host, ("origin", "null")],
+        ] {
+            assert!(!guard.admits(&headers(&refused)), "{refused:?}");
+        }
+
+        // The names of host that it is given, besides this machine.
+        assert!(other.admits(&headers(&[("host", "Flow.Example")])));
+        assert!(other.admits(&headers(&[host])));
+        assert!(!other.admits(&headers(&[("host", "evil.example")])));
+    }
 
     #[test]
     fn only_a_host_of_this_machine_is_taken() {

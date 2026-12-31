@@ -19,12 +19,20 @@ flow-api = { path = "../api", features = ["server"] }
 flow-core = { path = "../core" }
 # `flow test`: the cases and the simulation of a workflow.
 flow-test = { path = "../test" }
+# The stream of the changes of the runs.
+futures-util = { version = "0.3", default-features = false }
+# The token of flow.
+getrandom = { version = "0.4", default-features = false }
 # The status of an error.
 http = "1"
 # `mcp` serves the routes of the contract as tools.
 quoll = { workspace = true, features = ["mcp"] }
 # The form of the settings.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
+# The hash of the token of flow, which the settings hold.
+sha2 = { version = "0.11", default-features = false }
+# The token of flow, compared in constant time.
+subtle = { version = "2", default-features = false }
 tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync"] }
 # The settings.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
@@ -33,6 +41,8 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 
 [dev-dependencies]
+# The client of the api, as the UI calls it.
+flow-api = { path = "../api", features = ["client"] }
 # The calls of the tools, as an MCP client makes them.
 reqwest = { version = "0.13", default-features = false }
 serde_json = { version = "1", default-features = false, features = ["std"] }

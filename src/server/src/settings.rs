@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::TokenHash;
+
 /// What the file of the settings holds. A relative path starts from the folder of the file.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,6 +28,9 @@ pub struct Settings {
     /// The folder of the page that `cargo quoll build` writes, `web/dist`, which flow serves. Left out, it serves none.
     #[serde(default)]
     pub page: Option<PathBuf>,
+    /// The SHA-256 of the token of flow, in hex, as `flow token` gives it. Left out, every route of the runs refuses.
+    #[serde(default)]
+    pub token_hash: Option<TokenHash>,
 }
 
 /// Why the settings cannot be used, with their file.
@@ -75,6 +80,12 @@ impl Settings {
         }
 
         Ok(settings)
+    }
+}
+
+impl SettingsError {
+    pub(crate) fn new(why: &str) -> Self {
+        Self(why.to_owned())
     }
 }
 

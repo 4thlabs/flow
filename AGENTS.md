@@ -64,11 +64,14 @@ cargo test -p flow-core --test orca -- --ignored
 ## Run it
 
 ```bash
+cargo run -p flow-server -- token
 cargo run -p flow-server -- serve flow.toml
-claude mcp add --transport http flow http://127.0.0.1:4170/mcp
+claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp --header "Authorization: Bearer <token>"
 ```
 
-The settings, `flow.toml`, are in "The tools" of the note. Then ask a session in Orca to join flow: it gets the questions.
+`token` prints the token, and the line `token_hash = ...` to put at the root of `flow.toml`: the tools of the runs take
+the token. The settings, `flow.toml`, are in "The tools" of the note. Then ask a session in Orca to join flow: it gets
+the questions.
 
 ## Repository
 

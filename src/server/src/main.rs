@@ -1,5 +1,5 @@
-//! The program flow. `flow serve <settings.toml>` serves the runs, and `flow test <folder>` tests the workflow of a
-//! folder: its cases, then its random runs.
+//! The program flow. `flow serve <settings.toml>` serves the runs, `flow test <folder>` tests the workflow of a
+//! folder: its cases, then its random runs, and `flow token` makes the token of the routes of the runs.
 
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -24,6 +24,7 @@ async fn main() -> anyhow::Result<()> {
 
     match args.as_slice() {
         [command, file] if command.as_os_str() == "serve" => serve(file).await,
+        [command] if command.as_os_str() == "token" => token(),
         [command, folder, options @ ..] if command.as_os_str() == "test" => {
             let seeds = seeds(options)?;
             let folder = folder.clone();
@@ -37,7 +38,20 @@ async fn main() -> anyhow::Result<()> {
 
 /// How the program is called.
 const USAGE: &str = "usage: flow serve <settings.toml>
-       flow test <folder> [--runs N] [--seed S]";
+       flow test <folder> [--runs N] [--seed S]
+       flow token";
+
+/// Makes the token of the routes of the runs, and prints it with the line of the settings that holds its hash. It writes
+/// no file: flow keeps the token nowhere.
+fn token() -> anyhow::Result<()> {
+    let (token, hash) = flow_server::token()?;
+
+    println!("The token, which flow keeps nowhere: give it to your session and to the UI.");
+    println!("  {token}");
+    println!("The line of the settings, at their root:");
+    println!("  token_hash = \"{hash}\"");
+    Ok(())
+}
 
 /// The seeds of `flow test`, from its options: `--runs N`, `--seed S`, or neither.
 fn seeds(options: &[PathBuf]) -> anyhow::Result<Seeds> {
@@ -94,6 +108,7 @@ async fn serve(file: &Path) -> anyhow::Result<()> {
         runs: Arc::clone(&runs),
         mail: mail.clone(),
         language: settings.language,
+        token: settings.token_hash,
     })?;
 
     for (name, error) in failures {
