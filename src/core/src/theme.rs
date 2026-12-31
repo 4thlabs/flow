@@ -5,8 +5,9 @@ use std::iter;
 
 use flow_api::Theme;
 use serde::Deserialize;
-use serde::de::value::{Error, MapDeserializer};
-use toml::Spanned;
+use serde::de::value::MapDeserializer;
+use toml::de::Error;
+use toml::{Spanned, Value};
 
 use crate::problems::{Finder, Problems};
 
@@ -14,12 +15,12 @@ use crate::problems::{Finder, Problems};
 ///
 /// # Errors
 ///
-/// Every unknown name and every colour that is not `#rrggbb`, each at the line of its name. When the form of the file is
-/// wrong, only the first problem of it: serde stops there.
+/// Every unknown name and every value that is not a colour written `#rrggbb`, each at the line of its name. When the
+/// text is not TOML, only its first problem: the parser stops there.
 pub fn read(text: &str) -> Result<Theme, Problems> {
     let mut finder = Finder::new(text);
 
-    let entries: BTreeMap<Spanned<String>, Spanned<String>> = match toml::from_str(text) {
+    let entries: BTreeMap<Spanned<String>, Value> = match toml::from_str(text) {
         Ok(entries) => entries,
         Err(error) => {
             let at = error.span().map_or(0, |span| span.start);
@@ -29,27 +30,24 @@ pub fn read(text: &str) -> Result<Theme, Problems> {
     };
 
     // One entry at a time, so that each wrong one is its own problem: serde would stop at the first.
-    for entry in &entries {
-        let one = MapDeserializer::<_, Error>::new(iter::once(as_str(entry)));
+    for (name, value) in &entries {
+        let one = iter::once((name.get_ref().as_str(), value.clone()));
 
-        if let Err(error) = Theme::deserialize(one) {
-            let name = entry.0;
+        if let Err(error) = Theme::deserialize(MapDeserializer::<_, Error>::new(one)) {
+            let problem = format!("{}: {}", name.get_ref(), error.message());
 
-            finder.add(name.span().start, format!("{}: {error}", name.get_ref()));
+            finder.add(name.span().start, problem);
         }
     }
 
     finder.finish(())?;
 
-    let all = MapDeserializer::<_, Error>::new(entries.iter().map(as_str));
-    let theme = Theme::deserialize(all);
+    let all = entries
+        .into_iter()
+        .map(|(name, value)| (name.into_inner(), value));
+    let theme = Theme::deserialize(MapDeserializer::<_, Error>::new(all));
 
     Ok(theme.expect("each entry passed alone above, and a TOML table names nothing twice"))
-}
-
-/// An entry of the file, as serde reads it.
-fn as_str<'a>((name, colour): (&'a Spanned<String>, &'a Spanned<String>)) -> (&'a str, &'a str) {
-    (name.get_ref(), colour.get_ref())
 }
 
 #[cfg(test)]
@@ -80,14 +78,14 @@ mod tests {
 
     #[test]
     fn each_wrong_entry_is_a_problem_at_its_name() {
-        let text = "ground = \"#abc\"\ntext = \"#f4f2ee\"\nshade = \"#000000\"\nwell = \"black\"\n";
-        let problems = read(text).expect_err("three problems");
+        let text = "ground = \"#abc\"\ntext = \"#f4f2ee\"\nshade = \"#000000\"\nwell = \"black\"\nline = 3\n[edge]\nwidth = 1\n";
+        let problems = read(text).expect_err("five problems");
         let found: Vec<_> = problems
             .iter()
             .map(|problem| (problem.line, problem.text.as_str()))
             .collect();
 
-        assert_eq!(found.len(), 3, "{problems}");
+        assert_eq!(found.len(), 5, "{problems}");
         assert_eq!(found[0].0, 1);
         assert!(found[0].1.starts_with("ground: "), "{}", found[0].1);
         assert!(found[0].1.contains("#abc"), "{}", found[0].1);
@@ -97,11 +95,15 @@ mod tests {
         assert_eq!(found[2].0, 4);
         assert!(found[2].1.starts_with("well: "), "{}", found[2].1);
         assert!(found[2].1.contains("black"), "{}", found[2].1);
+        assert_eq!(found[3].0, 5);
+        assert!(found[3].1.starts_with("line: "), "{}", found[3].1);
+        assert_eq!(found[4].0, 6);
+        assert!(found[4].1.starts_with("edge: "), "{}", found[4].1);
     }
 
     #[test]
-    fn a_wrong_form_is_one_problem_at_its_place() {
-        let problems = read("ground = \"#17181b\"\nwell = 3\n").expect_err("a problem");
+    fn a_text_that_is_not_toml_is_one_problem_at_its_place() {
+        let problems = read("ground = \"#17181b\"\nwell = \nline = \n").expect_err("a problem");
         let lines: Vec<_> = problems.iter().map(|problem| problem.line).collect();
 
         assert_eq!(lines, [2]);
