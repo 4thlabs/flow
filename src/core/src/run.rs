@@ -431,6 +431,11 @@ impl<R: Runner> Run<R> {
         self.turns.clone()
     }
 
+    /// Its journal, which [`crate::Runs`] reads without the lock of the run.
+    pub(crate) fn shared_journal(&self) -> Arc<Mutex<Journal>> {
+        Arc::clone(&self.journal)
+    }
+
     /// The name of the conversation that has the task under way, when it is there: the one of the task of the state, or
     /// of a task that its agent asked.
     pub fn conversation(&self) -> Option<&str> {
@@ -1767,7 +1772,7 @@ pub(crate) async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await?
 }
 
-fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
+pub(crate) fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
     journal.lock().expect("nothing panics with the journal")
 }
 
