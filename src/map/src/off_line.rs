@@ -28,9 +28,9 @@ impl Place {
 }
 
 /// The place of each of the `count` states, the columns that each group off the main line is entered from, and the
-/// states off the main line in the order they are placed: from the main
-/// line outward, whatever the direction of the ways, so that a state is placed after the neighbours that link it to
-/// the line; then those apart, in the order of the detail.
+/// states off the main line in the order they are placed: from the main line outward, whatever the direction of the
+/// ways, so that a state is placed after the neighbours that link it to the line; then those apart, in the order of the
+/// detail.
 ///
 /// The states off the line joined by ways between them are a group, which takes one side, so that no line goes from
 /// one side of the main line to the other. A group goes below when a way leads from it back to a column at or left of
@@ -160,11 +160,11 @@ pub(crate) fn neighbours(pairs: &[Pair], state: usize) -> impl Iterator<Item = u
     })
 }
 
-/// The left edge of the block of a station off the main line, the station and its stops, `width` wide, with the
-/// ports of its lanes at `ports` from its left edge on the face toward the main line, that would go at `wanted`: pushed
-/// right past each station of its side in `taken`, as left and right edges, so that a line into one
-/// never crosses another; and past each port of the main line in `avoid`, on the faces of its side, so that no two
-/// verticals run along each other and each line has room for its corners.
+/// The left edge of the block of a station off the main line, the station and its stops, `width` wide, with the ports
+/// of its lanes at `ports` from its left edge on the face toward the main line, that would go at `wanted`: pushed right
+/// past each station of its side in `taken`, as left and right edges, so that a line into one never crosses another;
+/// and past each port of the main line in `avoid`, on the faces of its side, so that no two verticals run along each
+/// other and each line has room for its corners.
 ///
 /// Each step goes right past a station, or past a port of the main line for good: so there are at most as many steps
 /// as obstacles, whatever the sizes.
