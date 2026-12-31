@@ -222,7 +222,10 @@ pub fn lay_out(
             })
             .collect(),
     );
-    let distances = distances(&place, &pairs, &sides, &extents, &mut skyline);
+    let stations: Vec<(f32, f32)> = (0..count)
+        .map(|state| (lefts[state], lefts[state] + sizes[state].width))
+        .collect();
+    let distances = distances(&place, &pairs, &sides, &extents, &stations, &mut skyline);
 
     // Each station off the main line, with its stops, goes past every lane and every box of its side over its block.
     let centres_y: Vec<f32> = (0..count)
@@ -679,36 +682,106 @@ impl Skyline {
 /// The lines of the main line go first, then those of the states off it, which so run outside them: each from the
 /// shortest to the longest, `LANE` past what the `skyline` holds over its extent, its stops and the lanes already
 /// placed, to which it adds its own. A line inside another runs nearer the main line, and they never cross.
+///
+/// A station off the line goes beyond every lane over it, so the line from the main line into it must run beyond
+/// those lanes too, or its vertical would cross them. So such a line waits for each other one, on its side, that
+/// covers its station off the line, the `stations` given as their left and right edges: whose station off the line
+/// is another, and whose lane runs over that station between its own two stations; or over the station of the main
+/// line too, where the port of the other may land, when the two share it. The next line is the first, in the order
+/// above, that waits for none; when each line left waits for another, as when two lines cover each other's stations,
+/// one on a cycle of them. A line from a station of the main line to the nearer of two others so takes the outer lane,
+/// and with it the outer port of that station, as `slots` orders the ports of a face by their lanes.
 fn distances(
     place: &[Place],
     pairs: &[Pair],
     sides: &[Side],
     extents: &[(f32, f32)],
+    stations: &[(f32, f32)],
     skyline: &mut Skyline,
 ) -> Vec<f32> {
-    let is_off = |line: usize| {
-        let pair = &pairs[line];
-
-        !matches!(
-            (place[pair.from], place[pair.to]),
-            (Place::Column(_), Place::Column(_))
-        )
-    };
+    let is_off = |state: usize| !matches!(place[state], Place::Column(_));
+    let ends = |line: usize| [pairs[line].from, pairs[line].to];
     let mut order: Vec<usize> = (0..pairs.len())
         .filter(|&line| sides[line] != Side::Main)
         .collect();
 
     order.sort_by(|&a, &b| {
         let width = |line: usize| extents[line].1 - extents[line].0;
+        let has_off = |line: usize| ends(line).into_iter().any(is_off);
 
-        is_off(a)
-            .cmp(&is_off(b))
+        has_off(a)
+            .cmp(&has_off(b))
             .then(width(a).total_cmp(&width(b)))
     });
 
+    // A line between a station of the main line and one off it, as `(main, off)`.
+    let split = |line: usize| match ends(line).map(is_off) {
+        [false, true] => Some((pairs[line].from, pairs[line].to)),
+        [true, false] => Some((pairs[line].to, pairs[line].from)),
+        _ => None,
+    };
+    let covers = |over: usize, under: usize| {
+        let (Some((main, off)), Some((under_main, under_off))) = (split(over), split(under)) else {
+            return false;
+        };
+        let ((main_left, main_right), (off_left, off_right)) = (stations[main], stations[off]);
+        let shared = under_main == main;
+        let (low, high) = if off_left + off_right < main_left + main_right {
+            (off_right, if shared { main_right } else { main_left })
+        } else {
+            (if shared { main_left } else { main_right }, off_left)
+        };
+
+        sides[over] == sides[under]
+            && under_off != off
+            && low < high
+            && stations[under_off].0 < high
+            && low < stations[under_off].1
+    };
+    // `covering[i][j]`: the `i`th line of the order covers the `j`th.
+    let covering: Vec<Vec<bool>> = order
+        .iter()
+        .map(|&over| order.iter().map(|&under| covers(over, under)).collect())
+        .collect();
+    let mut waits: Vec<usize> = (0..order.len())
+        .map(|under| {
+            (0..order.len())
+                .filter(|&over| covering[over][under])
+                .count()
+        })
+        .collect();
+    let mut done = vec![false; order.len()];
     let mut distances = vec![0.0; pairs.len()];
 
-    for line in order {
+    for _ in 0..order.len() {
+        let left = |under: usize| (0..order.len()).find(|&i| !done[i] && covering[i][under]);
+        let next = (0..order.len())
+            .find(|&i| !done[i] && waits[i] == 0)
+            .unwrap_or_else(|| {
+                // Each line left waits for another left: from the first, go to the first that it waits for, until a
+                // line comes again, which is on a cycle.
+                let mut seen = vec![false; order.len()];
+                let mut at = (0..order.len())
+                    .find(|&i| !done[i])
+                    .expect("a line is left while fewer than all have been taken");
+
+                while !seen[at] {
+                    seen[at] = true;
+                    at = left(at).expect("each line left waits for another left");
+                }
+
+                at
+            });
+        let line = order[next];
+
+        done[next] = true;
+
+        for under in 0..order.len() {
+            if !done[under] && covering[next][under] {
+                waits[under] -= 1;
+            }
+        }
+
         distances[line] = LANE + skyline.over(sides[line], extents[line]);
         skyline
             .0

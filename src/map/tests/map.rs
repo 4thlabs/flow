@@ -126,8 +126,9 @@ fn is_port(point: Point, rect: &Rect) -> bool {
         || ((near(point.x, rect.left()) || near(point.x, rect.right())) && inside_y)
 }
 
-/// Every problem of the map of `workflow`, none when it keeps every rule of a map.
-fn check(workflow: &WorkflowDetail) -> Vec<String> {
+/// Every problem of the map of `workflow`, none when it keeps every rule of a map; with `own_lanes`, also the rule that
+/// a station off the main row goes beyond the lanes of its own lines.
+fn check(workflow: &WorkflowDetail, own_lanes: bool) -> Vec<String> {
     let map = match lay_out(workflow, measure) {
         Ok(map) => map,
         Err(error) => return vec![error.to_string()],
@@ -376,6 +377,43 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
         }
     }
 
+    // The vertical of a line between the main row and a station off it crosses no lane of such a line of another
+    // station off the row, on the same side: that station goes beyond its own lane.
+    let off_end = |path: &Route| match path.ends.map(|end| on_row(&map.stations[end].at)) {
+        [true, false] => Some(path.ends[1]),
+        [false, true] => Some(path.ends[0]),
+        _ => None,
+    };
+
+    for (line, path) in map.lines.iter().zip(&paths) {
+        let (true, Some(station)) = (own_lanes, off_end(path)) else {
+            continue;
+        };
+        let segments = path.segments();
+        let into = if station == path.ends[0] {
+            segments.first()
+        } else {
+            segments.last()
+        };
+        let Some(&into) = into else {
+            continue;
+        };
+
+        for (other_line, other) in map.lines.iter().zip(&paths) {
+            let is_other = off_end(other).is_some_and(|end| end != station);
+
+            if other_line.side == line.side
+                && is_other
+                && other.segments().into_iter().any(|lane| cross(into, lane))
+            {
+                problems.push(format!(
+                    "{} into {} crosses the lane of {}",
+                    path.name, map.stations[station].state, other.name
+                ));
+            }
+        }
+    }
+
     // No two paths run along each other. No tie crosses a path, nor two lines between the same two stations.
     for (i, one) in paths.iter().enumerate() {
         for two in &paths[i + 1..] {
@@ -416,7 +454,7 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
 
 /// Panics with the problems of the map of `workflow`, if any.
 fn assert_checked(workflow: &WorkflowDetail, what: &str) {
-    let problems = check(workflow);
+    let problems = check(workflow, true);
 
     assert!(problems.is_empty(), "{what}:\n{}", problems.join("\n"));
 }
@@ -663,6 +701,22 @@ fn made_up_workflows_keep_the_rules_of_a_map() {
             &[
                 (&"M".repeat(26), "lead", &["code", "review"]),
                 ("X", "mend", &["code", "test"]),
+            ],
+        ),
+        // Two states above that leave one station and come back to the same other: the line to the nearer goes
+        // beyond the lane of the line to the farther, which runs under it.
+        made_up(
+            "two states above between the same stations",
+            "S",
+            &[
+                ("S", &[("s1", "M1")]),
+                ("M1", &[("m1", "A"), ("o1", "O1"), ("o2", "O2")]),
+                ("A", &[("a1", "B")]),
+                ("B", &[("b1", "M2")]),
+                ("M2", &[("m2", "E")]),
+                ("E", &[]),
+                ("O1", &[("p1", "M2")]),
+                ("O2", &[("p2", "M2")]),
             ],
         ),
         // X is centred under the long station, before it in the detail, its lanes right of its centre, after its
@@ -1071,9 +1125,12 @@ fn random_workflows_keep_the_rules_of_a_map() {
         Err(_) => 0..=19999,
     };
 
+    // Not the rule of own lanes, which some cannot keep while each station off the row goes beyond every lane over it:
+    // two lines whose lanes each run over the station off the row of the other, as when their states interleave along
+    // the row, or when the port of one lands on its station of the row under the station of the other.
     for seed in seeds {
         let detail = random(seed);
-        let problems = check(&detail);
+        let problems = check(&detail, false);
 
         assert!(
             problems.is_empty(),
