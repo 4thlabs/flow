@@ -30,9 +30,11 @@ findings   = "report.points('finding')"
 # maintainer sends the run.
 look       = "latest(last.review, last.pr)"
 to_fix     = "look.points('finding')"
-# What to do about them, for the fix: the maintainer's answer to `stuck`, and the experts asked since, which the
-# developer reads again when it lost its conversation.
-advice     = "(all.stuck + all.architect + all.security).since(look)"
+# What to do about them, for the fix: the maintainer's last answer to `stuck`, and the last answer of each expert asked
+# since, which the developer reads again when it lost its conversation.
+# The latest advice supersedes an earlier one, and a prompt gives one report of a task at most: the others are in the
+# journal, which the agent reads with `task_journal`.
+advice     = "[last.stuck, last.architect, last.security].filter(r, r.n > look.n)"
 # What the review found and no fix fixed since, high too, as no other review follows, and the flaws that the specialist
 # of security found since, which no review reads: the pull request lists them.
 fixed      = "all.fix.since(last.review).points('fixed').map(p, p.id)"

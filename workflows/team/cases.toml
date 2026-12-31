@@ -301,6 +301,18 @@ journal = [
 ]
 has = ["\"task\":\"stuck\""]
 
+# The latest answer to `stuck` supersedes an earlier one: the lead reads that one in the journal.
+[[value]]
+of = "advice"
+journal = [
+  { task = "lead", head = 2 },
+  { task = "review", head = 2, points = [{ kind = "finding", id = "F1", severity = "high" }] },
+  { task = "stuck", head = 2 },
+  { task = "stuck", head = 2 },
+]
+has = ["\"n\":4"]
+lacks = ["\"n\":3"]
+
 [[value]]
 of = "advice"
 journal = [
@@ -312,8 +324,8 @@ journal = [
 ]
 lacks = ["\"task\":\"stuck\""]
 
-# A lead that lost its conversation, after it asked a review, reads the red job and what `stuck` said in `all`: the
-# review that it asked is the last look.
+# A lead that lost its conversation, after it asked a review, reads the red job and what `stuck` said in the journal,
+# with `task_journal`: the review that it asked is the last look.
 [[value]]
 of = "look.points('finding')"
 journal = [
@@ -324,14 +336,3 @@ journal = [
   { task = "review", head = 2, answers = "lead" },
 ]
 lacks = ["F1"]
-
-[[value]]
-of = "all"
-journal = [
-  { task = "lead", head = 2 },
-  { task = "review", head = 2 },
-  { task = "pr", head = 2, points = [{ kind = "finding", severity = "high" }] },
-  { task = "stuck", head = 2 },
-  { task = "review", head = 2, answers = "lead" },
-]
-has = ["F1", "\"task\":\"stuck\""]

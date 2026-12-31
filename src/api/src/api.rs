@@ -27,11 +27,11 @@ quoll::api! {
         /// `to` nor `points`, it gives the index, from the entry `from`, 1 when it is left out: for each entry its `n`,
         /// who it is from, its time, the task and outcome of a report, and `first`, the first line of its summary, of
         /// the maintainer's words or of why a conversation was lost. With `to` or `points`, it gives whole entries
-        /// instead, from `from` to `to`, the last entry when it is left out. With `points`, a kind of point such as
-        /// `question`, it gives only the reports of that range that hold points of that kind, each with those points
-        /// only. An answer holds 32 KiB of JSON at most, and an entry is never cut: one over that comes alone. When
-        /// more is left, `next` is the `n` to give as `from` for the rest, with the other arguments the same. A range
-        /// that holds no entry gives an empty part.
+        /// instead, from `from` to `to`, the last entry when it is left out: a `to` past the last entry reads to the
+        /// end. With `points`, a kind of point such as `question`, it gives only the reports of that range that hold
+        /// points of that kind, each with those points only. An answer holds 32 KiB of JSON at most, and an entry is
+        /// never cut: one over that comes alone. When more is left, `next` is the `n` to give as `from` for the rest,
+        /// with the other arguments the same. A range that holds no entry gives an empty part.
         GET "/journal?from={from}&to={to}&points={points}" => journal(
             header("X-Flow-Run") run: String,
             from: Option<i64>,

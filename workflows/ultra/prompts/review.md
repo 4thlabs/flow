@@ -12,13 +12,15 @@ false.
 
 What the last look at the branch found, a review or its pull request: {{to_fix}}
 
-What the fixes since the last review did, which you check, a conflict with main too: {{all.fix.since(last.review)}}
+What the last fix since the last review did, which you check, a conflict with main too:
+{{[last.fix].filter(r, r.n > last.review.n)}}. The fixes before it since the last review are in the journal of the
+run: read them with the tool `task_journal`, its index first.
 
 What the last review found, and nobody fixed since: {{left}}
 
 What the developer did not take of a finding, and why: {{(all.code + all.fix).points('departure')}}
 
-The advice it followed, from a study or from the maintainer: {{all.study + all.stuck}}
+The last advice it followed, from a study or from the maintainer: {{[last.study, last.stuck].filter(r, r.n > 0)}}
 
 Check again each finding of the last look and of the last review, and report it when it is still there, a `high` left
 to the maintainer too: the pull request lists what the last review found, and nothing of the ones before it. A reason

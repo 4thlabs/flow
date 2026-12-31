@@ -3,7 +3,10 @@ and change nothing there. Its developer asks you, in its question below. The wor
 
 {{run.brief}}
 
-What you answered before: {{all.security}}
+What you answered last: {{last.security}}
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first.
 
 What the maintainer said: {{all.maintainer}}. Keep within what they decided.
 

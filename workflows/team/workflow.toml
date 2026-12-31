@@ -30,7 +30,10 @@ highs    = "findings.filter(p, p.severity == 'high')"
 # The last look at the branch, a review, at its state or asked by the lead, or the pull request: the lead works on
 # its findings.
 look     = "latest(last.review, last.pr)"
-advice   = "all.stuck.since(look)"  # what to do about them, from the maintainer
+# What to do about them, from the maintainer: their last answer to `stuck`, since the look.
+# The latest advice supersedes an earlier one, and a prompt gives one report of a task at most: the others are in the
+# journal, which the agent reads with `task_journal`.
+advice   = "[last.stuck].filter(r, r.n > look.n)"
 # A review read the commit that the lead ends on, and found no high: the one that the lead asked counts as any other.
 reviewed = "last.review.head == report.head && !last.review.points('finding').exists(p, p.severity == 'high')"
 # The turns of the lead since the maintainer said where the run goes: they sent it to a state, or answered `stuck`.

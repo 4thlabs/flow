@@ -325,8 +325,9 @@ What the maintainer said: {{all.maintainer}}
   reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
 - **`run.stateless` is true when the task starts in a new conversation**, which knows nothing of the run: its agent is
   `stateless`, or flow has no id of the conversation that it kept. Else the task goes to a conversation that has done
-  the earlier ones, and its prompt need not give them again, such as `{{ run.stateless ? all.write : [] }}`: so it is
-  for an agent whose process ended, and which a new process takes on in its conversation.
+  the earlier ones, and its prompt need not give them again: so it is for an agent whose process ended, and which a new
+  process takes on in its conversation. A new one gets the last report of its task, such as
+  `{{ run.stateless ? last.write : [] }}`, and reads the rest of the journal with `task_journal`: a prompt says so.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
@@ -465,12 +466,12 @@ are no tools: the agent does not see them.
   nothing, and an agent that another task asked reads too. With neither `to` nor `points`, it gives the index from
   `from`, 1 by default: for each entry its `n`, `from`, `at`, the task and outcome of a report, and `first`, the first
   line of its summary, of the maintainer's words or of why a conversation was lost, cut with `…` past 200 characters.
-  With `to` or `points`, it gives whole entries from `from` to `to`, the last entry by default, and with `points` only
-  the reports that hold points of that kind, each with those points only, as `runs_journal` does. An answer holds 32 KiB
-  of JSON at most, `BUDGET` in `src/core/src/journal.rs`, but its first item is always whole, so an entry over it comes
-  alone and is never cut. `next` is then the `n` to give as `from` for the rest, with the other arguments the same; it
-  is left out when nothing is left. A range that holds no entry gives an empty part. A cleaned run is not served: its
-  agents are gone.
+  With `to` or `points`, it gives whole entries from `from` to `to`, the last entry by default: a `to` past the last
+  entry reads to the end. With `points`, it gives only the reports that hold points of that kind, each with those
+  points only, as `runs_journal` does. An answer holds 32 KiB of JSON at most, `BUDGET` in `src/core/src/journal.rs`,
+  but its first item is always whole, so an entry over it comes alone and is never cut. `next` is then the `n` to give
+  as `from` for the rest, with the other arguments the same; it is left out when nothing is left. A range that holds no
+  entry gives an empty part. A cleaned run is not served: its agents are gone.
 - **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
   as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,

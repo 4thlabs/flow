@@ -5,11 +5,15 @@ The last look at the branch {{run.branch}} of {{run.repo}}, a review or its pull
 Say whether one of them is of the family of a `high` found before, by a review or by the pull request: the same bug,
 still there or back, or another bug of the same root. Read the code in {{run.worktree}}, and change nothing there.
 
-The reviews so far: {{all.review}}
+What the reviews so far found: {{all.review.points('finding')}}
 
 What the looks at the pull request found, such as its red jobs: {{all.pr.points('finding')}}
 
-What the fixes did, and the advice they followed: {{all.fix + all.study + all.stuck}}
+What the last fix did, and the last advice, from a study or from the maintainer:
+{{[last.fix, last.study, last.stuck].filter(r, r.n > 0)}}
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first.
 
 Find the root of each `high`: the fix that would have prevented it, beyond the line where it shows, such as a rule of
 the design that the code does not keep. A fix of the line alone is no root. Then compare it with the root of each

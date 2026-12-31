@@ -12,7 +12,11 @@ that is to come is no finding. Else the work is done, and what it lacks is a fin
 - `high`: it must be fixed before the merge, such as a bug. `medium`: it weakens the code without breaking it, such as
   a missing test. `low`: the rest, such as a matter of form.
 - What the maintainer settled is not a finding: {{all.maintainer}}
-- The design that the architect gave is not a finding either, unless it breaks what is asked: {{all.architect.map(r, r.summary)}}
+- The design that the architect gave last is not a finding either, unless it breaks what is asked:
+  {{last.architect.summary}}
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first.
 
 What the last look at the branch found, a review or its pull request: {{look.points('finding')}}
 

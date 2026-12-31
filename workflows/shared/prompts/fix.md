@@ -6,7 +6,10 @@ What the last review found and nobody fixed since: {{left}}
 
 Those that are not in the list above are left to the maintainer: fix one only when they ask for it.
 
-What you did before: {{run.stateless ? all.code + all.fix : 'it is in your conversation'}}
+What you did last: {{run.stateless ? latest(last.code, last.fix) : 'it is in your conversation'}}
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first.
 
 What to do about them, from a study or from the maintainer, if any: {{advice}}
 

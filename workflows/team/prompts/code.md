@@ -3,7 +3,10 @@ part of it, in its question below: code that part only, as the lead decided. The
 
 {{run.brief}}
 
-What you coded before: {{run.stateless ? all.code : 'it is in your conversation'}}
+What you coded last: {{run.stateless ? last.code : 'it is in your conversation'}}
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first.
 
 What the maintainer said: {{all.maintainer}}. Keep within what they decided.
 

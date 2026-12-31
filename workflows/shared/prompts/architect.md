@@ -4,7 +4,10 @@ work:
 
 {{run.brief}}
 
-What you answered before: {{run.stateless ? all.architect : 'it is in your conversation'}}
+What you answered last: {{run.stateless ? last.architect : 'it is in your conversation'}}
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first.
 
 What the maintainer said: {{all.maintainer}}. Keep within what they decided.
 

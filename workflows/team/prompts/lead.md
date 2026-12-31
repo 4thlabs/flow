@@ -22,9 +22,11 @@ What to do about them, from the maintainer when the work went round: {{advice}}
 
 What the maintainer said{{run.stateless ? '' : ' since your last report'}}: {{run.stateless ? all.maintainer : all.maintainer.since(last.lead)}}
 
-What you did before, and what you were answered, with each report of the run, by task, and what the maintainer said:
-{{run.stateless ? all : 'it is in your conversation'}}. A review that you asked for may be the last look above: the
-looks at the pull request and the answers of `stuck` are here too.
+What you did last: {{run.stateless ? last.lead : 'it is in your conversation'}}.
+
+The rest of the run, each report and each answer, is in its journal: read it with the tool `task_journal`, its index
+first. A review that you asked for may be the last look above: the looks at the pull request and the answers of `stuck`
+are in the journal too.
 
 Report once the work is done and committed: a review reads your last commit before the pull request, when none that
 you asked for read it and found no `high`. A review that you ask about a part, with more to come, checks no more than
