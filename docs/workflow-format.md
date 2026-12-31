@@ -418,10 +418,13 @@ It has a folder of its own:
 | In the folder | What it is |
 | --- | --- |
 | `journal.jsonl` | the journal |
-| `run.json` | what flow needs to go on after a stop: the state, its agents, and the last report that it acted on |
+| `run.json` | what flow needs to go on after a stop: the state, its agents, the last report that it acted on, and since when the run is in its status |
 | `prompts/`, `systems/` | what each agent was given |
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
+- **A run tells since when it is in its status**, which `run.json` keeps: the journal cannot tell it, as a run that
+  leaves the queue writes no entry there. A run kept by an older flow has the moment of the last entry of its journal, or else the
+  one when it was put in the queue.
 - **Each conversation has an id**, which flow gives, and under which Claude keeps it on the disk. `run.json` keeps the id
   of each agent that keeps its conversation, after the end of its process too.
 - **A report is kept, then acted on**, in two steps: the agent does not wait for what comes next.

@@ -2,6 +2,7 @@
 
 use flow_api::{Entry, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
 use flow_core::channel::ChannelError;
+use flow_core::journal::moment;
 use flow_core::run::Opening;
 use flow_core::{Channel, OpeningError, Run, Runner};
 use http::StatusCode;
@@ -160,5 +161,6 @@ fn view<R: Runner>(name: &str, run: &Run<R>) -> RunView {
         subject: opening.subject.to_string(),
         state: run.state().to_owned(),
         status: run.status().clone(),
+        since: moment(run.since()),
     }
 }

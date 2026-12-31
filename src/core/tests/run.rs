@@ -5,9 +5,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use flow_api::{Outcome, Point, Report, Said};
+use flow_api::{Change, Outcome, Point, Report, Said};
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
@@ -16,6 +16,8 @@ use flow_core::workflow::{Loaded, list};
 use flow_core::{Journal, News, Run, Runner, Runs};
 use tempfile::TempDir;
 use tokio::sync::Notify;
+use tokio::sync::broadcast::Receiver;
+use tokio::sync::broadcast::error::TryRecvError;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::Instant;
 use uuid::Uuid;
@@ -1837,6 +1839,141 @@ async fn a_run_sees_its_agent_end() {
         .expect("it restarts");
     stage.crash(2);
     is_paused(&runs, &name).await;
+}
+
+/// The changes told since the last time.
+fn told(changes: &mut Receiver<Change>) -> Vec<Change> {
+    let mut told = Vec::new();
+
+    loop {
+        match changes.try_recv() {
+            Ok(change) => told.push(change),
+            Err(TryRecvError::Empty) => return told,
+            Err(error) => panic!("{error}"),
+        }
+    }
+}
+
+/// Whether `told` tells only that the run `name` changed, at least once.
+fn is_only(told: &[Change], name: &str) -> bool {
+    let of_run = Change::Run {
+        name: name.to_owned(),
+    };
+
+    !told.is_empty() && told.iter().all(|change| *change == of_run)
+}
+
+#[tokio::test]
+async fn the_runs_tell_each_change() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let mut changes = runs.changes();
+    let (name, held) = runs.queue(place.opening()).await.expect("it is queued");
+    let of_run = Change::Run { name: name.clone() };
+
+    assert_eq!(told(&mut changes), std::slice::from_ref(&of_run));
+
+    drop(held);
+    runs.launch().await;
+    assert!(is_only(&told(&mut changes), &name));
+
+    let mut run = runs.run(&name).await.expect("it is there");
+    let writer = conversation(&run);
+    let report = place.report("write", Outcome::Done, vec![]);
+
+    run.report(&writer, report).await.expect("it is taken");
+    assert!(is_only(&told(&mut changes), &name), "a report");
+
+    assert!(run.turns().end(&writer), "it has reported");
+    run.advance().await.expect("it goes on");
+    assert_eq!(run.state(), "Read");
+    assert!(is_only(&told(&mut changes), &name), "a state");
+
+    run.say("x").await.expect("it is said");
+    assert!(is_only(&told(&mut changes), &name), "words");
+
+    run.stop().await.expect("it stops");
+    assert!(is_only(&told(&mut changes), &name), "a status");
+
+    drop(run);
+    runs.clean(&name)
+        .await
+        .expect("it is there")
+        .expect("it is cleaned");
+    assert!(runs.run(&name).await.is_none());
+    assert_eq!(told(&mut changes).last(), Some(&of_run), "a run cleaned");
+
+    runs.set_parallel(Some(3)).await.expect("it is kept");
+    assert_eq!(told(&mut changes), [Change::Parallel]);
+}
+
+/// The value of `key` in the `run.json` of `place`, which `change` changes. The run must be dropped.
+fn kept(
+    place: &Place,
+    key: &str,
+    change: impl FnOnce(&mut serde_json::Value),
+) -> serde_json::Value {
+    let file = place.path("run").join("run.json");
+    let text = fs::read_to_string(&file).expect("it is there");
+    let mut kept: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+
+    change(&mut kept);
+    fs::write(&file, kept.to_string()).expect("it writes");
+    kept[key].clone()
+}
+
+#[tokio::test]
+async fn a_run_tells_since_when_it_is_in_its_status() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let run = place.start(&stage).await.expect("it starts");
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+
+    drop(run);
+    kept(&place, "since", |kept| {
+        kept["since"] = serde_json::to_value(long_ago).expect("JSON");
+    });
+
+    // It is kept, and stays while the status does.
+    let mut run = place.reopen(&stage).await;
+
+    assert_eq!((run.status(), run.since()), (&Status::Working, long_ago));
+    run.say("x").await.expect("it is said");
+    assert_eq!((run.status(), run.since()), (&Status::Working, long_ago));
+
+    run.stop().await.expect("it stops");
+    assert!(run.since() > long_ago);
+
+    let stopped = run.since();
+
+    drop(run);
+    assert_eq!(place.reopen(&stage).await.since(), stopped);
+}
+
+#[tokio::test]
+async fn a_run_kept_with_no_moment_takes_it_from_its_journal() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let run = place.start(&stage).await.expect("it starts");
+    let forget = |kept: &mut serde_json::Value| {
+        kept.as_object_mut().expect("an object").remove("since");
+    };
+
+    // With no entry, it is when it was put in the queue.
+    drop(run);
+
+    let queued = kept(&place, "queued", forget);
+    let queued: SystemTime = serde_json::from_value(queued).expect("a moment");
+    let mut run = place.reopen(&stage).await;
+
+    assert_eq!(run.since(), queued);
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    drop(run);
+    kept(&place, "since", forget);
+
+    let run = place.reopen(&stage).await;
+    let last = run.entries().last().cloned().expect("an entry");
+
+    assert_eq!(Some(flow_core::journal::moment(run.since())), last.at);
 }
 
 /// The end of a turn that nothing follows.
