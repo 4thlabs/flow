@@ -1,6 +1,7 @@
 //! Random runs of a workflow, with made-up reports and no agent: each run must end, or come to the task that its
 //! `cases.toml` names `stuck`, which tells the maintainer. Now and then, the maintainer sends a run to a state, even one
-//! that has ended. Before its report, the agent of a task asks the tasks of its `asks`.
+//! that has ended. Before its report, the agent of a task asks the tasks of its `asks`. Each prompt gives one report of
+//! a task at most.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
@@ -11,7 +12,7 @@ use flow_core::journal::reports;
 use flow_core::workflow::{Facts, Form, Kind, Loaded, Memory, Points, QUESTION, Workflow};
 use flow_core::{CheckError, check};
 
-use crate::made_up::{answer, push, question, report, run, step, words};
+use crate::made_up::{MARKER, answer, push, question, report, run, step, words};
 use crate::{Cases, Failure, Wrong};
 
 /// The most cores that the runs take: the machine has other work, such as the agents of flow.
@@ -284,10 +285,47 @@ fn fill(
                 source,
             })?;
 
+        once_each(task, &text, journal)?;
         filled.push(text);
     }
 
     Ok(filled)
+}
+
+/// Fails when `text`, the prompt of `task`, gives two reports of the same task: the journal grows with the run, and a
+/// prompt has 120 KiB at most, so a prompt gives the last report of a task, and its agent reads the rest with
+/// `task_journal`. Each made-up summary names its entry, so the reports that a prompt gives are found by their marker:
+/// the same report given twice, such as `previous` and `last.x`, is one entry.
+fn once_each(task: &str, text: &str, journal: &[Entry]) -> Result<(), Wrong> {
+    let mut given: BTreeMap<&str, BTreeSet<i64>> = BTreeMap::new();
+
+    for (at, _) in text.match_indices(MARKER) {
+        let rest = &text[at + MARKER.len()..];
+        let Some((number, _)) = rest.split_once('.') else {
+            continue;
+        };
+        let Ok(n) = number.parse::<i64>() else {
+            continue;
+        };
+        let Some(entry) = journal.iter().find(|entry| entry.n == n) else {
+            continue;
+        };
+        let What::Report { report, .. } = &entry.what else {
+            continue;
+        };
+
+        given.entry(report.task.as_str()).or_default().insert(n);
+    }
+
+    let Some((twice, entries)) = given.into_iter().find(|(_, entries)| entries.len() > 1) else {
+        return Ok(());
+    };
+
+    Err(Wrong::Twice {
+        task: task.to_owned(),
+        twice: twice.to_owned(),
+        entries: entries.into_iter().collect(),
+    })
 }
 
 /// The question of the agent of `task` to the task `to`, with a text of its own, as the prompt of `to` must give it.

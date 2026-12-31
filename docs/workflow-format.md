@@ -328,6 +328,12 @@ What the maintainer said: {{all.maintainer}}
   the earlier ones, and its prompt need not give them again: so it is for an agent whose process ended, and which a new
   process takes on in its conversation. A new one gets the last report of its task, such as
   `{{ run.stateless ? last.write : [] }}`, and reads the rest of the journal with `task_journal`: a prompt says so.
+- **A prompt gives one report of a task at most**, the last one, such as `last.write`, and points of any number: the
+  journal grows with the run, and a prompt has 120 KiB at most, as "The agents" says, so a prompt that gives each
+  report would stop a long run. The rest of the journal the agent reads with `task_journal`, which its prompt names.
+  The simulation fails a prompt that gives two reports of the same task, such as `all.write`, `{{all}}` or
+  `all.write.map(r, r.summary)` once the task has reported twice: see "The cases". The same report given twice, as
+  `previous` and `last.write`, is one.
 - A text goes in as it is, anything else as JSON. A value is never read again for `{{`: the text of a finding cannot fill
   a value.
 - An expression ends at the first `}}`. flow checks it when it reads the prompt, as it does a guard.
@@ -588,19 +594,22 @@ reports, whose points it draws from the kinds of the workflow, each checked as a
 rules of the workflow refuse it, as an agent mends it, then kept with the ids that flow gives. A key of the form `id` is
 most often left out, and else names a point of its kind that exists, never twice in a report. A `ref` names a point of
 its kind that exists, and with none the point is left out, or only the key when it can be; a `refs` names some of them,
-none maybe: each prompt is filled, and each run ends, or comes to the task of `stuck` more than 5 times, within `most`
-tasks when each look finds something. Before the report of a task that has `asks`, its agent asks those tasks, now and
-then: each question is checked as a real one, the prompt of the task asked is filled and must give it, and the answer is
-drawn and checked. When each look finds something, the agent asks each task as many times as `asks` says, then once
-more, which flow must refuse. Each answer is a task in `most`. Now and then, the maintainer sends a run to a state, even
-one that has ended. With `FLOW_RUNS`, each line of `next` is taken at least once: the 40 runs of the default may not try
-one that only a long way takes. Both read `workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one
-workflow only. The simulation goes through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS`
-is given, as its runs take minutes: `cargo test --workspace` leaves them out, and the CI goes through 300 of each
-workflow with `flow test`, in a job of their own, when a commit changes `workflows/`, `src/core/`, `src/api/`,
-`src/test/`, `src/server/`, the root `Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`. `flow test <folder>`
-does the same as the two tests for the workflow of one folder, with `--runs` and `--seed` in place of `FLOW_RUNS` and
-`FLOW_SEED`: who has the binary needs neither the sources nor Rust.
+none maybe: each prompt is filled, in a new conversation and in a kept one, and fails when it gives two reports of the
+same task, as the journal grows with the run and a prompt has 120 KiB at most. Each made-up report has the summary
+`the summary of entry #12.`, which names its entry, so the check finds the reports that a prompt gives. Each run ends,
+or comes to the task of `stuck` more than 5 times, within `most` tasks when each look finds something. Before the report
+of a task that has `asks`, its agent asks those tasks, now and then: each question is checked as a real one, the prompt
+of the task asked is filled and must give it, and the answer is drawn and checked. When each look finds something, the
+agent asks each task as many times as `asks` says, then once more, which flow must refuse. Each answer is a task in
+`most`. Now and then, the maintainer sends a run to a state, even one that has ended. With `FLOW_RUNS`, each line of
+`next` is taken at least once: the 40 runs of the default may not try one that only a long way takes. Both read
+`workflows/`, or the folder of `FLOW_WORKFLOWS`, and `FLOW_WORKFLOW` takes one workflow only. The simulation goes
+through no run unless `FLOW_RUNS`, `FLOW_SEED`, `FLOW_WORKFLOW` or `FLOW_WORKFLOWS` is given, as its runs take minutes:
+`cargo test --workspace` leaves them out, and the CI goes through 300 of each workflow with `flow test`, in a job of
+their own, when a commit changes `workflows/`, `src/core/`, `src/api/`, `src/test/`, `src/server/`, the root
+`Cargo.toml`, `Cargo.lock` or `.github/workflows/ci.yml`. `flow test <folder>` does the same as the two tests for the
+workflow of one folder, with `--runs` and `--seed` in place of `FLOW_RUNS` and `FLOW_SEED`: who has the binary needs
+neither the sources nor Rust.
 
 ## The maintainer
 

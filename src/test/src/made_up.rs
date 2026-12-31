@@ -56,15 +56,24 @@ pub fn words() -> What {
     }
 }
 
-/// Adds `what` to `journal`, from an agent when it is a report, else from the maintainer.
-pub fn push(journal: &mut Vec<Entry>, what: What) {
-    let from = match what {
-        What::Report { .. } => "agent",
+/// What begins the summary of each made-up report, before the number of its entry and a period.
+pub(crate) const MARKER: &str = "the summary of entry #";
+
+/// Adds `what` to `journal`, from an agent when it is a report, else from the maintainer. A report takes the summary
+/// that names its entry, such as `the summary of entry #12.`, so that a filled prompt shows which reports it gives.
+pub fn push(journal: &mut Vec<Entry>, mut what: What) {
+    let n = journal.len() as i64 + 1;
+    let from = match &mut what {
+        What::Report { report, .. } => {
+            // The period ends the number: the marker of the entry 1 is not in the one of the entry 12.
+            report.summary = format!("{MARKER}{n}.");
+            "agent"
+        }
         _ => MAINTAINER,
     };
 
     journal.push(Entry {
-        n: journal.len() as i64 + 1,
+        n,
         from: from.to_owned(),
         at: None,
         what,

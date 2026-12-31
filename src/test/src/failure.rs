@@ -85,6 +85,16 @@ pub enum Wrong {
         /// The task asked.
         to: String,
     },
+    /// The prompt of a task gives two reports of the same task, or more: a prompt gives the last one, and its agent
+    /// reads the others with `task_journal`.
+    Twice {
+        /// The task of the prompt.
+        task: String,
+        /// The task whose reports it gives.
+        twice: String,
+        /// The entries of those reports, by their `n`.
+        entries: Vec<i64>,
+    },
     /// A rule of the workflow has no value, or it refuses each report that a made-up agent mends.
     Report(CheckError),
     /// The run goes round, with nobody told.
@@ -131,6 +141,15 @@ impl fmt::Display for Wrong {
             Self::NoQuestion { task, to } => {
                 write!(f, "the prompt of {to} does not give the question of {task}")
             }
+            Self::Twice {
+                task,
+                twice,
+                entries,
+            } => write!(
+                f,
+                "the prompt of {task} gives the reports {entries:?} of {twice}: it gives the last one, and the agent \
+                 reads the others with task_journal"
+            ),
             Self::Report(source) => source.fmt(f),
             Self::GoesRound => write!(f, "the run goes round, with nobody told"),
             Self::Quiet(quiet) => write!(f, "{quiet} tasks with the maintainer told nothing"),
@@ -143,9 +162,11 @@ impl Error for Wrong {
         match self {
             Self::Prompt { source, .. } | Self::Guard { source, .. } => Some(source),
             Self::Asks { source, .. } | Self::Report(source) => Some(source),
-            Self::AsksMore { .. } | Self::NoQuestion { .. } | Self::GoesRound | Self::Quiet(_) => {
-                None
-            }
+            Self::AsksMore { .. }
+            | Self::NoQuestion { .. }
+            | Self::Twice { .. }
+            | Self::GoesRound
+            | Self::Quiet(_) => None,
         }
     }
 }

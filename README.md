@@ -303,9 +303,11 @@ target/release/flow test workflows/<name> --runs 300
 
 It takes the cases of `cases.toml`, then 40 runs with random reports. Now and then, it sends a run to a state, as you
 can: a state that no line reaches is valid. Each run must end, or come to the task that `stuck` names in `cases.toml`,
-which asks you what to do. More than `most` tasks before one or the other is a failure too. `--runs N` takes N runs, and
-each line of `next` must then be taken at least once. `--seed S` takes again the run of one seed, the one that a failure
-names. It gives each failure with its place and its seed, and fails when one does.
+which asks you what to do. More than `most` tasks before one or the other is a failure too, and so is a prompt that
+gives two reports of the same task, such as `{{all.write}}` once there are two: the journal grows with the run, and a
+prompt has 120 KiB at most. A prompt gives the last report, and the agent reads the rest with the tool `task_journal`.
+`--runs N` takes N runs, and each line of `next` must then be taken at least once. `--seed S` takes again the run of one
+seed, the one that a failure names. It gives each failure with its place and its seed, and fails when one does.
 
 With the sources, the tests of `flow-core` do the same, with `FLOW_RUNS` and `FLOW_SEED` in place of `--runs` and
 `--seed`. `FLOW_WORKFLOWS` gives the folder of your workflows, `workflows/` when left out:
