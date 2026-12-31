@@ -10,14 +10,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime};
 
 pub use flow_api::Status;
-use flow_api::{Change, Outcome, Report};
+use flow_api::{Change, Outcome, Report, RunDetail};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 use crate::check::{CheckError, Checked, Refused, check};
 use crate::git::{self, GitError};
-use crate::journal::{Entry, Journal, What, asked, is_finished, read_moment};
+use crate::journal::{Entry, Journal, What, asked, is_finished, moment, read_moment};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
 use crate::subject::{Brief, Subject};
@@ -49,8 +49,28 @@ pub struct Run<R: Runner> {
     /// The moment just before [`Run::look`] asked the agent at work for its report.
     asked: Option<Instant>,
     turns: Turns,
-    /// Where to tell that the run changed, and its name there: [`crate::Runs`] sets it for the runs of its list.
-    changes: Option<(broadcast::Sender<Change>, String)>,
+    /// Where to tell that the run changed: [`crate::Runs`] sets it for the runs of its list.
+    told: Option<Told>,
+    /// How its file holds it while a start or an answer is under way, as [`Run::hold_in_file`] says.
+    holding: Option<Holding>,
+}
+
+/// How the file of a run holds it while a start or an answer is under way.
+#[derive(Debug)]
+struct Holding {
+    /// Why it is paused there.
+    why: String,
+    /// Whether its task is given there.
+    given: bool,
+}
+
+/// Where a run of [`crate::Runs`] tells that it changed, under its name there, and its view, which the list reads
+/// without the lock of the run.
+#[derive(Debug)]
+struct Told {
+    changes: broadcast::Sender<Change>,
+    name: String,
+    view: Arc<Mutex<RunDetail>>,
 }
 
 /// What a run works on.
@@ -147,7 +167,7 @@ const REMINDERS: u32 = 2;
 const LOOKS: u32 = 2;
 
 /// What flow needs to go on after it stopped.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Kept<S> {
     opening: Opening,
     /// The folder where the agents work, once it is there.
@@ -210,7 +230,7 @@ struct Unseen {
 }
 
 /// A conversation with an agent.
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Talk<S> {
     /// Its name, which no other one of the run has. Each process of an agent has its own, as the end of its turns and
     /// its reports are those of that process.
@@ -282,7 +302,8 @@ impl<R: Runner> Run<R> {
             looks: 0,
             asked: None,
             turns: Turns::default(),
-            changes: None,
+            told: None,
+            holding: None,
         };
 
         run.save().await?;
@@ -401,7 +422,8 @@ impl<R: Runner> Run<R> {
             looks: 0,
             asked: None,
             turns: Turns::default(),
-            changes: None,
+            told: None,
+            holding: None,
         };
 
         // The report of an agent of a paused run starts it again, and flow stopped before it kept that.
@@ -442,9 +464,41 @@ impl<R: Runner> Run<R> {
         self.kept.queued
     }
 
-    /// Has the run tell each change to `changes`, under the name `name`, once it is written.
-    pub(crate) fn tell_changes(&mut self, changes: broadcast::Sender<Change>, name: String) {
-        self.changes = Some((changes, name));
+    /// Has the run tell each change to `changes`, under the name `name`, once it is written. Gives its view, which the run
+    /// keeps as it is from now on, before it tells the change.
+    pub(crate) fn tell_changes(
+        &mut self,
+        changes: broadcast::Sender<Change>,
+        name: String,
+    ) -> Arc<Mutex<RunDetail>> {
+        let view = Arc::new(Mutex::new(self.detail(&name)));
+
+        self.told = Some(Told {
+            changes,
+            name,
+            view: Arc::clone(&view),
+        });
+        view
+    }
+
+    /// What the user sees of it, under the name `name`.
+    pub fn detail(&self, name: &str) -> RunDetail {
+        let opening = &self.kept.opening;
+
+        RunDetail {
+            run: flow_api::Run {
+                name: name.to_owned(),
+                workflow: opening.workflow.clone(),
+                repo: opening.repo.clone(),
+                subject: opening.subject.to_string(),
+                state: self.kept.state.clone(),
+                status: self.kept.status.clone(),
+                since: moment(self.since()),
+            },
+            last_report: self.last_report(),
+            worktree: self.worktree().map(|path| path.display().to_string()),
+            folder: self.folder.display().to_string(),
+        }
     }
 
     /// The name of its state.
@@ -608,6 +662,7 @@ impl<R: Runner> Run<R> {
         if matches!(self.kept.status, Status::Paused { .. }) {
             self.kept.put(Status::Working);
             self.tell();
+            self.changed();
         }
 
         Ok(given)
@@ -714,15 +769,20 @@ impl<R: Runner> Run<R> {
             // twice. Its report goes on from there, as for any agent of a paused run.
             let before = self.kept.seen;
 
-            self.kept.seen = n;
-            self.kept.given = true;
-            self.pause(format!(
+            let why = format!(
                 "flow stopped while it gave the agent of {task} the answer to its question, which it may have: tell it \
                  to go on, or restart its task"
-            ))
-            .await?;
+            );
 
-            if let Err(error) = self.reach(&task, &asker, true, Some(&text)).await {
+            self.kept.seen = n;
+            self.kept.given = true;
+            self.hold_in_file(why, true).await?;
+
+            let reached = self.reach(&task, &asker, true, Some(&text)).await;
+
+            self.holding = None;
+
+            if let Err(error) = reached {
                 self.kept.seen = before;
 
                 return self.hold(error.to_string()).await;
@@ -746,17 +806,37 @@ impl<R: Runner> Run<R> {
         self.set(Status::Working).await
     }
 
-    /// Pauses the run with `why`, its task not given: as it is while an agent starts, and after a start or an answer that
-    /// failed. No report starts the run again then, as one of an agent of a paused run does: an agent that flow does not
+    /// Pauses the run with `why`, its task not given, after a start or an answer that failed, as its file is while an
+    /// agent starts. No report starts the run again then, as one of an agent of a paused run does: an agent that flow does not
     /// know may be there, and a restart stops the one it knows first.
     async fn hold(&mut self, why: String) -> Result<(), RunError> {
         self.kept.given = false;
         self.pause(why).await
     }
 
-    /// Gives `first` to `agent`, whose process has ended, in a new one, as [`Run::reach`] does. The run is held with
-    /// `why` while it starts, as flow that stops then leaves an agent that it does not know, and its task is given once
-    /// it has started. When the start fails, the run stays held with its error, which it gives.
+    /// Writes the run to its file as paused with `why`, its task `given` or not, while a start or an answer is under way,
+    /// as flow that stops then must find it: an agent that it does not know may be there, or have the answer. Each save
+    /// writes it so until the caller sets `holding` back to `None`, at the end. The run in memory, its view and its changes
+    /// stay as they were meanwhile: it is not paused, and it holds its lock until the end, so nothing else reads it. When
+    /// the file cannot be written, the run is paused so in memory too, as before.
+    async fn hold_in_file(&mut self, why: String, given: bool) -> Result<(), RunError> {
+        self.holding = Some(Holding {
+            why: why.clone(),
+            given,
+        });
+
+        if self.save().await.is_ok() {
+            return Ok(());
+        }
+
+        self.holding = None;
+        self.kept.given = given;
+        self.pause(why).await
+    }
+
+    /// Gives `first` to `agent`, whose process has ended, in a new one, as [`Run::reach`] does. Its file holds it with
+    /// `why` while it starts, as [`Run::hold_in_file`] says, and its task is given once it has started. When the start
+    /// fails, the run is held with its error, which it gives.
     ///
     /// # Errors
     ///
@@ -768,9 +848,13 @@ impl<R: Runner> Run<R> {
         first: &str,
         why: String,
     ) -> Result<Result<(), RunError>, RunError> {
-        self.hold(why).await?;
+        self.hold_in_file(why, false).await?;
 
-        if let Err(error) = self.reach(task, agent, false, Some(first)).await {
+        let reached = self.reach(task, agent, false, Some(first)).await;
+
+        self.holding = None;
+
+        if let Err(error) = reached {
             self.hold(error.to_string()).await?;
 
             return Ok(Err(error));
@@ -948,6 +1032,7 @@ impl<R: Runner> Run<R> {
 
         if self.unseen().is_some() {
             self.kept.put(Status::Working);
+            self.changed();
 
             return self.advance().await;
         }
@@ -1141,14 +1226,25 @@ impl<R: Runner> Run<R> {
             return self.set(Status::Ended).await;
         }
 
-        // What the run is when flow stops before the end of the start.
         let why = "flow stopped while the task started: its agent may be there, unknown to flow";
+        // The run is at the task of its state while a task that its agent asked works for it.
+        let is_of_state = self.floor()? == self.task()?;
 
-        self.hold(why.to_owned()).await?;
+        self.hold_in_file(why.to_owned(), false).await?;
 
-        match self.begin().await {
+        let begun = self.begin().await;
+
+        self.holding = None;
+
+        match begun {
             Ok(()) => {
                 self.kept.given = true;
+
+                // The task of the state is under way from now on, though the run was at work before it.
+                if is_of_state {
+                    self.kept.since = Some(SystemTime::now());
+                }
+
                 self.set(Status::Working).await
             }
             Err(error) => self.hold(error.to_string()).await,
@@ -1631,11 +1727,20 @@ impl<R: Runner> Run<R> {
         agents
     }
 
-    /// Writes what is kept.
+    /// Writes what is kept, held as [`Run::hold_in_file`] says while a start or an answer is under way.
     async fn save(&self) -> Result<(), RunError> {
         let file = self.folder.join(KEPT);
-        let text =
-            serde_json::to_vec_pretty(&self.kept).map_err(|error| in_file(&file)(error.into()))?;
+        let held = self.holding.as_ref().map(|holding| {
+            let mut held = self.kept.clone();
+
+            held.given = holding.given;
+            held.put(Status::Paused {
+                why: holding.why.clone(),
+            });
+            held
+        });
+        let text = serde_json::to_vec_pretty(held.as_ref().unwrap_or(&self.kept))
+            .map_err(|error| in_file(&file)(error.into()))?;
 
         let replaced = replace(&file, text).await;
 
@@ -1651,12 +1756,20 @@ impl<R: Runner> Run<R> {
         pushed.map_err(in_file(&self.folder))
     }
 
-    /// Tells that the run changed, after a write, whether it went well or not: what is read then is what flow has. With
+    /// Tells that the run changed, after a write, whether it went well or not, or a change of its status in memory only:
+    /// what is read then is what flow has. Its view is kept first, so that who reads it once told reads the new one. With
     /// nobody to read it, nobody needs it.
     fn changed(&self) {
-        if let Some((changes, name)) = &self.changes {
-            let _ = changes.send(Change::Run { name: name.clone() });
-        }
+        let Some(told) = &self.told else {
+            return;
+        };
+        let view = self.detail(&told.name);
+
+        *lock(&told.view) = view;
+
+        let _ = told.changes.send(Change::Run {
+            name: told.name.clone(),
+        });
     }
 
     fn journal(&self) -> MutexGuard<'_, Journal> {
@@ -1832,8 +1945,11 @@ pub(crate) async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(work).await?
 }
 
-pub(crate) fn lock(journal: &Mutex<Journal>) -> MutexGuard<'_, Journal> {
-    journal.lock().expect("nothing panics with the journal")
+/// The journal of a run, or its view: nothing panics while it holds one.
+pub(crate) fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared
+        .lock()
+        .expect("nothing panics while it holds the journal or the view of a run")
 }
 
 /// Names the file of an error.

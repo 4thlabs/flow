@@ -1,340 +1,24 @@
 //! Runs the program, with a made-up `orca`, and calls its tools as an agent and as the maintainer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::time::Duration;
 
 use flow_api::{
-    Agents, Api, ApiClient, CONVERSATION, Change, NewRun, Page, Parallel, RUN, RunDetail,
-    Runs as _, Status,
+    Agents, Api, ApiClient, Change, Look as _, Page, Parallel, RUN, RunDetail, Runs as _, Status,
+    Theme,
 };
 use flow_core::journal::BUDGET;
 use futures_util::{Stream, StreamExt};
 use quoll::client::{self, Followed};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use tempfile::TempDir;
-use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Child;
 
-const WORKFLOW: &str = r#"
-description = "Writes, then reads."
-first = "Write"
+use place::{Caller, Flow, Place, WORKFLOW, made_token};
 
-[agents]
-writer = { cli = "claude", model = "opus", effort = "high" }
-
-[tasks]
-write = { prompt = "write.md", agent = "writer" }
-read  = { prompt = "read.md", agent = "writer" }
-
-[state.Write]
-do = "write"
-next = [{ id = "W", to = "Read" }]
-
-[state.Read]
-do = "read"
-next = [{ id = "R", to = "End" }]
-
-[state.End]
-
-[points.finding]
-about = "Something to fix."
-keys = { text = "text: What is wrong.", id = "id: Its name." }
-"#;
-
-/// Its paths start from its folder, not from the one of the tests.
-const SETTINGS: &str = "
-listen    = '127.0.0.1:0'
-workflows = 'workflows'
-runs      = 'runs'
-parallel  = 1
-language  = 'French'
-orca      = './orca'
-";
-
-/// The folders of a test: the settings, a workflow and a worktree, and the token whose hash the settings hold.
-struct Place {
-    folder: TempDir,
-    token: String,
-}
-
-/// Who calls flow.
-#[derive(Debug, Clone, Copy)]
-enum Caller<'a> {
-    /// The session of the user, which sends the token.
-    Maintainer,
-    /// A session at the tools of the user, which sends this `Authorization`, such as `Bearer <token>`, or none.
-    Session(Option<&'a str>),
-    /// An agent, which says its run and its conversation if they are given.
-    Agent(Option<(&'a str, &'a str)>),
-}
-
-/// The program, which ends with the test.
-struct Flow {
-    program: Child,
-    url: String,
-    /// The second address, of the UI alone, when the settings ask for it.
-    remote: Option<String>,
-    token: String,
-}
-
-impl Place {
-    fn new() -> Self {
-        let (token, line) = made_token();
-        let place = Self {
-            folder: tempfile::tempdir().expect("a folder"),
-            token,
-        };
-        let orca = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/orca.sh");
-        fs::create_dir_all(place.path("workflows/small")).expect("a folder");
-        fs::create_dir(place.path("worktree")).expect("a folder");
-        std::os::unix::fs::symlink(orca, place.path("orca")).expect("a link");
-
-        for (file, text) in [
-            ("flow.toml", format!("{line}\n{SETTINGS}").as_str()),
-            ("workflows/small/workflow.toml", WORKFLOW),
-            (
-                "workflows/small/write.md",
-                "Write {{run.subject}} in {{run.language}}.",
-            ),
-            ("workflows/small/read.md", "Read."),
-        ] {
-            fs::write(place.path(file), text).expect("it writes");
-        }
-
-        place.repository("worktree");
-        place
-    }
-
-    /// Makes the folder `worktree` of the place a repository, with one commit.
-    fn repository(&self, worktree: &str) {
-        self.git_in(worktree, &["init", "--quiet", "--initial-branch=issue-12"]);
-        self.git_in(
-            worktree,
-            &[
-                "-c",
-                "user.name=x",
-                "-c",
-                "user.email=x@example.com",
-                "commit",
-                "--quiet",
-                "--allow-empty",
-                "--message=x",
-            ],
-        );
-    }
-
-    fn path(&self, name: &str) -> PathBuf {
-        self.folder.path().join(name)
-    }
-
-    /// Adds `text` at the end of the settings.
-    fn add_settings(&self, text: &str) {
-        let file = self.path("flow.toml");
-        let settings = fs::read_to_string(&file).expect("the settings");
-
-        fs::write(&file, format!("{settings}{text}")).expect("it writes");
-    }
-
-    /// Takes the hash of the token out of the settings: flow then has none.
-    fn forget_token(&self) {
-        let file = self.path("flow.toml");
-        let settings = fs::read_to_string(&file).expect("the settings");
-        let kept: Vec<&str> = settings
-            .lines()
-            .filter(|line| !line.starts_with("token_hash"))
-            .collect();
-
-        fs::write(&file, kept.join("\n")).expect("it writes");
-    }
-
-    /// Runs git in the folder `worktree` of the place.
-    fn git_in(&self, worktree: &str, args: &[&str]) -> String {
-        let mut git = Command::new("git");
-
-        // Set in a hook, they would send the commit of the test to its repository.
-        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"] {
-            git.env_remove(name);
-        }
-
-        let output = git.arg("-C").arg(self.path(worktree)).args(args).output();
-        let output = output.expect("git runs");
-
-        assert!(output.status.success(), "{args:?}: {output:?}");
-        String::from_utf8(output.stdout)
-            .expect("UTF-8")
-            .trim()
-            .to_owned()
-    }
-
-    /// Starts the program, and waits until it listens.
-    async fn serve(&self) -> Flow {
-        let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_flow"))
-            .arg("serve")
-            .arg(self.path("flow.toml"))
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .expect("it starts");
-        let mut log = BufReader::new(program.stderr.take().expect("its log")).lines();
-
-        let mut remote = None;
-        let url = loop {
-            let line = log.next_line().await.expect("UTF-8").expect("it listens");
-
-            if let Some((_, url)) = line.split_once("the UI of flow is also at ") {
-                remote = Some(url.trim_end_matches("/api").to_owned());
-            }
-
-            if let Some((_, url)) = line.split_once("the tools of flow are at ") {
-                break url.trim_end_matches("/mcp").to_owned();
-            }
-        };
-
-        // The program goes on writing its log, to nobody.
-        tokio::spawn(async move { while let Ok(Some(_)) = log.next_line().await {} });
-        Flow {
-            program,
-            url,
-            remote,
-            token: self.token.clone(),
-        }
-    }
-
-    fn report(&self, task: &str, outcome: &str, points: Value) -> Value {
-        self.report_in("worktree", task, outcome, points)
-    }
-
-    /// A report of a run in the folder `worktree` of the place, whose `HEAD` it gives.
-    fn report_in(&self, worktree: &str, task: &str, outcome: &str, points: Value) -> Value {
-        let head = self.git_in(worktree, &["rev-parse", "HEAD"]);
-
-        json!({"body": {
-            "task": task, "outcome": outcome, "head": head, "summary": "It is so.", "points": points,
-        }})
-    }
-}
-
-impl Flow {
-    /// How many sockets the program listens on: those of its descriptors that the kernel's tables of TCP say listen.
-    fn listening(&self) -> usize {
-        let pid = self.program.id().expect("it runs");
-        let descriptors = fs::read_dir(format!("/proc/{pid}/fd")).expect("its descriptors");
-        let sockets: BTreeSet<String> = descriptors
-            .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
-            .filter_map(|link| {
-                let inode = link.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?;
-
-                Some(inode.to_owned())
-            })
-            .collect();
-        let tables = ["tcp", "tcp6"].map(|table| {
-            fs::read_to_string(format!("/proc/{pid}/net/{table}")).expect("the table")
-        });
-
-        tables
-            .iter()
-            .flat_map(|table| table.lines().skip(1))
-            .map(|line| line.split_whitespace().collect::<Vec<_>>())
-            // `0A` is the state of a socket that listens, and the tenth field its inode.
-            .filter(|fields| fields.get(3) == Some(&"0A"))
-            .filter(|fields| fields.get(9).is_some_and(|inode| sockets.contains(*inode)))
-            .count()
-    }
-
-    /// The client of the api, as the UI calls it, with `token`.
-    fn ui(&self, token: &str) -> ApiClient {
-        let ui = client::builder().with(client::bearer(token));
-
-        ui.build::<Api>(&*self.url).expect("a client")
-    }
-
-    /// The result of `method`, for `caller`.
-    async fn ask(&self, caller: Caller<'_>, method: &str, params: Value) -> Value {
-        let (path, token) = match caller {
-            Caller::Agent(_) => ("/agent/mcp", None),
-            Caller::Maintainer => ("/mcp", Some(format!("Bearer {}", self.token))),
-            Caller::Session(authorization) => ("/mcp", authorization.map(str::to_owned)),
-        };
-        let body = json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params});
-        let mut request = reqwest::Client::new()
-            .post(format!("{}{path}", self.url))
-            .header("accept", "application/json, text/event-stream")
-            .header("content-type", "application/json")
-            .body(body.to_string());
-
-        if let Caller::Agent(Some((run, conversation))) = caller {
-            request = request.header(RUN, run).header(CONVERSATION, conversation);
-        }
-
-        if let Some(authorization) = token {
-            request = request.header("authorization", authorization);
-        }
-
-        let answer = request.send().await.expect("it answers");
-        let answer = answer.text().await.expect("it ends");
-        let found = answer
-            .lines()
-            .map(|line| line.strip_prefix("data:").unwrap_or(line))
-            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .find(|message| message["id"] == 1);
-
-        found.unwrap_or_else(|| panic!("{method}: {answer}"))["result"].take()
-    }
-
-    /// What the program of the conversation `name` is told when it ends a turn, as the hook of Claude Code gives it.
-    async fn turn(&self, run: &str, name: &str, turn: Value) -> (u16, Value) {
-        let answer = reqwest::Client::new()
-            .post(format!("{}/hooks/turns/{name}", self.url))
-            .header("content-type", "application/json")
-            .header(RUN, run)
-            .body(turn.to_string())
-            .send()
-            .await
-            .expect("it answers");
-        let status = answer.status().as_u16();
-        let text = answer.text().await.expect("it ends");
-
-        (status, serde_json::from_str(&text).unwrap_or_default())
-    }
-
-    /// The names of the tools.
-    async fn tools(&self, caller: Caller<'_>) -> Vec<String> {
-        let list = self.ask(caller, "tools/list", json!({})).await;
-        let tools = list["tools"].as_array().expect("tools").iter();
-
-        tools
-            .map(|tool| tool["name"].as_str().expect("a name").to_owned())
-            .collect()
-    }
-
-    /// What the tool `name` answers, or its error.
-    async fn call(
-        &self,
-        caller: Caller<'_>,
-        name: &str,
-        arguments: Value,
-    ) -> Result<Value, String> {
-        let params = json!({"name": name, "arguments": arguments});
-        let result = self.ask(caller, "tools/call", params).await;
-        let text = result["content"][0]["text"].as_str().unwrap_or_default();
-
-        match result["isError"] == true {
-            true => Err(text.to_owned()),
-            false => Ok(serde_json::from_str(text).unwrap_or_else(|_| json!(text))),
-        }
-    }
-
-    async fn show(&self) -> Value {
-        let run = json!({"run": "flow-12"});
-
-        self.call(Caller::Maintainer, "runs_show", run)
-            .await
-            .expect("the run")
-    }
-}
+mod place;
 
 #[tokio::test]
 async fn an_issue_goes_through_its_workflow_by_the_tools() {
@@ -604,7 +288,10 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
         ))
     );
     assert_eq!(flow.show().await["last_report"]["points"][1]["id"], "F2");
-    assert_eq!(flow.show().await["run"]["state"], "Read");
+
+    // The run goes on once the agent has its answer, and is read meanwhile. flow stops once the start has ended: a stop
+    // during the start would leave the run held.
+    has_given(&place, "flow-12", "Read").await;
 
     // flow stops, and finds its run again. Its agent ended its turn meanwhile, and is asked for its report.
     flow.program.kill().await.expect("it stops");
@@ -1066,6 +753,28 @@ fn written(place: &Place, folder: &str) -> Vec<Value> {
         .collect()
 }
 
+/// What the file `run.json` of the run `name` keeps.
+fn kept(place: &Place, name: &str) -> Value {
+    let file = place.path(&format!("runs/{name}/run.json"));
+    let text = fs::read_to_string(file).expect("its file");
+
+    serde_json::from_str(&text).expect("JSON")
+}
+
+/// Waits until the agent of the run `name` has its task at `state`: its file says so once the start has ended, and holds
+/// the run while it is under way.
+async fn has_given(place: &Place, name: &str, state: &str) {
+    loop {
+        let kept = kept(place, name);
+
+        if kept["state"] == state && kept["status"] == "working" && kept["given"] == true {
+            return;
+        }
+
+        tokio::task::yield_now().await;
+    }
+}
+
 /// Waits until the run `name` is in the state `state`, with the status `status`.
 async fn wait_for(flow: &Flow, name: &str, state: &str, status: &str) {
     loop {
@@ -1079,6 +788,208 @@ async fn wait_for(flow: &Flow, name: &str, state: &str, status: &str) {
             return;
         }
     }
+}
+
+/// A run that sends a prompt to an agent whose turn gave a report holds its lock until that turn ends, up to 20 s: the
+/// list and the view of the runs never wait for it. They show the run as it is, while its file holds it as a flow that
+/// stops during the start must find it.
+#[tokio::test]
+async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
+    let place = Place::new();
+    // The writer keeps its conversation: `read` goes to the process that reported `write`, once its turn is over.
+    let workflow = WORKFLOW.replace(
+        r#"effort = "high" }"#,
+        r#"effort = "high", stateless = false }"#,
+    );
+
+    fs::write(place.path("workflows/small/workflow.toml"), workflow).expect("it writes");
+
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let new = place.new_run(12);
+
+    ui.runs().start(new).await.expect("it is taken");
+    wait_for(&flow, "flow-12", "Write", "working").await;
+
+    // The answer comes once the run has the report, which it holds until it has sent `read`.
+    let done = place.report("write", "done", json!([]));
+    let writer = Caller::Agent(Some(("flow-12", "1-write")));
+
+    flow.call(writer, "task_report", done)
+        .await
+        .expect("it is taken");
+
+    // Only so that a read that waits for the run fails, rather than hangs.
+    let unheld = Duration::from_secs(5);
+    // The run is at Read once it has written the hold of the start, which it holds until it has sent `read`.
+    let shown = loop {
+        let shown = tokio::time::timeout(unheld, ui.runs().show("flow-12".to_owned())).await;
+        let shown = shown
+            .expect("it does not wait for the run")
+            .expect("the run");
+
+        if shown.run.state == "Read" {
+            break shown;
+        }
+    };
+    let listed = tokio::time::timeout(unheld, ui.runs().list()).await;
+    let calls = || fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
+
+    assert_eq!(
+        listed
+            .expect("it does not wait for the run")
+            .expect("the runs"),
+        std::slice::from_ref(&shown.run)
+    );
+    assert_eq!(
+        shown.last_report.expect("the report").task,
+        "write",
+        "it is read as it is now"
+    );
+    assert_eq!(shown.run.status, Status::Working, "the start is no pause");
+    assert!(!calls().contains("--text=Read."), "the run still waits");
+
+    let kept = kept(&place, "flow-12");
+
+    assert_eq!(
+        kept["status"]["paused"]["why"],
+        "flow stopped while the task started: its agent may be there, unknown to flow"
+    );
+    assert_eq!(kept["given"], false);
+
+    let over = json!({
+        "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Done.",
+        "background_tasks": [], "session_crons": [],
+    });
+
+    assert_eq!(
+        flow.turn("flow-12", "1-write", over).await,
+        (200, json!({}))
+    );
+
+    // The view showed Read and working during the whole start: what ends it is the prompt sent, then the file.
+    while !calls().contains("--text=Read.") {
+        tokio::task::yield_now().await;
+    }
+
+    has_given(&place, "flow-12", "Read").await;
+}
+
+/// The same while flow gives the answer of a task asked to the agent that asked, which is still there: the list and
+/// the view show the run at work, while its file holds the pause that a flow which stops then must find.
+#[tokio::test]
+async fn the_runs_are_read_while_an_answer_waits_for_the_turn_of_its_agent() {
+    let place = Place::new();
+    // The writer asks the sage, and keeps its conversation: the answer goes to the process that asked.
+    let workflow = WORKFLOW
+        .replace(
+            r#"writer = { cli = "claude", model = "opus", effort = "high" }"#,
+            "writer = { cli = \"claude\", model = \"opus\", effort = \"high\", stateless = false }\n\
+             sage = { cli = \"claude\", model = \"opus\", effort = \"high\", stateless = false }",
+        )
+        .replace(
+            r#"write = { prompt = "write.md", agent = "writer" }"#,
+            "write = { prompt = \"write.md\", agent = \"writer\", asks = { advise = 1 } }\n\
+             advise = { prompt = \"advise.md\", agent = \"sage\" }",
+        );
+
+    fs::write(place.path("workflows/small/workflow.toml"), workflow).expect("it writes");
+    fs::write(place.path("workflows/small/advise.md"), "Advise.").expect("it writes");
+
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let new = place.new_run(12);
+    let calls = || fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
+
+    ui.runs().start(new).await.expect("it is taken");
+    wait_for(&flow, "flow-12", "Write", "working").await;
+
+    let asks =
+        json!([{"kind": "question", "text": "Which one?", "options": ["a", "b"], "to": "advise"}]);
+    let writer = Caller::Agent(Some(("flow-12", "1-write")));
+
+    flow.call(
+        writer,
+        "task_report",
+        place.report("write", "needs_answer", asks),
+    )
+    .await
+    .expect("it is taken");
+
+    // The sage has the question once its start has ended.
+    while !calls().contains("(2-advise)") {
+        tokio::task::yield_now().await;
+    }
+
+    has_given(&place, "flow-12", "Write").await;
+
+    let sage = Caller::Agent(Some(("flow-12", "2-advise")));
+
+    flow.call(
+        sage,
+        "task_report",
+        place.report("advise", "done", json!([])),
+    )
+    .await
+    .expect("it is taken");
+
+    // The writer's turn that asked is not over: the answer waits for it, with the run held in its file.
+    let paused = "flow stopped while it gave the agent of write the answer to its question, which it may have: tell \
+                  it to go on, or restart its task";
+
+    while kept(&place, "flow-12")["status"]["paused"]["why"] != paused {
+        tokio::task::yield_now().await;
+    }
+
+    // The run changes its view once it has written its file: a change of the places, told after it, is read after the
+    // change of that write.
+    let mut changes = follow(&ui);
+
+    assert!(matches!(changes.next().await, Some(Followed::Connected)));
+    ui.runs().set_parallel(Some(1)).await.expect("it is kept");
+
+    while !matches!(changes.next().await, Some(Followed::Item(Change::Parallel))) {}
+
+    // Only so that a read that waits for the run fails, rather than hangs.
+    let unheld = Duration::from_secs(5);
+    let shown = tokio::time::timeout(unheld, ui.runs().show("flow-12".to_owned())).await;
+    let shown = shown
+        .expect("it does not wait for the run")
+        .expect("the run");
+    let listed = tokio::time::timeout(unheld, ui.runs().list()).await;
+
+    assert_eq!(
+        listed
+            .expect("it does not wait for the run")
+            .expect("the runs"),
+        std::slice::from_ref(&shown.run)
+    );
+    assert_eq!(
+        (shown.run.state.as_str(), &shown.run.status),
+        ("Write", &Status::Working),
+        "the answer is no pause"
+    );
+    assert!(
+        !calls().contains("answers your question"),
+        "the run still waits"
+    );
+    assert_eq!(kept(&place, "flow-12")["given"], true);
+
+    let over = json!({
+        "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Asked.",
+        "background_tasks": [], "session_crons": [],
+    });
+
+    assert_eq!(
+        flow.turn("flow-12", "1-write", over).await,
+        (200, json!({}))
+    );
+
+    while !calls().contains("--text=The task `advise` answers your question") {
+        tokio::task::yield_now().await;
+    }
+
+    has_given(&place, "flow-12", "Write").await;
 }
 
 /// An agent reads its own run with no `run`, and with one another run, under way, ended, then cleaned. It still
@@ -1527,6 +1438,85 @@ async fn the_page_reads_a_workflow() {
     }
 }
 
+/// Every file of `folder` and of its folders, by its path, with its bytes.
+fn files(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut found = BTreeMap::new();
+
+    for entry in fs::read_dir(folder).expect("the folder") {
+        let path = entry.expect("an entry").path();
+
+        match path.is_dir() {
+            true => found.extend(files(&path)),
+            false => {
+                let bytes = fs::read(&path).expect("the file");
+
+                found.insert(path, bytes);
+            }
+        }
+    }
+
+    found
+}
+
+/// A second flow on the same runs stops with its reason before it opens a run, even before it listens: it changes no
+/// file of the runs.
+#[tokio::test]
+async fn a_second_flow_on_the_same_runs_stops_before_it_opens_them() {
+    let place = Place::new();
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let new = place.new_run(12);
+
+    // No run leaves the queue: the first flow writes nothing more meanwhile.
+    ui.runs().set_parallel(Some(0)).await.expect("it is kept");
+    ui.runs().start(new).await.expect("it is taken");
+
+    let runs = place.path("runs");
+    let before = files(&runs);
+    let second = tokio::process::Command::new(env!("CARGO_BIN_EXE_flow"))
+        .arg("serve")
+        .arg(place.path("flow.toml"))
+        .kill_on_drop(true)
+        .output();
+    // Only so that a second flow that serves fails, rather than hangs.
+    let output = tokio::time::timeout(Duration::from_secs(30), second).await;
+    let output = output.expect("it stops").expect("it runs");
+    let printed = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "{printed}");
+    assert!(
+        printed.contains(&format!(
+            "another flow has the runs of {}: stop it first",
+            runs.display()
+        )),
+        "{printed}"
+    );
+    assert!(before.contains_key(&runs.join("flow-12/run.json")));
+    assert_eq!(files(&runs), before);
+}
+
+/// A flow built without its window says how to build it, before it touches anything: it opens no run.
+// Built with its window, `flow window` opens it.
+#[cfg(not(feature = "window"))]
+#[test]
+fn a_flow_without_its_window_says_how_to_build_it() {
+    let place = Place::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_flow"))
+        .arg("window")
+        .arg(place.path("flow.toml"))
+        .output()
+        .expect("it runs");
+    let printed = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "{printed}");
+    // How to build it.
+    assert!(
+        printed.contains("built without its window") && printed.contains("--features window"),
+        "{printed}"
+    );
+    assert!(!place.path("runs").exists());
+}
+
 #[test]
 fn wrong_settings_are_refused() {
     let place = Place::new();
@@ -1535,6 +1525,13 @@ fn wrong_settings_are_refused() {
     let hash = right.lines().next().expect("the line of the hash");
 
     let without_hash = right.replace(&format!("{hash}\n"), "");
+    let theme = place.path("theme.toml");
+
+    fs::write(&theme, "attention = \"red\"\nshade = \"#000000\"\n").expect("it writes");
+
+    let wrong_colour = format!("`theme`, {}:1: attention: ", theme.display());
+    let unknown_name = format!("`theme`, {}:2: shade: ", theme.display());
+    let no_theme = format!("`theme`, {}: ", place.path("nowhere.toml").display());
     let ui = "\n[ui]\nlisten = '127.0.0.1:0'\n";
     let hosts =
         "hosts = ['https://flow.example.com', 'flow.example.com:443', 'flow.example.com']\n";
@@ -1566,6 +1563,30 @@ fn wrong_settings_are_refused() {
             format!("{right}{ui}").replace("127.0.0.1:0", "127.0.0.1:4999"),
             vec!["`ui.listen` is the `listen` of flow"],
         ),
+        // Each origin that is not one is told.
+        (
+            format!(
+                "{right}origins = ['*', 'http://127.0.0.1:8790/app', 'https://*.example.com', 'http://127.0.0.1:8790', \
+                 'HTTP://LocalHost:8790', 'http://localhost:80', 'https://[0:0::1]:8790']\n"
+            ),
+            vec![
+                "`origins`: `*` is not an origin",
+                "`origins`: `http://127.0.0.1:8790/app` is not an origin",
+                "`origins` takes origins, with no pattern: `https://*.example.com` is one",
+                "`origins`: a browser writes `HTTP://LocalHost:8790` as `http://localhost:8790`: write it so",
+                "`origins`: a browser writes `http://localhost:80` as `http://localhost`: write it so",
+                "`origins`: a browser writes `https://[0:0::1]:8790` as `https://[::1]:8790`: write it so",
+            ],
+        ),
+        // Each problem of a theme is told, with its line.
+        (
+            format!("{right}theme = 'theme.toml'\n"),
+            vec![wrong_colour.as_str(), unknown_name.as_str()],
+        ),
+        (
+            format!("{right}theme = 'nowhere.toml'\n"),
+            vec![no_theme.as_str()],
+        ),
         // Each problem is told.
         (
             format!("{right}{ui}{hosts}"),
@@ -1588,33 +1609,114 @@ fn wrong_settings_are_refused() {
         }
 
         assert!(!error.contains("\"flow.example.com\" is not"), "{error}");
+        assert!(!error.contains("`http://127.0.0.1:8790` is"), "{error}");
     }
 
     // Refused before flow opens its runs.
     assert!(!place.path("runs").exists());
 }
 
-/// What `flow token` prints: the token, and the line of the settings.
-fn made_token() -> (String, String) {
-    let output = Command::new(env!("CARGO_BIN_EXE_flow"))
-        .arg("token")
-        .output();
-    let output = output.expect("it runs");
+/// A page of an origin that the settings name calls the routes of the UI, behind the token, with the headers of CORS,
+/// and its preflight is answered. A page of any other origin is still refused, and the tools refuse the one named too.
+#[tokio::test]
+async fn the_settings_name_the_pages_of_other_origins() {
+    let place = Place::new();
 
-    assert!(output.status.success(), "{output:?}");
+    place.add_settings("origins = ['http://127.0.0.1:8790']\n");
 
-    let printed = String::from_utf8(output.stdout).expect("UTF-8");
-    let lines: Vec<&str> = printed.lines().collect();
-    let [said, token, where_, line] = lines.as_slice() else {
-        panic!("{printed}");
+    let flow = place.serve().await;
+    let (page, other) = ("http://127.0.0.1:8790", "http://127.0.0.1:8791");
+    let bearer = format!("Bearer {}", flow.token);
+    let client = reqwest::Client::new();
+    let runs = format!("{}/api/runs", flow.url);
+    let allowed = |answer: &reqwest::Response| {
+        let header = answer.headers().get("access-control-allow-origin");
+
+        header
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    let call = async |origin: &str| {
+        let request = client
+            .get(&runs)
+            .header("origin", origin)
+            .header("sec-fetch-site", "same-site")
+            .header("authorization", &bearer);
+
+        request.send().await.expect("it answers")
     };
 
-    assert_eq!(
-        *said,
-        "The token, which flow keeps nowhere: give it to your session and to the UI."
-    );
-    assert_eq!(*where_, "The line of the settings, at their root:");
-    (token.trim().to_owned(), line.trim().to_owned())
+    let answer = call(page).await;
+
+    assert_eq!(answer.status(), 200);
+    assert_eq!(allowed(&answer).as_deref(), Some(page));
+
+    let preflight = client
+        .request(reqwest::Method::OPTIONS, &runs)
+        .header("origin", page)
+        .header("access-control-request-method", "GET")
+        .header("access-control-request-headers", "authorization")
+        .send()
+        .await
+        .expect("it answers");
+
+    assert!(preflight.status().is_success(), "{}", preflight.status());
+    assert_eq!(allowed(&preflight).as_deref(), Some(page));
+
+    let answer = call(other).await;
+
+    assert_eq!(answer.status(), 403);
+    assert_eq!(allowed(&answer), None);
+
+    // No token, no runs: the page of the origin named takes the token too.
+    let (status, _) = get(&flow.url, "/api/runs", &[("origin", page)]).await;
+
+    assert_eq!(status, 401);
+
+    let hello = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}});
+
+    for path in ["/mcp", "/agent/mcp"] {
+        let answer = client
+            .post(format!("{}{path}", flow.url))
+            .header("origin", page)
+            .header("authorization", &bearer)
+            .header("accept", "application/json, text/event-stream")
+            .header("content-type", "application/json")
+            .body(hello.to_string())
+            .send()
+            .await
+            .expect("it answers");
+
+        assert_eq!(answer.status(), 403, "{path}");
+    }
+}
+
+/// The UI reads the theme of the settings behind the token: the colour of each name that it gives, and flow's for the
+/// others.
+#[tokio::test]
+async fn the_ui_reads_the_theme_of_the_settings() {
+    let place = Place::new();
+
+    fs::write(place.path("theme.toml"), "attention = \"#FF0000\"\n").expect("it writes");
+    place.add_settings("theme = 'theme.toml'\n");
+
+    let flow = place.serve().await;
+    let theme = flow.ui(&flow.token).look().theme().await;
+    let expected = Theme {
+        attention: "#ff0000".parse().expect("a colour"),
+        ..Theme::default()
+    };
+
+    assert_eq!(theme.expect("the theme"), expected);
+
+    let refused = flow
+        .ui("x")
+        .look()
+        .theme()
+        .await
+        .expect_err("another token");
+
+    assert_eq!(refused.status(), Some(http::StatusCode::UNAUTHORIZED));
 }
 
 #[test]
@@ -1789,7 +1891,8 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
         }
     }
 
-    assert_eq!(runs, 12);
+    // The routes of `Runs`, and the theme.
+    assert_eq!(runs, 13);
 
     // With no `[ui]`, flow opens one address only.
     assert_eq!(flow.listening(), 1);
@@ -1991,13 +2094,7 @@ async fn the_ui_follows_a_run_and_finds_it_again_after_a_cut() {
     seen.until(&ui, &mut changes, |_| true).await;
     assert!(seen.runs.is_empty());
 
-    let new = NewRun {
-        workflow: "small".to_owned(),
-        repo: "4thlabs/flow".to_owned(),
-        subject: "#12".to_owned(),
-        brief: "#12".to_owned(),
-        worktree: Some(place.path("worktree").display().to_string()),
-    };
+    let new = place.new_run(12);
 
     assert_eq!(
         ui.runs().start(new).await.expect("it is taken").status,

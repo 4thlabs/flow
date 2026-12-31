@@ -2,9 +2,8 @@
 
 use flow_api::{Change, JournalPart, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
 use flow_core::channel::ChannelError;
-use flow_core::journal::moment;
 use flow_core::run::Opening;
-use flow_core::{Channel, OpeningError, Run, Runner};
+use flow_core::{Channel, OpeningError};
 use futures_util::stream;
 use http::StatusCode;
 use quoll::{Error, Events, Response, Result};
@@ -43,7 +42,7 @@ impl RunsServer for App {
         to_its_end(async move {
             let (name, run) = app.runs.queue(opening).await.map_err(refused)?;
 
-            Ok(Response::new(view(&name, &run)))
+            Ok(Response::new(run.detail(&name).run))
         })
         .await
     }
@@ -64,26 +63,13 @@ impl RunsServer for App {
     }
 
     async fn list(&self, _: &User) -> Result<Response<Vec<RunView>>> {
-        let mut views = Vec::new();
-
-        // One cleaned meanwhile is no longer there.
-        for name in self.runs.names() {
-            if let Some(run) = self.runs.run(&name).await {
-                views.push(view(&name, &run));
-            }
-        }
-
-        Ok(Response::new(views))
+        Ok(Response::new(self.runs.views()))
     }
 
     async fn show(&self, _: &User, name: String) -> Result<Response<RunDetail>> {
-        let run = self.run(&name).await?;
-        Ok(Response::new(RunDetail {
-            run: view(&name, &run),
-            last_report: run.last_report(),
-            worktree: run.worktree().map(|path| path.display().to_string()),
-            folder: run.folder().display().to_string(),
-        }))
+        let detail = self.runs.detail(&name).ok_or_else(|| no_run(&name))?;
+
+        Ok(Response::new(detail))
     }
 
     async fn journal(
@@ -104,7 +90,7 @@ impl RunsServer for App {
             let mut run = app.run(&name).await?;
 
             run.say(&words).await.map_err(refused)?;
-            Ok(Response::new(view(&name, &run)))
+            Ok(Response::new(run.detail(&name).run))
         })
         .await
     }
@@ -125,7 +111,7 @@ impl RunsServer for App {
                 .await;
             let run = restarted.ok_or_else(|| no_run(&name))?.map_err(refused)?;
 
-            Ok(Response::new(view(&name, &run)))
+            Ok(Response::new(run.detail(&name).run))
         })
         .await
     }
@@ -137,7 +123,7 @@ impl RunsServer for App {
             let mut run = app.run(&name).await?;
 
             run.stop().await.map_err(refused)?;
-            Ok(Response::new(view(&name, &run)))
+            Ok(Response::new(run.detail(&name).run))
         })
         .await
     }
@@ -165,19 +151,5 @@ impl RunsServer for App {
         });
 
         Ok(Response::new(Events::new(changes)))
-    }
-}
-
-fn view<R: Runner>(name: &str, run: &Run<R>) -> RunView {
-    let opening = run.opening();
-
-    RunView {
-        name: name.to_owned(),
-        workflow: opening.workflow.clone(),
-        repo: opening.repo.clone(),
-        subject: opening.subject.to_string(),
-        state: run.state().to_owned(),
-        status: run.status().clone(),
-        since: moment(run.since()),
     }
 }

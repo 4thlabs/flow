@@ -9,6 +9,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use flow_api::{
     Agents, AgentsServices, Api, ApiServices, CONVERSATION, Hooks, HooksServices, JournalPart, RUN,
+    Theme,
 };
 use flow_core::channel::OrcaMail;
 use flow_core::journal;
@@ -27,13 +28,13 @@ use crate::token::send_the_token;
 use crate::utils::{kinds_of_points, no_run, refused};
 
 /// The path where an agent finds its tools.
-pub const AGENTS: &str = "/agent/mcp";
+pub(crate) const AGENTS: &str = "/agent/mcp";
 
 /// The path where the program of an agent tells the end of its turns, before the name of its conversation.
-pub const TURNS: &str = "/hooks/turns";
+pub(crate) const TURNS: &str = "/hooks/turns";
 
 /// The path where the maintainer finds theirs.
-pub const MAINTAINER: &str = "/mcp";
+pub(crate) const MAINTAINER: &str = "/mcp";
 
 /// What the handlers share.
 #[derive(Debug, Clone)]
@@ -46,6 +47,8 @@ pub struct App {
     pub language: String,
     /// The hash of flow's token. With none, every route of the runs refuses.
     pub token: Option<TokenHash>,
+    /// The theme of the window and of the page.
+    pub theme: Theme,
 }
 
 impl App {
@@ -83,7 +86,7 @@ impl App {
 
 /// Brings each of `news` to the maintainer by `channel`, until flow stops. What does not reach them is told again when
 /// they join, if it still waits.
-pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
+pub(crate) async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
     while let Some(last) = news.recv().await {
         if let Err(error) = channel.tell(&last).await {
             tracing::warn!("{} is {}, untold: {error}", last.run, last.status);
@@ -93,13 +96,13 @@ pub async fn forward(mut news: UnboundedReceiver<News>, channel: impl Channel) {
 
 /// The tools, at [`AGENTS`] and [`MAINTAINER`], the hooks at [`TURNS`], and the routes of [`api`] under `/api`. An agent
 /// does not see the tools of the user: it could answer its own question. Its own are no routes over HTTP. The
-/// tools and the hooks refuse a page of a browser. The routes of `api` answer a `Host` of this machine and a page of
-/// its origin only.
+/// tools and the hooks refuse a page of a browser. The routes of `api` answer a `Host` of this machine, and a page of
+/// its origin or of one of `origins`, with the headers of CORS for those.
 ///
 /// # Errors
 ///
-/// When the contract has no such group or route.
-pub fn router(app: App) -> anyhow::Result<Router> {
+/// When the contract has no such group or route, or one of `origins` is no origin.
+pub(crate) fn router(app: App, origins: Vec<String>) -> anyhow::Result<Router> {
     let api = api(app.clone());
     let agents = Agents::router(AgentsServices { task: app.clone() });
     let hooks = Hooks::router(HooksServices { turns: app }).layer(from_fn(no_browser));
@@ -115,19 +118,33 @@ pub fn router(app: App) -> anyhow::Result<Router> {
         .from_request([RUN, CONVERSATION])?
         .mcp(AGENTS)?;
 
-    Ok(agents
-        .merge(user)
-        .merge(hooks)
-        .merge(api.layer(from_fn_with_state(Guard::default(), guarded))))
+    let guard = Guard {
+        origins,
+        ..Guard::default()
+    };
+    let mut api = api.layer(from_fn_with_state(guard.clone(), guarded));
+
+    // Outside the guard, which would refuse the preflight of a page of another origin.
+    if !guard.origins.is_empty() {
+        api = api.layer(server::cors(&guard.origins)?);
+    }
+
+    Ok(agents.merge(user).merge(hooks).merge(api))
 }
 
 /// The routes of `Api` at the second address, which other machines may reach: to a `Host` of this machine or of `hosts`,
 /// names in lowercase, compared with no case and no port, and a page of its origin only. No route answers there without
 /// the token. Nothing else is served there: the tools, the routes of the agents and the hooks take no token.
-pub fn remote(app: App, hosts: Vec<String>) -> Router {
+pub(crate) fn remote(app: App, hosts: Vec<String>) -> Router {
     api(app)
         .layer(from_fn(needs_a_token))
-        .layer(from_fn_with_state(Guard { hosts }, guarded))
+        .layer(from_fn_with_state(
+            Guard {
+                hosts,
+                ..Guard::default()
+            },
+            guarded,
+        ))
 }
 
 /// Refuses a request under `/api` that carries no `Bearer` token, with the 401 of flow: on the second address, the
@@ -152,6 +169,7 @@ pub fn api(app: App) -> Router {
 
     Api::router(ApiServices {
         runs: app.clone(),
+        look: app.clone(),
         workflows: app,
     })
     .layer(from_fn_with_state(has_hash, says_the_token))
@@ -179,13 +197,15 @@ fn sends_a_token(parts: &Parts) -> bool {
     !matches!(Bearer::read(parts), Ok(None))
 }
 
-/// Who may call the routes of `Api` over HTTP: a `Host` of this machine, or one of `hosts`, and a page of that origin
-/// only. A page of another site can make a browser send to flow, as can one of a site whose name was made to lead to
-/// this machine, which would be of the same origin as flow.
+/// Who may call the routes of `Api` over HTTP: a `Host` of this machine, or one of `hosts`, and a page of that origin,
+/// or of one of `origins`, only. A page of another site can make a browser send to flow, as can one of a site whose name
+/// was made to lead to this machine, which would be of the same origin as flow.
 #[derive(Debug, Clone, Default)]
 struct Guard {
     /// The names of host that flow answers to besides those of this machine, in lowercase.
     hosts: Vec<String>,
+    /// The origins of the pages of other origins that the user trusts, as a browser writes them.
+    origins: Vec<String>,
 }
 
 impl Guard {
@@ -200,13 +220,24 @@ impl Guard {
             return false;
         }
 
+        let origin = read(ORIGIN.as_str());
+
+        // Its browser says `same-site` or `cross-site` for it: the origin alone tells it.
+        if origin.is_some_and(|origin| {
+            self.origins
+                .iter()
+                .any(|own| own.eq_ignore_ascii_case(origin))
+        }) {
+            return true;
+        }
+
         // As quoll checks the origin of a cookie: only a browser sends either, and one that sends `Sec-Fetch-Site` says
         // it there.
         if let Some(site) = read(SEC_FETCH_SITE) {
             return matches!(site, "same-origin" | "none");
         }
 
-        read(ORIGIN.as_str()).is_none_or(|origin| is_of(origin, host))
+        origin.is_none_or(|origin| is_of(origin, host))
     }
 
     /// Whether `host`, the value of a header `Host`, names this machine or one of [`Guard::hosts`].
@@ -261,7 +292,7 @@ fn is_this_machine(host: &str) -> bool {
 }
 
 /// The layers. There is no time limit: an agent takes a while to start, and the calls of Orca and of git have their own.
-pub fn server() -> server::Builder {
+pub(crate) fn server() -> server::Builder {
     server::builder()
         .with(server::request_id())
         .with(server::trace())
@@ -288,6 +319,7 @@ mod tests {
         let guard = Guard::default();
         let other = Guard {
             hosts: vec!["flow.example".to_owned()],
+            ..Guard::default()
         };
         let host = ("host", "127.0.0.1:4170");
 
@@ -331,6 +363,45 @@ mod tests {
         ])));
         assert!(other.admits(&headers(&[host])));
         assert!(!other.admits(&headers(&[("host", "evil.example")])));
+    }
+
+    #[test]
+    fn the_routes_take_the_pages_of_the_origins_given() {
+        let guard = Guard {
+            origins: vec!["http://127.0.0.1:8790".to_owned()],
+            ..Guard::default()
+        };
+        let (host, page) = (
+            ("host", "127.0.0.1:4170"),
+            ("origin", "http://127.0.0.1:8790"),
+        );
+
+        for admitted in [
+            vec![host, page],
+            vec![host, page, ("sec-fetch-site", "same-site")],
+            vec![
+                host,
+                ("origin", "HTTP://127.0.0.1:8790"),
+                ("sec-fetch-site", "cross-site"),
+            ],
+            vec![host, ("origin", "http://127.0.0.1:4170")],
+            vec![host],
+        ] {
+            assert!(guard.admits(&headers(&admitted)), "{admitted:?}");
+        }
+
+        for refused in [
+            vec![
+                host,
+                ("origin", "http://127.0.0.1:8791"),
+                ("sec-fetch-site", "same-site"),
+            ],
+            vec![host, ("origin", "http://127.0.0.1:8790/")],
+            vec![("host", "evil.example"), page],
+            vec![page],
+        ] {
+            assert!(!guard.admits(&headers(&refused)), "{refused:?}");
+        }
     }
 
     #[test]

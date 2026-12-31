@@ -5,7 +5,10 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use flow_api::Theme;
+use quoll::server;
 use serde::Deserialize;
+use url::Url;
 
 use crate::TokenHash;
 
@@ -25,7 +28,7 @@ pub struct Settings {
     pub language: String,
     /// The program of Orca: its path, or its name in the `PATH`.
     pub orca: PathBuf,
-    /// The folder of the page that `cargo quoll build` writes, `web/dist`, which flow serves. Left out, it serves none.
+    /// The folder of the page that the build of `web/` writes, `web/dist`, which flow serves. Left out, it serves none.
     #[serde(default)]
     pub page: Option<PathBuf>,
     /// The SHA-256 of the token of flow, in hex, as `flow token` gives it. Left out, every route of the runs refuses.
@@ -34,6 +37,17 @@ pub struct Settings {
     /// A second address, which serves the routes of the UI alone, and the page. Left out, flow opens none.
     #[serde(default)]
     pub ui: Option<UiSettings>,
+    /// The origins of the pages of other origins that may call the routes of the UI at `listen`, such as the one of the
+    /// page of a server of development, `http://127.0.0.1:8790`: written as a browser sends them, with no pattern. Left
+    /// out, none. The tools still refuse every page.
+    #[serde(default)]
+    pub origins: Vec<String>,
+    /// The file of a theme, such as `theme.toml`, whose colours the window and the page take in the place of flow's.
+    #[serde(default, rename = "theme")]
+    theme_file: Option<PathBuf>,
+    /// The theme of the file `theme`, or flow's when it is left out.
+    #[serde(skip)]
+    pub theme: Theme,
 }
 
 /// Why the settings cannot be used, with their file.
@@ -45,8 +59,9 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// When the file cannot be read, is wrong, has flow listen to other machines, names a page with no `index.html`, or
-    /// has a `[ui]` that is wrong: each problem is told, with its place.
+    /// When the file cannot be read, is wrong, has flow listen to other machines, names a page with no `index.html`, an
+    /// origin that is no origin, or a theme that cannot be read or is wrong, or has a `[ui]` that is wrong: each problem
+    /// is told, with its place.
     pub fn read(file: &Path) -> Result<Self, SettingsError> {
         let wrong = |why: String| SettingsError(format!("{}: {why}", file.display()));
         let text = std::fs::read_to_string(file).map_err(|error| wrong(error.to_string()))?;
@@ -71,9 +86,23 @@ impl Settings {
 
             if !index.is_file() {
                 problems.push(format!(
-                    "`page` has no {}: build the page with `cargo quoll build`, or leave `page` out",
+                    "`page` has no {}: build the page as docs/web.md says, or leave `page` out",
                     index.display()
                 ));
+            }
+        }
+
+        problems.extend(
+            settings
+                .origins
+                .iter()
+                .filter_map(|origin| wrong_origin(origin)),
+        );
+
+        if let Some(file) = &settings.theme_file {
+            match theme(&folder.join(file)) {
+                Ok(theme) => settings.theme = theme,
+                Err(found) => problems.extend(found),
             }
         }
 
@@ -97,6 +126,45 @@ impl Settings {
 
         Err(SettingsError(lines.join("\n")))
     }
+}
+
+/// What is wrong with `origin`, an entry of `origins`, if anything. The guard of flow compares the `Origin` of a page
+/// with it as it is: it must be written as a browser writes it, as quoll's CORS would read it.
+fn wrong_origin(origin: &str) -> Option<String> {
+    if let Err(error) = server::cors([origin]) {
+        return Some(format!("`origins`: {error}"));
+    }
+
+    if origin.contains('*') {
+        return Some(format!(
+            "`origins` takes origins, with no pattern: `{origin}` is one"
+        ));
+    }
+
+    let written = Url::parse(origin).map(|url| url.origin().ascii_serialization());
+
+    match written {
+        Ok(written) if written == origin => None,
+        Ok(written) => Some(format!(
+            "`origins`: a browser writes `{origin}` as `{written}`: write it so"
+        )),
+        Err(error) => Some(format!("`origins`: `{origin}` is not an origin: {error}")),
+    }
+}
+
+/// The theme of `file`, or each of its problems, with its place.
+fn theme(file: &Path) -> Result<Theme, Vec<String>> {
+    let at = file.display();
+    let text =
+        std::fs::read_to_string(file).map_err(|error| vec![format!("`theme`, {at}: {error}")])?;
+
+    flow_core::theme::read(&text).map_err(|found| {
+        let problems = found.iter();
+
+        problems
+            .map(|problem| format!("`theme`, {at}:{problem}"))
+            .collect()
+    })
 }
 
 /// The second address of flow, which serves the routes of the UI alone, and the page: other machines may reach it.

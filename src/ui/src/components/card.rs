@@ -4,12 +4,14 @@ use flow_api::Run;
 use nsh_base::button;
 use nsh_core::prelude::*;
 
-use crate::runs::{Group, doing};
+use crate::clock;
+use crate::runs::{Group, age, doing};
 use crate::store;
 use crate::theme::colour;
 
-/// A run, which a press opens: its name, its subject, and what it does. Its edge is in `attention` while its group
-/// waits, and in `text` while it is the open one.
+/// A run, which a press opens: its name and for how long it is in its status, or, while it works, at the task of its
+/// state, its subject, and what it does. Its edge is in `attention` while its group waits, and in `text` while it is
+/// the open one.
 pub(crate) fn card(run: ReadSignal<Run>) -> impl IntoElement {
     let name = run.with_untracked(|run| run.name.clone());
     let is_open = {
@@ -52,9 +54,26 @@ pub(crate) fn card(run: ReadSignal<Run>) -> impl IntoElement {
         .bg(ground)
         .active(|style| style.opacity(0.85))
         .child(
-            text(move || run.with(|run| run.name.clone()))
-                .text_size(px(18.0))
-                .font_weight(FontWeight::EXTRA_BOLD),
+            view()
+                .flex_row()
+                .justify_between()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    text(move || run.with(|run| run.name.clone()))
+                        .text_size(px(18.0))
+                        .font_weight(FontWeight::EXTRA_BOLD),
+                )
+                .child(
+                    text(move || {
+                        run.with(|run| age(&run.since, clock::now_ms()))
+                            .unwrap_or_default()
+                    })
+                    .text_size(px(14.0))
+                    .whitespace_nowrap()
+                    .flex_shrink(0.0)
+                    .text_color(colour(|theme| theme.quiet)),
+                ),
         )
         .child(text(move || run.with(|run| run.subject.clone())).text_size(px(15.0)))
         .child(

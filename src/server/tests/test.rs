@@ -118,8 +118,9 @@ fn a_run_that_goes_round_fails_with_its_seed() {
     );
 }
 
+/// clap says what is wrong, and where the help is.
 #[test]
-fn a_wrong_call_gives_the_usage() {
+fn a_wrong_call_says_where_the_help_is() {
     let place = tempfile::tempdir().expect("a folder");
     let folder = workflow(&place, "pass", "End", &[]);
 
@@ -132,7 +133,7 @@ fn a_wrong_call_gives_the_usage() {
 
         assert!(!output.status.success(), "{printed}");
         assert!(
-            printed.contains("flow test <folder> [--runs N] [--seed S]"),
+            printed.contains("error: ") && printed.contains("try '--help'"),
             "{printed}"
         );
     }

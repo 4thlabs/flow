@@ -54,7 +54,9 @@ cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 cargo test --workspace --all-features --locked
 ```
 
-All three pass before a commit, and the CI runs the same. The version is in the root `Cargo.toml` only.
+All three pass before a commit, and the CI runs the same. The version is in the root `Cargo.toml` only. `--all-features`
+builds the window of `flow-server`, its feature `window`, which needs GTK 4 on Linux: the CI has it. Without GTK, run
+the two without `--all-features`.
 
 After a change of `src/core/src/runner/orca.rs`, run its test in the real Orca too: it starts a Claude, for some seconds.
 
@@ -73,6 +75,13 @@ claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp --he
 `token` prints the token, and the line `token_hash = ...` to put at the root of `flow.toml`: the tools of the runs take
 the token. The settings, `flow.toml`, are in "The tools" of the note. Then ask a session in Orca to join flow: it gets
 the questions.
+
+The window of the UI, built with `--features window`: `window flow.toml` serves the runs as `serve` does until it is
+closed, and `window --server <url>` shows another flow, with its token in `FLOW_TOKEN` or in the file of `--token-file`.
+
+```bash
+cargo run -p flow-server --features window -- window flow.toml
+```
 
 ## Repository
 

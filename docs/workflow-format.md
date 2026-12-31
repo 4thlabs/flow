@@ -426,7 +426,9 @@ It has a folder of its own:
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
 - **A run tells since when it is in its status**, which `run.json` keeps: the journal cannot tell it, as a run that
-  leaves the queue writes no entry there. A run kept by an older flow has the moment of the last entry of its journal, or else the
+  leaves the queue writes no entry there. While the run works, it is since it began the task of its state: it starts
+  again when its status changes, and when the run enters a state, but not when a task that an agent asked starts, nor
+  when its answer comes back. A run kept by an older flow has the moment of the last entry of its journal, or else the
   one when it was put in the queue.
 - **Each conversation has an id**, which flow gives, and under which Claude keeps it on the disk. `run.json` keeps the id
   of each agent that keeps its conversation, after the end of its process too.
@@ -446,8 +448,9 @@ It has a folder of its own:
 - **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the
   agent is still there, and asks one at rest for its report. When flow stopped while it started an agent, for a task, an
   answer or the maintainer's words, the run is paused, as that agent may be there with flow not knowing it: it never
-  starts a second one on its own. So it is when the start fails: the run waits for a restart, and refuses words until
-  then.
+  starts a second one on its own. That pause is written in `run.json` alone while the start, or the answer to an agent that
+  is still there, is under way: the list and the view of the run keep its status until it ends. So it is when the start fails: the run waits for a restart,
+  and refuses words until then.
 - **`run.json` keeps the start under way**, with the name of its conversation, until the runner says how it went. Before
   any new start, and before it stops the agents of the run, flow has the runner find the agent that a start cut by a
   stop of flow, or that gave no answer, left running, and stops it: it never takes it on. When the runner cannot say,
@@ -456,7 +459,13 @@ It has a folder of its own:
 ## The tools
 
 `flow serve flow.toml` serves the runs, on this machine only: `listen` takes 127.0.0.1 or [::1]. `[ui]` gives a second
-address, for a UI on another machine, which serves the routes of `Api` alone, behind the token.
+address, for a UI on another machine, which serves the routes of `Api` alone, behind the token. `flow window flow.toml`
+serves them the same way, and shows them in a window, until it is closed: it is a flow too, and holds the runs.
+
+**One flow at a time has the runs of a folder**: two would start the same agents. flow locks the file `flow.lock` of
+that folder before anything else, before it listens, and holds it until it has closed its runs. A second flow on the
+same runs stops there, with its reason, `another flow has the runs of <folder>: stop it first`, and changes no file of
+theirs. `flow.lock` is a file, and flow takes only the folders that hold a `run.json` for runs.
 
 ```toml
 listen    = "127.0.0.1:4170"
@@ -467,6 +476,8 @@ language  = "French"
 orca      = "orca"       # the program of Orca
 page      = "web/dist"   # the page it serves, if any
 token_hash = "…"         # the SHA-256 of flow's token, in hex, as `flow token` gives it
+theme     = "theme.toml" # the colours of the window and of the page: left out, flow's
+origins   = []           # the pages of other origins that may call the routes of the UI, such as "http://127.0.0.1:8790"
 
 [ui]                     # a second address, for the UI alone: left out, flow opens none
 listen = "0.0.0.0:4171"
@@ -494,12 +505,14 @@ The tools of the user are the routes of `Api`, which are served under `/api` too
 | `POST /api/runs/{run}/say`, `/restart?state`, `/stop`, `/clean` | `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
 | `GET /api/parallel`, `PUT /api/parallel?count` | `runs_parallel`, `runs_set_parallel` |
 | `GET /api/events` | none: the changes of the runs, as server-sent events of `Change`, for a UI |
+| `GET /api/theme` | none: the theme of the settings, for a UI, in the group `Look` |
 | `GET /api/workflows`, `GET /api/workflows/{workflow}` | `workflows_list`, `workflows_show` |
 
 The tools of the agents are the routes of `Agents`, which are served as tools only: an agent's request is no request of
 a browser, and needs no route.
 
 - **Each route of `Runs` takes flow's token**, over HTTP and over MCP, the stream too: `#[auth(Bearer)]` on the group.
+  So does the route of `Look`, the theme, which is no tool.
   The session of the user sends it in a header of its MCP settings:
 
   ```bash
@@ -525,7 +538,13 @@ a browser, and needs no route.
   127.0.0.1. So the routes under `/api` answer a `Host` of this machine only, against a site whose name was made to
   lead to it, and a page of their origin only: a `Sec-Fetch-Site` that is neither `same-origin` nor `none` is refused,
   and without it an `Origin` that is not the `Host`, `null` too. A request with neither header comes from no browser,
-  and passes. There is no CORS. A refusal is a 403. `/mcp`, `/agent/mcp` and the hooks refuse any `Origin`.
+  and passes. A refusal is a 403. `/mcp`, `/agent/mcp` and the hooks refuse any `Origin`.
+- **`origins` names the pages of other origins that the user trusts**, such as the page of a server of development:
+  on `listen`, the routes under `/api` take a page whose `Origin` is one of them, whatever its `Sec-Fetch-Site`, and
+  answer it with the headers of CORS, quoll's, its preflight too. It still needs the token. Each is an origin as a
+  browser writes it, `http://127.0.0.1:8790`, checked by quoll, with no pattern of subdomains: flow compares it, with
+  no case, with the `Origin` of the page. Left out, there is no CORS. The tools and the hooks still refuse every page,
+  and the second address takes none of them.
 - **The workflows take the token, and need none**: `#[auth(Bearer, optional)]`, as the page reads them with none. A
   wrong token is refused all the same.
 - **`/api/events` says what changed, and carries no state**, for a UI: no tool. `{"kind": "run", "name": …}` once a
@@ -535,9 +554,11 @@ a browser, and needs no route.
   answers: a client that reads everything once it is answered misses none. The stream ends when the client is late by
   more than the 256 changes that flow keeps, or when flow stops: the client follows it again, and reads everything
   again.
-- **A run says since when it is in its status**, in `since`, in RFC 3339 to the second, as the journal says its times.
+- **A run says since when it is in its status**, or, while it works, since it began the task of its state, in `since`, in
+  RFC 3339 to the second, as the journal says its times.
 - **A server in process serves them with the token alone**: `flow_server::api` gives the router of `Api` with no guard
-  of `Host`, for a window that holds flow and calls no port.
+  of `Host`, for the window that holds flow and calls no port. `Flow::local` serves it in the process, behind a token
+  that it makes at each start and gives the window alone: the hash of the settings is not that token's.
 - **The routes of `Api` are on `listen`, and on a second address when `[ui]` asks**, as for a window on a flow of
   another machine. That address serves them and the page alone, and other machines may reach it. The MCP tools, the
   tools of the agents and the hooks are never served there: the agents and the hooks take no token, and `/mcp` is for
@@ -631,7 +652,7 @@ a browser, and needs no route.
 
 flow serves a page for a browser, in `web/`, when `page` names its folder. It draws each workflow: its states, the ways
 out of each one and their guards, and the tasks that are asked, with who asks them and how many times, as the files are
-now. flow does not start when that folder has no `index.html`, as before `cargo quoll build`: it says so before it opens
+now. flow does not start when that folder has no `index.html`, as before the page is built: it says so before it opens
 the runs.
 
 - **It reads the routes of the group `Workflows`**, which `Api` serves under `/api`, and which are tools of the
@@ -641,8 +662,8 @@ the runs.
 - **Its routes answer a `Host` of this machine only**, as every route under `/api`: `localhost`, or an address of
   loopback. A site whose name was made to lead to 127.0.0.1 would be of the same origin as flow, and could read the
   workflows and the paths that a refusal gives. Its `Host` is its own name, and it gets a 403.
-- **Its TypeScript is written from the contract**: `cargo quoll gen` prints the OpenAPI document of `Page`, from the
-  binary `openapi` of `flow-api`, and orval writes the hooks of TanStack Query from it. Neither is committed. `Page` is
+- **Its TypeScript is written from the contract**: the binary `openapi` of `flow-api` prints the OpenAPI
+  document of `Page`, and orval writes the hooks of TanStack Query from it. Neither is committed. `Page` is
   only that document now, all `GET`, which a test holds: `Api` serves its routes.
 - **Its stack is Hangar's**: Vite, React with its compiler, TanStack Router and Query, Tailwind and shadcn, Paraglide
   for the words, Vitest with msw, oxlint, ESLint and Prettier. React Flow draws the workflow, on the layout of dagre,
@@ -888,6 +909,8 @@ times, and the end of the next turn goes on from there.
 **flow writes to an agent that gave a report once that turn is over**, the next task as well as an answer, and waits 20 s
 for it at most. Claude reads a message in the turn under way or in the next one, and no hook tells which: tried, with
 `UserPromptSubmit` too. Asked for the report of a task that it had not read yet, a real Claude knew of no such task.
+The run is busy meanwhile, but what reads it does not wait: the list of the runs, the view of one and its journal are
+kept beside it, as the run last changed.
 
 The agent of a paused run may still be there: after a limit of the API, `runs_say` goes on with it, in the same
 conversation. When a command that it had started wakes it, its report is taken as if the run were not paused.

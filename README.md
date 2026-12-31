@@ -37,6 +37,7 @@ You need Orca and Claude Code. For each repository:
    orca      = "orca"       # the program of Orca
    page      = "page"       # the page it serves: leave it out for none
    token_hash = "…"         # the line that `flow/flow token` prints
+   theme     = "theme.toml" # the colours of the UI, as docs/ui.md says: leave it out for flow's
    ```
 
 3. Make the token of flow: `flow/flow token` prints it, with the line `token_hash = "…"` to put at the root of the
@@ -53,7 +54,8 @@ You need Orca and Claude Code. For each repository:
    `claude mcp remove flow` then `claude mcp add` give.
 
 To update it, stop it with Ctrl-C, get it again in the same place, and start it: its settings and its runs stay, and it
-finds its runs again. A run reads its whole workflow when you put it in the queue, and again each time flow starts. flow
+finds its runs again. One flow at a time has a folder of runs: a second one on the same runs stops, and says that
+another flow has them. A run reads its whole workflow when you put it in the queue, and again each time flow starts. flow
 does not start when a run that is not over no longer fits its workflow, such as one whose state is gone.
 
 flow names the conversation of each agent in its settings, and takes a report only from the conversation that has the
@@ -66,15 +68,41 @@ stop them, before such an update.
 
 ### Build it
 
-You need the latest stable Rust, and for its page, which draws the workflows, Node 24 and [`cargo quoll`](docs/web.md).
+You need the latest stable Rust, and for its page, which draws the workflows, Node 24, as [its notes](docs/web.md) say.
 
 1. Build the program: `cargo build --release -p flow-server`.
-2. Build its page: `npm ci --prefix web && cargo quoll build`, which writes it in `web/dist`.
+2. Build its page, in `web/`: `npm ci`, then `cargo run --locked -p flow-api --bin openapi > openapi.json`,
+   `npx --no orval` and `npm run build`, which write it in `web/dist`.
 3. Write its settings, `flow.toml`, at the root of the repository, as above, with `page = "web/dist"`.
 4. Start it: `target/release/flow serve flow.toml`.
 
 To update it, pull `main`, build it again, stop it with Ctrl-C, and start it: what is said above of the runs under way
 holds here too.
+
+The program has four commands, which `flow --help` lists: `flow serve <settings>` serves the runs, `flow test <folder>`
+tests a workflow, `flow token` makes the token, and `flow window` opens the UI in a window.
+
+### Try its three modes
+
+- **The server**: `flow serve flow.toml` serves the runs, their tools and, with `page`, the page, at the address of
+  `listen`. It runs on a machine with no display.
+- **The window, on its own flow**: `flow window flow.toml` opens the UI in a window, and serves the runs as
+  `flow serve` does, to the agents and their tools too, until the window is closed, or Ctrl-C or `SIGTERM` comes,
+  which close it too. Then flow stops, and the agents go on without it. The window has a token of its own, made at each start: it asks for none.
+- **The window, on another flow**: `flow window --server http://127.0.0.1:4170` opens the UI on a flow that runs
+  elsewhere, with its token, from the file of `--token-file`, or else from the variable `FLOW_TOKEN`: never on the
+  command line. Its runs, their lock and their addresses are that flow's. A wrong token, or a flow that does not
+  answer, is said in the window, which calls again until it does.
+
+The window is in a build with the feature `window`, `cargo build --release -p flow-server --features window`, which
+needs GTK 4 on Linux, `libgtk-4-dev` on Debian or Ubuntu. A build without it, as the binaries of `edge`, says so, and
+how to build it, before it starts anything.
+
+A second flow on the same runs, a `serve` or a window, stops before it opens them, and says that another flow has them:
+
+```text
+Error: another flow has the runs of /home/you/flow/runs: stop it first
+```
 
 ## Use it
 
@@ -135,7 +163,8 @@ workflow, with the guards of its ways out, and the tasks that its tasks may ask:
 
 The tools of your session are routes too, under `/api`, for a UI that calls them over HTTP with the same token, and
 follows the changes of the runs at `/api/events`. They answer your machine only, and a page of their own origin: a page
-of any site, open in your browser, can send to 127.0.0.1, but has no token. The tools of the agents and their hooks
+of any site, open in your browser, can send to 127.0.0.1, but has no token. `origins = ["http://127.0.0.1:8790"]` in the
+settings names the pages of other origins that may call them too, such as the page of a server of development. The tools of the agents and their hooks
 take no token, and are no routes. [The tools](docs/workflow-format.md#the-tools) says each route.
 
 To reach these routes from another machine, `[ui]` in the settings gives them a second address, which serves them and

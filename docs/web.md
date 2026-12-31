@@ -7,23 +7,29 @@ and so are its rules, which this file gives in short. Why flow serves a page, an
 
 ## Work on it
 
-You need Node 24 and `cargo quoll`, at the tag of the quoll that the contract uses:
+You need Node 24. `cargo quoll` works on the UI of `src/ui`, as [its notes](ui.md) say: this page is built by hand,
+in `web/`. First the OpenAPI document of `Page` and orval's hooks, again after each change of the contract:
 
 ```bash
-cargo install --git https://github.com/4thlabs/quoll --tag v0.20.0 quoll-cli --locked
-npm ci --prefix web
-cargo quoll dev
+cd web
+npm ci
+cargo run --locked -p flow-api --bin openapi > openapi.json
+npx --no orval
 ```
 
-`cargo quoll dev` writes the OpenAPI document of `Page` and orval's hooks, starts a flow with `web/dev.toml`, then Vite,
-which serves the page at <http://localhost:5173> and sends `/api` to that flow. It listens on 4171, beside a flow on 4170,
-reads the workflows of this repository, and starts no run. A change of a crate starts it again, and a change of the
-contract writes the hooks again.
+Then, in two terminals, a flow with `web/dev.toml`, and Vite, which serves the page at <http://localhost:5173> and
+sends `/api` to that flow. It listens on 4171, beside a flow on 4170, reads the workflows of this repository, and
+starts no run. A change of a crate needs that flow to be started again.
+
+```bash
+cargo run -p flow-server -- serve web/dev.toml
+npm run dev --prefix web
+```
 
 | Command | What it does |
 | --- | --- |
-| `cargo quoll dev` | flow, orval and Vite, each run again as its sources change |
-| `cargo quoll build` | the OpenAPI document, orval's TypeScript, then `tsc` and Vite's build, in `web/dist` |
+| `npm run dev --prefix web` | Vite, which serves the page again as its sources change |
+| `npm run build --prefix web` | the words, the routes, `tsc` and Vite's build, in `web/dist`, once orval's TypeScript is written |
 | `npm test --prefix web` | the tests, Vitest once |
 | `npm run lint --prefix web` | oxlint with the types, then ESLint, warnings as errors, once orval's TypeScript is written |
 | `npm run format --prefix web` | Prettier, which `format:check` checks |

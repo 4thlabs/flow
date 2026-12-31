@@ -15,6 +15,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup update stable --no-self-update && rustup default stable
+      # GTK 4, which the window links on Linux: `--all-features` lints and tests the feature `window` of flow-server.
+      - run: sudo apt-get update && sudo apt-get install -y libgtk-4-dev
       # The dependencies, built once, until Cargo.lock changes.
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
@@ -76,8 +78,8 @@ jobs:
           exit "$failed"
 
   # The page, in web/: the TypeScript written from the contract of the commit, type-checked and bundled, linted with its
-  # types, then its tests. A change of the contract that breaks the page breaks the pull request. These are the steps of
-  # `cargo quoll build`, run one by one, so that the job needs no `cargo quoll`.
+  # types, then its tests. A change of the contract that breaks the page breaks the pull request. These are the steps
+  # that docs/web.md gives to build it by hand.
   web:
     name: the page
     runs-on: ubuntu-latest

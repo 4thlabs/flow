@@ -4,6 +4,13 @@ description = "The program flow: it implements the contract of flow-api, on the 
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+# `tests/place.rs` is a module of the tests, not one of them.
+autotests = false
+
+[features]
+# The window of the UI, through nsh's platform crate of the system: GTK 4 on Linux. Without it, `flow serve` builds and
+# runs on a machine with no display, as a server, and `flow window` says how to build it.
+window = ["dep:flow-ui", "dep:nsh-platform-linux", "dep:nsh-platform-macos", "dep:nsh-platform-windows"]
 
 [lib]
 name = "flow_server"
@@ -12,42 +19,90 @@ name = "flow_server"
 name = "flow"
 path = "src/main.rs"
 
+# The program, as the user and the agents call it.
+[[test]]
+name = "serve"
+
+# The UI, as a page of the program.
+[[test]]
+name = "page"
+
+# `flow test`, on workflows of its own.
+[[test]]
+name = "test"
+
+# The UI launched on the flow of its process, as `flow window` launches it: a process of its own, as the client that
+# the UI is launched with is a static.
+[[test]]
+name = "window"
+
+# The UI launched on a flow that runs elsewhere, as `flow window --server` launches it: a process of its own too.
+[[test]]
+name = "remote"
+
+# A flow with a stop, as a window holds it, which ends on SIGTERM: a process of its own, which the test sends it to.
+[[test]]
+name = "signal"
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", default-features = false }
-flow-api = { path = "../api", features = ["server"] }
+# The command line of the program.
+clap = { version = "4", default-features = false, features = ["std", "derive", "help", "usage", "error-context"] }
+# `client`: the client of the routes, which the window calls.
+flow-api = { path = "../api", features = ["server", "client"] }
 flow-core = { path = "../core" }
 # `flow test`: the cases and the simulation of a workflow.
 flow-test = { path = "../test" }
+# The UI, which the window shows: only with the feature `window`, so that `flow serve` links no part of nsh.
+flow-ui = { path = "../ui", default-features = false, optional = true }
 # The stream of the changes of the runs.
 futures-util = { version = "0.3", default-features = false }
 # The token of flow.
 getrandom = { version = "0.4", default-features = false }
 # The status of an error.
 http = "1"
-# `mcp` serves the routes of the contract as tools.
-quoll = { workspace = true, features = ["mcp"] }
+# `mcp` serves the routes of the contract as tools, and `in-process` serves them to the window of the process.
+quoll = { workspace = true, features = ["mcp", "in-process"] }
 # The form of the settings.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 # The hash of the token of flow, which the settings hold.
 sha2 = { version = "0.11", default-features = false }
 # The token of flow, compared in constant time.
 subtle = { version = "2", default-features = false }
-tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync"] }
+# `signal`: Ctrl-C and SIGTERM, which stop the flow of a window too.
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
 # The settings.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
+# What a browser writes of an origin, which each one of the settings' `origins` must be.
+url = { version = "2", default-features = false, features = ["std"] }
 # The log, on the standard error.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "registry", "std"] }
 
+# The runner of the window on each system, with none of its features: the UI draws its text and its views alone.
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "0.12.0", default-features = false, optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "0.12.0", default-features = false, optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "0.12.0", default-features = false, optional = true }
+
 [dev-dependencies]
 # The client of the api, as the UI calls it.
 flow-api = { path = "../api", features = ["client"] }
+# The UI, which the tests open as a page of the program.
+flow-ui = { path = "../ui", default-features = false }
+# The engine and the headless tests that the page runs on, with no browser.
+nsh-engine = { version = "0.12.0", default-features = false }
+nsh-testing = { version = "0.12.0", default-features = false }
 # The calls of the tools, as an MCP client makes them.
 reqwest = { version = "0.13", default-features = false }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3"
-tokio = { version = "1", default-features = false, features = ["io-util", "process"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "process", "rt-multi-thread"] }
 
 [lints]
 workspace = true

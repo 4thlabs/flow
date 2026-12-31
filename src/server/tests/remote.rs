@@ -1,0 +1,75 @@
+//! The UI launched on a flow that runs elsewhere, as `flow window --server` launches it, on nsh's headless engine. A
+//! process of its own, as the client that the UI is launched with is a static.
+
+use std::fs;
+use std::net::TcpListener;
+
+use flow_api::Api;
+use nsh_engine::{EngineConfig, Root};
+use nsh_testing::{Headless, WAIT};
+use quoll::client;
+use tokio::runtime::Runtime;
+
+use place::Place;
+
+#[expect(
+    dead_code,
+    reason = "the window calls flow as the UI does, not its tools"
+)]
+mod place;
+
+#[test]
+fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Result<(), String> {
+    let runtime = Runtime::new().expect("a tokio runtime starts");
+    let place = Place::new();
+    // A free port, which the flow takes once the window has said that it does not answer.
+    let address = TcpListener::bind("127.0.0.1:0")
+        .and_then(|free| free.local_addr())
+        .expect("a free port");
+    let api = client::builder()
+        .with(client::bearer(&place.token))
+        .build::<Api>(&format!("http://{address}"))
+        .map_err(|error| error.to_string())?;
+
+    flow_ui::launched_with(api)?;
+
+    let mut window =
+        Headless::start(EngineConfig::new(Root::of::<flow_ui::App>())).expect("the window starts");
+
+    window.wait_until("why it is not live", WAIT, |screen| {
+        screen
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("Not live, trying again:"))
+    })?;
+
+    let settings = fs::read_to_string(place.path("flow.toml")).expect("the settings");
+
+    fs::write(
+        place.path("flow.toml"),
+        settings.replace(
+            "listen    = '127.0.0.1:0'",
+            &format!("listen    = '{address}'"),
+        ),
+    )
+    .expect("it writes");
+
+    let _flow = runtime.block_on(place.serve());
+
+    window.wait_for("label:Find a run")?;
+    window.wait_until("the window is live", WAIT, |screen| {
+        !screen
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("Not live") || text.starts_with("Connecting"))
+    })?;
+    // A launched window has its token: it never asks for one.
+    assert!(
+        !window
+            .screen()
+            .texts()
+            .iter()
+            .any(|text| text.contains("Give the token"))
+    );
+    Ok(())
+}

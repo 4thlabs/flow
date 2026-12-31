@@ -1029,7 +1029,10 @@ async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
 
     let mut run = place.reopen(&stage).await;
 
-    assert!(matches!(run.status(), Status::Paused { .. }));
+    assert_eq!(
+        run.status(),
+        &paused("flow stopped while the task started: its agent may be there, unknown to flow")
+    );
     run.restart().await.expect("it restarts");
     assert_eq!(
         stage.calls(),
@@ -2917,8 +2920,8 @@ async fn the_journal_of_a_run_is_read_under_way_and_once_cleaned() {
     }
 }
 
-/// An agent reads its journal during its turn, while the run may hold its lock until that turn ends: the journal of a
-/// run of the list is read without the lock, of a run queued or opened again.
+/// An agent reads its journal during its turn, while the run may hold its lock until that turn ends: the journal and the
+/// view of a run of the list are read without the lock, of a run queued or opened again.
 #[tokio::test]
 async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     let (place, stage) = (Place::new(), Stage::default());
@@ -2931,6 +2934,10 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     let whole = run.entries();
     // Only so that a read that waits for the lock fails, rather than hangs.
     let unheld = Duration::from_secs(5);
+    let detail = run.detail(&name);
+
+    assert_eq!(runs.detail(&name), Some(detail.clone()));
+    assert_eq!(runs.views(), [detail.run]);
 
     let entries = tokio::time::timeout(unheld, runs.entries(&name)).await;
 
@@ -2954,6 +2961,8 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     let runs = open(&place, &stage).await;
     let mut run = runs.run(&name).await.expect("it is there");
     let entries = tokio::time::timeout(unheld, runs.entries(&name)).await;
+
+    assert_eq!(runs.detail(&name), Some(run.detail(&name)));
     let journal = tokio::time::timeout(unheld, runs.journal(&name)).await;
 
     assert_eq!(
@@ -2978,6 +2987,8 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
 
     // A run cleaned leaves the list: its agents are gone.
     assert_eq!(runs.entries(&name).await, None);
+    assert_eq!(runs.detail(&name), None);
+    assert!(runs.views().is_empty());
 }
 
 /// A folder of `cleaned/` with the name of a run, left by an older flow or put there by hand, takes no name of a run of
@@ -3885,6 +3896,48 @@ fn asks(to: &str) -> Vec<Point> {
 
     point.keys.insert("to".to_owned(), to.into());
     vec![point]
+}
+
+#[tokio::test]
+async fn since_is_the_start_of_the_task_of_the_state() {
+    let (place, stage) = (team(), Stage::default());
+    let run = place.start(&stage).await.expect("it starts");
+    let long_ago = SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+
+    drop(run);
+    kept(&place, "since", |kept| {
+        kept["since"] = serde_json::to_value(long_ago).expect("JSON");
+    });
+
+    // A report that the run does not act on leaves it at the same task.
+    let mut run = place.reopen(&stage).await;
+    let report = place.report("write", Outcome::Done, vec![]);
+
+    commit(&place.path("worktree"));
+    run.report(&conversation(&run), report)
+        .await
+        .expect_err("an old head");
+    run.advance().await.expect("there is nothing to do");
+    assert_eq!((run.state(), run.since()), ("Write", long_ago));
+
+    // A task asked starts, and its answer reaches the agent that asked: the task of the state goes on all along.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    assert_eq!((run.status(), run.since()), (&Status::Working, long_ago));
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(stage.calls().last().map(String::as_str), Some(ADVICE));
+    assert_eq!((run.status(), run.since()), (&Status::Working, long_ago));
+
+    // The task of the next state starts, with the run at work all along.
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!((run.state(), run.status()), ("Read", &Status::Working));
+    assert!(run.since() > long_ago);
 }
 
 #[tokio::test]

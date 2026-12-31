@@ -1,7 +1,8 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, the places they take,
-//! and what a card says a run does.
+//! what a card says a run does, and for how long.
 
 use flow_api::{Run, Status};
+use jiff::Timestamp;
 
 /// The three groups of runs, in the order they show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -82,6 +83,22 @@ pub(crate) fn doing(run: &Run) -> String {
     }
 }
 
+/// How long ago `since`, the time since when a run is in its status, or at the task of its state while it works, as
+/// flow writes it, was at `now_ms`, in milliseconds since the epoch: `now` under a minute, then in whole minutes, hours
+/// or days. `None` when `since` is not a time.
+pub(crate) fn age(since: &str, now_ms: f64) -> Option<String> {
+    let since = since.parse::<Timestamp>().ok()?;
+    // A clock a little behind flow's makes a run of the last seconds a little ahead: it is `now` too.
+    let minutes = ((now_ms - since.as_millisecond() as f64) / 60_000.0).floor();
+
+    Some(match minutes {
+        ..1.0 => "now".to_owned(),
+        ..60.0 => format!("{minutes} min"),
+        ..1440.0 => format!("{} h", (minutes / 60.0).floor()),
+        _ => format!("{} d", (minutes / 1440.0).floor()),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,5 +172,44 @@ mod tests {
                 "Stopped",
             ]
         );
+    }
+
+    /// The time of `since` in milliseconds since the epoch, `seconds` later.
+    fn after(since: &str, seconds: f64) -> f64 {
+        let since: Timestamp = since.parse().expect("a time");
+
+        since.as_millisecond() as f64 + seconds * 1000.0
+    }
+
+    #[test]
+    fn the_age_of_a_run_is_in_its_largest_whole_unit() {
+        let since = "2026-12-23T10:04:05Z";
+
+        for (seconds, said) in [
+            (-30.0, "now"),
+            (0.0, "now"),
+            (59.9, "now"),
+            (60.0, "1 min"),
+            (22.0 * 60.0 + 59.0, "22 min"),
+            (3599.0, "59 min"),
+            (3600.0, "1 h"),
+            (7.0 * 3600.0 + 1800.0, "7 h"),
+            (86_399.0, "23 h"),
+            (86_400.0, "1 d"),
+            (40.0 * 86_400.0, "40 d"),
+        ] {
+            assert_eq!(
+                age(since, after(since, seconds)).as_deref(),
+                Some(said),
+                "{seconds} s"
+            );
+        }
+    }
+
+    #[test]
+    fn a_time_that_does_not_read_has_no_age() {
+        for since in ["", "yesterday", "2026-12-23"] {
+            assert_eq!(age(since, 0.0), None, "{since}");
+        }
     }
 }

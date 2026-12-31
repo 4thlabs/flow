@@ -1,4 +1,5 @@
-# The settings of the flow that `cargo quoll dev` starts: it reads the workflows of this repository, and starts no run.
+# The settings of the flow that the page of `web/` calls in development, as docs/web.md says: it reads the workflows of
+# this repository, and starts no run.
 listen    = "127.0.0.1:4171"
 workflows = "../workflows"
 runs      = "runs"
