@@ -608,6 +608,23 @@ fn made_up_workflows_keep_the_rules_of_a_map() {
                 ("E", &[]),
             ],
         ),
+        // X is centred under the long station, before it in the detail, its lanes right of its centre, after its
+        // ties, and those of the long station left of its centre, before two ways back from the right.
+        asking(
+            made_up(
+                "ties beside two lines between the same stations",
+                "A",
+                &[
+                    ("A", &[("a1", &"L".repeat(32))]),
+                    ("X", &[("x1", &"L".repeat(32))]),
+                    (&"L".repeat(32), &[("l1", "E"), ("l2", "X")]),
+                    ("E", &[("e1", "F"), ("e2", &"L".repeat(32))]),
+                    ("F", &[("f1", "G"), ("f2", &"L".repeat(32))]),
+                    ("G", &[]),
+                ],
+            ),
+            &[("X", "mend", &["code", "test", "review"])],
+        ),
         made_up(
             "a state centred under a long one",
             "S",
@@ -870,8 +887,17 @@ fn random(seed: u64) -> WorkflowDetail {
         lets: Vec::new(),
     };
 
-    // Two states in three have a task, which asks up to 3 of a few tasks, some asked by several.
-    let pool = ["a", "bb", "a task", "dddd", "a longer task"];
+    // Two states in three have a task, which asks up to 5 of a few tasks, some asked by several.
+    let pool = [
+        "a",
+        "bb",
+        "a task",
+        "dddd",
+        "a longer task",
+        "e",
+        "ffffffffffffffffffffff",
+        "g",
+    ];
     let mut tasks: Vec<(String, String, Vec<&str>)> = Vec::new();
 
     for name in &names {
@@ -880,7 +906,7 @@ fn random(seed: u64) -> WorkflowDetail {
         }
 
         let from = draw.under(pool.len() as u64) as usize;
-        let asks = (0..draw.under(4) as usize)
+        let asks = (0..draw.under(6) as usize)
             .map(|i| pool[(from + i) % pool.len()])
             .collect();
 
@@ -903,7 +929,7 @@ fn random_workflows_keep_the_rules_of_a_map() {
 
             seed..=seed
         }
-        Err(_) => 0..=1999,
+        Err(_) => 0..=19999,
     };
 
     for seed in seeds {

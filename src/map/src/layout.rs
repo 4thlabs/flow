@@ -502,9 +502,9 @@ fn faces(place: &[Place], pair: &Pair, side: Side) -> [Face; 2] {
     }
 }
 
-/// The states at the other end of each line that leaves or comes into `face` of `state`, in the order of `pairs`: the
-/// station itself twice for a line that comes back to it.
-fn ends_at(pairs: &[Pair], faces: &[[Face; 2]], state: usize, face: Face) -> Vec<usize> {
+/// The other end of each line that leaves or comes into `face` of `state`, as its state and its face, in the order of
+/// `pairs`: the station itself twice for a line that comes back to it.
+fn ends_at(pairs: &[Pair], faces: &[[Face; 2]], state: usize, face: Face) -> Vec<(usize, Face)> {
     pairs
         .iter()
         .zip(faces)
@@ -512,7 +512,10 @@ fn ends_at(pairs: &[Pair], faces: &[[Face; 2]], state: usize, face: Face) -> Vec
             let from = (pair.from, faces[0]) == (state, face);
             let to = (pair.to, faces[1]) == (state, face);
 
-            [from.then_some(pair.to), to.then_some(pair.from)]
+            [
+                from.then_some((pair.to, faces[1])),
+                to.then_some((pair.from, faces[0])),
+            ]
         })
         .flatten()
         .collect()
@@ -572,16 +575,22 @@ fn lefts(
     // which run outside the others on that face, and so take the middle of its ports, after those of its ties. The
     // others go down only to lanes nearer the main line than those of the station, as their lines are placed first:
     // a port of the station on their x runs along none of them.
-    let centres: Vec<f32> = (0..place.len())
-        .map(|state| lefts[state] + sizes[state].width / 2.0)
-        .collect();
+    let middle = |state: usize, face: Face| {
+        lanes_middle(
+            lefts[state],
+            sizes[state].width,
+            ties_on(&stops[state], face),
+            ends_at(pairs, faces, state, face).len(),
+        )
+    };
     let avoid = |face: Face| -> Vec<f32> {
         main.iter()
             .flat_map(|&state| {
+                let here = (middle(state, face), state);
                 let ways: Vec<Way> = ends_at(pairs, faces, state, face)
                     .into_iter()
-                    .map(|other| match place[other] {
-                        Place::Column(_) => way(&centres, state, other, 0.0),
+                    .map(|(other, other_face)| match place[other] {
+                        Place::Column(_) => way(here, (middle(other, other_face), other), 0.0),
                         _ => Way::Middle,
                     })
                     .collect();
@@ -744,23 +753,34 @@ fn ports(
 
     let mut ports = vec![[0.0; 2]; pairs.len()];
 
-    let centres: Vec<f32> = rects.iter().map(|rect| rect.centre().x).collect();
-
-    for ((state, face), ends) in on_face {
+    let middle = |state: usize, face: Face| {
         let rect = &rects[state];
+        let lanes = on_face.get(&(state, face)).map_or(0, Vec::len);
+
+        lanes_middle(
+            rect.left(),
+            rect.size.width,
+            ties_on(&stops[state], face),
+            lanes,
+        )
+    };
+
+    for ((state, face), ends) in &on_face {
+        let (state, face) = (*state, *face);
+        let rect = &rects[state];
+        let here = (middle(state, face), state);
         let ways: Vec<Way> = ends
             .iter()
             .map(|&(line, end)| {
-                let other = if end == 0 {
-                    pairs[line].to
+                let (other, other_face) = if end == 0 {
+                    (pairs[line].to, faces[line][1])
                 } else {
-                    pairs[line].from
+                    (pairs[line].from, faces[line][0])
                 };
 
                 way(
-                    &centres,
-                    state,
-                    other,
+                    here,
+                    (middle(other, other_face), other),
                     (lane_ys[line] - face_y(rect, face)).abs(),
                 )
             })
@@ -789,20 +809,27 @@ enum Way {
     Right(f32),
 }
 
-/// The way from `state` to `other`, after their `centres`, its lane `distance` from the face: a tie of centres goes
-/// by their indices, so that one end of a line sees the other on its left, and the other on its right.
-fn way(centres: &[f32], state: usize, other: usize, distance: f32) -> Way {
-    if other == state {
+/// The way from a face of a station to the face of another at the other end of a line, each given as where its lanes
+/// leave, the middle of its ports after those of its ties, and its station: a tie of places goes by the indices of the
+/// stations, so that one end of a line sees the other on its left, and the other on its right. Its lane is `distance`
+/// from the face.
+fn way(here: (f32, usize), other: (f32, usize), distance: f32) -> Way {
+    if other.1 == here.1 {
         return Way::Middle;
     }
 
-    match centres[other]
-        .total_cmp(&centres[state])
-        .then(other.cmp(&state))
-    {
+    match other.0.total_cmp(&here.0).then(other.1.cmp(&here.1)) {
         std::cmp::Ordering::Less => Way::Left(distance),
         _ => Way::Right(distance),
     }
+}
+
+/// Where the lanes leave a face from `left`, `width` wide, with `ties` then `lanes` ports: the middle of the ports of
+/// its lanes, which come after those of its ties.
+fn lanes_middle(left: f32, width: f32, ties: usize, lanes: usize) -> f32 {
+    let (first, last) = (ties + 1, ties + lanes);
+
+    left + width * (first + last) as f32 / 2.0 / (ties + lanes + 1) as f32
 }
 
 /// The order of the ports of a face, from left to right, as indices of its `ways`: the lines going left, the farthest
