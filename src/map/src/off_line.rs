@@ -27,14 +27,15 @@ impl Place {
     }
 }
 
-/// The place of each of the `count` states, and those off the main line in the order they are placed: from the main
+/// The place of each of the `count` states, the columns that each group off the main line is entered from, and the
+/// states off the main line in the order they are placed: from the main
 /// line outward, whatever the direction of the ways, so that a state is placed after the neighbours that link it to
 /// the line; then those apart, in the order of the detail.
 ///
 /// The states off the line joined by ways between them are a group, which takes one side, so that no line goes from
 /// one side of the main line to the other. A group goes below when a way leads from it back to a column at or left of
 /// a column that it is entered from, as a way back does; above otherwise.
-pub(crate) fn places(pairs: &[Pair], main: &[usize], count: usize) -> (Vec<Place>, Vec<usize>) {
+pub(crate) fn places(pairs: &[Pair], main: &[usize], count: usize) -> Places {
     let mut place = vec![Place::Apart; count];
 
     for (column, &state) in main.iter().enumerate() {
@@ -64,11 +65,9 @@ pub(crate) fn places(pairs: &[Pair], main: &[usize], count: usize) -> (Vec<Place
             continue;
         }
 
-        let goes_back = left_to[own]
-            .iter()
-            .any(|to| entered[own].iter().any(|from| to <= from));
+        let below = left_to[own].iter().any(|&to| goes_back(to, &entered[own]));
 
-        place[state] = Place::Off(if goes_back { Side::Below } else { Side::Above });
+        place[state] = Place::Off(if below { Side::Below } else { Side::Above });
     }
 
     let mut seen: Vec<bool> = place
@@ -90,7 +89,33 @@ pub(crate) fn places(pairs: &[Pair], main: &[usize], count: usize) -> (Vec<Place
 
     order.extend((0..count).filter(|&state| !seen[state]));
 
-    (place, order)
+    let entered = group
+        .iter()
+        .map(|own| own.map_or_else(Vec::new, |own| entered[own].clone()))
+        .collect();
+
+    Places {
+        place,
+        order,
+        entered,
+    }
+}
+
+/// Where the states go, as `places` decides it.
+#[derive(Debug)]
+pub(crate) struct Places {
+    /// The place of each state.
+    pub(crate) place: Vec<Place>,
+    /// The states off the main line, in the order they are placed.
+    pub(crate) order: Vec<usize>,
+    /// For each state off the main line, the columns that its group is entered from; none for the others.
+    pub(crate) entered: Vec<Vec<usize>>,
+}
+
+/// Whether a way to the column `to` goes back, from a state whose group is `entered` from those columns: it goes to
+/// a column at or left of one of them.
+pub(crate) fn goes_back(to: usize, entered: &[usize]) -> bool {
+    entered.iter().any(|&from| to <= from)
 }
 
 /// The group of each state off the main line, `None` for those on it, and the number of groups.

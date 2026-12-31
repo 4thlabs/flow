@@ -818,6 +818,31 @@ fn a_size_that_cannot_be_laid_out_is_refused() {
 }
 
 #[test]
+fn the_words_say_back_only_for_a_way_back() {
+    let detail = made_up(
+        "ahead",
+        "A",
+        &[
+            ("A", &[("a1", "B")]),
+            ("B", &[("b1", "C")]),
+            ("C", &[("c1", "D"), ("c2", "X")]),
+            ("D", &[("d1", "E")]),
+            ("E", &[]),
+            ("X", &[("x1", "A"), ("x2", "E")]),
+        ],
+    );
+
+    assert_checked(&detail, "ahead");
+
+    let map = lay_out(&detail, measure).expect("the workflow is right");
+
+    assert_eq!(
+        map.words,
+        "The workflow ahead as a line of stations: A, B, C, D, E. Below: X, from C, back to A, and to E."
+    );
+}
+
+#[test]
 fn a_task_that_names_nothing_is_given() {
     let mut detail = asking(
         made_up("tasks", "A", &[("A", &[("a1", "B")]), ("B", &[])]),

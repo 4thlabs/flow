@@ -4,17 +4,18 @@ use flow_api::WorkflowDetail;
 
 use crate::{
     layout::{Pair, Side},
-    off_line::Place,
+    off_line::{Place, goes_back},
     stops::Stops,
 };
 
 /// The map of `workflow` said in words: the main line in order; above it, then below it, its lines, then each state
-/// off it with the states that its ways come from and go to; then the states apart; then each station that asks, with
-/// its `stops` in the order of its asks. Each list goes from left to
-/// right, as the drawing does, after the `centres` of the stations.
+/// off it with the states that its ways come from, and those they go back to or on to, after the columns that its
+/// group is `entered` from; then the states apart; then each station that asks, with its `stops` in the order of its
+/// asks. Each list goes from left to right, as the drawing does, after the `centres` of the stations.
 pub(crate) fn words(
     workflow: &WorkflowDetail,
     place: &[Place],
+    entered: &[Vec<usize>],
     centres: &[f32],
     pairs: &[Pair],
     sides: &[Side],
@@ -25,7 +26,9 @@ pub(crate) fn words(
         states.sort_by(|&a, &b| centres[a].total_cmp(&centres[b]));
         states
     };
-    let off_item = |state: usize, way: &str| {
+    // A way out of a state off the line goes back to a column at or left of one that its group is entered from, as
+    // the rule that sends it below says; to any other state, it goes on.
+    let off_item = |state: usize| {
         let from = by_x(
             pairs
                 .iter()
@@ -33,13 +36,11 @@ pub(crate) fn words(
                 .map(|pair| pair.from)
                 .collect(),
         );
-        let to = by_x(
-            pairs
-                .iter()
-                .filter(|pair| pair.from == state)
-                .map(|pair| pair.to)
-                .collect(),
-        );
+        let (back, on): (Vec<usize>, Vec<usize>) = pairs
+            .iter()
+            .filter(|pair| pair.from == state)
+            .map(|pair| pair.to)
+            .partition(|&to| matches!(place[to], Place::Column(column) if goes_back(column, &entered[state])));
         let mut item = name(state).to_owned();
 
         if !from.is_empty() {
@@ -47,9 +48,20 @@ pub(crate) fn words(
             item.push_str(&listed(from.into_iter().map(name)));
         }
 
-        if !to.is_empty() {
-            item.push_str(&format!(", {way} "));
-            item.push_str(&listed(to.into_iter().map(name)));
+        let goes_on = if back.is_empty() {
+            ", to "
+        } else {
+            ", and to "
+        };
+
+        if !back.is_empty() {
+            item.push_str(", back to ");
+            item.push_str(&listed(by_x(back).into_iter().map(name)));
+        }
+
+        if !on.is_empty() {
+            item.push_str(goes_on);
+            item.push_str(&listed(by_x(on).into_iter().map(name)));
         }
 
         item
@@ -95,7 +107,7 @@ pub(crate) fn words(
         for state in off {
             let and = if items.is_empty() { "" } else { "and " };
 
-            items.push(format!("{and}{}", off_item(state, way)));
+            items.push(format!("{and}{}", off_item(state)));
         }
 
         if !items.is_empty() {
@@ -110,10 +122,7 @@ pub(crate) fn words(
     );
 
     if !apart.is_empty() {
-        let items: Vec<String> = apart
-            .into_iter()
-            .map(|state| off_item(state, "to"))
-            .collect();
+        let items: Vec<String> = apart.into_iter().map(off_item).collect();
 
         text.push_str(&format!(" Apart from the line: {}.", items.join("; ")));
     }

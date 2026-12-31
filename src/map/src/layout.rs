@@ -19,7 +19,7 @@ use crate::{
     error::{MapError, Problem},
     geometry::{Point, Rect, Size},
     main_line::main_line,
-    off_line::{Place, neighbours, places, settle},
+    off_line::{Place, Places, neighbours, places, settle},
     stops::Stops,
     words::words,
 };
@@ -165,7 +165,11 @@ pub fn lay_out(
     }
 
     let main = main_line(&next, first);
-    let (place, order) = places(&pairs, &main, count);
+    let Places {
+        place,
+        order,
+        entered,
+    } = places(&pairs, &main, count);
     let sides: Vec<Side> = pairs.iter().map(|pair| side(&place, pair)).collect();
     let faces: Vec<[Face; 2]> = pairs
         .iter()
@@ -304,7 +308,7 @@ pub fn lay_out(
         })
         .collect();
     let centres: Vec<f32> = rects.iter().map(|rect| rect.centre().x).collect();
-    let words = words(workflow, &place, &centres, &pairs, &sides, &stops);
+    let words = words(workflow, &place, &entered, &centres, &pairs, &sides, &stops);
 
     Ok(Map {
         size: Size {
