@@ -5,6 +5,7 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
+use flow_api::Theme;
 use serde::Deserialize;
 
 use crate::TokenHash;
@@ -34,6 +35,12 @@ pub struct Settings {
     /// A second address, which serves the routes of the UI alone, and the page. Left out, flow opens none.
     #[serde(default)]
     pub ui: Option<UiSettings>,
+    /// The file of a theme, such as `theme.toml`, whose colours the window and the page take in the place of flow's.
+    #[serde(default, rename = "theme")]
+    theme_file: Option<PathBuf>,
+    /// The theme of the file `theme`, or flow's when it is left out.
+    #[serde(skip)]
+    pub theme: Theme,
 }
 
 /// Why the settings cannot be used, with their file.
@@ -45,8 +52,8 @@ impl Settings {
     ///
     /// # Errors
     ///
-    /// When the file cannot be read, is wrong, has flow listen to other machines, names a page with no `index.html`, or
-    /// has a `[ui]` that is wrong: each problem is told, with its place.
+    /// When the file cannot be read, is wrong, has flow listen to other machines, names a page with no `index.html` or a
+    /// theme that cannot be read or is wrong, or has a `[ui]` that is wrong: each problem is told, with its place.
     pub fn read(file: &Path) -> Result<Self, SettingsError> {
         let wrong = |why: String| SettingsError(format!("{}: {why}", file.display()));
         let text = std::fs::read_to_string(file).map_err(|error| wrong(error.to_string()))?;
@@ -77,6 +84,13 @@ impl Settings {
             }
         }
 
+        if let Some(file) = &settings.theme_file {
+            match theme(&folder.join(file)) {
+                Ok(theme) => settings.theme = theme,
+                Err(found) => problems.extend(found),
+            }
+        }
+
         if let Some(ui) = &mut settings.ui {
             problems.extend(ui.check(settings.listen, settings.token_hash.is_some()));
         }
@@ -97,6 +111,21 @@ impl Settings {
 
         Err(SettingsError(lines.join("\n")))
     }
+}
+
+/// The theme of `file`, or each of its problems, with its place.
+fn theme(file: &Path) -> Result<Theme, Vec<String>> {
+    let at = file.display();
+    let text =
+        std::fs::read_to_string(file).map_err(|error| vec![format!("`theme`, {at}: {error}")])?;
+
+    flow_core::theme::read(&text).map_err(|found| {
+        let problems = found.iter();
+
+        problems
+            .map(|problem| format!("`theme`, {at}:{problem}"))
+            .collect()
+    })
 }
 
 /// The second address of flow, which serves the routes of the UI alone, and the page: other machines may reach it.

@@ -473,6 +473,7 @@ language  = "French"
 orca      = "orca"       # the program of Orca
 page      = "web/dist"   # the page it serves, if any
 token_hash = "…"         # the SHA-256 of flow's token, in hex, as `flow token` gives it
+theme     = "theme.toml" # the colours of the window and of the page: left out, flow's
 
 [ui]                     # a second address, for the UI alone: left out, flow opens none
 listen = "0.0.0.0:4171"
@@ -500,12 +501,14 @@ The tools of the user are the routes of `Api`, which are served under `/api` too
 | `POST /api/runs/{run}/say`, `/restart?state`, `/stop`, `/clean` | `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
 | `GET /api/parallel`, `PUT /api/parallel?count` | `runs_parallel`, `runs_set_parallel` |
 | `GET /api/events` | none: the changes of the runs, as server-sent events of `Change`, for a UI |
+| `GET /api/theme` | none: the theme of the settings, for a UI, in the group `Look` |
 | `GET /api/workflows`, `GET /api/workflows/{workflow}` | `workflows_list`, `workflows_show` |
 
 The tools of the agents are the routes of `Agents`, which are served as tools only: an agent's request is no request of
 a browser, and needs no route.
 
 - **Each route of `Runs` takes flow's token**, over HTTP and over MCP, the stream too: `#[auth(Bearer)]` on the group.
+  So does the route of `Look`, the theme, which is no tool.
   The session of the user sends it in a header of its MCP settings:
 
   ```bash

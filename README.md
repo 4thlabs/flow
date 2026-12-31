@@ -37,6 +37,7 @@ You need Orca and Claude Code. For each repository:
    orca      = "orca"       # the program of Orca
    page      = "page"       # the page it serves: leave it out for none
    token_hash = "…"         # the line that `flow/flow token` prints
+   theme     = "theme.toml" # the colours of the UI, as docs/ui.md says: leave it out for flow's
    ```
 
 3. Make the token of flow: `flow/flow token` prints it, with the line `token_hash = "…"` to put at the root of the

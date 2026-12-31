@@ -5,7 +5,8 @@
 use quoll::Events;
 
 use crate::{
-    Change, JournalPart, NewRun, Parallel, Report, Run, RunDetail, WorkflowDetail, WorkflowSummary,
+    Change, JournalPart, NewRun, Parallel, Report, Run, RunDetail, Theme, WorkflowDetail,
+    WorkflowSummary,
 };
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
@@ -92,6 +93,14 @@ quoll::api! {
         /// needed. The stream ends when the client is too late for the changes that flow keeps, or flow stops: the
         /// client then reads everything again.
         GET "/events" => events() -> Events<Change>;
+    }
+
+    /// What the window and the page look like, for the UI: no tool.
+    #[auth(Bearer)]
+    pub group Look {
+        /// The theme of the settings: its colours, and flow's for each name that it leaves out. The UI draws with
+        /// flow's until it has read it.
+        GET "/theme" => theme() -> Theme;
     }
 }
 

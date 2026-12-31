@@ -2,7 +2,7 @@
 
 The UI of flow is written in Rust with [nsh](https://github.com/longbridge/nsh), which draws one source as a window and
 as a web page. It is the crate `flow-ui`, in `src/ui/`. It shows the runs as the types of `flow-api` give them, and it
-draws every colour from the theme of flow. The server does not give it the theme nor the runs yet: its root shows the
+draws every colour from the theme of flow. It does not read the theme of the server nor the runs yet: its root shows the
 frame with no run, and says that it connects.
 
 ## The look
@@ -76,6 +76,9 @@ attention = "#ffd24a"
 
 A colour is written `#rrggbb`. `flow_core::theme::read` reads the file. It refuses a wrong colour, a value that is no
 text and an unknown name, each with its name and its line, and gives every problem of the file at once.
+
+The key `theme` of the settings names the file. flow reads it at its start, and does not start when it is wrong. The
+route `GET /api/theme` gives it, behind the token: the UI draws with flow's theme until it has read it.
 
 - **`attention` is an outline, a button, a station or a text, never the ground of a panel.**
 - **What can be worked out is not a name**: the halo of a station, the text on a button, the shade of a press.

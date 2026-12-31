@@ -7,8 +7,8 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 use flow_api::{
-    Agents, Api, ApiClient, CONVERSATION, Change, NewRun, Page, Parallel, RUN, RunDetail,
-    Runs as _, Status,
+    Agents, Api, ApiClient, CONVERSATION, Change, Look as _, NewRun, Page, Parallel, RUN,
+    RunDetail, Runs as _, Status, Theme,
 };
 use flow_core::journal::BUDGET;
 use futures_util::{Stream, StreamExt};
@@ -1734,6 +1734,13 @@ fn wrong_settings_are_refused() {
     let hash = right.lines().next().expect("the line of the hash");
 
     let without_hash = right.replace(&format!("{hash}\n"), "");
+    let theme = place.path("theme.toml");
+
+    fs::write(&theme, "attention = \"red\"\nshade = \"#000000\"\n").expect("it writes");
+
+    let wrong_colour = format!("`theme`, {}:1: attention: ", theme.display());
+    let unknown_name = format!("`theme`, {}:2: shade: ", theme.display());
+    let no_theme = format!("`theme`, {}: ", place.path("nowhere.toml").display());
     let ui = "\n[ui]\nlisten = '127.0.0.1:0'\n";
     let hosts =
         "hosts = ['https://flow.example.com', 'flow.example.com:443', 'flow.example.com']\n";
@@ -1765,6 +1772,15 @@ fn wrong_settings_are_refused() {
             format!("{right}{ui}").replace("127.0.0.1:0", "127.0.0.1:4999"),
             vec!["`ui.listen` is the `listen` of flow"],
         ),
+        // Each problem of a theme is told, with its line.
+        (
+            format!("{right}theme = 'theme.toml'\n"),
+            vec![wrong_colour.as_str(), unknown_name.as_str()],
+        ),
+        (
+            format!("{right}theme = 'nowhere.toml'\n"),
+            vec![no_theme.as_str()],
+        ),
         // Each problem is told.
         (
             format!("{right}{ui}{hosts}"),
@@ -1791,6 +1807,34 @@ fn wrong_settings_are_refused() {
 
     // Refused before flow opens its runs.
     assert!(!place.path("runs").exists());
+}
+
+/// The UI reads the theme of the settings behind the token: the colour of each name that it gives, and flow's for the
+/// others.
+#[tokio::test]
+async fn the_ui_reads_the_theme_of_the_settings() {
+    let place = Place::new();
+
+    fs::write(place.path("theme.toml"), "attention = \"#FF0000\"\n").expect("it writes");
+    place.add_settings("theme = 'theme.toml'\n");
+
+    let flow = place.serve().await;
+    let theme = flow.ui(&flow.token).look().theme().await;
+    let expected = Theme {
+        attention: "#ff0000".parse().expect("a colour"),
+        ..Theme::default()
+    };
+
+    assert_eq!(theme.expect("the theme"), expected);
+
+    let refused = flow
+        .ui("x")
+        .look()
+        .theme()
+        .await
+        .expect_err("another token");
+
+    assert_eq!(refused.status(), Some(http::StatusCode::UNAUTHORIZED));
 }
 
 /// What `flow token` prints: the token, and the line of the settings.
@@ -1988,7 +2032,8 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
         }
     }
 
-    assert_eq!(runs, 12);
+    // The routes of `Runs`, and the theme.
+    assert_eq!(runs, 13);
 
     // With no `[ui]`, flow opens one address only.
     assert_eq!(flow.listening(), 1);

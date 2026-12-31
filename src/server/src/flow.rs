@@ -72,6 +72,7 @@ impl Flow {
             mail: mail.clone(),
             language: settings.language,
             token: settings.token_hash,
+            theme: settings.theme,
         };
         let router = crate::router(app.clone())?;
         let remote = remote.map(|(listener, hosts)| (listener, crate::remote(app, hosts)));

@@ -9,6 +9,7 @@ use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use flow_api::{
     Agents, AgentsServices, Api, ApiServices, CONVERSATION, Hooks, HooksServices, JournalPart, RUN,
+    Theme,
 };
 use flow_core::channel::OrcaMail;
 use flow_core::journal;
@@ -46,6 +47,8 @@ pub struct App {
     pub language: String,
     /// The hash of flow's token. With none, every route of the runs refuses.
     pub token: Option<TokenHash>,
+    /// The theme of the window and of the page.
+    pub theme: Theme,
 }
 
 impl App {
@@ -152,6 +155,7 @@ pub fn api(app: App) -> Router {
 
     Api::router(ApiServices {
         runs: app.clone(),
+        look: app.clone(),
         workflows: app,
     })
     .layer(from_fn_with_state(has_hash, says_the_token))

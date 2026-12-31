@@ -4,6 +4,7 @@
 mod app;
 mod cli;
 mod flow;
+mod look;
 mod runs;
 mod settings;
 mod task;
