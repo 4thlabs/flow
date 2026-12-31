@@ -138,6 +138,18 @@ follows the changes of the runs at `/api/events`. They answer your machine only,
 of any site, open in your browser, can send to 127.0.0.1, but has no token. The tools of the agents and their hooks
 take no token, and are no routes. [The tools](docs/workflow-format.md#the-tools) says each route.
 
+To reach these routes from another machine, `[ui]` in the settings gives them a second address, which serves them and
+the page alone, and where none answers without the token. Your session's tools, the agents' tools and their hooks stay
+on `listen`. Put that address behind a reverse proxy with TLS, which passes on the `Host` (nginx: `proxy_set_header
+Host $host`), or a tunnel: else the token goes in clear. `hosts` names the host of the proxy. The page does not work
+there yet: it reads with no token.
+
+```toml
+[ui]
+listen = "0.0.0.0:4171"
+hosts  = ["flow.example.com"]
+```
+
 ## The workflows
 
 **`fast`, for a small change**: one review, then the pull request.

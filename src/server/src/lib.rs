@@ -11,7 +11,7 @@ mod turns;
 mod utils;
 mod workflows;
 
-pub use app::{AGENTS, App, MAINTAINER, TURNS, api, forward, router, server};
-pub use settings::{Settings, SettingsError};
+pub use app::{AGENTS, App, MAINTAINER, TURNS, api, forward, remote, router, server};
+pub use settings::{Settings, SettingsError, UiSettings};
 pub use test::{TestError, test};
 pub use token::{TokenHash, User, token};

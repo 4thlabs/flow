@@ -1,6 +1,6 @@
 //! Runs the program, with a made-up `orca`, and calls its tools as an agent and as the maintainer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -75,6 +75,8 @@ enum Caller<'a> {
 struct Flow {
     program: Child,
     url: String,
+    /// The second address, of the UI alone, when the settings ask for it.
+    remote: Option<String>,
     token: String,
 }
 
@@ -128,6 +130,14 @@ impl Place {
         self.folder.path().join(name)
     }
 
+    /// Adds `text` at the end of the settings.
+    fn add_settings(&self, text: &str) {
+        let file = self.path("flow.toml");
+        let settings = fs::read_to_string(&file).expect("the settings");
+
+        fs::write(&file, format!("{settings}{text}")).expect("it writes");
+    }
+
     /// Takes the hash of the token out of the settings: flow then has none.
     fn forget_token(&self) {
         let file = self.path("flow.toml");
@@ -170,8 +180,13 @@ impl Place {
             .expect("it starts");
         let mut log = BufReader::new(program.stderr.take().expect("its log")).lines();
 
+        let mut remote = None;
         let url = loop {
             let line = log.next_line().await.expect("UTF-8").expect("it listens");
+
+            if let Some((_, url)) = line.split_once("the UI of flow is also at ") {
+                remote = Some(url.trim_end_matches("/api").to_owned());
+            }
 
             if let Some((_, url)) = line.split_once("the tools of flow are at ") {
                 break url.trim_end_matches("/mcp").to_owned();
@@ -183,6 +198,7 @@ impl Place {
         Flow {
             program,
             url,
+            remote,
             token: self.token.clone(),
         }
     }
@@ -202,6 +218,32 @@ impl Place {
 }
 
 impl Flow {
+    /// How many sockets the program listens on: those of its descriptors that the kernel's tables of TCP say listen.
+    fn listening(&self) -> usize {
+        let pid = self.program.id().expect("it runs");
+        let descriptors = fs::read_dir(format!("/proc/{pid}/fd")).expect("its descriptors");
+        let sockets: BTreeSet<String> = descriptors
+            .filter_map(|entry| fs::read_link(entry.ok()?.path()).ok())
+            .filter_map(|link| {
+                let inode = link.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?;
+
+                Some(inode.to_owned())
+            })
+            .collect();
+        let tables = ["tcp", "tcp6"].map(|table| {
+            fs::read_to_string(format!("/proc/{pid}/net/{table}")).expect("the table")
+        });
+
+        tables
+            .iter()
+            .flat_map(|table| table.lines().skip(1))
+            .map(|line| line.split_whitespace().collect::<Vec<_>>())
+            // `0A` is the state of a socket that listens, and the tenth field its inode.
+            .filter(|fields| fields.get(3) == Some(&"0A"))
+            .filter(|fields| fields.get(9).is_some_and(|inode| sockets.contains(*inode)))
+            .count()
+    }
+
     /// The client of the api, as the UI calls it, with `token`.
     fn ui(&self, token: &str) -> ApiClient {
         let ui = client::builder().with(client::bearer(token));
@@ -1492,32 +1534,60 @@ fn wrong_settings_are_refused() {
     let right = fs::read_to_string(&file).expect("the settings");
     let hash = right.lines().next().expect("the line of the hash");
 
-    for (from, to, expected) in [
+    let without_hash = right.replace(&format!("{hash}\n"), "");
+    let ui = "\n[ui]\nlisten = '127.0.0.1:0'\n";
+    let hosts =
+        "hosts = ['https://flow.example.com', 'flow.example.com:443', 'flow.example.com']\n";
+
+    for (settings, expected) in [
         (
-            "127.0.0.1:0",
-            "0.0.0.0:0",
-            "other machines could reach flow",
+            right.replace("127.0.0.1:0", "0.0.0.0:0"),
+            vec!["other machines could reach flow"],
         ),
         (
-            hash,
-            "token_hash = 'abc'",
-            "`token_hash` is the SHA-256 of the token, in 64 hex digits: `flow token` gives one",
+            right.replace(hash, "token_hash = 'abc'"),
+            vec![
+                "`token_hash` is the SHA-256 of the token, in 64 hex digits: `flow token` gives one",
+            ],
         ),
-        ("language", "langage", "unknown field `langage`"),
         (
-            "parallel  = 1",
-            "parallel  = 1\npage = 'nowhere'",
-            "`page` has no",
+            right.replace("language", "langage"),
+            vec!["unknown field `langage`"],
+        ),
+        (
+            right.replace("parallel  = 1", "parallel  = 1\npage = 'nowhere'"),
+            vec!["`page` has no"],
+        ),
+        (
+            format!("{without_hash}{ui}"),
+            vec!["`[ui]` needs `token_hash`"],
+        ),
+        (
+            format!("{right}{ui}").replace("127.0.0.1:0", "127.0.0.1:4999"),
+            vec!["`ui.listen` is the `listen` of flow"],
+        ),
+        // Each problem is told.
+        (
+            format!("{right}{ui}{hosts}"),
+            vec![
+                "`ui.hosts` takes names of host alone, with no scheme, port or path: \"https://flow.example.com\"",
+                "\"flow.example.com:443\" is not one",
+            ],
         ),
     ] {
-        fs::write(&file, right.replace(from, to)).expect("it writes");
+        fs::write(&file, &settings).expect("it writes");
 
         let mut program = Command::new(env!("CARGO_BIN_EXE_flow"));
         let output = program.arg("serve").arg(&file).output().expect("it runs");
         let error = String::from_utf8(output.stderr).expect("UTF-8");
 
-        assert!(!output.status.success());
-        assert!(error.contains(expected), "{error}");
+        assert!(!output.status.success(), "{settings}");
+
+        for expected in expected {
+            assert!(error.contains(expected), "{error}");
+        }
+
+        assert!(!error.contains("\"flow.example.com\" is not"), "{error}");
     }
 
     // Refused before flow opens its runs.
@@ -1720,6 +1790,10 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
     }
 
     assert_eq!(runs, 12);
+
+    // With no `[ui]`, flow opens one address only.
+    assert_eq!(flow.listening(), 1);
+    assert_eq!(flow.remote, None);
 
     // The same tools, over MCP: the handshake and the list need no token.
     let tools = flow.tools(Caller::Session(None)).await;
@@ -1989,4 +2063,150 @@ async fn the_ui_follows_a_run_and_finds_it_again_after_a_cut() {
     seen.until(&ui, &mut changes, |seen| seen.runs.is_empty())
         .await;
     assert_eq!(seen, Seen::read(&ui).await);
+}
+
+/// The settings of a second address, at the end of the settings of a place.
+const UI: &str = "\n[ui]\nlisten = '127.0.0.1:0'\nhosts = ['Flow.Example.com']\n";
+
+#[tokio::test]
+async fn the_second_address_serves_the_routes_of_the_ui_alone_behind_the_token() {
+    let place = Place::new();
+
+    place.add_settings(UI);
+
+    let flow = place.serve().await;
+    let remote = flow.remote.clone().expect("a second address");
+    let bearer = format!("Bearer {}", flow.token);
+    let authorized = [("authorization", bearer.as_str())];
+
+    assert_eq!(flow.listening(), 2);
+
+    // What takes no token is never there.
+    for path in ["/mcp", "/agent/mcp", "/hooks/turns/1-write"] {
+        let answer = reqwest::Client::new()
+            .post(format!("{remote}{path}"))
+            .header("content-type", "application/json")
+            .body("{}")
+            .send()
+            .await
+            .expect("it answers");
+
+        assert_eq!(answer.status(), 404, "{path}");
+    }
+
+    // No route answers without the token there, not even the workflows: an `Authorization` of another scheme is none.
+    for path in ["/api/runs", "/api/workflows"] {
+        for authorization in [None, Some(OTHER_SCHEMES[0]), Some(OTHER_SCHEMES[1])] {
+            let headers: Vec<_> = authorization
+                .map(|value| ("authorization", value))
+                .into_iter()
+                .collect();
+            let (status, text) = get(&remote, path, &headers).await;
+
+            assert_eq!(status, 401, "{path} with {authorization:?}");
+            assert_eq!(
+                detail(&text),
+                "this route takes flow's token: send it as `Authorization: Bearer <token>`, with the token that `flow \
+                 token` printed",
+                "{path} with {authorization:?}"
+            );
+        }
+
+        let (status, text) = get(&remote, path, &[("authorization", "Bearer a-wrong-one")]).await;
+
+        assert_eq!((status, detail(&text)), (401, WRONG.to_owned()), "{path}");
+        assert_eq!(get(&remote, path, &authorized).await.0, 200, "{path}");
+    }
+
+    // A name of `hosts`, with its port or not, but on the second address only.
+    for (url, host, expected) in [
+        (&remote, "flow.example.com", 200),
+        (&remote, "FLOW.example.com:443", 200),
+        (&remote, "evil.example", 403),
+        (&flow.url, "flow.example.com", 403),
+    ] {
+        let headers = [authorized[0], ("host", host)];
+
+        assert_eq!(
+            get(url, "/api/runs", &headers).await.0,
+            expected,
+            "{url} {host}"
+        );
+    }
+
+    // A page of another site, as on `listen`.
+    let headers = [
+        authorized[0],
+        ("host", "flow.example.com"),
+        ("origin", "https://evil.example"),
+    ];
+
+    assert_eq!(get(&remote, "/api/runs", &headers).await.0, 403);
+}
+
+#[tokio::test]
+async fn a_flow_with_a_second_address_stops_on_sigterm() {
+    let place = Place::new();
+
+    place.add_settings(UI);
+
+    let mut flow = place.serve().await;
+    let remote = flow.remote.clone().expect("a second address");
+    let pid = flow.program.id().expect("it runs");
+
+    // A stream stays open on the second address while flow stops.
+    let events = reqwest::Client::new()
+        .get(format!("{remote}/api/events"))
+        .header("authorization", format!("Bearer {}", flow.token))
+        .send()
+        .await
+        .expect("it answers");
+
+    assert_eq!(events.status(), 200);
+
+    let killed = Command::new("kill")
+        .arg("-TERM")
+        .arg(pid.to_string())
+        .status();
+
+    assert!(killed.expect("kill runs").success());
+
+    let stopped = flow.program.wait().await.expect("it stops");
+
+    assert!(stopped.success(), "{stopped:?}");
+    drop(events);
+}
+
+#[tokio::test]
+async fn an_address_that_flow_cannot_take_is_named() {
+    let place = Place::new();
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("an address");
+    let address = taken.local_addr().expect("its address").to_string();
+    let file = place.path("flow.toml");
+    let right = fs::read_to_string(&file).expect("the settings");
+
+    for (settings, expected) in [
+        (
+            right.replace("127.0.0.1:0", &address),
+            format!("flow cannot listen on `listen`, {address}"),
+        ),
+        (
+            format!("{right}\n[ui]\nlisten = '{address}'\n"),
+            format!("flow cannot listen on `ui.listen`, {address}"),
+        ),
+    ] {
+        fs::write(&file, &settings).expect("it writes");
+
+        let output = Command::new(env!("CARGO_BIN_EXE_flow"))
+            .arg("serve")
+            .arg(&file)
+            .output();
+        let output = output.expect("it runs");
+        let error = String::from_utf8(output.stderr).expect("UTF-8");
+
+        assert!(!output.status.success(), "{settings}");
+        assert!(error.contains(&expected), "{error}");
+    }
+
+    drop(taken);
 }

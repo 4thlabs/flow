@@ -32,21 +32,32 @@ impl Authenticate<Bearer> for App {
     }
 }
 
-/// What a caller with no token must do, with a hash in the settings or not, for a flow whose address is `host`, such as
-/// `127.0.0.1:4170`, when it is known.
-pub(crate) fn send_the_token(has_hash: bool, host: Option<&str>) -> String {
-    let host = host.unwrap_or("<the address of flow>");
+/// What a caller with no token must do, with a hash in the settings or not: a session of the tools of the flow at
+/// `mcp`, such as `127.0.0.1:4170`, sends it in its MCP settings. Any other caller, with no `mcp`, sends it in its
+/// requests: on the second address of the UI, or when the address is not known.
+pub(crate) fn send_the_token(has_hash: bool, mcp: Option<&str>) -> String {
     // flow names no program of a session: what to send, and where, are the same for any.
-    let send = format!(
-        "send it as `Authorization: Bearer <token>`, in the MCP settings of this session for the tools of flow, at \
-         `http://{host}/mcp`, with the token that `flow token` printed"
-    );
+    let (what, send) = match mcp {
+        Some(host) => (
+            "tool",
+            format!(
+                "send it as `Authorization: Bearer <token>`, in the MCP settings of this session for the tools of \
+                 flow, at `http://{host}/mcp`"
+            ),
+        ),
+        None => (
+            "route",
+            "send it as `Authorization: Bearer <token>`".to_owned(),
+        ),
+    };
 
     match has_hash {
-        true => format!("this tool takes flow's token: {send}"),
+        true => format!(
+            "this {what} takes flow's token: {send}, with the token that `flow token` printed"
+        ),
         false => format!(
             "flow has no token yet: run `flow token`, put the line `token_hash = ...` that it prints at the root of \
-             flow's settings, restart flow, then {send}"
+             flow's settings, restart flow, then {send}, with the token that `flow token` printed"
         ),
     }
 }

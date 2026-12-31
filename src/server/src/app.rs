@@ -121,6 +121,30 @@ pub fn router(app: App) -> anyhow::Result<Router> {
         .merge(api.layer(from_fn_with_state(Guard::default(), guarded))))
 }
 
+/// The routes of `Api` at the second address, which other machines may reach: to a `Host` of this machine or of `hosts`,
+/// names in lowercase, compared with no case and no port, and a page of its origin only. No route answers there without
+/// the token. Nothing else is served there: the tools, the routes of the agents and the hooks take no token.
+pub fn remote(app: App, hosts: Vec<String>) -> Router {
+    api(app)
+        .layer(from_fn(needs_a_token))
+        .layer(from_fn_with_state(Guard { hosts }, guarded))
+}
+
+/// Refuses a request under `/api` that carries no `Bearer` token, with the 401 of flow: on the second address, the
+/// workflows too, which take an optional token for the page of this machine. It only looks whether there is one, as
+/// quoll reads it: quoll checks its value. It goes once `Workflows` takes `#[auth(Bearer)]`, with the page of the UI
+/// (#123).
+async fn needs_a_token(request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+
+    if sends_a_token(&parts) || !parts.uri.path().starts_with("/api") {
+        return next.run(Request::from_parts(parts, body)).await;
+    }
+
+    // `[ui]` needs a hash in the settings.
+    quoll::Error::unauthorized(send_the_token(true, None)).into_response()
+}
+
 /// The routes of `Api`, under `/api`, with no guard of `Host`: [`router`] serves them over HTTP, as tools too, and a
 /// server in process to the window that holds it. A route of the runs that has no token says what to do.
 pub fn api(app: App) -> Router {
@@ -300,6 +324,11 @@ mod tests {
 
         // The names of host that it is given, besides this machine.
         assert!(other.admits(&headers(&[("host", "Flow.Example")])));
+        assert!(other.admits(&headers(&[("host", "flow.example:443")])));
+        assert!(!other.admits(&headers(&[
+            ("host", "flow.example"),
+            ("origin", "https://evil.example")
+        ])));
         assert!(other.admits(&headers(&[host])));
         assert!(!other.admits(&headers(&[("host", "evil.example")])));
     }

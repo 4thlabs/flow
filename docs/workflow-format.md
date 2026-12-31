@@ -455,7 +455,8 @@ It has a folder of its own:
 
 ## The tools
 
-`flow serve flow.toml` serves the runs, on this machine only: `listen` takes 127.0.0.1 or [::1].
+`flow serve flow.toml` serves the runs, on this machine only: `listen` takes 127.0.0.1 or [::1]. `[ui]` gives a second
+address, for a UI on another machine, which serves the routes of `Api` alone, behind the token.
 
 ```toml
 listen    = "127.0.0.1:4170"
@@ -466,6 +467,10 @@ language  = "French"
 orca      = "orca"       # the program of Orca
 page      = "web/dist"   # the page it serves, if any
 token_hash = "…"         # the SHA-256 of flow's token, in hex, as `flow token` gives it
+
+[ui]                     # a second address, for the UI alone: left out, flow opens none
+listen = "0.0.0.0:4171"
+hosts  = ["flow.example.com"]
 ```
 
 Each tool is a route of the contract, in `src/api/src/api.rs`. There are two paths:
@@ -533,6 +538,20 @@ a browser, and needs no route.
 - **A run says since when it is in its status**, in `since`, in RFC 3339 to the second, as the journal says its times.
 - **A server in process serves them with the token alone**: `flow_server::api` gives the router of `Api` with no guard
   of `Host`, for a window that holds flow and calls no port.
+- **The routes of `Api` are on `listen`, and on a second address when `[ui]` asks**, as for a window on a flow of
+  another machine. That address serves them and the page alone, and other machines may reach it. The MCP tools, the
+  tools of the agents and the hooks are never served there: the agents and the hooks take no token, and `/mcp` is for
+  the session of this machine. No route answers there without the token, the workflows too: a request under `/api`
+  that carries no `Bearer` token, as quoll reads it, gets the 401 of flow, an `Authorization` of another scheme too,
+  and quoll checks the value of one that it carries. That layer goes once the page of the UI takes the token. `[ui]` needs
+  `token_hash`, and flow does not start without it. Its `listen` is any address but the `listen` of flow. Its `hosts`
+  are the names of host that it answers to besides this machine, names alone, compared to the `Host` with no case and
+  no port: left out, it answers this machine only, as through a tunnel to 127.0.0.1. On `listen`, a name of `hosts` is
+  refused.
+- **The second address goes behind a reverse proxy with TLS, or a tunnel**: else the token would go in clear. The proxy
+  passes on the `Host` of the browser, as nginx does with `proxy_set_header Host $host`: `X-Forwarded-Host` is not read.
+- **The page is served there too, but does not work**: it reads the workflows with no token, which that address
+  refuses. It works on `listen` until the UI replaces it.
 
 - **`runs_join` tells the session of the user how to use flow.** The instructions of `Api` at `/mcp` only name it,
   and say that its tools take the token. The agents get those of `Agents` at `/agent/mcp`, which name their two tools.
