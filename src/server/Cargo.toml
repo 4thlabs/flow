@@ -4,6 +4,8 @@ description = "The program flow: it implements the contract of flow-api, on the 
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+# `tests/place.rs` is a module of the tests, not one of them.
+autotests = false
 
 [lib]
 name = "flow_server"
@@ -11,6 +13,18 @@ name = "flow_server"
 [[bin]]
 name = "flow"
 path = "src/main.rs"
+
+# The program, as the user and the agents call it.
+[[test]]
+name = "serve"
+
+# The UI, as a page of the program.
+[[test]]
+name = "page"
+
+# `flow test`, on workflows of its own.
+[[test]]
+name = "test"
 
 [dependencies]
 anyhow = "1"
@@ -47,11 +61,16 @@ tracing-subscriber = { version = "0.3", default-features = false, features = ["f
 [dev-dependencies]
 # The client of the api, as the UI calls it.
 flow-api = { path = "../api", features = ["client"] }
+# The UI, which the tests open as a page of the program.
+flow-ui = { path = "../ui", default-features = false }
+# The engine and the headless tests that the page runs on, with no browser.
+nsh-engine = { version = "0.12.0", default-features = false }
+nsh-testing = { version = "0.12.0", default-features = false }
 # The calls of the tools, as an MCP client makes them.
 reqwest = { version = "0.13", default-features = false }
 serde_json = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3"
-tokio = { version = "1", default-features = false, features = ["io-util", "process"] }
+tokio = { version = "1", default-features = false, features = ["io-util", "process", "rt-multi-thread"] }
 
 [lints]
 workspace = true

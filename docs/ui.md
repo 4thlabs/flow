@@ -1,9 +1,8 @@
 # The UI
 
 The UI of flow is written in Rust with [nsh](https://github.com/longbridge/nsh), which draws one source as a window and
-as a web page. It is the crate `flow-ui`, in `src/ui/`. It shows the runs as the types of `flow-api` give them, and it
-draws every colour from the theme of flow. It does not read the theme of the server nor the runs yet: its root shows the
-frame with no run, and says that it connects.
+as a web page. It is the crate `flow-ui`, in `src/ui/`. It shows the runs as the types of `flow-api` give them, live,
+and it draws every colour from the theme of flow, which flow gives.
 
 ## The look
 
@@ -34,7 +33,8 @@ Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers the
   | Under way | `queued`, `working` |
   | Arrived | `ended`, `stopped` |
 
-  Each run is a card: its name, its subject, and what it does, such as `Asks you a question` or `Paused: <why>`, in
+  Each run is a card: its name, and at its right, in `quiet`, how long ago it last changed: `now` under a minute,
+  then `N min`, `N h` or `N d`, in whole units, counted again each minute. Then its subject, and what it does, such as `Asks you a question` or `Paused: <why>`, in
   `attention` for a run that waits. Its ground is `panel`. A run that waits has an edge in `attention`. A press opens the
   run: its card takes the ground `selected` and an edge in `text`.
 - **Beside them**: the place of the open run. It shows the subject of the run as its title, then its repository, its
@@ -46,6 +46,21 @@ Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers the
 - **While the stream is lost**, a line under the top says `Not live, trying again: <why>`. The runs stay, and a run can
   still be opened, which only reads. Before the stream answers, the line says `Connecting to flow…`. Once it is live and
   flow has no run, the left side says `No run yet.`
+
+## The token and the stream
+
+A page that the program `flow` did not launch asks for the token first: a field, `The token`, and a button,
+`Give the token`. The page keeps it in nsh's storage, under `token`: on the web, the browser's `localStorage`, under the
+prefix of the app's id, `nsh:io.github.fourthlabs.flow:`; on a desktop, the app's `storage.json`, in its data folder.
+A token that is not written as one, letters, digits, `-._~+/`, and `=` at its end, is refused at once, as the client
+would not send it. When flow answers 401, the UI forgets the token and asks again, with why under the field, in
+`attention`. A window that `flow window` launches has its client, and its token, and never asks.
+
+Then the UI calls flow, at the address it was built with, `FLOW_URL`, else at the origin of its page. It reads the
+theme first: until flow answers, the frame is drawn with `Theme::default()`, and its line says why, as it calls again
+each second. Once it has, the UI follows the stream of the runs, `/api/events`. At each connection it reads the places
+and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer has
+it. A change of the places reads them. A read that fails reads everything again.
 
 ## The theme
 
@@ -92,12 +107,19 @@ src/ui/
   nsh.json            the app for nsh: its name, its id, its root `App`, dark, and no version
   fonts/              Overpass and Overpass Mono, and their licence
   src/lib.rs          the crate: its modules, and the components that nsh describes
-  src/app.rs          the root: the theme, the fonts, and the window `main` that shows the shell
+  src/app.rs          the root: the theme, the fonts, the clock, and the window `main`, which shows the page of the
+                      token, or the shell once flow has answered
+  src/address.rs      where the UI calls flow: the client a window was launched with, `FLOW_URL`, or its page
+  src/token.rs        the token, in nsh's storage, and why it was refused
+  src/live.rs         what feeds the store: the call that waits for flow, then the stream of the runs
+  src/clock.rs        the time that the age of a run counts to, moved on each minute
   src/shell.rs        the shell, with no logic of a page: the top, the line of the stream, and the two panes, side
                       by side or one above the other
-  src/pages/          the panes, one file each: `list.rs`, the runs in their groups; `run.rs`, the open run
+  src/pages/          the panes, one file each: `list.rs`, the runs in their groups; `run.rs`, the open run;
+                      `token.rs`, the page that asks for the token
   src/components/     what two places share: the search, the places, the line of the stream, the card of a run
-  src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says
+  src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says,
+                      and its age
   src/store.rs        what the stream feeds, and the run open, read and changed through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name
   src/fonts.rs        the fonts, registered as the UI starts
@@ -110,8 +132,8 @@ Where a new part goes:
 - **A part of the open run** goes in a file of its own in `pages/run/`, with one line in `pages/run.rs` that places it.
 - **What two places share** goes in `components/`, declared in `components.rs`.
 - **A rule with no view** goes in `runs.rs`, with its tests.
-- **State that the stream feeds** goes in `store.rs`. Its signal stays private: the views read and change it through
-  its functions. What a view alone keeps, such as the text of the search, stays with the view that makes it.
+- **State that the stream feeds** goes in `store.rs`, and `live.rs` alone sets it from flow. Its signal stays
+  private: the views read and change it through its functions. What a view alone keeps, such as the text of the search, stays with the view that makes it.
 - **A colour** comes only through `theme::colour`, such as `.bg(colour(|theme| theme.panel))`. A component writes no
   colour, nor reads nsh's own theme.
 - **A test** goes beside what it tests: inline, or in `name/tests.rs` beside `name.rs`. A headless one mounts
@@ -129,7 +151,16 @@ cargo test -p flow-ui
 `scene::Scene` provides flow's theme, gives the store made-up runs, the places and where the stream is, then draws the
 shell. Given other runs, it draws a button `Change the runs` too, which gives them to the store as the stream would.
 `scene::start` mounts it at the size of the mock-up, 1440 by 1080, and the test presses, types and reads what is on the
-screen. Every made-up run comes from the one function `scene::run`. `tests/app.rs` mounts the root itself.
+screen. Every made-up run comes from the one function `scene::run`. `tests/app.rs` mounts the root itself, with no flow
+to call.
+
+The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
+runs of its own, and opens the UI as a page of its address, on nsh's headless engine. It types the token, wrong then
+right, sees the runs, a change that flow makes, and the theme of the settings:
+
+```bash
+cargo test -p flow-server --test page
+```
 
 The code for the web is linked with this lint, without `--all-targets`, as nsh's headless engine is not built for the
 web:
@@ -154,5 +185,5 @@ nsh package --target web --out dist --app-version "$version"
 ```
 
 The page is written to `src/ui/dist/flow`, a static site that any web server serves, such as
-`python3 -m http.server` run in that folder. nsh's build also writes `src/ui/.nsh` and `src/ui/target`, which git
+`python3 -m http.server` run in that folder. Built without `FLOW_URL`, it calls the origin that serves it. nsh's build also writes `src/ui/.nsh` and `src/ui/target`, which git
 ignores. The CI runs the lint and builds the page, in its job `ui`, and keeps the page as the artifact `ui-page`.

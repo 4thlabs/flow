@@ -1,21 +1,61 @@
 //! The root of the UI, and its window.
 
-use flow_api::Theme;
+use flow_api::{ApiClient, Theme};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
-use crate::fonts;
 use crate::shell::shell;
+use crate::{address, clock, fonts, live, pages, token};
 
-/// The UI's root: the window `main`, which shows the shell, drawn with the theme and the fonts of flow.
-///
-/// The store has no run yet, and its stream is not answered: the second part of #118 feeds the runs, the places and
-/// the feed from the stream of flow.
+/// The UI's root: the window `main`, drawn with the fonts of flow. A page that was not launched with its client asks
+/// for the token first. Until flow answers, the shell is drawn with the theme of flow-api, and its line says why; once
+/// it has, with the theme of flow, on the runs that the stream feeds.
 #[component]
 pub fn App() -> impl IntoElement {
     provide_context(Theme::default());
     fonts::register();
+    clock::tick();
 
     // One declaration everywhere: off the desktops, `window()` shows its content in the app's one surface.
-    app_window().id("main").content(shell)
+    app_window().id("main").content(root)
+}
+
+/// The token page, the shell while flow is called, or the shell live.
+fn root() -> impl IntoElement {
+    // A window launched with its client sends its own token: an empty one stands for it.
+    let token = move || match address::launched() {
+        true => Some(String::new()),
+        false => token::given(),
+    };
+    let connected = resource(token, |token, _| async move {
+        let (api, theme) = live::connect(token.clone()).await?;
+
+        Ok::<_, String>(Connected { token, api, theme })
+    });
+
+    dynamic(move || {
+        let Some(token) = token() else {
+            return pages::token().into_element();
+        };
+
+        // A client made for a token that flow refused since is not this one's.
+        match connected.get().filter(|connected| connected.token == token) {
+            Some(Connected { api, theme, .. }) => untracked(move || {
+                // What the region makes, the task that follows the runs among them, ends with it.
+                provide_context(theme);
+                live::follow(api);
+                shell()
+            })
+            .into_element(),
+            None => untracked(shell).into_element(),
+        }
+    })
+}
+
+/// What flow answered, and the token it took.
+#[derive(Debug, Clone)]
+struct Connected {
+    token: String,
+    api: ApiClient,
+    theme: Theme,
 }

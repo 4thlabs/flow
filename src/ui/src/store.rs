@@ -6,13 +6,6 @@ use nsh_core::prelude::*;
 
 /// Where the stream of the runs is. The UI's own: flow does not send it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "the second part of #118 sets `Live` and `Lost` from the stream, and only the tests do here"
-    )
-)]
 pub(crate) enum Feed {
     /// The stream is not answered yet, or the runs not read yet.
     #[default]
@@ -66,28 +59,35 @@ pub(crate) fn open(name: String) {
 }
 
 /// Sets the runs, as flow gives them.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the second part of #118 sets it from the stream")
-)]
 pub(crate) fn set_runs(runs: Vec<Run>) {
     store().update(|store| store.runs = runs);
 }
 
+/// Sets the run `name` as flow gives it, in the order of the names, as flow gives the runs: `None` takes it out of the
+/// runs.
+pub(crate) fn set_run(name: &str, run: Option<Run>) {
+    store().update(|store| {
+        let found = store
+            .runs
+            .binary_search_by(|known| known.name.as_str().cmp(name));
+
+        match (found, run) {
+            (Ok(at), Some(run)) => store.runs[at] = run,
+            (Ok(at), None) => {
+                store.runs.remove(at);
+            }
+            (Err(at), Some(run)) => store.runs.insert(at, run),
+            (Err(_), None) => {}
+        }
+    });
+}
+
 /// Sets the places of flow.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the second part of #118 sets it from the stream")
-)]
 pub(crate) fn set_parallel(parallel: Parallel) {
     store().update(|store| store.parallel = Some(parallel));
 }
 
 /// Sets where the stream of the runs is.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the second part of #118 sets it from the stream")
-)]
 pub(crate) fn set_feed(feed: Feed) {
     store().update(|store| store.feed = feed);
 }

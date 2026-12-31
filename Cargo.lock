@@ -955,9 +955,12 @@ dependencies = [
  "flow-api",
  "flow-core",
  "flow-test",
+ "flow-ui",
  "futures-util",
  "getrandom 0.4.4",
  "http",
+ "nsh-engine",
+ "nsh-testing",
  "quoll",
  "reqwest",
  "serde",
@@ -988,11 +991,15 @@ name = "flow-ui"
 version = "0.1.0"
 dependencies = [
  "flow-api",
+ "futures-util",
+ "jiff",
  "log",
  "nsh-base",
  "nsh-core",
  "nsh-engine",
  "nsh-testing",
+ "quoll",
+ "url",
  "wasm-bindgen",
 ]
 

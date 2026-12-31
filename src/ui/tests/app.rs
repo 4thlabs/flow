@@ -1,24 +1,47 @@
-//! The UI's root on nsh's headless engine: its window shows the frame, which waits for the stream of flow.
+//! The UI's root on nsh's headless engine, launched with no client: it asks for the token of flow first, then calls
+//! flow, which is nowhere here. `src/server/tests/page.rs` opens it on a flow.
 
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::{Headless, Screen, WAIT};
 
-#[test]
-fn the_window_shows_the_frame_until_the_stream_answers() -> Result<(), String> {
+/// The UI, launched by no program, before it has a token.
+fn start() -> Headless {
     let config = EngineConfig::new(Root::of::<flow_ui::App>());
-    let mut app = Headless::start(config).expect("the UI starts");
 
-    app.wait_for("text:Connecting to flow…")?;
+    Headless::start(config).expect("the UI starts")
+}
+
+#[test]
+fn a_ui_with_no_client_asks_for_the_token_first() -> Result<(), String> {
+    let mut app = start();
+
+    app.wait_for("label:The token")?;
+    app.wait_for("text:Give the token")
+}
+
+#[test]
+fn with_a_token_and_no_flow_to_call_the_frame_says_why() -> Result<(), String> {
+    let mut app = start();
+
+    app.wait_for("label:The token")?;
+    app.type_text("label:The token", "atoken")?;
+    app.press("text:Give the token")?;
+    // Built without FLOW_URL, and with no page, the UI has no address to call.
+    app.wait_until("why it is not live", WAIT, |screen| {
+        screen
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("Not live, trying again: no flow to call"))
+    })?;
     app.wait_for("label:Find a run")?;
     app.wait_for("text:Open a run to see it here.")
 }
 
 #[test]
 fn the_text_is_drawn_in_overpass() -> Result<(), String> {
-    let config = EngineConfig::new(Root::of::<flow_ui::App>());
-    let mut app = Headless::start(config).expect("the UI starts");
+    let mut app = start();
     let in_overpass = |screen: &Screen| {
-        let style = screen.span_style("text:Open a run to see it here.");
+        let style = screen.span_style("text:the page sends it to flow, and keeps it.");
 
         style.is_ok_and(|style| {
             style
