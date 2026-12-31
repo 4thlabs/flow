@@ -84,7 +84,7 @@ text and an unknown name, each with its name and its line, and gives every probl
 
 ```
 src/ui/
-  nsh.json        the app for nsh: its name, its id, its root `App`, dark
+  nsh.json        the app for nsh: its name, its id, its root `App`, dark, and no version
   fonts/          Overpass and Overpass Mono, and their licence
   src/app.rs      the root: the theme, the fonts, and the window `main` that shows the frame
   src/theme.rs    `colour`, which reads a colour of the theme by its name
@@ -120,11 +120,15 @@ Building the page takes, beside Rust:
 - the `wasm-bindgen` CLI 0.2.130, the version that `src/ui/Cargo.toml` pins with `=`, which nsh runs on the page;
 - a clang with its `llvm-ar`, as a dependency of nsh compiles C for wasm32. When they are not on the `PATH` under these
   names, `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown` name them;
-- nsh's CLI 0.12.0, from its [release](https://github.com/longbridge/nsh/releases/tag/v0.12.0).
+- nsh's CLI 0.12.0, from its [release](https://github.com/longbridge/nsh/releases/tag/v0.12.0);
+- `jq`, which reads the version below.
+
+nsh.json writes no version: the page takes the one of the root `Cargo.toml`, which `flow-ui` inherits.
 
 ```bash
 cd src/ui
-nsh package --target web --out dist
+version="$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "flow-ui") | .version')"
+nsh package --target web --out dist --app-version "$version"
 ```
 
 The page is written to `src/ui/dist/flow`, a static site that any web server serves, such as

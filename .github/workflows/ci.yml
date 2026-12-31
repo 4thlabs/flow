@@ -147,7 +147,10 @@ jobs:
           echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
       # Without `--all-targets`: nsh's headless engine, which the tests run on, is not built for the web.
       - run: cargo clippy -p flow-ui --target wasm32-unknown-unknown --locked -- -D warnings
-      - run: nsh package --target web --out dist
+      # The version of Cargo.toml, which flow-ui inherits from the workspace: nsh.json writes none.
+      - run: |
+          version="$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "flow-ui") | .version')"
+          nsh package --target web --out dist --app-version "$version"
         working-directory: src/ui
       - uses: actions/upload-artifact@v7
         with:
