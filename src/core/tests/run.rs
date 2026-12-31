@@ -2722,7 +2722,12 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
     // Only so that a read that waits for the lock fails, rather than hangs.
     let unheld = Duration::from_secs(5);
 
-    assert_eq!(runs.entries(&name), Some(whole.clone()));
+    let entries = tokio::time::timeout(unheld, runs.entries(&name)).await;
+
+    assert_eq!(
+        entries.expect("it does not wait for the lock"),
+        Some(whole.clone())
+    );
 
     let journal = tokio::time::timeout(unheld, runs.journal(&name, None)).await;
 
@@ -2738,9 +2743,13 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
 
     let runs = open(&place, &stage).await;
     let mut run = runs.run(&name).await.expect("it is there");
+    let entries = tokio::time::timeout(unheld, runs.entries(&name)).await;
     let journal = tokio::time::timeout(unheld, runs.journal(&name, None)).await;
 
-    assert_eq!(runs.entries(&name), Some(whole.clone()));
+    assert_eq!(
+        entries.expect("it does not wait for the lock"),
+        Some(whole.clone())
+    );
     assert_eq!(
         journal
             .expect("it does not wait for the lock")
@@ -2748,7 +2757,7 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
             .expect("it reads"),
         whole
     );
-    assert_eq!(runs.entries("flow-13"), None);
+    assert_eq!(runs.entries("flow-13").await, None);
 
     run.stop().await.expect("it stops");
     drop(run);
@@ -2758,7 +2767,7 @@ async fn the_journal_of_a_run_is_read_while_the_run_is_held() {
         .expect("it is cleaned");
 
     // A run cleaned leaves the list: its agents are gone.
-    assert_eq!(runs.entries(&name), None);
+    assert_eq!(runs.entries(&name).await, None);
 }
 
 /// A folder of `cleaned/` with the name of a run, left by an older flow or put there by hand, takes no name of a run of

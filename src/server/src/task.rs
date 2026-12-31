@@ -50,7 +50,11 @@ impl TaskServer for App {
     ) -> Result<Response<JournalPart>> {
         // Only a run of the list: an agent has no run once it is cleaned. Not with the lock of the run, which waits for
         // the turn of this agent to end while it sends a prompt: the agent would wait for itself.
-        let entries = self.runs.entries(&name).ok_or_else(|| no_run(&name))?;
+        let entries = self
+            .runs
+            .entries(&name)
+            .await
+            .ok_or_else(|| no_run(&name))?;
 
         Ok(Response::new(journal::part(
             entries,
