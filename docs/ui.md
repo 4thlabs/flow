@@ -33,8 +33,9 @@ Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers the
   | Under way | `queued`, `working` |
   | Arrived | `ended`, `stopped` |
 
-  Each run is a card: its name, and at its right, in `quiet`, how long ago it last changed: `now` under a minute,
-  then `N min`, `N h` or `N d`, in whole units, counted again each minute. Then its subject, and what it does, such as `Asks you a question` or `Paused: <why>`, in
+  Each run is a card: its name, and at its right, in `quiet`, for how long it is in its status, or at the task of its
+  state when it is at work, from `since`: `now` under a minute, then `N min`, `N h` or `N d`, in whole units, counted
+  again each minute. Then its subject, and what it does, such as `Asks you a question` or `Paused: <why>`, in
   `attention` for a run that waits. Its ground is `panel`. A run that waits has an edge in `attention`. A press opens the
   run: its card takes the ground `selected` and an edge in `text`.
 - **Beside them**: the place of the open run. It shows the subject of the run as its title, then its repository, its

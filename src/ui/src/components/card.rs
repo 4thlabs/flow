@@ -9,8 +9,8 @@ use crate::runs::{Group, age, doing};
 use crate::store;
 use crate::theme::colour;
 
-/// A run, which a press opens: its name and how long ago it last changed, its subject, and what it does. Its edge is in `attention` while its group
-/// waits, and in `text` while it is the open one.
+/// A run, which a press opens: its name and for how long it is in its status, or at the task of its state, its
+/// subject, and what it does. Its edge is in `attention` while its group waits, and in `text` while it is the open one.
 pub(crate) fn card(run: ReadSignal<Run>) -> impl IntoElement {
     let name = run.with_untracked(|run| run.name.clone());
     let is_open = {

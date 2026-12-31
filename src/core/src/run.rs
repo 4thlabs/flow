@@ -1237,6 +1237,8 @@ impl<R: Runner> Run<R> {
         match begun {
             Ok(()) => {
                 self.kept.given = true;
+                // The task of this state is under way from now on, though the run was at work before it.
+                self.kept.since = Some(SystemTime::now());
                 self.set(Status::Working).await
             }
             Err(error) => self.hold(error.to_string()).await,

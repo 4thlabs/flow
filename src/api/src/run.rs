@@ -44,7 +44,8 @@ pub struct Run {
     pub state: String,
     /// What it does there.
     pub status: Status,
-    /// Since when it is in its status, in RFC 3339 to the second, such as `2026-12-23T10:04:05Z`.
+    /// Since when it is in its status, or at the task of its state when it is at work, in RFC 3339 to the second, such as
+    /// `2026-12-23T10:04:05Z`: it starts again when its status changes, and when the task of a new state starts.
     pub since: String,
 }
 

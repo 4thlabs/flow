@@ -426,7 +426,8 @@ It has a folder of its own:
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
 - **A run tells since when it is in its status**, which `run.json` keeps: the journal cannot tell it, as a run that
-  leaves the queue writes no entry there. A run kept by an older flow has the moment of the last entry of its journal, or else the
+  leaves the queue writes no entry there. It starts again when its status changes, and when the task of a new state
+  starts, as a run at work is at work on that task. A run kept by an older flow has the moment of the last entry of its journal, or else the
   one when it was put in the queue.
 - **Each conversation has an id**, which flow gives, and under which Claude keeps it on the disk. `run.json` keeps the id
   of each agent that keeps its conversation, after the end of its process too.
@@ -552,7 +553,8 @@ a browser, and needs no route.
   answers: a client that reads everything once it is answered misses none. The stream ends when the client is late by
   more than the 256 changes that flow keeps, or when flow stops: the client follows it again, and reads everything
   again.
-- **A run says since when it is in its status**, in `since`, in RFC 3339 to the second, as the journal says its times.
+- **A run says since when it is in its status**, or at the task of its state, in `since`, in RFC 3339 to the second,
+  as the journal says its times.
 - **A server in process serves them with the token alone**: `flow_server::api` gives the router of `Api` with no guard
   of `Host`, for the window that holds flow and calls no port. `Flow::local` serves it in the process, behind a token
   that it makes at each start and gives the window alone: the hash of the settings is not that token's.
