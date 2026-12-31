@@ -51,8 +51,17 @@ pub struct Run<R: Runner> {
     turns: Turns,
     /// Where to tell that the run changed: [`crate::Runs`] sets it for the runs of its list.
     told: Option<Told>,
-    /// Why its file holds it while a start is under way, as [`Run::hold_start`] says.
-    holding: Option<String>,
+    /// How its file holds it while a start or an answer is under way, as [`Run::hold_in_file`] says.
+    holding: Option<Holding>,
+}
+
+/// How the file of a run holds it while a start or an answer is under way.
+#[derive(Debug)]
+struct Holding {
+    /// Why it is paused there.
+    why: String,
+    /// Whether its task is given there.
+    given: bool,
 }
 
 /// Where a run of [`crate::Runs`] tells that it changed, under its name there, and its view, which the list reads
@@ -760,15 +769,20 @@ impl<R: Runner> Run<R> {
             // twice. Its report goes on from there, as for any agent of a paused run.
             let before = self.kept.seen;
 
-            self.kept.seen = n;
-            self.kept.given = true;
-            self.pause(format!(
+            let why = format!(
                 "flow stopped while it gave the agent of {task} the answer to its question, which it may have: tell it \
                  to go on, or restart its task"
-            ))
-            .await?;
+            );
 
-            if let Err(error) = self.reach(&task, &asker, true, Some(&text)).await {
+            self.kept.seen = n;
+            self.kept.given = true;
+            self.hold_in_file(why, true).await?;
+
+            let reached = self.reach(&task, &asker, true, Some(&text)).await;
+
+            self.holding = None;
+
+            if let Err(error) = reached {
                 self.kept.seen = before;
 
                 return self.hold(error.to_string()).await;
@@ -800,24 +814,28 @@ impl<R: Runner> Run<R> {
         self.pause(why).await
     }
 
-    /// Writes the run to its file as held with `why` while a start is under way, as flow that stops then must find it: an
-    /// agent that it does not know may be there. Each save writes it so until the caller sets `holding` back to `None`,
-    /// at the end of the start. The run in memory, its view and its changes stay as they were meanwhile: it is not paused,
-    /// and it holds its lock until the end of the start, so nothing else reads it. When the file cannot be written, the run
-    /// is held in memory too, as [`Run::hold`] does.
-    async fn hold_start(&mut self, why: String) -> Result<(), RunError> {
-        self.holding = Some(why.clone());
+    /// Writes the run to its file as paused with `why`, its task `given` or not, while a start or an answer is under way,
+    /// as flow that stops then must find it: an agent that it does not know may be there, or have the answer. Each save
+    /// writes it so until the caller sets `holding` back to `None`, at the end. The run in memory, its view and its changes
+    /// stay as they were meanwhile: it is not paused, and it holds its lock until the end, so nothing else reads it. When
+    /// the file cannot be written, the run is paused so in memory too, as before.
+    async fn hold_in_file(&mut self, why: String, given: bool) -> Result<(), RunError> {
+        self.holding = Some(Holding {
+            why: why.clone(),
+            given,
+        });
 
         if self.save().await.is_ok() {
             return Ok(());
         }
 
         self.holding = None;
-        self.hold(why).await
+        self.kept.given = given;
+        self.pause(why).await
     }
 
     /// Gives `first` to `agent`, whose process has ended, in a new one, as [`Run::reach`] does. Its file holds it with
-    /// `why` while it starts, as [`Run::hold_start`] says, and its task is given once it has started. When the start
+    /// `why` while it starts, as [`Run::hold_in_file`] says, and its task is given once it has started. When the start
     /// fails, the run is held with its error, which it gives.
     ///
     /// # Errors
@@ -830,7 +848,7 @@ impl<R: Runner> Run<R> {
         first: &str,
         why: String,
     ) -> Result<Result<(), RunError>, RunError> {
-        self.hold_start(why).await?;
+        self.hold_in_file(why, false).await?;
 
         let reached = self.reach(task, agent, false, Some(first)).await;
 
@@ -1210,7 +1228,7 @@ impl<R: Runner> Run<R> {
 
         let why = "flow stopped while the task started: its agent may be there, unknown to flow";
 
-        self.hold_start(why.to_owned()).await?;
+        self.hold_in_file(why.to_owned(), false).await?;
 
         let begun = self.begin().await;
 
@@ -1701,14 +1719,16 @@ impl<R: Runner> Run<R> {
         agents
     }
 
-    /// Writes what is kept, held as [`Run::hold_start`] says while a start is under way.
+    /// Writes what is kept, held as [`Run::hold_in_file`] says while a start or an answer is under way.
     async fn save(&self) -> Result<(), RunError> {
         let file = self.folder.join(KEPT);
-        let held = self.holding.as_ref().map(|why| {
+        let held = self.holding.as_ref().map(|holding| {
             let mut held = self.kept.clone();
 
-            held.given = false;
-            held.put(Status::Paused { why: why.clone() });
+            held.given = holding.given;
+            held.put(Status::Paused {
+                why: holding.why.clone(),
+            });
             held
         });
         let text = serde_json::to_vec_pretty(held.as_ref().unwrap_or(&self.kept))

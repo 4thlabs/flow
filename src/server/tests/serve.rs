@@ -1198,6 +1198,129 @@ async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
     has_given(&place, "flow-12").await;
 }
 
+/// The same while flow gives the answer of a task asked to the agent that asked, which is still there: the list and
+/// the view show the run at work, while its file holds the pause that a flow which stops then must find.
+#[tokio::test]
+async fn the_runs_are_read_while_an_answer_waits_for_the_turn_of_its_agent() {
+    let place = Place::new();
+    // The writer asks the sage, and keeps its conversation: the answer goes to the process that asked.
+    let workflow = WORKFLOW
+        .replace(
+            r#"writer = { cli = "claude", model = "opus", effort = "high" }"#,
+            "writer = { cli = \"claude\", model = \"opus\", effort = \"high\", stateless = false }\n\
+             sage = { cli = \"claude\", model = \"opus\", effort = \"high\", stateless = false }",
+        )
+        .replace(
+            r#"write = { prompt = "write.md", agent = "writer" }"#,
+            "write = { prompt = \"write.md\", agent = \"writer\", asks = { advise = 1 } }\n\
+             advise = { prompt = \"advise.md\", agent = \"sage\" }",
+        );
+
+    fs::write(place.path("workflows/small/workflow.toml"), workflow).expect("it writes");
+    fs::write(place.path("workflows/small/advise.md"), "Advise.").expect("it writes");
+
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let new = NewRun {
+        workflow: "small".to_owned(),
+        repo: "4thlabs/flow".to_owned(),
+        subject: "#12".to_owned(),
+        brief: "#12".to_owned(),
+        worktree: Some(place.path("worktree").display().to_string()),
+    };
+    let calls = || fs::read_to_string(place.path("worktree/calls")).expect("the calls of orca");
+
+    ui.runs().start(new).await.expect("it is taken");
+    wait_for(&flow, "flow-12", "Write", "working").await;
+
+    let asks =
+        json!([{"kind": "question", "text": "Which one?", "options": ["a", "b"], "to": "advise"}]);
+    let writer = Caller::Agent(Some(("flow-12", "1-write")));
+
+    flow.call(
+        writer,
+        "task_report",
+        place.report("write", "needs_answer", asks),
+    )
+    .await
+    .expect("it is taken");
+
+    // The sage has the question once its start has ended.
+    while !calls().contains("(2-advise)") {
+        tokio::task::yield_now().await;
+    }
+
+    has_given(&place, "flow-12").await;
+
+    let sage = Caller::Agent(Some(("flow-12", "2-advise")));
+
+    flow.call(
+        sage,
+        "task_report",
+        place.report("advise", "done", json!([])),
+    )
+    .await
+    .expect("it is taken");
+
+    // The writer's turn that asked is not over: the answer waits for it, with the run held in its file.
+    let paused = "flow stopped while it gave the agent of write the answer to its question, which it may have: tell \
+                  it to go on, or restart its task";
+
+    while kept(&place, "flow-12")["status"]["paused"]["why"] != paused {
+        tokio::task::yield_now().await;
+    }
+
+    // The run changes its view once it has written its file: a change of the places, told after it, is read after the
+    // change of that write.
+    let mut changes = follow(&ui);
+
+    assert!(matches!(changes.next().await, Some(Followed::Connected)));
+    ui.runs().set_parallel(Some(1)).await.expect("it is kept");
+
+    while !matches!(changes.next().await, Some(Followed::Item(Change::Parallel))) {}
+
+    // Only so that a read that waits for the run fails, rather than hangs.
+    let unheld = Duration::from_secs(5);
+    let shown = tokio::time::timeout(unheld, ui.runs().show("flow-12".to_owned())).await;
+    let shown = shown
+        .expect("it does not wait for the run")
+        .expect("the run");
+    let listed = tokio::time::timeout(unheld, ui.runs().list()).await;
+
+    assert_eq!(
+        listed
+            .expect("it does not wait for the run")
+            .expect("the runs"),
+        std::slice::from_ref(&shown.run)
+    );
+    assert_eq!(
+        (shown.run.state.as_str(), &shown.run.status),
+        ("Write", &Status::Working),
+        "the answer is no pause"
+    );
+    assert!(
+        !calls().contains("answers your question"),
+        "the run still waits"
+    );
+    assert_eq!(kept(&place, "flow-12")["given"], true);
+
+    let over = json!({
+        "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "Asked.",
+        "background_tasks": [], "session_crons": [],
+    });
+
+    assert_eq!(
+        flow.turn("flow-12", "1-write", over).await,
+        (200, json!({}))
+    );
+
+    while !calls().contains("--text=The task `advise` answers your question") {
+        tokio::task::yield_now().await;
+    }
+
+    has_given(&place, "flow-12").await;
+}
+
 /// An agent reads its own run with no `run`, and with one another run, under way, ended, then cleaned. It still
 /// reports to its own run alone.
 #[tokio::test]
