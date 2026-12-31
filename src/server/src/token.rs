@@ -95,6 +95,22 @@ pub fn token() -> Result<(String, TokenHash), getrandom::Error> {
     Ok((token, hash))
 }
 
+/// Makes the token of the routes of the runs, and prints it with the line of the settings that holds its hash. It writes
+/// no file: flow keeps the token nowhere.
+///
+/// # Errors
+///
+/// When the system gives no random bytes.
+pub fn print_token() -> Result<(), getrandom::Error> {
+    let (token, hash) = token()?;
+
+    println!("The token, which flow keeps nowhere: give it to your session and to the UI.");
+    println!("  {token}");
+    println!("The line of the settings, at their root:");
+    println!("  token_hash = \"{hash}\"");
+    Ok(())
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }

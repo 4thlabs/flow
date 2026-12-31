@@ -2,6 +2,8 @@
 //! workflow, with `flow-test`.
 
 mod app;
+mod cli;
+mod flow;
 mod runs;
 mod settings;
 mod task;
@@ -12,6 +14,8 @@ mod utils;
 mod workflows;
 
 pub use app::{AGENTS, App, MAINTAINER, TURNS, api, forward, remote, router, server};
+pub use cli::{Cli, Command, NO_WINDOW, Serve, Test, Window};
+pub use flow::serve;
 pub use settings::{Settings, SettingsError, UiSettings};
 pub use test::{TestError, test};
-pub use token::{TokenHash, User, token};
+pub use token::{TokenHash, User, print_token, token};

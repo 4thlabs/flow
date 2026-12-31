@@ -1644,6 +1644,25 @@ async fn the_page_reads_a_workflow() {
     }
 }
 
+/// A flow built without its window says how to build it, before it touches anything: it opens no run.
+#[test]
+fn a_flow_without_its_window_says_how_to_build_it() {
+    let place = Place::new();
+    let output = Command::new(env!("CARGO_BIN_EXE_flow"))
+        .arg("window")
+        .arg(place.path("flow.toml"))
+        .output()
+        .expect("it runs");
+    let printed = String::from_utf8_lossy(&output.stderr);
+
+    assert!(!output.status.success(), "{printed}");
+    assert!(
+        printed.contains("this flow was built without its window: build it with `cargo build -p flow-server --features window`"),
+        "{printed}"
+    );
+    assert!(!place.path("runs").exists());
+}
+
 #[test]
 fn wrong_settings_are_refused() {
     let place = Place::new();

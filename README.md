@@ -76,6 +76,10 @@ You need the latest stable Rust, and for its page, which draws the workflows, No
 To update it, pull `main`, build it again, stop it with Ctrl-C, and start it: what is said above of the runs under way
 holds here too.
 
+The program has four commands, which `flow --help` lists: `flow serve <settings>` serves the runs, `flow test <folder>`
+tests a workflow, `flow token` makes the token, and `flow window` opens the UI in a window, in a build that has it: one
+without it says how to build it.
+
 ## Use it
 
 Open a Claude Code session in Orca, and talk to it:
