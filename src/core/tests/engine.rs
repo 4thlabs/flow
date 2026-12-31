@@ -147,6 +147,8 @@ fn a_prompt_is_filled() {
             "110",
         ),
         ("{{'{{'}} }}", "{{ }}"),
+        ("{{run.earlier}}{{size(run.earlier)}}", "[]0"),
+        ("{{ size(run.earlier) > 0 ? run.earlier : 'none' }}", "none"),
     ] {
         assert_eq!(
             fill(&workflow, prompt, &journal, &mut memory),
@@ -342,6 +344,7 @@ fn a_wrong_prompt_is_refused() {
              2: \"report\" is for the guards and the rules: a prompt reads \"previous\", the report before its task",
         ),
         ("a\n\n{{run.branch", "3: `{{` with no `}}`"),
+        ("{{run.earliest}}", "1: run has no key \"earliest\""),
         // Each kind is checked, whatever its place.
         (
             "{{last.proofread.points('question', 'finding')}}",

@@ -110,10 +110,6 @@ impl Place {
         self.0.path().join(name)
     }
 
-    fn git(&self, args: &[&str]) -> String {
-        self.git_in("worktree", args)
-    }
-
     /// Runs git in the folder `worktree` of the place.
     fn git_in(&self, worktree: &str, args: &[&str]) -> String {
         let mut git = Command::new("git");
@@ -158,7 +154,12 @@ impl Place {
     }
 
     fn report(&self, task: &str, outcome: &str, points: Value) -> Value {
-        let head = self.git(&["rev-parse", "HEAD"]);
+        self.report_in("worktree", task, outcome, points)
+    }
+
+    /// A report of a run in the folder `worktree` of the place, whose `HEAD` it gives.
+    fn report_in(&self, worktree: &str, task: &str, outcome: &str, points: Value) -> Value {
+        let head = self.git_in(worktree, &["rev-parse", "HEAD"]);
 
         json!({"body": {
             "task": task, "outcome": outcome, "head": head, "summary": "It is so.", "points": points,
@@ -1007,12 +1008,13 @@ async fn an_agent_reads_the_journal_of_another_run() {
     let agent = Caller::Agent(Some(("flow-12", "1-write")));
 
     // flow-13 is under way, at its second task, and flow-14 comes to its end.
-    for (name, conversation, task, then) in [
-        ("flow-13", "1-write", "write", ("Read", "working")),
-        ("flow-14", "1-write", "write", ("Read", "working")),
-        ("flow-14", "2-read", "read", ("End", "ended")),
+    for (name, worktree, conversation, task, then) in [
+        ("flow-13", "other", "1-write", "write", ("Read", "working")),
+        ("flow-14", "third", "1-write", "write", ("Read", "working")),
+        ("flow-14", "third", "2-read", "read", ("End", "ended")),
     ] {
-        let done = place.report(task, "done", finding(&format!("{task} of {name}")));
+        let points = finding(&format!("{task} of {name}"));
+        let done = place.report_in(worktree, task, "done", points);
 
         flow.call(
             Caller::Agent(Some((name, conversation))),
@@ -1108,6 +1110,127 @@ async fn an_agent_reads_the_journal_of_another_run() {
         flow.call(agent, "task_journal", json!({"to": 99})).await,
         Ok(json!({"entries": own}))
     );
+}
+
+/// A workflow whose prompt names the earlier runs of its subject.
+const EARLIER: &str = r#"
+description = "Writes once."
+first = "Write"
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+
+[state.Write]
+do = "write"
+next = [{ id = "W", to = "End" }]
+
+[state.End]
+"#;
+
+/// Starts a run of `EARLIER` on `repo` and `subject`, in the new worktree `worktree`, and takes it to its end: its
+/// name, and the prompt of its task.
+async fn through(
+    flow: &Flow,
+    place: &Place,
+    repo: &str,
+    subject: &str,
+    worktree: &str,
+) -> (String, String) {
+    fs::create_dir(place.path(worktree)).expect("a folder");
+    place.repository(worktree);
+
+    let new = json!({"body": {
+        "workflow": "earlier", "repo": repo, "subject": subject, "brief": subject,
+        "worktree": place.path(worktree),
+    }});
+    let started = flow
+        .call(Caller::Maintainer, "runs_start", new)
+        .await
+        .expect("it is taken");
+    let name = started["name"].as_str().expect("its name").to_owned();
+
+    wait_for(flow, &name, "Write", "working").await;
+
+    let prompt = fs::read_to_string(place.path(&format!("runs/{name}/prompts/1-write.md")));
+    let done = place.report_in(worktree, "write", "done", json!([]));
+
+    flow.call(Caller::Agent(Some((&name, "1-write"))), "task_report", done)
+        .await
+        .expect("it is taken");
+    wait_for(flow, &name, "End", "ended").await;
+
+    (name, prompt.expect("the prompt"))
+}
+
+/// A run gives its prompts the names of the earlier runs of its repository and subject, oldest first, a cleaned one by
+/// its folder in `cleaned/`, which `task_journal` reads.
+#[tokio::test]
+async fn a_run_names_the_earlier_runs_of_its_subject() {
+    let place = Place::new();
+
+    fs::create_dir(place.path("workflows/earlier")).expect("a folder");
+    fs::write(place.path("workflows/earlier/workflow.toml"), EARLIER).expect("it writes");
+    fs::write(
+        place.path("workflows/earlier/write.md"),
+        "Earlier: {{run.earlier}}",
+    )
+    .expect("it writes");
+
+    let flow = place.serve().await;
+    let (first, prompt) = through(&flow, &place, "4thlabs/flow", "#12", "w1").await;
+
+    assert_eq!(
+        (first.as_str(), prompt.as_str()),
+        ("flow-12", "Earlier: []")
+    );
+
+    let (second, prompt) = through(&flow, &place, "4thlabs/flow", "#12", "w2").await;
+
+    assert_eq!(
+        (second.as_str(), prompt.as_str()),
+        ("flow-12-2", r#"Earlier: ["flow-12"]"#)
+    );
+
+    let cleaned = flow
+        .call(Caller::Maintainer, "runs_clean", json!({"run": "flow-12"}))
+        .await
+        .expect("it is cleaned");
+
+    assert!(
+        cleaned
+            .as_str()
+            .is_some_and(|folder| folder.ends_with("cleaned/flow-12")),
+        "{cleaned}"
+    );
+
+    // The third is told of both, the cleaned one too, and reads its journal by that name.
+    let (third, prompt) = through(&flow, &place, "4thlabs/flow", "#12", "w3").await;
+
+    assert_eq!(
+        (third.as_str(), prompt.as_str()),
+        ("flow-12-3", r#"Earlier: ["flow-12","flow-12-2"]"#)
+    );
+
+    let agent = Caller::Agent(Some(("flow-12-3", "1-write")));
+    let read = json!({"run": "flow-12", "to": 99});
+
+    assert_eq!(
+        flow.call(agent, "task_journal", read).await,
+        Ok(json!({"entries": written(&place, "cleaned/flow-12")}))
+    );
+
+    // Another subject, or the same subject of another repository, has no earlier run.
+    for (repo, subject, worktree) in [
+        ("4thlabs/flow", "#13", "w4"),
+        ("4thlabs/other", "#12", "w5"),
+    ] {
+        let (_, prompt) = through(&flow, &place, repo, subject, worktree).await;
+
+        assert_eq!(prompt, "Earlier: []", "{repo} {subject}");
+    }
 }
 
 /// A workflow whose task has a name that is not ASCII, as a header cannot hold it.

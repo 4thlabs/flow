@@ -324,8 +324,13 @@ What the maintainer said: {{all.maintainer}}
 
 - Between `{{` and `}}` is a CEL expression, with the same names and `let` as the guards. A new value is a new `let`, with no Rust.
 - `run` holds what only flow knows: `repo`, `subject` (the short name of the run), `brief` (what the maintainer asks),
-  `worktree`, `branch`, `head`, `scratch` (a new folder), `language` (the maintainer's) and `stateless`. Only a prompt
-  reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
+  `worktree`, `branch`, `head`, `scratch` (a new folder), `language` (the maintainer's), `stateless` and `earlier`.
+  Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
+- **`run.earlier` names the earlier runs of the same repository and subject**, oldest first, the cleaned ones too, as
+  `task_journal` and `runs_journal` take them: a run of the list by its name, a cleaned one by its folder in
+  `cleaned/`. It is `[]` for the first run of a subject. flow finds them when it puts the run in the queue, and keeps
+  them with it. The engine only gives the names: what an agent reads there is the prompt's to say, such as
+  `Earlier runs, to read with task_journal: {{ size(run.earlier) > 0 ? run.earlier : 'none' }}.`
 - **`run.stateless` is true when the task starts in a new conversation**, which knows nothing of the run: its agent is
   `stateless`, or flow has no id of the conversation that it kept. Else the task goes to a conversation that has done
   the earlier ones, and its prompt need not give them again: so it is for an agent whose process ended, and which a new

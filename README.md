@@ -270,7 +270,8 @@ keys.detail = "text?: What shows it."
 - **`[points]` declares the kinds of points**, with their keys and what they mean: flow tells the agents, and refuses
   any other. `question` is flow's own.
 - **A prompt is a text with the same expressions**, between `{{` and `}}`: `Fix this in {{run.worktree}}: {{last.check.points('finding')}}`, as the last report of
-  `check` is in `last.check`.
+  `check` is in `last.check`. `run` holds what only flow knows, such as `run.worktree`, and `run.earlier` the names of
+  the earlier runs of the same repository and subject, oldest first, which `task_journal` reads.
 - **An agent asks you by its report**, when its prompt says to ask. No state is needed for it.
 - **An agent may ask another task**, when its task says so with `asks`, as `write = { ..., asks = { check = 2 } }`: it
   reports `needs_answer`, flow starts that task with the question, and gives its report to the agent that asked, which

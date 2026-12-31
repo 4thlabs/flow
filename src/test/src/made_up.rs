@@ -117,5 +117,6 @@ pub fn run() -> Facts {
         scratch: "/tmp/s".to_owned(),
         language: "French".to_owned(),
         stateless: true,
+        earlier: Vec::new(),
     }
 }

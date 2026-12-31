@@ -169,6 +169,10 @@ struct Kept<S> {
     /// have left an agent that flow does not know: it is found and stopped before any other start or stop.
     #[serde(default)]
     starting: Option<Starting>,
+    /// The names of the earlier runs of its repository and subject, oldest first, as the prompts read them. A run kept
+    /// before flow gave them has none.
+    #[serde(default)]
+    earlier: Vec<String>,
 }
 
 /// A start of an agent, under way.
@@ -200,7 +204,7 @@ struct Talk<S> {
 
 impl<R: Runner> Run<R> {
     /// Makes a run in `folder`, which is created, with one of the workflows of the folder `workflows`. It is in the queue
-    /// until [`Run::launch`].
+    /// until [`Run::launch`]. `earlier` names the earlier runs of its repository and subject, which its prompts read.
     ///
     /// # Errors
     ///
@@ -210,6 +214,7 @@ impl<R: Runner> Run<R> {
         workflows: &Path,
         folder: PathBuf,
         mut opening: Opening,
+        earlier: Vec<String>,
     ) -> Result<Self, RunError> {
         let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
         let loaded = load(&workflows, &opening.workflow).await?;
@@ -245,6 +250,7 @@ impl<R: Runner> Run<R> {
             sessions: BTreeMap::new(),
             conversations: BTreeMap::new(),
             starting: None,
+            earlier,
         };
         let run = Self {
             runner,
@@ -1373,6 +1379,7 @@ impl<R: Runner> Run<R> {
             scratch: scratch.display().to_string(),
             language: opening.language.clone(),
             stateless,
+            earlier: self.kept.earlier.clone(),
         };
         let (prompt, workflow) = (&self.loaded().prompts[task], &self.loaded().workflow);
 

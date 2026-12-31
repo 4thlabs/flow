@@ -179,6 +179,7 @@ impl Object {
                 "repo" | "subject" | "brief" | "worktree" | "branch" | "head" | "scratch"
                 | "language" | "stateless",
             ) => Some(Shape::Value),
+            (Self::Run, "earlier") => Some(Shape::List(Box::new(Shape::Value))),
             _ => None,
         }
     }

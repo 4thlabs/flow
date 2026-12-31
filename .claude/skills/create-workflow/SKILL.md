@@ -89,6 +89,9 @@ In the prompts:
 - **An agent knows only its prompt**, the files of its `system` and its worktree. What another one found goes in with
   `{{ }}`. One that is not `stateless` can lose its conversation: its prompt gives the last report of its task when
   `run.stateless`, such as `{{ run.stateless ? last.write : [] }}`.
+- **A run on a subject that had others gets their names in `run.earlier`**, oldest first, the cleaned ones too, as
+  `task_journal` takes them with `run`. flow only gives the names: the prompt of the task that starts the work says
+  what to read there, such as what an earlier run did or left open.
 - **Keep the prompt short: it has 120 KiB at most.** Give the last report of a task, and the points still open. Never
   give every report of the run, nor every point: the prompt would grow at each step. The agent reads the rest in the
   journal, with the tool `task_journal`, which the prompt names.

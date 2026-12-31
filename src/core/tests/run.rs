@@ -411,7 +411,14 @@ impl Place {
     async fn start(&self, stage: &Stage) -> Result<Run<Stage>, RunError> {
         let opening = self.opening();
 
-        let run = Run::create(stage.clone(), self.0.path(), self.path("run"), opening).await;
+        let run = Run::create(
+            stage.clone(),
+            self.0.path(),
+            self.path("run"),
+            opening,
+            Vec::new(),
+        )
+        .await;
         let mut run = run?;
 
         run.launch().await?;
@@ -1001,7 +1008,14 @@ async fn a_process_that_a_cut_resume_left_is_stopped_before_the_next() {
 async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1030,7 +1044,14 @@ async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
 async fn a_stop_stops_the_process_that_a_cut_start_left() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1050,7 +1071,14 @@ async fn a_stop_stops_the_process_that_a_cut_start_left() {
 async fn a_run_whose_cut_start_lost_its_worktree_is_stopped() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1635,7 +1663,14 @@ async fn a_relative_folder_is_made_absolute() {
         worktree: Some(relative("worktree")),
         language: "French".to_owned(),
     };
-    let run = Run::create(stage.clone(), place.0.path(), relative("run"), opening).await;
+    let run = Run::create(
+        stage.clone(),
+        place.0.path(),
+        relative("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
 
     let mut run = run.expect("it is made");
 
@@ -3293,7 +3328,14 @@ async fn a_worktree_that_is_gone_is_not_made_again() {
         (scene.worktree, scene.is_dirty) = (Some(place.path("worktree")), true);
     }
 
-    let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let run = Run::create(
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+        Vec::new(),
+    )
+    .await;
     let mut run = run.expect("it is made");
 
     run.launch().await.expect("it starts");
