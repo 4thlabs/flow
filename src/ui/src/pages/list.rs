@@ -7,18 +7,14 @@ use crate::runs::grouped;
 use crate::store::{self, Feed};
 use crate::theme::colour;
 
-/// The runs that `search` finds, in their groups, each a card that a press opens.
-pub(crate) fn list(search: Signal<String>) -> impl IntoElement {
+/// The runs that `search` finds, in their groups, each a card that a press opens. The shell gives it its width.
+pub(crate) fn list(search: Signal<String>) -> View {
     let quiet = colour(|theme| theme.quiet);
     let groups = move || grouped(&store::runs(), &search.get());
 
     view()
         .test_id("runs")
         .label("Runs")
-        .basis(px(290.0))
-        .flex_grow(1.0)
-        .flex_shrink(1.0)
-        .min_w(px(0.0))
         .px(px(16.0))
         .pt(px(20.0))
         .pb(px(28.0))

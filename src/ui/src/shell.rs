@@ -9,6 +9,11 @@ use crate::components::{places, search, stream};
 use crate::pages::{list, run};
 use crate::theme::colour;
 
+/// The width that the list of the runs takes, and the one that the open run takes beside it: the row holds both on a
+/// window as wide as both, and wraps the run below the runs on a narrower one.
+const LIST: f32 = 290.0;
+const RUN: f32 = 640.0;
+
 /// The shell, on what the store holds. Nothing in it changes flow: opening a run only reads, so all of it works while
 /// the stream is lost.
 pub(crate) fn shell() -> impl IntoElement {
@@ -41,20 +46,30 @@ pub(crate) fn shell() -> impl IntoElement {
         )
         .child(stream())
         // On a narrow screen the run comes below the runs, so the two scroll together. The row grows to the window's
-        // height at least, and its lines stretch to it, as a wrapping row of CSS does: the column of the runs and its
-        // line reach the bottom.
+        // height at least. Side by side, their line stretches to it, as a wrapping row of CSS does, so that the column
+        // of the runs and its line reach the bottom; one above the other, each line keeps its height, so that the run
+        // comes just below the runs.
         .child(
             scroll().flex_1().child(
                 view()
                     .flex_grow(1.0)
                     .flex_row()
                     .flex_wrap()
-                    .content_stretch()
+                    .style_when(
+                        move || window().width >= px(LIST + RUN),
+                        |style| style.content_stretch(),
+                    )
                     .items_stretch()
-                    .child(list(typed))
+                    .child(
+                        list(typed)
+                            .basis(px(LIST))
+                            .flex_grow(1.0)
+                            .flex_shrink(1.0)
+                            .min_w(px(0.0)),
+                    )
                     .child(
                         view()
-                            .basis(px(640.0))
+                            .basis(px(RUN))
                             .flex_grow(999.0)
                             .flex_shrink(1.0)
                             .min_w(px(0.0))

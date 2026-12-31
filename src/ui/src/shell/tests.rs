@@ -273,6 +273,31 @@ fn the_column_of_the_runs_reaches_the_bottom_of_the_window() -> Result<(), Strin
     Ok(())
 }
 
+#[test]
+fn on_a_narrow_screen_the_open_run_comes_just_below_the_runs() -> Result<(), String> {
+    let few = vec![
+        run("flow-2", "#2", Status::Working),
+        run("flow-3", "#3", Status::Asking),
+    ];
+    let mut app = start(SceneProps {
+        runs: few,
+        feed: Feed::Live,
+        ..SceneProps::default()
+    });
+
+    app.set_viewport(size(px(480.0), px(900.0)))?;
+    app.wait_for("text:flow-2")?;
+
+    let (runs, open) = layouts(&app)?;
+    let last = app.screen().layout("label:flow-2, write, at work")?;
+    let last = last.ok_or("no card flow-2")?.bounds;
+
+    // The list ends below its last card by its own padding, 28 points, and the open run begins there.
+    assert_eq!(runs.bottom(), last.bottom() + px(28.0), "{runs:?} {last:?}");
+    assert_eq!(open.origin.y, runs.bottom(), "{runs:?} {open:?}");
+    Ok(())
+}
+
 /// Where the runs and the open run are.
 fn layouts(app: &Headless) -> Result<(Bounds<Points>, Bounds<Points>), String> {
     let bounds = |selector: &str| {
