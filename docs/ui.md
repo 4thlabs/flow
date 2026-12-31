@@ -41,6 +41,8 @@ Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers the
 - **Beside them**: the place of the open run. It shows the subject of the run as its title, then its repository, its
   workflow, its state and what it does there. With no run open, it says `Open a run to see it here.` A run that leaves
   the list closes.
+- **Under the heading**: the map of the run's workflow, once the UI knows the workflow. It is drawn again only when
+  the workflow of the open run changes. The map of a workflow alone, with no run, is the same component.
 - **On a narrow screen**, narrower than the runs and the open run side by side, the runs come first, then the open
   run just below them, and both scroll. On a wide one, the column of the runs and its line reach the bottom of the
   window.
@@ -78,6 +80,22 @@ opens, `flow_ui::launched_with` gives the UI its client, so it never asks for a 
 - **On another flow**, `flow window --server <url>`: the client of that address, with the token from the file of
   `--token-file`, else from the variable `FLOW_TOKEN`. It holds no runs and opens no address. A refused token, or a
   flow that does not answer, is said on the line of the stream, and the window calls again.
+
+## The map
+
+The map draws what `flow_map::lay_out` gives. The UI measures each text first, in the font of the UI, and lays the
+map out again once the font is registered.
+
+- **Its states are stations**: a pill in `text`, with its name in `ground`, 17 px at the weight 800.
+- **Its ways out are lines** with round corners: on the main line and above it in `track`, 10 px wide; below it, the
+  ways back, in `track` drawn toward `attention`, 7 px wide.
+- **The tasks that a state may ask are stops** on the left of its station: a box in `panel`, with an inner edge in
+  `edge` and its name in `quiet`, 15 px at the weight 700. A dotted line in `edge` ties it to its station.
+- **It is drawn at its full size, never scaled**: when it is wider than its place, on a phone or for a long workflow,
+  it scrolls sideways.
+- **A screen reader reads it in words**, the words that `lay_out` gives: the drawing is one image with them as its
+  label, and the stops are hidden from it, as the words say them.
+- **A workflow that cannot be laid out** shows why, in `quiet`, in place of its map.
 
 ## The theme
 
@@ -134,13 +152,19 @@ src/ui/
                       by side or one above the other
   src/pages/          the panes, one file each: `list.rs`, the runs in their groups; `run.rs`, the open run;
                       `token.rs`, the page that asks for the token
-  src/components/     what two places share: the search, the places, the line of the stream, the card of a run
+  src/components/     what two places share: the search, the places, the line of the stream, the card of a run, and
+                      the map of a workflow
+  src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
+                      `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
+                      `drawing.rs`, its lines and its ties on a canvas
+  src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says,
                       and its age
-  src/store.rs        what the stream feeds, and the run open, read and changed through its functions
+  src/store.rs        what the stream feeds, the runs and their workflows, and the run open, read and changed
+                      through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name
   src/fonts.rs        the fonts, registered as the UI starts
-  src/scene.rs        what the tests mount: made-up runs, and the shell on them
+  src/scene.rs        what the tests mount: made-up runs and workflows, and the shell on them, or a map alone
 ```
 
 Where a new part goes:
@@ -167,6 +191,8 @@ cargo test -p flow-ui
 
 `scene::Scene` provides flow's theme, gives the store made-up runs, the places and where the stream is, then draws the
 shell. Given other runs, it draws a button `Change the runs` too, which gives them to the store as the stream would.
+Given a workflow `alone`, it draws its map in place of the shell. The made-up workflows are `scene::workflow`, which
+the made-up runs follow, and `scene::row`, states in a row.
 `scene::start` mounts it at the size of the mock-up, 1440 by 1080, and the test presses, types and reads what is on the
 screen. Every made-up run comes from the one function `scene::run`. `tests/app.rs` mounts the root itself, with no flow
 to call.
@@ -184,11 +210,11 @@ cargo test -p flow-server --test page
 of its own, as the client the UI is launched with is a static. Neither needs GTK: they mount the UI on the headless
 engine.
 
-The code for the web is linked with this lint, without `--all-targets`, as nsh's headless engine is not built for the
-web:
+The code for the web is linked with this lint, with flow-map, which the UI draws, and without `--all-targets`, as
+nsh's headless engine is not built for the web:
 
 ```bash
-cargo clippy -p flow-ui --target wasm32-unknown-unknown --locked -- -D warnings
+cargo clippy -p flow-ui -p flow-map --target wasm32-unknown-unknown --locked -- -D warnings
 ```
 
 To work on it, `cargo quoll dev`, from the root, starts a flow with `src/ui/dev.toml`, on 4172, beside a flow on 4170:

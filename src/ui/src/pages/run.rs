@@ -1,5 +1,7 @@
 //! The open run, beside the runs. The heading that a run alone gives is here: what an open run shows beyond it comes
-//! below.
+//! below, each part in a file of its own in `run/`.
+
+mod map;
 
 use flow_api::Run;
 use nsh_core::LineHeight;
@@ -23,6 +25,7 @@ pub(crate) fn run() -> impl IntoElement {
                 .text_color(quiet)
                 .into_element(),
         }))
+        .child(map::map())
 }
 
 /// The subject of the run, then where it is and what it does there.

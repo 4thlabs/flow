@@ -109,7 +109,7 @@ jobs:
           name: page
           path: web/dist
 
-  # The UI, in src/ui: its code for the web, linted, then its page, which nsh's CLI builds, kept as the artifact
+  # The UI, in src/ui: its code for the web and that of flow-map, linted, then its page, which nsh's CLI builds, kept as the artifact
   # `ui-page` for who wants to open it. The UI has no window of its own yet, so nothing here links GTK.
   ui:
     name: the UI for the web
@@ -141,8 +141,9 @@ jobs:
           echo "$NSH_SHA256  nsh-linux-x86_64.tar.gz" | sha256sum -c
           tar -xzf nsh-linux-x86_64.tar.gz
           echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
-      # Without `--all-targets`: nsh's headless engine, which the tests run on, is not built for the web.
-      - run: cargo clippy -p flow-ui --target wasm32-unknown-unknown --locked -- -D warnings
+      # flow-map too, which the UI draws, so that the layout is linted for the web. Without `--all-targets`: nsh's
+      # headless engine, which the tests run on, is not built for the web.
+      - run: cargo clippy -p flow-ui -p flow-map --target wasm32-unknown-unknown --locked -- -D warnings
       # The version of Cargo.toml, which flow-ui inherits from the workspace: nsh.json writes none.
       - run: |
           version="$(cargo metadata --no-deps --format-version 1 --locked | jq -r '.packages[] | select(.name == "flow-ui") | .version')"
