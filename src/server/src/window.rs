@@ -74,7 +74,22 @@ fn local(
     let flow = runtime.block_on(async { Flow::open(Settings::read(settings)?).await })?;
     let api = flow.local(runtime.handle().clone())?;
     let (stop, stopped) = watch::channel(false);
-    let served = runtime.spawn(flow.serve(Some(stopped)));
+    let closed = stopped.clone();
+    let served = runtime.spawn(async move {
+        let served = flow.serve(Some(stopped)).await;
+
+        // Ctrl-C or SIGTERM stopped flow, which has closed its runs, while the window is open: the window goes with
+        // it, as a program does on Ctrl-C.
+        if !*closed.borrow() {
+            if let Err(error) = &served {
+                tracing::error!("{error:#}");
+            }
+
+            std::process::exit(i32::from(served.is_err()));
+        }
+
+        served
+    });
     let shown = open(api);
 
     stop.send_replace(true);

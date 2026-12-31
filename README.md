@@ -87,8 +87,8 @@ tests a workflow, `flow token` makes the token, and `flow window` opens the UI i
 - **The server**: `flow serve flow.toml` serves the runs, their tools and, with `page`, the page, at the address of
   `listen`. It runs on a machine with no display.
 - **The window, on its own flow**: `flow window flow.toml` opens the UI in a window, and serves the runs as
-  `flow serve` does, to the agents and their tools too, until the window is closed. Then flow stops, and the agents go
-  on without it. The window has a token of its own, made at each start: it asks for none.
+  `flow serve` does, to the agents and their tools too, until the window is closed, or Ctrl-C or `SIGTERM` comes,
+  which close it too. Then flow stops, and the agents go on without it. The window has a token of its own, made at each start: it asks for none.
 - **The window, on another flow**: `flow window --server http://127.0.0.1:4170` opens the UI on a flow that runs
   elsewhere, with its token, from the file of `--token-file`, or else from the variable `FLOW_TOKEN`: never on the
   command line. Its runs, their lock and their addresses are that flow's. A wrong token, or a flow that does not

@@ -124,12 +124,12 @@ impl Flow {
     }
 
     /// Serves the runs until flow is told to stop, then closes them, and only then lets another flow have them. The
-    /// agents go on without it, and it finds them again at its next start. With no `stop`, Ctrl-C and `SIGTERM` stop
-    /// it; else `stop` does, once it is `true` or its sender is dropped, as when the window of the process closes.
+    /// agents go on without it, and it finds them again at its next start. Ctrl-C and `SIGTERM` stop it, and so does
+    /// `stop` when it is given, once it is `true` or its sender is dropped, as when the window of the process closes.
     ///
     /// # Errors
     ///
-    /// When an address can no longer be served.
+    /// When the signals cannot be waited for, or an address can no longer be served.
     pub async fn serve(self, stop: Option<watch::Receiver<bool>>) -> anyhow::Result<()> {
         let Self {
             app: _,
@@ -141,6 +141,11 @@ impl Flow {
             page,
             lock,
         } = self;
+        // quoll waits on a stop in the place of the signals: they are waited for here too, from now on.
+        let stop = match stop {
+            Some(stop) => Some(or_signalled(stop)?),
+            None => None,
+        };
         let server = || {
             let server = match &page {
                 Some(page) => crate::server().page(page),
@@ -184,6 +189,51 @@ impl Flow {
         served?;
         Ok(())
     }
+}
+
+/// What stops flow: `stop`, or Ctrl-C or `SIGTERM`, whichever comes first. The signals are taken at once, before the
+/// servers start: one that comes while they start is not lost.
+fn or_signalled(mut stop: watch::Receiver<bool>) -> anyhow::Result<watch::Receiver<bool>> {
+    let signalled = signalled().context("flow cannot wait for Ctrl-C and SIGTERM")?;
+    let (tell, told) = watch::channel(false);
+
+    tokio::spawn(async move {
+        tokio::select! {
+            // A sender dropped stops it too: an error of the wait is a stop.
+            _ = stop.wait_for(|stop| *stop) => {}
+            () = signalled => tracing::info!("flow stops, as it was told to by a signal"),
+        }
+
+        tell.send_replace(true);
+    });
+
+    Ok(told)
+}
+
+/// Ctrl-C and `SIGTERM`, the first of them, as quoll stops a server on.
+#[cfg(unix)]
+fn signalled() -> std::io::Result<impl Future<Output = ()>> {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let mut interrupt = signal(SignalKind::interrupt())?;
+    let mut terminate = signal(SignalKind::terminate())?;
+
+    Ok(async move {
+        tokio::select! {
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
+        }
+    })
+}
+
+/// Ctrl-C, as quoll stops a server on.
+#[cfg(not(unix))]
+fn signalled() -> std::io::Result<impl Future<Output = ()>> {
+    let mut ctrl_c = tokio::signal::windows::ctrl_c()?;
+
+    Ok(async move {
+        ctrl_c.recv().await;
+    })
 }
 
 /// Locks the file [`LOCK`] of `folder`, which is created when it is not there, for one flow at a time: it is a file, and

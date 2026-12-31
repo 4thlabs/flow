@@ -72,7 +72,8 @@ opens, `flow_ui::launched_with` gives the UI its client, so it never asks for a 
 - **On its own flow**, `flow window <settings>`: `Flow::open` takes the runs of the settings, and their lock, as
   `flow serve` does. `Flow::local` serves the routes of the UI in the process, with quoll's `in_process_on`, on the
   runtime of flow, behind a token that it makes at each start; the window calls them with no port. flow serves its
-  addresses too, for the agents, until the window is closed: then it stops as on Ctrl-C, and closes its runs.
+  addresses too, for the agents, until the window is closed: then it stops as on Ctrl-C, and closes its runs. Ctrl-C
+  and `SIGTERM` stop it too, as they stop `flow serve`: it closes its runs, and the window goes with it.
 - **On another flow**, `flow window --server <url>`: the client of that address, with the token from the file of
   `--token-file`, else from the variable `FLOW_TOKEN`. It holds no runs and opens no address. A refused token, or a
   flow that does not answer, is said on the line of the stream, and the window calls again.

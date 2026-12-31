@@ -40,6 +40,10 @@ name = "window"
 [[test]]
 name = "remote"
 
+# A flow with a stop, as a window holds it, which ends on SIGTERM: a process of its own, which the test sends it to.
+[[test]]
+name = "signal"
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", default-features = false }
@@ -66,7 +70,8 @@ serde = { version = "1", default-features = false, features = ["derive", "std"] 
 sha2 = { version = "0.11", default-features = false }
 # The token of flow, compared in constant time.
 subtle = { version = "2", default-features = false }
-tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "sync"] }
+# `signal`: Ctrl-C and SIGTERM, which stop the flow of a window too.
+tokio = { version = "1", default-features = false, features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
 # The settings.
 toml = { version = "1", default-features = false, features = ["parse", "serde", "std"] }
 # What a browser writes of an origin, which each one of the settings' `origins` must be.
