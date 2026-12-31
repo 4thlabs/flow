@@ -233,12 +233,14 @@ impl Runner for Orca {
         let Err(why) = self.begun(&terminal).await else {
             return Ok(terminal);
         };
-        let stopped = match self.stop(&terminal).await {
-            Ok(()) => String::new(),
-            Err(error) => format!("; and it may still be there: {error}"),
-        };
 
-        Err(RunnerError::Start(format!("{why}{stopped}")))
+        // A start error says that the agent does not run.
+        match self.stop(&terminal).await {
+            Ok(()) => Err(RunnerError::Start(why)),
+            Err(error) => Err(RunnerError::NoAnswer(format!(
+                "the agent did not start: {why}; and it may still be there: {error}"
+            ))),
+        }
     }
 
     async fn send(&self, terminal: &Terminal, text: &str) -> Result<(), RunnerError> {

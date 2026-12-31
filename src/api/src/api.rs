@@ -51,8 +51,8 @@ quoll::api! {
         GET "/runs" => list() -> Vec<Run>;
         /// A run, with the last report of its agents and the questions that wait for the maintainer.
         GET "/runs/{run}" => show(run: String) -> RunDetail;
-        /// The journal of a run, under way, ended or cleaned: every report of its agents and every message of the
-        /// maintainer, in order, as flow wrote them, with `at`, the time flow wrote each one, when it has one. It
+        /// The journal of a run, under way, ended or cleaned: every report of its agents, every message of the
+        /// maintainer, and each conversation of an agent that was lost, in order, as flow wrote them, with `at`, the time flow wrote each one, when it has one. It
         /// summarizes nothing. With `points`, a kind of point such as `question`, it gives only the reports that hold
         /// points of that kind, each with those points only, over the whole run. A cleaned run is named as `runs_clean`
         /// named its folder: the last part of the folder that it gave.

@@ -272,6 +272,32 @@ async fn an_agent_that_does_not_begin_is_stopped() {
     }
 }
 
+/// It may have started all the same: a start error would say that it does not run.
+#[tokio::test]
+async fn an_agent_that_does_not_begin_nor_stop_may_be_there() {
+    let desk = Desk::new();
+
+    desk.answers(
+        "agent-list",
+        r#"{"result": {"agents": [{"paneKey": "pane", "state": "waiting"}]}}"#,
+    );
+    desk.answers(
+        "terminal-wait",
+        r#"{"result": {"wait": {"satisfied": false}}}"#,
+    );
+
+    let error = desk.start("it's.md").await.expect_err("it may be there");
+
+    assert_eq!(
+        error,
+        RunnerError::NoAnswer(
+            "the agent did not start: it asks something in its terminal: what it shows; and it may still be there: \
+             the agent has not ended"
+                .to_owned()
+        )
+    );
+}
+
 #[tokio::test]
 async fn an_agent_that_ended_is_seen() {
     let desk = Desk::new();
@@ -665,4 +691,54 @@ async fn a_claude_in_orca_goes_on_with_its_conversation() {
     stopped.expect("it stops");
     ended.expect("it tells");
     assert_eq!(again, format!("/{word}"));
+}
+
+#[tokio::test]
+#[ignore = "it starts a Claude in the real Orca, from a worktree that Orca knows"]
+async fn a_claude_in_orca_does_not_go_on_with_a_conversation_that_it_does_not_have() {
+    let program = std::env::var("ORCA_CLI_COMMAND").unwrap_or_else(|_| "orca".to_owned());
+    let orca = Orca::new(&program, TOOLS, TURNS);
+    let desk = Desk::new();
+    let worktree = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
+    let worktree = worktree.expect("the worktree");
+    // Its own, as the other tests may start agents in the worktree at the same time.
+    let title = format!("flow test {}", Uuid::new_v4().simple());
+
+    fs::write(desk.path("prompt.md"), "Stop.").expect("it writes");
+
+    let start = Start {
+        run: "flow-12",
+        title: &title,
+        conversation: "1-code",
+        id: Uuid::new_v4(),
+        resume: true,
+        worktree,
+        agent: &desk.agent,
+        system: Some(&desk.path("system.md")),
+        prompt: &desk.path("prompt.md"),
+    };
+    let started = orca.start(start).await;
+
+    // A terminal left by a start that went wrong is closed before the checks.
+    if let Ok(terminal) = &started {
+        orca.stop(terminal).await.expect("it stops");
+    }
+
+    let listed = Command::new(&program)
+        .args(["terminal", "list", "--json"])
+        .arg(format!("--worktree=path:{}", worktree.display()))
+        .output()
+        .expect("orca runs");
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).expect("JSON");
+    let terminals = listed["result"]["terminals"].as_array().cloned();
+    let terminals = terminals.expect("the terminals");
+    let left = terminals
+        .iter()
+        .filter(|terminal| terminal["title"] == title.as_str());
+
+    assert!(
+        matches!(&started, Err(RunnerError::Start(_))),
+        "{started:?}"
+    );
+    assert_eq!(left.count(), 0, "{terminals:?}");
 }

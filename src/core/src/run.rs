@@ -1111,6 +1111,9 @@ impl<R: Runner> Run<R> {
     /// conversation, which a new process goes on with, when the agent keeps it; else to a new conversation, which reads
     /// the prompt of `task`, then `first`. The prompt is filled for a new conversation only.
     ///
+    /// A conversation that cannot be taken on again, as its program no longer has it, is lost: a new one begins, and the
+    /// journal says so. Only once the runner says that the agent did not start, as it would else run twice.
+    ///
     /// No agent runs twice: a new process starts only once the last one has ended, as `is_there` says.
     async fn reach(
         &mut self,
@@ -1119,27 +1122,41 @@ impl<R: Runner> Run<R> {
         is_there: bool,
         first: Option<&str>,
     ) -> Result<(), RunError> {
-        if is_there && let Some(first) = first {
-            return self.send(&self.kept.sessions[agent], first).await;
-        }
-
-        let resumed = self.resumable(agent).filter(|_| !is_there);
-        let goes_on = is_there || resumed.is_some();
-        let name = format!("{}-{task}", self.journal().entries().len() + 1);
-        let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
-        let prompt = self.folder.join("prompts").join(format!("{name}.md"));
-        let text = match first {
-            Some(first) if goes_on => first.to_owned(),
-            Some(first) => format!("{}\n\n{first}", self.fill(task, &scratch, true).await?),
-            None => self.fill(task, &scratch, !goes_on).await?,
-        };
-
-        write(&prompt, &text).await?;
-
         if is_there {
+            let text = match first {
+                Some(first) => first.to_owned(),
+                None => self.prompt(task, None, true).await?.2,
+            };
+
             return self.send(&self.kept.sessions[agent], &text).await;
         }
 
+        let Some(id) = self.resumable(agent) else {
+            return self.start(task, agent, first, None).await;
+        };
+
+        match self.start(task, agent, first, Some(id)).await {
+            Err(RunError::Runner(error @ RunnerError::Start(_))) => {
+                self.start(task, agent, first, None).await?;
+
+                let why = error.to_string();
+
+                self.push(agent.to_owned(), What::Lost { why }).await
+            }
+            started => started,
+        }
+    }
+
+    /// Starts a process of `agent`, whose first prompt is `first`, or else the prompt of `task`: in the conversation
+    /// `resumed`, or else in a new one, which reads the prompt of `task`, then `first`.
+    async fn start(
+        &mut self,
+        task: &str,
+        agent: &str,
+        first: Option<&str>,
+        resumed: Option<Uuid>,
+    ) -> Result<(), RunError> {
+        let (name, prompt, _) = self.prompt(task, first, resumed.is_some()).await?;
         let system = &self.loaded().systems[agent];
         let file = self.folder.join("systems").join(format!("{agent}.md"));
 
@@ -1171,6 +1188,28 @@ impl<R: Runner> Run<R> {
             .sessions
             .insert(agent.to_owned(), Talk { name, session });
         Ok(())
+    }
+
+    /// Writes the prompt of a try of `task`, with a folder of its own: `first`, or else the prompt of `task`, to a
+    /// conversation that `goes_on`; else the prompt of `task`, filled for a new conversation, then `first`. Gives the name
+    /// of the conversation of the try, its file, and its text.
+    async fn prompt(
+        &self,
+        task: &str,
+        first: Option<&str>,
+        goes_on: bool,
+    ) -> Result<(String, PathBuf, String), RunError> {
+        let name = format!("{}-{task}", self.journal().entries().len() + 1);
+        let (name, scratch) = new_folder(&self.folder.join("scratch"), &name).await?;
+        let file = self.folder.join("prompts").join(format!("{name}.md"));
+        let text = match first {
+            Some(first) if goes_on => first.to_owned(),
+            Some(first) => format!("{}\n\n{first}", self.fill(task, &scratch, true).await?),
+            None => self.fill(task, &scratch, !goes_on).await?,
+        };
+
+        write(&file, &text).await?;
+        Ok((name, file, text))
     }
 
     /// The id of the conversation that a new process of `agent` would go on with: when it keeps it, and flow knows its id.

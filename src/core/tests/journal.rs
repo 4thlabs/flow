@@ -44,6 +44,12 @@ fn restart(state: &str, words: &str) -> What {
     }
 }
 
+fn lost(why: &str) -> What {
+    What::Lost {
+        why: why.to_owned(),
+    }
+}
+
 #[test]
 fn a_journal_is_read_as_it_was_written() {
     let (_folder, path) = folder();
@@ -59,6 +65,7 @@ fn a_journal_is_read_as_it_was_written() {
         ("dev", report("code", Outcome::Done)),
         (MAINTAINER, message("Drop this test.")),
         (MAINTAINER, restart("Review", "Read it again.")),
+        ("dev", lost("the agent did not start: it ended at once")),
     ] {
         journal.push(from, what).expect("it is written");
     }
@@ -84,6 +91,7 @@ fn an_entry_has_the_form_of_the_note() {
     journal
         .push(MAINTAINER, restart("Review", "Read it again."))
         .expect("it is written");
+    journal.push("dev", lost("no")).expect("it is written");
 
     let at = |n: usize| journal.entries()[n].at.clone().expect("a time");
 
@@ -91,9 +99,11 @@ fn an_entry_has_the_form_of_the_note() {
         fs::read_to_string(&path).expect("the file"),
         format!(
             "{{\"n\":1,\"from\":\"maintainer\",\"at\":\"{}\",\"to\":\"dev\",\"words\":\"Drop this test.\"}}\n\
-             {{\"n\":2,\"from\":\"maintainer\",\"at\":\"{}\",\"state\":\"Review\",\"words\":\"Read it again.\"}}\n",
+             {{\"n\":2,\"from\":\"maintainer\",\"at\":\"{}\",\"state\":\"Review\",\"words\":\"Read it again.\"}}\n\
+             {{\"n\":3,\"from\":\"dev\",\"at\":\"{}\",\"why\":\"no\"}}\n",
             at(0),
-            at(1)
+            at(1),
+            at(2)
         )
     );
 }
@@ -223,6 +233,7 @@ fn a_guard_sees_only_the_tasks_that_are_over() {
         ("dev", report("code", Outcome::Failed)),
         ("dev", report("code", Outcome::Done)),
         (MAINTAINER, message("x")),
+        ("dev", lost("x")),
         ("dev", report("fix", Outcome::NothingToDo)),
     ] {
         journal.push(from, what).expect("it is written");
@@ -232,7 +243,7 @@ fn a_guard_sees_only_the_tasks_that_are_over() {
         .map(|(n, report)| (n, report.task.as_str()))
         .collect();
 
-    assert_eq!(seen, [(3, "code"), (5, "fix")]);
+    assert_eq!(seen, [(3, "code"), (6, "fix")]);
 }
 
 #[test]

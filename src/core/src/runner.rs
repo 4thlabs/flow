@@ -50,8 +50,8 @@ pub trait Runner: Clone + Send + Sync + 'static {
     ///
     /// # Errors
     ///
-    /// When one of its files is wrong, or the agent does not begin: it is then stopped. After a
-    /// [`RunnerError::NoAnswer`], it may have started all the same.
+    /// When one of its files is wrong, or the agent does not begin: it is then stopped. A [`RunnerError::Start`] says
+    /// that the agent does not run. After another error, it may have started all the same.
     fn start(
         &self,
         start: Start<'_>,
@@ -143,7 +143,7 @@ pub enum RunnerError {
     },
     /// It gave no answer that flow can read: what was asked may be done or not.
     NoAnswer(String),
-    /// The agent did not start.
+    /// The agent did not start, and does not run: one that may still be there is a [`RunnerError::NoAnswer`].
     Start(String),
 }
 
