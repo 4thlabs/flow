@@ -5,10 +5,12 @@ use flow_api::WorkflowDetail;
 use crate::{
     layout::{Pair, Side},
     off_line::Place,
+    stops::Stops,
 };
 
 /// The map of `workflow` said in words: the main line in order; above it, then below it, its lines, then each state
-/// off it with the states that its ways come from and go to; then the states apart. Each list goes from left to
+/// off it with the states that its ways come from and go to; then the states apart; then each station that asks, with
+/// its `stops` in the order of its asks. Each list goes from left to
 /// right, as the drawing does, after the `centres` of the stations.
 pub(crate) fn words(
     workflow: &WorkflowDetail,
@@ -16,6 +18,7 @@ pub(crate) fn words(
     centres: &[f32],
     pairs: &[Pair],
     sides: &[Side],
+    stops: &[Stops],
 ) -> String {
     let name = |state: usize| workflow.states[state].name.as_str();
     let by_x = |mut states: Vec<usize>| {
@@ -113,6 +116,18 @@ pub(crate) fn words(
             .collect();
 
         text.push_str(&format!(" Apart from the line: {}.", items.join("; ")));
+    }
+
+    for state in by_x((0..place.len()).collect()) {
+        let tasks = &stops[state].tasks;
+
+        if !tasks.is_empty() {
+            text.push_str(&format!(
+                " {} asks {}.",
+                name(state),
+                listed(tasks.iter().map(String::as_str))
+            ));
+        }
     }
 
     text

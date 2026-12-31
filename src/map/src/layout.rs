@@ -7,6 +7,9 @@
 //! of the main line first, then those of the states off it, each from the shortest to the longest, so that nested
 //! lines never cross. Then each state off the line goes beyond every lane over its own width, its lines coming into
 //! its face toward the main line.
+//!
+//! The tasks that the task of a state may ask are stops, in a column on the left of its station, one block with it:
+//! the columns widen the gaps of the row, and the skyline takes their boxes as it takes the lanes.
 
 use std::collections::BTreeMap;
 
@@ -17,11 +20,12 @@ use crate::{
     geometry::{Point, Rect, Size},
     main_line::main_line,
     off_line::{Place, neighbours, places, settle},
+    stops::Stops,
     words::words,
 };
 
 /// How round the corners of the lines are, which the UI draws.
-const RADIUS: f32 = 16.0;
+pub(crate) const RADIUS: f32 = 16.0;
 
 /// The least space between two ports of a face: a line that leaves and comes back to its station turns twice there.
 pub(crate) const PORT_GAP: f32 = 2.0 * RADIUS;
@@ -44,6 +48,8 @@ const LARGEST: f32 = 1e5;
 pub enum Text {
     /// The name of a state, in its station.
     Station,
+    /// The name of a task that the task of a state may ask, in its stop.
+    Stop,
 }
 
 /// A workflow laid out as a metro map.
@@ -57,6 +63,9 @@ pub struct Map {
     pub stations: Vec<Station>,
     /// A line for each pair of states that a way out joins, in the order of the detail.
     pub lines: Vec<Line>,
+    /// A stop for each task that the task of a state may ask, by state in the order of the detail, then in the order
+    /// of its asks.
+    pub stops: Vec<Stop>,
     /// The map in words, for a screen reader.
     pub words: String,
 }
@@ -84,6 +93,20 @@ pub struct Line {
     /// Its path: its two ends, on the faces of its stations, and its corners between, each a right angle that the UI
     /// rounds with the radius of the map.
     pub points: Vec<Point>,
+}
+
+/// A task that the task of a state may ask, beside the station of the state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Stop {
+    /// The state whose task asks.
+    pub state: String,
+    /// The task asked.
+    pub task: String,
+    /// Its box, in a column on the left of the station.
+    pub at: Rect,
+    /// The path that ties it to its station, which the UI draws dotted: from the middle of its right face, straight
+    /// into the left face of the station, or through one corner into a port of its top or bottom face.
+    pub tie: Vec<Point>,
 }
 
 /// Where a line runs, from the main line, or where a station off it is.
@@ -121,13 +144,19 @@ pub(crate) struct Pair {
 ///
 /// # Errors
 ///
-/// When two states have the same name, when the first state or a way out names no state, or when `measure` gives a
-/// size that is not a number, negative or over 100000: with each of them.
+/// When two states have the same name, when the first state or a way out names no state, when the task of a state or
+/// a task that it asks names no task, or when `measure` gives a size that is not a number, negative or over 100000:
+/// with each of them.
 pub fn lay_out(
     workflow: &WorkflowDetail,
     measure: impl Fn(&str, Text) -> Size,
 ) -> Result<Map, MapError> {
-    let (first, pairs, measured) = read(workflow, &measure)?;
+    let Read {
+        first,
+        pairs,
+        measured,
+        asked,
+    } = read(workflow, &measure)?;
     let count = workflow.states.len();
     let mut next = vec![Vec::new(); count];
 
@@ -143,9 +172,16 @@ pub fn lay_out(
         .zip(&sides)
         .map(|(pair, &side)| faces(&place, pair, side))
         .collect();
-    let ports_on = |state: usize, face: Face| ends_at(&pairs, &faces, state, face).len();
+    let stops: Vec<Stops> = asked
+        .into_iter()
+        .enumerate()
+        .map(|(state, asked)| Stops::new(asked, measured[state].height, state == first))
+        .collect();
+    let ports_on = |state: usize, face: Face| {
+        ties_on(&stops[state], face) + ends_at(&pairs, &faces, state, face).len()
+    };
     let sizes = sizes(&measured, &ports_on);
-    let lefts = lefts(&pairs, &faces, &place, &main, &order, &sizes);
+    let lefts = lefts(&pairs, &faces, &place, &main, &order, &sizes, &stops);
     let extents: Vec<(f32, f32)> = pairs
         .iter()
         .map(|pair| {
@@ -156,73 +192,77 @@ pub fn lay_out(
             (left[0].min(left[1]), right[0].max(right[1]))
         })
         .collect();
-    let levels = levels(&place, &pairs, &sides, &extents);
-
-    // How far each station off the main line is from it: past every lane of its side over its width.
-    let depths: Vec<f32> = (0..count)
-        .map(|state| {
-            let (left, right) = (lefts[state], lefts[state] + sizes[state].width);
-            let side = place[state].side();
-            let under = (0..pairs.len())
-                .filter(|&line| {
-                    sides[line] == side && extents[line].0 <= right && left <= extents[line].1
-                })
-                .map(|line| levels[line])
-                .max()
-                .unwrap_or(0);
-
-            lanes(under + 1)
-        })
+    let reach: Vec<(f32, f32)> = (0..count)
+        .map(|state| stops[state].reach(sizes[state].height))
         .collect();
-    let reach = |side: Side| {
-        let lanes = (0..pairs.len())
-            .filter(|&line| sides[line] == side)
-            .map(|line| lanes(levels[line]));
-        let stations = (0..count)
-            .filter(|&state| {
-                !matches!(place[state], Place::Column(_)) && place[state].side() == side
-            })
-            .map(|state| depths[state] + sizes[state].height);
-
-        lanes.chain(stations).fold(0.0, f32::max)
+    let block = |state: usize| {
+        (
+            lefts[state] - stops[state].extra(),
+            lefts[state] + sizes[state].width,
+        )
     };
-    let tallest = main
+
+    // The main row is centred on y 0 until the end, its faces half its height from it.
+    let half = main
         .iter()
         .map(|&state| sizes[state].height)
-        .fold(0.0, f32::max);
+        .fold(0.0, f32::max)
+        / 2.0;
+    let mut skyline = Skyline(
+        main.iter()
+            .flat_map(|&state| {
+                [
+                    (Side::Above, block(state), -half - reach[state].0),
+                    (Side::Below, block(state), reach[state].1 - half),
+                ]
+            })
+            .collect(),
+    );
+    let distances = distances(&place, &pairs, &sides, &extents, &mut skyline);
 
-    let main_top = MARGIN + reach(Side::Above);
-    let main_bottom = main_top + tallest;
-    let main_middle = (main_top + main_bottom) / 2.0;
-
-    let rects: Vec<Rect> = (0..count)
+    // Each station off the main line, with its stops, goes past every lane and every box of its side over its block.
+    let centres_y: Vec<f32> = (0..count)
         .map(|state| {
-            let height = sizes[state].height;
-            let top = match place[state].side() {
-                Side::Main => main_middle - height / 2.0,
-                Side::Above => main_top - depths[state] - height,
-                Side::Below => main_bottom + depths[state],
-            };
+            let side = place[state].side();
+            let depth = LANE + skyline.over(side, block(state));
 
-            Rect {
-                top_left: Point {
-                    x: lefts[state],
-                    y: top,
-                },
-                size: sizes[state],
+            match side {
+                Side::Main => 0.0,
+                Side::Above => -half - depth - reach[state].1,
+                Side::Below => half + depth - reach[state].0,
             }
         })
         .collect();
-    let lane_ys: Vec<f32> = sides
+    let lanes_y: Vec<f32> = sides
         .iter()
-        .zip(&levels)
-        .map(|(side, &level)| match side {
-            Side::Main => main_middle,
-            Side::Above => main_top - lanes(level),
-            Side::Below => main_bottom + lanes(level),
+        .zip(&distances)
+        .map(|(side, &distance)| match side {
+            Side::Main => 0.0,
+            Side::Above => -half - distance,
+            Side::Below => half + distance,
         })
         .collect();
-    let ports = ports(&pairs, &faces, &rects, &lane_ys);
+    let top = (0..count)
+        .map(|state| centres_y[state] + reach[state].0)
+        .chain(lanes_y.iter().copied())
+        .fold(f32::INFINITY, f32::min);
+    let bottom = (0..count)
+        .map(|state| centres_y[state] + reach[state].1)
+        .chain(lanes_y.iter().copied())
+        .fold(f32::NEG_INFINITY, f32::max);
+    let middle = MARGIN - top;
+
+    let rects: Vec<Rect> = (0..count)
+        .map(|state| Rect {
+            top_left: Point {
+                x: lefts[state],
+                y: middle + centres_y[state] - sizes[state].height / 2.0,
+            },
+            size: sizes[state],
+        })
+        .collect();
+    let lane_ys: Vec<f32> = lanes_y.iter().map(|y| middle + y).collect();
+    let ports = ports(&pairs, &faces, &rects, &lane_ys, &stops);
 
     let lines: Vec<Line> = pairs
         .iter()
@@ -241,13 +281,33 @@ pub fn lay_out(
             ),
         })
         .collect();
+    let placed_stops: Vec<Stop> = (0..count)
+        .flat_map(|state| {
+            let placed = stops[state].place(
+                &rects[state],
+                ports_on(state, Face::Top),
+                ports_on(state, Face::Bottom),
+            );
+
+            stops[state]
+                .tasks
+                .iter()
+                .zip(placed)
+                .map(move |(task, (at, tie))| Stop {
+                    state: workflow.states[state].name.clone(),
+                    task: task.clone(),
+                    at,
+                    tie,
+                })
+        })
+        .collect();
     let centres: Vec<f32> = rects.iter().map(|rect| rect.centre().x).collect();
-    let words = words(workflow, &place, &centres, &pairs, &sides);
+    let words = words(workflow, &place, &centres, &pairs, &sides, &stops);
 
     Ok(Map {
         size: Size {
             width: rects.iter().map(Rect::right).fold(0.0, f32::max) + MARGIN,
-            height: main_bottom + reach(Side::Below) + MARGIN,
+            height: middle + bottom + MARGIN,
         },
         radius: RADIUS,
         stations: workflow
@@ -260,30 +320,49 @@ pub fn lay_out(
             })
             .collect(),
         lines,
+        stops: placed_stops,
         words,
     })
 }
 
-/// The first state of `workflow`, its pairs of states joined by ways out, each with their ids in the order of the
-/// detail, and the size of each station as `measure` gives it: each problem of the detail, else.
+/// What a detail gives the layout, once checked.
+#[derive(Debug)]
+struct Read {
+    /// The first state.
+    first: usize,
+    /// The pairs of states joined by ways out, each with their ids, in the order of the detail.
+    pairs: Vec<Pair>,
+    /// The size of each station, as the measure gives it.
+    measured: Vec<Size>,
+    /// The tasks that the task of each state may ask, in the order of its asks, each with the size of its stop.
+    asked: Vec<Vec<(String, Size)>>,
+}
+
+/// Adds `problem` to `problems`, unless it is there already: a name wrong in two places is said once.
+fn add(problems: &mut Vec<Problem>, problem: Problem) {
+    if !problems.contains(&problem) {
+        problems.push(problem);
+    }
+}
+
+/// What `workflow` gives the layout, with the sizes that `measure` gives its texts: each of its problems, else.
 fn read(
     workflow: &WorkflowDetail,
     measure: &impl Fn(&str, Text) -> Size,
-) -> Result<(usize, Vec<Pair>, Vec<Size>), MapError> {
+) -> Result<Read, MapError> {
     let mut index = BTreeMap::new();
     let mut problems = Vec::new();
 
     for (i, state) in workflow.states.iter().enumerate() {
         let name = state.name.as_str();
 
-        if index.insert(name, i).is_some()
-            && !problems.contains(&Problem::Twice {
-                state: name.to_owned(),
-            })
-        {
-            problems.push(Problem::Twice {
-                state: name.to_owned(),
-            });
+        if index.insert(name, i).is_some() {
+            add(
+                &mut problems,
+                Problem::Twice {
+                    state: name.to_owned(),
+                },
+            );
         }
     }
 
@@ -322,25 +401,74 @@ fn read(
         }
     }
 
+    let sized = |text: &str, kind: Text, problems: &mut Vec<Problem>| {
+        let size = measure(text, kind);
+        let is_right = |side: f32| side.is_finite() && (0.0..=LARGEST).contains(&side);
+
+        if !is_right(size.width) || !is_right(size.height) {
+            add(
+                problems,
+                Problem::Size {
+                    text: text.to_owned(),
+                },
+            );
+        }
+
+        size
+    };
     let measured: Vec<Size> = workflow
         .states
         .iter()
-        .map(|state| {
-            let size = measure(&state.name, Text::Station);
-            let is_right = |side: f32| side.is_finite() && (0.0..=LARGEST).contains(&side);
-
-            if !is_right(size.width) || !is_right(size.height) {
-                problems.push(Problem::Size {
-                    text: state.name.clone(),
-                });
-            }
-
-            size
-        })
+        .map(|state| sized(&state.name, Text::Station, &mut problems))
         .collect();
+    let mut asked = Vec::new();
+
+    for state in &workflow.states {
+        let mut stops = Vec::new();
+        let task = state
+            .task
+            .as_ref()
+            .map(|name| (name, workflow.tasks.iter().find(|task| &task.name == name)));
+
+        match task {
+            None => {}
+            Some((name, None)) => add(
+                &mut problems,
+                Problem::Task {
+                    state: state.name.clone(),
+                    task: name.clone(),
+                },
+            ),
+            Some((name, Some(task))) => {
+                for ask in &task.asks {
+                    if workflow.tasks.iter().any(|task| task.name == ask.task) {
+                        stops.push((
+                            ask.task.clone(),
+                            sized(&ask.task, Text::Stop, &mut problems),
+                        ));
+                    } else {
+                        add(
+                            &mut problems,
+                            Problem::Asked {
+                                task: name.clone(),
+                                asked: ask.task.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        asked.push(stops);
+    }
 
     match first {
-        Some(first) if problems.is_empty() => Ok((first, pairs, measured)),
+        Some(first) if problems.is_empty() => Ok(Read {
+            first,
+            pairs,
+            measured,
+            asked,
+        }),
         _ => Err(MapError { problems }),
     }
 }
@@ -407,9 +535,21 @@ fn sizes(measured: &[Size], ports_on: &impl Fn(usize, Face) -> usize) -> Vec<Siz
         .collect()
 }
 
-/// The left edge of each station. The main line goes from left to right; then each state off it, in `order`, goes over
-/// or under the middle of its neighbours already placed, and those apart after the end of the main line, each settled
-/// so that it shares no width with another of its side.
+/// How many ties of `stops` come into `face` of their station, a face that lanes leave: they take its first ports.
+fn ties_on(stops: &Stops, face: Face) -> usize {
+    let [top, _, bottom] = stops.ties();
+
+    match face {
+        Face::Top => top,
+        Face::Bottom => bottom,
+        _ => 0,
+    }
+}
+
+/// The left edge of each station. The main line goes from left to right, each station after its column of `stops`;
+/// then each state off it, in `order`, goes over or under the middle of its neighbours already placed, and those apart
+/// after the end of the main line, each settled with its stops so that its block shares no width with another of its
+/// side.
 fn lefts(
     pairs: &[Pair],
     faces: &[[Face; 2]],
@@ -417,19 +557,21 @@ fn lefts(
     main: &[usize],
     order: &[usize],
     sizes: &[Size],
+    stops: &[Stops],
 ) -> Vec<f32> {
     let mut lefts = vec![0.0; place.len()];
     let mut cursor = MARGIN;
 
     for &state in main {
+        cursor += stops[state].extra();
         lefts[state] = cursor;
         cursor += sizes[state].width + COLUMN_GAP;
     }
 
     // The ports of the main line that a station off it avoids, on each face: those of the lines to the states off it,
-    // which run outside the others on that face, and so take the middle of its ports, left of them those that go left,
-    // right of them those that go right. The others go down only to lanes nearer the main line than those of the
-    // station, as their lines are placed first: a port of the station on their x runs along none of them.
+    // which run outside the others on that face, and so take the middle of its ports, after those of its ties. The
+    // others go down only to lanes nearer the main line than those of the station, as their lines are placed first:
+    // a port of the station on their x runs along none of them.
     let centres: Vec<f32> = (0..place.len())
         .map(|state| lefts[state] + sizes[state].width / 2.0)
         .collect();
@@ -444,8 +586,10 @@ fn lefts(
                     })
                     .collect();
                 let order = slots(&ways);
+                let ties = ties_on(&stops[state], face);
 
-                spread(lefts[state], sizes[state].width, ways.len())
+                spread(lefts[state], sizes[state].width, ties + ways.len())
+                    .skip(ties)
                     .zip(order)
                     .filter(move |&(_, end)| ways[end] == Way::Middle)
                     .map(|(x, _)| x)
@@ -460,7 +604,7 @@ fn lefts(
     let mut taken: [Vec<(f32, f32)>; 2] = [Vec::new(), Vec::new()];
 
     for &state in order {
-        let width = sizes[state].width;
+        let (width, extra) = (sizes[state].width, stops[state].extra());
         let centres: Vec<f32> = neighbours(pairs, state)
             .filter(|&other| placed[other])
             .map(|other| lefts[other] + sizes[other].width / 2.0)
@@ -470,7 +614,7 @@ fn lefts(
                 let low = centres.iter().copied().fold(f32::INFINITY, f32::min);
                 let high = centres.iter().copied().fold(f32::NEG_INFINITY, f32::max);
 
-                (low + high - width) / 2.0
+                (low + high - width) / 2.0 - extra
             }
             _ => cursor,
         };
@@ -478,28 +622,55 @@ fn lefts(
             Side::Above => (0, Face::Bottom),
             _ => (1, Face::Top),
         };
-        let left = settle(
-            wanted,
+        let ties = ties_on(&stops[state], face);
+        let ports: Vec<f32> = spread(
+            extra,
             width,
-            ends_at(pairs, faces, state, face).len(),
-            &taken[side],
-            &avoid[side],
-        );
+            ties + ends_at(pairs, faces, state, face).len(),
+        )
+        .skip(ties)
+        .collect();
+        let block = settle(wanted, extra + width, &ports, &taken[side], &avoid[side]);
 
-        lefts[state] = left;
+        lefts[state] = block + extra;
         placed[state] = true;
-        taken[side].push((left, left + width));
+        taken[side].push((block, block + extra + width));
     }
 
     lefts
 }
 
-/// The level of the lane of each line on its side, from 1 nearest the main line, and 0 for a piece of the main line.
+/// What stands on each side of the main line: boxes and lanes, each with its span and how far it reaches from the
+/// main line.
+#[derive(Debug)]
+struct Skyline(Vec<(Side, (f32, f32), f32)>);
+
+impl Skyline {
+    /// How far the skyline of `side` reaches over the span from `low` to `high`, edges included: 0 where nothing
+    /// stands.
+    fn over(&self, side: Side, (low, high): (f32, f32)) -> f32 {
+        self.0
+            .iter()
+            .filter(|&&(other_side, (other_low, other_high), _)| {
+                other_side == side && other_low <= high && low <= other_high
+            })
+            .map(|&(_, _, reach)| reach)
+            .fold(0.0, f32::max)
+    }
+}
+
+/// How far the lane of each line is from the main line, on its side: 0 for a piece of the main line.
 ///
 /// The lines of the main line go first, then those of the states off it, which so run outside them: each from the
-/// shortest to the longest, one level past the lanes already placed whose `extents` meet its own. A line inside
-/// another runs nearer the main line, and they never cross.
-fn levels(place: &[Place], pairs: &[Pair], sides: &[Side], extents: &[(f32, f32)]) -> Vec<u32> {
+/// shortest to the longest, `LANE` past what the `skyline` holds over its extent, its stops and the lanes already
+/// placed, to which it adds its own. A line inside another runs nearer the main line, and they never cross.
+fn distances(
+    place: &[Place],
+    pairs: &[Pair],
+    sides: &[Side],
+    extents: &[(f32, f32)],
+    skyline: &mut Skyline,
+) -> Vec<f32> {
     let is_off = |line: usize| {
         let pair = &pairs[line];
 
@@ -520,26 +691,16 @@ fn levels(place: &[Place], pairs: &[Pair], sides: &[Side], extents: &[(f32, f32)
             .then(width(a).total_cmp(&width(b)))
     });
 
-    let mut levels = vec![0; pairs.len()];
+    let mut distances = vec![0.0; pairs.len()];
 
-    for (placed, &line) in order.iter().enumerate() {
-        let (low, high) = extents[line];
-
-        levels[line] = 1 + order[..placed]
-            .iter()
-            .filter(|&&other| sides[other] == sides[line])
-            .filter(|&&other| extents[other].0 <= high && low <= extents[other].1)
-            .map(|&other| levels[other])
-            .max()
-            .unwrap_or(0);
+    for line in order {
+        distances[line] = LANE + skyline.over(sides[line], extents[line]);
+        skyline
+            .0
+            .push((sides[line], extents[line], distances[line]));
     }
 
-    levels
-}
-
-/// The space that `count` lanes take from the main line.
-fn lanes(count: u32) -> f32 {
-    count as f32 * LANE
+    distances
 }
 
 /// `count` places along a face from `left`, `width` wide, spread evenly, none at its ends.
@@ -556,8 +717,14 @@ fn face_y(rect: &Rect, face: Face) -> f32 {
 }
 
 /// The x of the ports of each line that runs in a lane, where it leaves and where it comes in: spread evenly on each
-/// face, none at its ends, in the order of `slots`.
-fn ports(pairs: &[Pair], faces: &[[Face; 2]], rects: &[Rect], lane_ys: &[f32]) -> Vec<[f32; 2]> {
+/// face, none at its ends, after those of the ties of its `stops`, in the order of `slots`.
+fn ports(
+    pairs: &[Pair],
+    faces: &[[Face; 2]],
+    rects: &[Rect],
+    lane_ys: &[f32],
+    stops: &[Stops],
+) -> Vec<[f32; 2]> {
     let mut on_face: BTreeMap<(usize, Face), Vec<(usize, usize)>> = BTreeMap::new();
 
     for (line, pair) in pairs.iter().enumerate() {
@@ -598,7 +765,8 @@ fn ports(pairs: &[Pair], faces: &[[Face; 2]], rects: &[Rect], lane_ys: &[f32]) -
                 )
             })
             .collect();
-        let xs = spread(rect.left(), rect.size.width, ends.len());
+        let ties = ties_on(&stops[state], face);
+        let xs = spread(rect.left(), rect.size.width, ties + ends.len()).skip(ties);
 
         for (end, x) in slots(&ways).into_iter().zip(xs) {
             let (line, which) = ends[end];

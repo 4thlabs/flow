@@ -6,7 +6,7 @@
 
 use std::{fs, path::Path};
 
-use flow_api::{WorkflowDetail, WorkflowState, WorkflowTransition};
+use flow_api::{WorkflowAsk, WorkflowDetail, WorkflowState, WorkflowTask, WorkflowTransition};
 use flow_core::Workflow;
 use flow_map::{Map, MapError, Point, Problem, Rect, Side, Size, Text, lay_out};
 use flow_test::Draw;
@@ -25,17 +25,40 @@ const EPSILON: f32 = 1e-3;
 /// A segment of a line: its two ends.
 type Segment = (Point, Point);
 
-/// The segments of each line, in order.
-fn segments(map: &Map) -> Vec<Vec<Segment>> {
-    map.lines
-        .iter()
-        .map(|line| {
-            line.points
-                .windows(2)
-                .map(|pair| (pair[0], pair[1]))
-                .collect()
-        })
-        .collect()
+/// A route of the map, a line or the tie of a stop, as `check` follows it.
+struct Route {
+    /// What it is, to say a problem.
+    name: String,
+    /// Its points.
+    points: Vec<Point>,
+    /// The box that it leaves, and the one that it comes into, as indices of the boxes of `check`.
+    ends: [usize; 2],
+    /// Whether it ties a stop.
+    is_tie: bool,
+}
+
+impl Route {
+    /// Its segments, in order.
+    fn segments(&self) -> Vec<Segment> {
+        self.points
+            .windows(2)
+            .map(|pair| (pair[0], pair[1]))
+            .collect()
+    }
+}
+
+/// How long two segments run along each other: 0 when they are not on one line.
+fn shared((a, b): Segment, (c, d): Segment) -> f32 {
+    if (a.x - b.x).abs() < EPSILON && (c.x - d.x).abs() < EPSILON && (a.x - c.x).abs() < EPSILON {
+        a.y.max(b.y).min(c.y.max(d.y)) - a.y.min(b.y).max(c.y.min(d.y))
+    } else if (a.y - b.y).abs() < EPSILON
+        && (c.y - d.y).abs() < EPSILON
+        && (a.y - c.y).abs() < EPSILON
+    {
+        a.x.max(b.x).min(c.x.max(d.x)) - a.x.min(b.x).max(c.x.min(d.x))
+    } else {
+        0.0
+    }
 }
 
 /// Whether two axis-aligned segments cross: one horizontal and one vertical, each passing strictly inside the other.
@@ -115,9 +138,13 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
         problems.push("two layouts of the same workflow differ".to_owned());
     }
 
-    let station = |name: &str| map.stations.iter().find(|station| station.state == name);
+    let station = |name: &str| {
+        map.stations
+            .iter()
+            .position(|station| station.state == name)
+    };
 
-    // Each state has its station, and each way out is on one line.
+    // Each state has its station and its stops, and each way out is on one line.
     for state in &workflow.states {
         if station(&state.name).is_none() {
             problems.push(format!("{} has no station", state.name));
@@ -138,48 +165,108 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
                 problems.push(format!("{} is on {on} lines", transition.id));
             }
         }
-    }
 
-    // No two stations overlap, and each is in the map.
-    for (i, a) in map.stations.iter().enumerate() {
-        let (a_rect, size) = (&a.at, map.size);
+        let asked: Vec<&str> = workflow
+            .tasks
+            .iter()
+            .filter(|task| state.task.as_ref() == Some(&task.name))
+            .flat_map(|task| task.asks.iter().map(|ask| ask.task.as_str()))
+            .collect();
+        let stops: Vec<&str> = map
+            .stops
+            .iter()
+            .filter(|stop| stop.state == state.name)
+            .map(|stop| stop.task.as_str())
+            .collect();
 
-        if a_rect.left() < 0.0
-            || a_rect.top() < 0.0
-            || a_rect.right() > size.width
-            || a_rect.bottom() > size.height
-        {
-            problems.push(format!("{} is out of the map", a.state));
+        if stops != asked {
+            problems.push(format!(
+                "{} has the stops {stops:?}, not {asked:?}",
+                state.name
+            ));
         }
 
-        for b in &map.stations[i + 1..] {
-            let b_rect = &b.at;
+        if !asked.is_empty() && !map.words.contains(&format!("{} asks", state.name)) {
+            problems.push(format!("the words do not say what {} asks", state.name));
+        }
+    }
 
-            if a_rect.left() < b_rect.right()
-                && b_rect.left() < a_rect.right()
-                && a_rect.top() < b_rect.bottom()
-                && b_rect.top() < a_rect.bottom()
+    // The boxes: the stations, then the stops. No two overlap, and each is in the map.
+    let boxes: Vec<(String, Rect)> = map
+        .stations
+        .iter()
+        .map(|station| (station.state.clone(), station.at))
+        .chain(
+            map.stops
+                .iter()
+                .map(|stop| (format!("the stop {} of {}", stop.task, stop.state), stop.at)),
+        )
+        .collect();
+
+    for (i, (a_name, a)) in boxes.iter().enumerate() {
+        if a.left() < 0.0
+            || a.top() < 0.0
+            || a.right() > map.size.width
+            || a.bottom() > map.size.height
+        {
+            problems.push(format!("{a_name} is out of the map"));
+        }
+
+        for (b_name, b) in &boxes[i + 1..] {
+            if a.left() < b.right()
+                && b.left() < a.right()
+                && a.top() < b.bottom()
+                && b.top() < a.bottom()
             {
-                problems.push(format!("{} and {} overlap", a.state, b.state));
+                problems.push(format!("{a_name} and {b_name} overlap"));
             }
         }
     }
 
-    let segments = segments(&map);
-    let first_row = station(&workflow.first).map(|first| first.at.centre().y);
+    // The paths: the lines, then the ties.
+    let mut paths = Vec::new();
 
-    for (line, pieces) in map.lines.iter().zip(&segments) {
+    for line in &map.lines {
         let name = format!("the line from {} to {}", line.from, line.to);
         let (Some(from), Some(to)) = (station(&line.from), station(&line.to)) else {
             problems.push(format!("{name} joins no station"));
             continue;
         };
 
+        paths.push(Route {
+            name,
+            points: line.points.clone(),
+            ends: [from, to],
+            is_tie: false,
+        });
+    }
+
+    for (i, stop) in map.stops.iter().enumerate() {
+        let name = format!("the tie of the stop {} of {}", stop.task, stop.state);
+        let Some(own) = station(&stop.state) else {
+            problems.push(format!("{name} ties no station"));
+            continue;
+        };
+
+        paths.push(Route {
+            name,
+            points: stop.tie.clone(),
+            ends: [map.stations.len() + i, own],
+            is_tie: true,
+        });
+    }
+
+    for path in &paths {
+        let name = &path.name;
+        let pieces = path.segments();
+        let [start_box, end_box] = path.ends.map(|end| boxes[end].1);
+
         if pieces.is_empty() {
             problems.push(format!("{name} has no segment"));
+            continue;
         }
 
-        for point in &line.points {
+        for point in &path.points {
             if point.x < 0.0
                 || point.y < 0.0
                 || point.x > map.size.width
@@ -189,24 +276,28 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
             }
         }
 
-        if !line
-            .points
-            .first()
-            .is_some_and(|&point| is_port(point, &from.at))
-        {
-            problems.push(format!("{name} does not leave a face of {}", line.from));
+        let start = path.points[0];
+        let leaves = if path.is_tie {
+            (start.x - start_box.right()).abs() < EPSILON
+                && start.y > start_box.top() + EPSILON
+                && start.y < start_box.bottom() - EPSILON
+        } else {
+            is_port(start, &start_box)
+        };
+
+        if !leaves {
+            problems.push(format!("{name} does not leave its face"));
         }
 
-        if !line
-            .points
-            .last()
-            .is_some_and(|&point| is_port(point, &to.at))
-        {
-            problems.push(format!("{name} does not come into a face of {}", line.to));
+        if !is_port(path.points[path.points.len() - 1], &end_box) {
+            problems.push(format!(
+                "{name} does not come into a face of {}",
+                boxes[path.ends[1]].0
+            ));
         }
 
-        // Every segment is horizontal or vertical, long enough for its round corners, and touches no station but its
-        // own ends, at their ports.
+        // Every segment is horizontal or vertical, long enough for its round corners, and touches no box but its own
+        // ends, at their ports.
         for (i, &(a, b)) in pieces.iter().enumerate() {
             let length = (a.x - b.x).abs() + (a.y - b.y).abs();
             let corners = usize::from(i > 0) + usize::from(i + 1 < pieces.len());
@@ -220,12 +311,12 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
                 problems.push(format!("{name} has a segment of {length}, under {least}"));
             }
 
-            for other in &map.stations {
-                let Some((low, high)) = touched((a, b), &other.at) else {
+            for (other, (other_name, rect)) in boxes.iter().enumerate() {
+                let Some((low, high)) = touched((a, b), rect) else {
                     continue;
                 };
-                let at_start = i == 0 && other.state == line.from;
-                let at_end = i + 1 == pieces.len() && other.state == line.to;
+                let at_start = i == 0 && other == path.ends[0];
+                let at_end = i + 1 == pieces.len() && other == path.ends[1];
                 let (start, end) = if (a.x - b.x).abs() < EPSILON {
                     (a.y, b.y)
                 } else {
@@ -235,15 +326,27 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
                     |point: f32| (high - low).abs() < EPSILON && (low - point).abs() < EPSILON;
 
                 if !(at_start && only(start) || at_end && only(end)) {
-                    problems.push(format!("{name} crosses {}", other.state));
+                    problems.push(format!("{name} crosses {other_name}"));
                 }
             }
         }
+    }
 
-        // A skip runs above the row of the first state, and a way back below; a line to or from a station off that
-        // row, on the side of that station.
-        let on_row =
-            |rect: &Rect| first_row.is_some_and(|row| (rect.centre().y - row).abs() < EPSILON);
+    // A skip runs above the row of the first state, and a way back below; a line to or from a station off that row,
+    // on the side of that station.
+    let first_row = station(&workflow.first).map(|first| map.stations[first].at.centre().y);
+    let on_row = |rect: &Rect| first_row.is_some_and(|row| (rect.centre().y - row).abs() < EPSILON);
+    let row = map.stations.iter().filter(|station| on_row(&station.at));
+    let row_top = row
+        .clone()
+        .map(|station| station.at.top())
+        .fold(f32::INFINITY, f32::min);
+    let row_bottom = row
+        .map(|station| station.at.bottom())
+        .fold(f32::NEG_INFINITY, f32::max);
+
+    for (line, path) in map.lines.iter().zip(&paths) {
+        let [from, to] = path.ends.map(|end| &map.stations[end]);
         let (from_x, to_x) = (from.at.centre().x, to.at.centre().x);
         let between = map.stations.iter().any(|station| {
             on_row(&station.at) && station.at.centre().x > from_x && station.at.centre().x < to_x
@@ -258,83 +361,52 @@ fn check(workflow: &WorkflowDetail) -> Vec<String> {
             (None, true, true) => Side::Above,
             (None, false, _) => Side::Below,
         };
-
-        if line.side != side {
-            problems.push(format!("{name} is {:?}, not {side:?}", line.side));
-        }
-
-        let row = map.stations.iter().filter(|station| on_row(&station.at));
-        let row_top = row
-            .clone()
-            .map(|station| station.at.top())
-            .fold(f32::INFINITY, f32::min);
-        let row_bottom = row
-            .map(|station| station.at.bottom())
-            .fold(f32::NEG_INFINITY, f32::max);
         let inner = &line.points[1..line.points.len() - 1];
 
+        if line.side != side {
+            problems.push(format!("{} is {:?}, not {side:?}", path.name, line.side));
+        }
+
         if line.side == Side::Above && inner.iter().any(|point| point.y >= row_top) {
-            problems.push(format!("{name} is not above the main line"));
+            problems.push(format!("{} is not above the main line", path.name));
         }
 
         if line.side == Side::Below && inner.iter().any(|point| point.y <= row_bottom) {
-            problems.push(format!("{name} is not below the main line"));
+            problems.push(format!("{} is not below the main line", path.name));
         }
     }
 
-    // Two lines between the same two stations never cross.
-    for (i, one) in map.lines.iter().enumerate() {
-        for (j, two) in map.lines.iter().enumerate().skip(i + 1) {
-            let same_ends = (one.from == two.from && one.to == two.to)
-                || (one.from == two.to && one.to == two.from);
-            let crossing = segments[i]
-                .iter()
-                .any(|&a| segments[j].iter().any(|&b| cross(a, b)));
+    // No two paths run along each other. No tie crosses a path, nor two lines between the same two stations.
+    for (i, one) in paths.iter().enumerate() {
+        for two in &paths[i + 1..] {
+            let same_ends = one.ends == two.ends || one.ends == [two.ends[1], two.ends[0]];
+            let (one_pieces, two_pieces) = (one.segments(), two.segments());
+            let pairs = || {
+                one_pieces
+                    .iter()
+                    .flat_map(|&a| two_pieces.iter().map(move |&b| (a, b)))
+            };
 
-            if same_ends && crossing {
+            if pairs().any(|(a, b)| shared(a, b) > EPSILON) {
                 problems.push(format!(
-                    "the two lines between {} and {} cross",
-                    one.from, one.to
+                    "{} and {} run along each other",
+                    one.name, two.name
                 ));
+            }
+
+            if (one.is_tie || two.is_tie || same_ends) && pairs().any(|(a, b)| cross(a, b)) {
+                problems.push(format!("{} and {} cross", one.name, two.name));
             }
         }
     }
 
-    // No two lines share a collinear piece.
-    let all: Vec<(usize, usize, Segment)> = segments
-        .iter()
-        .enumerate()
-        .flat_map(|(line, pieces)| {
-            pieces
-                .iter()
-                .enumerate()
-                .map(move |(i, &piece)| (line, i, piece))
-        })
-        .collect();
+    // No segment of a path runs along another of the same path.
+    for path in &paths {
+        let pieces = path.segments();
 
-    for (k, &(line, i, (a, b))) in all.iter().enumerate() {
-        for &(other_line, j, (c, d)) in &all[k + 1..] {
-            let shared = if (a.x - b.x).abs() < EPSILON
-                && (c.x - d.x).abs() < EPSILON
-                && (a.x - c.x).abs() < EPSILON
-            {
-                a.y.max(b.y).min(c.y.max(d.y)) - a.y.min(b.y).max(c.y.min(d.y))
-            } else if (a.y - b.y).abs() < EPSILON
-                && (c.y - d.y).abs() < EPSILON
-                && (a.y - c.y).abs() < EPSILON
-            {
-                a.x.max(b.x).min(c.x.max(d.x)) - a.x.min(b.x).max(c.x.min(d.x))
-            } else {
-                0.0
-            };
-
-            if shared > EPSILON {
-                let (one, two) = (&map.lines[line], &map.lines[other_line]);
-
-                problems.push(format!(
-                    "segment {i} of {} to {} and segment {j} of {} to {} share a piece",
-                    one.from, one.to, two.from, two.to
-                ));
+        for (i, &a) in pieces.iter().enumerate() {
+            if pieces[i + 1..].iter().any(|&b| shared(a, b) > EPSILON) {
+                problems.push(format!("{} runs along itself", path.name));
             }
         }
     }
@@ -425,9 +497,77 @@ fn made_up(name: &str, first: &str, states: &[(&str, &[(&str, &str)])]) -> Workf
     }
 }
 
+/// `detail` where each `(state, task, asks)` gives the state its task, which asks the tasks `asks`. Each task asked
+/// is a task of the workflow too, which asks none.
+fn asking(mut detail: WorkflowDetail, tasks: &[(&str, &str, &[&str])]) -> WorkflowDetail {
+    for &(state, task, asks) in tasks {
+        if let Some(state) = detail.states.iter_mut().find(|found| found.name == state) {
+            state.task = Some(task.to_owned());
+        }
+
+        let new = |name: &str, asks: &[&str]| WorkflowTask {
+            name: name.to_owned(),
+            agent: "agent".to_owned(),
+            asks: asks
+                .iter()
+                .map(|&task| WorkflowAsk {
+                    task: task.to_owned(),
+                    times: 1,
+                })
+                .collect(),
+            about: None,
+        };
+
+        detail.tasks.retain(|found| found.name != task);
+        detail.tasks.push(new(task, asks));
+
+        for &asked in asks {
+            if !detail.tasks.iter().any(|found| found.name == asked) {
+                detail.tasks.push(new(asked, &[]));
+            }
+        }
+    }
+
+    detail
+}
+
 #[test]
 fn made_up_workflows_keep_the_rules_of_a_map() {
     let cases = [
+        asking(
+            made_up(
+                "stops below",
+                "A",
+                &[
+                    ("A", &[("a1", "B")]),
+                    ("B", &[("b1", "C"), ("b2", "X")]),
+                    ("C", &[]),
+                    ("X", &[("x1", "A")]),
+                ],
+            ),
+            &[
+                ("A", "lead", &["code", "architect", "review"]),
+                ("B", "check", &["architect", "security", "style"]),
+                ("X", "mend", &["code", "test"]),
+            ],
+        ),
+        asking(
+            made_up(
+                "stops above",
+                "A",
+                &[
+                    ("A", &[("a1", "B"), ("a2", "X"), ("a3", "C")]),
+                    ("B", &[("b1", "C"), ("b2", "A"), ("b3", "B")]),
+                    ("C", &[]),
+                    ("X", &[("x1", "C"), ("x2", "X")]),
+                ],
+            ),
+            &[
+                ("A", "lead", &["a", "b"]),
+                ("B", "check", &["a long name of a task", "b", "c"]),
+                ("X", "mend", &["c", "d"]),
+            ],
+        ),
         made_up(
             "two ways to one state",
             "A",
@@ -562,7 +702,7 @@ fn the_main_line_is_the_longest_way_to_an_end_in_the_order_of_next() {
 
 #[test]
 fn a_size_that_cannot_be_laid_out_is_refused() {
-    // Seed 2 once looped for ever with these sizes, as a station far right could no longer move by a pixel.
+    // Such sizes once made a station off the line settle for ever, as it could no longer move by a pixel.
     let huge = |text: &str, kind: Text| {
         let size = measure(text, kind);
 
@@ -576,7 +716,7 @@ fn a_size_that_cannot_be_laid_out_is_refused() {
         panic!("the sizes are refused");
     };
 
-    assert_eq!(error.problems.len(), detail.states.len());
+    assert!(error.problems.len() >= detail.states.len());
     assert!(
         error
             .problems
@@ -598,6 +738,31 @@ fn a_size_that_cannot_be_laid_out_is_refused() {
             },
             Problem::Size {
                 text: "C".to_owned()
+            },
+        ])
+    );
+}
+
+#[test]
+fn a_task_that_names_nothing_is_given() {
+    let mut detail = asking(
+        made_up("tasks", "A", &[("A", &[("a1", "B")]), ("B", &[])]),
+        &[("A", "lead", &["code", "gone"])],
+    );
+
+    detail.tasks.retain(|task| task.name != "gone");
+    detail.states[1].task = Some("nothing".to_owned());
+
+    assert_eq!(
+        lay_out(&detail, measure).map_err(|error| error.problems),
+        Err(vec![
+            Problem::Asked {
+                task: "lead".to_owned(),
+                asked: "gone".to_owned()
+            },
+            Problem::Task {
+                state: "B".to_owned(),
+                task: "nothing".to_owned()
             },
         ])
     );
@@ -666,7 +831,8 @@ fn a_dense_workflow_is_laid_out_in_a_bounded_time() {
     assert_checked(&detail, "dense");
 }
 
-/// A made-up workflow of up to 12 states, each with up to 3 ways out to any state, its names of several lengths.
+/// A made-up workflow of up to 12 states, each with up to 3 ways out to any state, its names of several lengths, and
+/// stops.
 fn random(seed: u64) -> WorkflowDetail {
     let mut draw = Draw::new(seed);
     let count = 1 + draw.under(12) as usize;
@@ -694,7 +860,7 @@ fn random(seed: u64) -> WorkflowDetail {
         })
         .collect();
 
-    WorkflowDetail {
+    let detail = WorkflowDetail {
         name: format!("random {seed}"),
         description: String::new(),
         first: names[draw.under(count as u64) as usize].clone(),
@@ -702,7 +868,31 @@ fn random(seed: u64) -> WorkflowDetail {
         tasks: Vec::new(),
         agents: Vec::new(),
         lets: Vec::new(),
+    };
+
+    // Two states in three have a task, which asks up to 3 of a few tasks, some asked by several.
+    let pool = ["a", "bb", "a task", "dddd", "a longer task"];
+    let mut tasks: Vec<(String, String, Vec<&str>)> = Vec::new();
+
+    for name in &names {
+        if draw.under(3) == 0 {
+            continue;
+        }
+
+        let from = draw.under(pool.len() as u64) as usize;
+        let asks = (0..draw.under(4) as usize)
+            .map(|i| pool[(from + i) % pool.len()])
+            .collect();
+
+        tasks.push((name.clone(), format!("task of {name}"), asks));
     }
+
+    let tasks: Vec<(&str, &str, &[&str])> = tasks
+        .iter()
+        .map(|(state, task, asks)| (state.as_str(), task.as_str(), asks.as_slice()))
+        .collect();
+
+    asking(detail, &tasks)
 }
 
 #[test]
@@ -728,7 +918,7 @@ fn random_workflows_keep_the_rules_of_a_map() {
     }
 }
 
-/// The map drawn as an SVG, plainly: boxes, lines with round corners, and names.
+/// The map drawn as an SVG, plainly: boxes, lines with round corners, names, and the stops with their ties, dotted.
 fn svg(map: &Map) -> String {
     let mut out = format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" \
@@ -767,6 +957,28 @@ fn svg(map: &Map) -> String {
             centre.x,
             centre.y,
             station.state
+        ));
+    }
+
+    for stop in &map.stops {
+        let rect = &stop.at;
+        let centre = rect.centre();
+
+        out.push_str(&format!(
+            "<path d=\"{}\" stroke=\"#5b5e68\" stroke-width=\"3\" stroke-dasharray=\"2 9\" fill=\"none\" \
+             stroke-linecap=\"round\"/>\n\
+             <rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"8\" fill=\"#26272c\" stroke=\"#5b5e68\" \
+             stroke-width=\"1.5\"/>\n\
+             <text x=\"{}\" y=\"{}\" text-anchor=\"middle\" dominant-baseline=\"central\" fill=\"#f4f2ee\" \
+             font-weight=\"700\">{}</text>\n",
+            path(&stop.tie, map.radius),
+            rect.left(),
+            rect.top(),
+            rect.size.width,
+            rect.size.height,
+            centre.x,
+            centre.y,
+            stop.task
         ));
     }
 

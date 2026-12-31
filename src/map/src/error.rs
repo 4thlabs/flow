@@ -21,6 +21,20 @@ pub enum Problem {
         /// The name it gives.
         first: String,
     },
+    /// The task of a state names no task.
+    Task {
+        /// The state.
+        state: String,
+        /// The name it gives.
+        task: String,
+    },
+    /// A task asks a name that names no task.
+    Asked {
+        /// The task that asks.
+        task: String,
+        /// The name it asks.
+        asked: String,
+    },
     /// A way out goes to a name that names no state.
     To {
         /// The state it leaves.
@@ -38,6 +52,8 @@ impl fmt::Display for Problem {
             Self::Twice { state } => write!(f, "two states are named `{state}`"),
             Self::Size { text } => write!(f, "the size measured for `{text}` cannot be laid out"),
             Self::First { first } => write!(f, "the first state `{first}` is no state"),
+            Self::Task { state, task } => write!(f, "the task `{task}` of `{state}` is no task"),
+            Self::Asked { task, asked } => write!(f, "`{task}` asks `{asked}`, which is no task"),
             Self::To { from, id, to } => {
                 write!(f, "`{id}` of `{from}` goes to `{to}`, which is no state")
             }

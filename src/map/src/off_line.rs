@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use crate::layout::{COLUMN_GAP, MARGIN, PORT_GAP, Pair, Side, spread};
+use crate::layout::{COLUMN_GAP, MARGIN, PORT_GAP, Pair, Side};
 
 /// Where a state goes on the map.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -135,8 +135,9 @@ pub(crate) fn neighbours(pairs: &[Pair], state: usize) -> impl Iterator<Item = u
     })
 }
 
-/// The left edge of a station off the main line, `width` wide with `ports` on the face toward it, that would go at
-/// `wanted`: pushed right past each station of its side in `taken`, as left and right edges, so that a line into one
+/// The left edge of the block of a station off the main line, the station and its stops, `width` wide, with the
+/// ports of its lanes at `ports` from its left edge on the face toward the main line, that would go at `wanted`: pushed
+/// right past each station of its side in `taken`, as left and right edges, so that a line into one
 /// never crosses another; and past each port of the main line in `avoid`, on the faces of its side, so that no two
 /// verticals run along each other and each line has room for its corners.
 ///
@@ -145,13 +146,13 @@ pub(crate) fn neighbours(pairs: &[Pair], state: usize) -> impl Iterator<Item = u
 pub(crate) fn settle(
     wanted: f32,
     width: f32,
-    ports: usize,
+    ports: &[f32],
     taken: &[(f32, f32)],
     avoid: &[f32],
 ) -> f32 {
     let mut left = wanted.max(MARGIN);
 
-    for _ in 0..=taken.len() + ports * avoid.len() {
+    for _ in 0..=taken.len() + ports.len() * avoid.len() {
         let past_box = taken
             .iter()
             .filter(|&&(other_left, other_right)| {
@@ -166,7 +167,9 @@ pub(crate) fn settle(
         }
 
         // One more pixel, so that rounding cannot leave a port a hair too near and loop again.
-        let past_port = spread(left, width, ports)
+        let past_port = ports
+            .iter()
+            .map(|port| left + port)
             .flat_map(|port| {
                 avoid
                     .iter()
