@@ -1,5 +1,6 @@
 //! The type of the UI, Overpass and Overpass Mono, in the binary. Both are under the SIL Open Font License, whose
-//! text is in `fonts/OFL.txt`.
+//! text is in `fonts/OFL.txt`. The copy of Overpass classes its spacing accents as bases, not as marks, as docs/ui.md
+//! says: a browser would draw them on the letter beside them.
 
 use nsh_core::element::{FONT_MONO, FONT_SANS};
 use nsh_core::prelude::*;
@@ -34,4 +35,79 @@ pub(crate) fn register() {
 
         set_tokens(drawn);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use skrifa::raw::tables::gpos::{MarkBasePos, MarkLigPos, MarkMarkPos, PositionSubtables};
+    use skrifa::raw::tables::layout::CoverageTable;
+    use skrifa::raw::{ReadError, TableProvider as _};
+    use skrifa::{FontRef, GlyphId, MetadataProvider as _};
+
+    use super::FONTS;
+
+    /// The glyphs that the mark lookups of the font attach to the glyph before them.
+    fn attached(font: &FontRef<'_>) -> Result<Vec<GlyphId>, ReadError> {
+        let mut marks = Vec::new();
+
+        for lookup in font.gpos()?.lookup_list()?.lookups().iter() {
+            let coverages: Vec<Result<CoverageTable<'_>, ReadError>> = match lookup?.subtables()? {
+                PositionSubtables::MarkToBase(all) => (all.iter())
+                    .map(|one| match one? {
+                        MarkBasePos::Format1(one) => one.mark_coverage(),
+                        MarkBasePos::Format2(one) => one.mark_coverage(),
+                    })
+                    .collect(),
+                PositionSubtables::MarkToLig(all) => (all.iter())
+                    .map(|one| match one? {
+                        MarkLigPos::Format1(one) => one.mark_coverage(),
+                        MarkLigPos::Format2(one) => one.mark_coverage(),
+                    })
+                    .collect(),
+                PositionSubtables::MarkToMark(all) => (all.iter())
+                    .map(|one| match one? {
+                        MarkMarkPos::Format1(one) => one.mark1_coverage(),
+                        MarkMarkPos::Format2(one) => one.mark1_coverage(),
+                    })
+                    .collect(),
+                _ => continue,
+            };
+
+            for coverage in coverages {
+                marks.extend(coverage?.iter());
+            }
+        }
+
+        Ok(marks)
+    }
+
+    /// Whether `char` is drawn over the letter before it: a combining diacritical mark, or one of the font's own.
+    fn combines(char: u32) -> bool {
+        (0x300..=0x36f).contains(&char) || (0xe000..=0xf8ff).contains(&char)
+    }
+
+    /// A shaper such as HarfBuzz gives no width to a glyph that GDEF classes as a mark, and draws one of the marks of a
+    /// mark lookup over the letter before it: a spacing character there would be drawn on a letter, as `` ` `` was.
+    #[test]
+    fn a_spacing_character_is_no_mark() -> Result<(), ReadError> {
+        for (token, data) in FONTS {
+            let font = FontRef::new(data)?;
+            let classes = font
+                .gdef()?
+                .glyph_class_def()
+                .ok_or(ReadError::NullOffset)??;
+            let attached = attached(&font)?;
+            let marks: Vec<String> = font
+                .charmap()
+                .mappings()
+                .filter(|(char, _)| !combines(*char))
+                .filter(|(_, glyph)| classes.get(*glyph) == 3 || attached.contains(glyph))
+                .map(|(char, _)| format!("U+{char:04X}"))
+                .collect();
+
+            assert!(marks.is_empty(), "{token}: {marks:?}");
+        }
+
+        Ok(())
+    }
 }

@@ -24,6 +24,12 @@ The type is Overpass, and Overpass Mono for what is monospaced. Both are variabl
 Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers them as it starts, and nsh's tokens
 `font-sans` and `font-mono` take their family names.
 
+Overpass, as it is released, classes its spacing accents as marks, `` ` `` among them, in GDEF and in the marks of its
+lookups `mark` and `mkmk`: a shaper such as a browser's gives them no width and draws them on the letter beside them,
+so that `` `flow token` `` would read as "f̀low tokeǹ". The copy of flow classes them as bases, and keeps them out of
+those lookups, for every text of the UI. A test of `fonts.rs` checks that no character but a combining mark, or one of
+the font's own, is a mark in either font.
+
 ## The components
 
 The UI takes its components from nsh, `nsh-base`, and writes none that nsh has: nsh gives their behaviour, their

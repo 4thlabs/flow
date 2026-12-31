@@ -1057,6 +1057,7 @@ dependencies = [
  "nsh-engine",
  "nsh-testing",
  "quoll",
+ "skrifa",
  "url",
  "wasm-bindgen",
 ]

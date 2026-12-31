@@ -31,6 +31,8 @@ url = { version = "2", default-features = false, features = ["std"] }
 wasm-bindgen = { version = "=0.2.130", default-features = false }
 
 [dev-dependencies]
+# What the fonts say of their glyphs, which a test reads: no spacing character is drawn as a mark.
+skrifa = { version = "0.50", default-features = false, features = ["std"] }
 # The engine that the headless tests mount the frame on.
 nsh-engine = { version = "0.12.0", default-features = false }
 # The headless tests: they press, type and read what is on the screen.
