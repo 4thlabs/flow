@@ -395,8 +395,10 @@ It has a folder of its own:
 - **What fails between two tasks pauses the run**, as an agent that stops does: an agent that does not start, or cannot be
   stopped, a guard with no value. When the task was done, a restart goes on from its report, and does not do it again.
 - **After a stop, flow opens the run again**: it acts on a report that it had no time to act on, then looks whether the
-  agent is still there, and asks one at rest for its report. When flow stopped while it started an agent, the run is
-  paused, as that agent may be there with flow not knowing it: it never starts a second one on its own.
+  agent is still there, and asks one at rest for its report. When flow stopped while it started an agent, for a task, an
+  answer or the maintainer's words, the run is paused, as that agent may be there with flow not knowing it: it never
+  starts a second one on its own. So it is when the start fails: the run waits for a restart, and refuses words until
+  then.
 
 ## The tools
 
@@ -688,7 +690,7 @@ While a task answers:
 | flow stops, then starts | reads the journal: the task asked has the run, and its answer goes to the agent that asked |
 | flow stops while it gives the answer | pauses the run, as the agent that asked may have it: its next report goes on, or `runs_restart` starts its task again |
 | the answer cannot be given, as the runner fails | pauses the run. `runs_restart` gives the answer |
-| the agent that asked has ended when the answer comes | a new process goes on with its conversation, with the answer as its first message. A `stateless` one pauses the run: `runs_restart` starts its task again in a new conversation, which reads the answer in `all.<task>` |
+| the agent that asked has ended when the answer comes | a new process goes on with its conversation, with the answer as its first message. When it does not start, the run is paused, and `runs_restart` gives the answer. A `stateless` one pauses the run: `runs_restart` starts its task again in a new conversation, which reads the answer in `all.<task>` |
 
 ### An agent that stops
 
@@ -697,7 +699,8 @@ limit, or its report is `failed`. flow then pauses the run and tells the maintai
 fact, not a question: flow starts nothing on its own. The maintainer either:
 
 - **speaks to the agent**: when it has ended, and kept its conversation, a new process goes on with it, with the words
-  as its first message;
+  as its first message. When that process does not start, the words are not in the journal, and the run waits for a
+  restart;
 - **restarts the task**: the same prompt, filled again, to a new process of the agent, which goes on with its
   conversation when it keeps it, else starts a new one. The run is still in its state;
 - **stops the run**: its branch, its worktree and its pull request stay as they are.

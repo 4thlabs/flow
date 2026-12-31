@@ -99,8 +99,8 @@ struct Scene {
     stubborn: BTreeSet<u32>,
     /// Whether each start, each look at an agent at rest, and the end of each message waits for `goes_on`.
     is_slow: bool,
-    /// Why the next start fails.
-    fails: Option<String>,
+    /// Why the next starts fail, the first one first.
+    fails: Vec<RunnerError>,
     /// The worktree that it makes, when it can.
     worktree: Option<PathBuf>,
     /// Whether the worktree holds changes.
@@ -133,8 +133,14 @@ impl Stage {
         self.scene.lock().expect("the scene").stubborn = sessions.iter().copied().collect();
     }
 
+    /// The next start does not begin the agent.
     fn fail_next(&self, why: &str) {
-        self.scene.lock().expect("the scene").fails = Some(why.to_owned());
+        self.fail_with(RunnerError::Start(why.to_owned()));
+    }
+
+    /// A start after those that fail already fails with `error`.
+    fn fail_with(&self, error: RunnerError) {
+        self.scene.lock().expect("the scene").fails.push(error);
     }
 
     /// The id of the conversation of each start, and whether it went on with it.
@@ -196,8 +202,8 @@ impl Runner for Stage {
 
         let mut scene = self.scene.lock().expect("the scene");
 
-        if let Some(why) = scene.fails.take() {
-            return Err(RunnerError::Start(why));
+        if !scene.fails.is_empty() {
+            return Err(scene.fails.remove(0));
         }
 
         scene.started += 1;
@@ -779,6 +785,49 @@ async fn the_words_of_the_maintainer_go_on_with_a_conversation_that_ended() {
     let error = run.say("Go on.").await.expect_err("nobody has the task");
 
     assert!(error.to_string().contains("no agent is there"), "{error}");
+}
+
+/// The agent may have started all the same: the words are not given again, and no second one goes on with its
+/// conversation, until a restart.
+#[tokio::test]
+async fn the_words_of_the_maintainer_that_start_no_agent_are_not_given_again() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    stage.calls();
+    stage.crash(1);
+    run.look().await.expect("it looks");
+    stage.fail_with(RunnerError::NoAnswer("no answer".to_owned()));
+
+    let error = run.say("Go on.").await.expect_err("it did not start");
+
+    assert_eq!(error.to_string(), "no answer");
+    assert_eq!(run.status(), &paused("no answer"));
+    assert!(run.entries().is_empty());
+
+    let file = place.path("run").join("run.json");
+    let kept: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).expect("it is there")).expect("JSON");
+
+    assert_eq!(kept["given"], false);
+
+    let error = run.say("Go on.").await.expect_err("nobody has the task");
+
+    assert!(error.to_string().contains("no agent is there"), "{error}");
+
+    // So after a stop of flow.
+    drop(run);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.say("Go on.").await.expect_err("nobody has the task");
+    assert_eq!(stage.calls(), Vec::<String>::new());
+
+    run.restart().await.expect("it restarts");
+    assert_eq!(
+        stage.calls(),
+        ["resume 2 [4thlabs/flow #12 write] (Be brief.) Write #12 on issue-12."]
+    );
 }
 
 #[tokio::test]
@@ -3456,6 +3505,63 @@ async fn the_task_that_asked_goes_on_with_the_answer() {
     let ids = stage.ids();
 
     assert_eq!(ids[2], (ids[0].0, true));
+}
+
+/// The agent that asked ends before the answer, and its new process does not start, or flow stops while it starts: a
+/// restart gives the answer.
+#[tokio::test]
+async fn the_answer_to_an_agent_that_does_not_start_again_is_given_by_a_restart() {
+    for stops in [false, true] {
+        let (place, stage) = (team(), Stage::default());
+        let mut run = place.start(&stage).await.expect("it starts");
+
+        give(
+            &mut run,
+            &place,
+            "write",
+            Outcome::NeedsAnswer,
+            asks("advise"),
+        )
+        .await;
+        stage.calls();
+        stage.crash(1);
+
+        let sage = conversation(&run);
+
+        run.report(&sage, place.report("advise", Outcome::Done, vec![]))
+            .await
+            .expect("it is taken");
+
+        if stops {
+            stage.scene.lock().expect("the scene").is_slow = true;
+
+            tokio::select! {
+                _ = run.advance() => panic!("the start waits"),
+                () = stage.begins.notified() => {}
+            }
+
+            drop(run);
+            stage.scene.lock().expect("the scene").is_slow = false;
+            run = place.reopen(&stage).await;
+            run.advance().await.expect("it waits");
+        } else {
+            stage.fail_with(RunnerError::NoAnswer("no answer".to_owned()));
+            run.advance().await.expect("it pauses");
+            assert_eq!(run.status(), &paused("no answer"));
+        }
+
+        assert!(matches!(run.status(), Status::Paused { .. }), "{stops}");
+        assert_eq!(run.conversation(), None, "{stops}");
+        assert_eq!(stage.calls(), Vec::<String>::new(), "{stops}");
+
+        run.restart().await.expect("it restarts");
+
+        let resumed = ADVICE.replace("send 1", "resume 3 [4thlabs/flow #12 write] (Be brief.)");
+
+        assert_eq!(stage.calls(), [resumed], "{stops}");
+        assert_eq!(run.status(), &Status::Working, "{stops}");
+        assert_eq!(run.conversation(), Some("3-write-2"), "{stops}");
+    }
 }
 
 /// The agent that asked ends before the answer, and flow has no id of its conversation: its task starts again, and reads
