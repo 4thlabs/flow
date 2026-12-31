@@ -31,12 +31,16 @@ pub(crate) fn frame(
         .text_color(colour(|theme| theme.text))
         .child(header(runs, parallel, search))
         .child(feed_line(feed))
-        // On a narrow screen the run comes below the runs, so the two scroll together.
+        // On a narrow screen the run comes below the runs, so the two scroll together. The row grows to the window's
+        // height at least, and its lines stretch to it, as a wrapping row of CSS does: the column of the runs and its
+        // line reach the bottom.
         .child(
             scroll().flex_1().child(
                 view()
+                    .flex_grow(1.0)
                     .flex_row()
                     .flex_wrap()
+                    .content_stretch()
                     .items_stretch()
                     .child(nav(runs, feed, search, opened))
                     .child(

@@ -360,6 +360,18 @@ fn on_a_narrow_screen_the_runs_come_first() -> Result<(), String> {
     Ok(())
 }
 
+#[test]
+fn the_column_of_the_runs_reaches_the_bottom_of_the_window() -> Result<(), String> {
+    let mut app = start(vec![run("flow-2", "#2", Status::Working)], None, Feed::Live);
+
+    app.wait_for("text:flow-2")?;
+
+    let (runs, _) = layouts(&app)?;
+
+    assert_eq!(runs.bottom(), px(1080.0), "{runs:?}");
+    Ok(())
+}
+
 /// Where the runs and the open run are.
 fn layouts(app: &Headless) -> Result<(Bounds<Points>, Bounds<Points>), String> {
     let bounds = |selector: &str| {
