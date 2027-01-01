@@ -507,7 +507,7 @@ advise = { prompt = "advise.md", agent = "sage", about = "A choice of words." }"
     let detail = parse(&text).detail("translation");
     let task = |name: &str, asks: Vec<WorkflowAsk>, about: Option<&str>| WorkflowTask {
         name: name.to_owned(),
-        agent: if name == "advise" { "sage" } else { "writer" }.to_owned(),
+        agent: Some(if name == "advise" { "sage" } else { "writer" }.to_owned()),
         asks,
         about: about.map(str::to_owned),
     };
@@ -928,5 +928,60 @@ fn the_prompt_says_what_a_key_names() {
          optional): Others.\n",
     ] {
         assert!(prompt.contains(line), "{prompt}");
+    }
+}
+
+/// A task with a text for the forge has no agent: flow does it, and nothing an agent would read has a place in it.
+#[test]
+fn a_task_with_a_text_for_the_forge_has_no_agent() {
+    let with = |task: &str| {
+        TRANSLATION.replacen(
+            r#"proofread = { prompt = "proofread.md", agent = "writer" }"#,
+            task,
+            1,
+        )
+    };
+    let workflow = parse(&with(r#"proofread = { forge = "publish.md" }"#));
+    let task = &workflow.tasks["proofread"];
+
+    assert_eq!((task.prompt.as_str(), &task.agent), ("publish.md", &None));
+    assert!(workflow.is_published("proofread"));
+    assert!(!workflow.is_published("translate"));
+
+    let detail = workflow.detail("translation");
+    let agents: Vec<_> = detail.states.iter().map(|state| &state.agent).collect();
+    let json = serde_json::to_value(&detail.tasks[0]).expect("it writes");
+
+    assert_eq!(agents, [&Some("writer".to_owned()), &None, &None]);
+    assert_eq!(json, serde_json::json!({ "name": "proofread", "asks": [] }));
+
+    for (task, expected) in [
+        (
+            r#"proofread = { forge = "publish.md", prompt = "a.md", agent = "writer", about = "x", asks = { translate = 1 } }"#,
+            ["about", "agent", "asks", "prompt"]
+                .map(|key| {
+                    format!(
+                        "28: the task \"proofread\" has `forge`, so no agent does it: leave `{key}` out"
+                    )
+                })
+                .join("\n"),
+        ),
+        (
+            r#"proofread = { prompt = "a.md" }"#,
+            "28: the task \"proofread\" has no `agent`: a task has both `prompt` and `agent`, or `forge` alone"
+                .to_owned(),
+        ),
+        (
+            r#"proofread = { agent = "writer" }"#,
+            "28: the task \"proofread\" has no `prompt`: a task has both `prompt` and `agent`, or `forge` alone"
+                .to_owned(),
+        ),
+        (
+            r#"proofread = { prompt = "a.md", agent = "writer", asks = { publish = 1 } }
+publish = { forge = "publish.md" }"#,
+            "28: the task \"publish\", which \"proofread\" asks, has no agent to answer".to_owned(),
+        ),
+    ] {
+        assert_eq!(problems(&with(task)), expected, "{task}");
     }
 }

@@ -44,6 +44,7 @@
   "workflows_state_end": "end",
   "workflows_state_task": "does {task}",
   "workflows_state_agent": "by {agent}",
+  "workflows_state_flow": "by flow itself",
   "workflows_panel_title": "{state}",
   "workflows_panel_ends": "A run ends here.",
   "workflows_panel_next": "Ways out, in the order they are tried",

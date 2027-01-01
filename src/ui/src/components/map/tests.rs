@@ -326,3 +326,29 @@ fn a_state_that_ends_the_run_says_so() -> Result<(), String> {
     assert!(!app.shows("Ways out, in the order they are tried"));
     Ok(())
 }
+
+#[test]
+fn a_state_whose_task_has_no_agent_is_no_end() -> Result<(), String> {
+    let mut workflow = told();
+
+    for state in &mut workflow.states {
+        if state.name == "write" {
+            state.agent = None;
+        }
+    }
+
+    for task in &mut workflow.tasks {
+        if task.name == "write" {
+            task.agent = None;
+        }
+    }
+
+    let mut app = alone(workflow);
+
+    app.wait_for("label:write")?;
+    app.press("label:write")?;
+    app.wait_for("id:panel >> text:Task write, done by flow")?;
+
+    assert!(!app.shows("A run ends here."));
+    Ok(())
+}

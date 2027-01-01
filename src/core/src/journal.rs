@@ -11,7 +11,7 @@ use flow_api::{Outcome, Report};
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::workflow::{QUESTION, TO};
+use crate::workflow::{QUESTION, TO, Workflow};
 
 /// The name that an entry of the maintainer is from.
 pub const MAINTAINER: &str = "maintainer";
@@ -328,15 +328,15 @@ pub fn reports(entries: &[Entry]) -> impl DoubleEndedIterator<Item = (i64, &Repo
 }
 
 /// The words of the maintainer who sent the run to the state of the task under way, empty when they said none: those of
-/// the last entry with `state`, when no task is over since.
-pub(crate) fn words_of_restart(entries: &[Entry]) -> Option<&str> {
+/// the last entry with `state`, when no task of `workflow` is over since.
+pub(crate) fn words_of_restart<'a>(entries: &'a [Entry], workflow: &Workflow) -> Option<&'a str> {
     for entry in entries.iter().rev() {
         match &entry.what {
             // An answer to the agent of the task is no end of that task.
             What::Report {
                 report,
                 answers: None,
-            } if report.outcome.is_finished() => return None,
+            } if workflow.is_over(report) => return None,
             What::Restart { words, .. } => return Some(words.as_str()),
             _ => {}
         }
@@ -390,6 +390,12 @@ pub(crate) fn times_asked(entries: &[Entry], to: &str) -> u32 {
     }
 
     times
+}
+
+/// Whether a task that ended so is over, and a guard sees its report. A task that flow publishes, `is_published`, is
+/// over too when it failed: its report says that the work is red, and the workflow says what comes next.
+pub(crate) fn is_over(outcome: Outcome, is_published: bool) -> bool {
+    outcome.is_finished() || (is_published && outcome == Outcome::Failed)
 }
 
 #[cfg(test)]

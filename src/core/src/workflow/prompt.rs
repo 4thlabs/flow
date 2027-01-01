@@ -97,7 +97,7 @@ impl Prompt {
     /// The text to send, for a run of `workflow` at the end of `journal`. A text goes in as it is, and anything else as
     /// JSON. What goes in is never read again for a `{{`. Whatever the prompt says, flow says after it what the agent must
     /// know of why it is there: the questions that the agent of another task asks its task, or else, when the maintainer
-    /// sent the run to its state, their words. Then, for a task that may ask others, whom it may ask. `memory` follows
+    /// sent the run to its state, their words. Then, for a task that may ask others, whom it may ask. To the text of a task with no agent, flow adds nothing. `memory` follows
     /// `journal` first: a [`Memory`] follows one journal of one workflow, and a shorter journal makes it start again.
     ///
     /// # Errors
@@ -122,11 +122,20 @@ impl Prompt {
             }
         }
 
+        // All of it is published: what an agent must know would be in the description.
+        if self
+            .task
+            .as_deref()
+            .is_some_and(|task| workflow.is_published(task))
+        {
+            return Ok(filled);
+        }
+
         if let Some(question) = self.question(journal) {
             return Ok(format!("{}\n\n{question}", filled.trim_end()));
         }
 
-        if let Some(words) = words_of_restart(journal) {
+        if let Some(words) = words_of_restart(journal, workflow) {
             let said = match words {
                 "" => "They said nothing.".to_owned(),
                 words => format!("They said: {words}"),

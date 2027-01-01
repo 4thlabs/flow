@@ -391,6 +391,57 @@ fn each_prompt_gives_the_words_of_the_maintainer() {
     );
 }
 
+/// What flow publishes is the text as its file gives it, and a red report is read as the end of its task.
+#[test]
+fn flow_adds_nothing_to_the_text_of_a_task_with_no_agent() {
+    let workflow = parse(
+        &TRANSLATION
+            .replacen("next = [{ id = \"T1\", to = \"Proofread\" }]", "next = [{ id = \"T1\", to = \"Publish\" }]\n\n[state.Publish]\ndo = \"publish\"\nnext = [\n  { id = \"P1\", if = \"report.outcome == 'failed'\", to = \"Draft\" },\n  { id = \"P2\", to = \"Published\" },\n]", 1)
+            .replacen("[tasks]", "[tasks]\npublish = { forge = \"publish.md\" }", 1),
+    );
+    let mut memory = workflow.memory();
+    let mut journal = Vec::new();
+    let text = |journal: &[Entry], memory: &mut Memory, task: &str| {
+        let text = "{{ run.subject }}: {{ last.publish.outcome }} {{ previous.task }}";
+        let prompt = Prompt::parse(text, &workflow).unwrap_or_else(|problems| panic!("{problems}"));
+        let filled = prompt.of(task).fill(&workflow, journal, memory, &run());
+
+        filled.unwrap_or_else(|error| panic!("{error}"))
+    };
+
+    push(
+        &mut journal,
+        What::Restart {
+            state: "Publish".to_owned(),
+            words: "Rename it.".to_owned(),
+        },
+    );
+    assert_eq!(text(&journal, &mut memory, "publish"), "#12:  ");
+    assert!(text(&journal, &mut memory, "translate").contains("They said: Rename it."));
+
+    push(&mut journal, report("publish", Outcome::Failed, 1, vec![]));
+    assert_eq!(
+        step(&workflow, "Publish", &journal, &mut memory)
+            .expect("each guard has a value")
+            .1,
+        "Draft"
+    );
+    assert_eq!(
+        text(&journal, &mut memory, "translate"),
+        "#12: failed publish"
+    );
+
+    // The failure of an agent ends nothing.
+    push(
+        &mut journal,
+        report("translate", Outcome::Failed, 1, vec![]),
+    );
+    assert_eq!(
+        text(&journal, &mut memory, "translate"),
+        "#12: failed publish"
+    );
+}
+
 /// `previous` is the report that led the run to its state: none, when the maintainer sent it there.
 #[test]
 fn previous_is_empty_when_the_maintainer_sent_the_run() {

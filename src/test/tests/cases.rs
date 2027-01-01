@@ -292,3 +292,68 @@ report = { task = "write", points = [{ kind = "reply", fixes = "F1", also = ["F1
         ]
     );
 }
+
+/// A case makes up what flow reports of a task with no agent: that the work is merged, or that it is red.
+#[test]
+fn a_case_gives_the_end_of_a_task_with_no_agent() {
+    let workflow = r#"description = "Writes, then publishes."
+first = "Write"
+
+[state.Write]
+do = "write"
+next = [{ id = "W1", to = "Publish" }]
+
+[state.Publish]
+do = "publish"
+next = [
+  { id = "P1", if = "report.outcome == 'failed'", to = "Write" },
+  { id = "P2", to = "End" },
+]
+
+[state.End]
+
+[agents.writer]
+cli = "claude"
+model = "opus"
+effort = "high"
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+publish = { forge = "publish.md" }
+
+[points.finding]
+about = "Something to fix."
+keys = { id = "text: Its name." }
+"#;
+    let cases = r#"
+[[case]]
+state = "Publish"
+journal = [{ task = "publish", outcome = "failed" }]
+expect = "P1"
+
+[[case]]
+state = "Publish"
+journal = [{ task = "publish" }]
+expect = "P2"
+
+[[value]]
+of = "last.publish.summary"
+journal = [{ task = "publish", outcome = "failed" }]
+has = ["entry #1"]
+
+[[case]]
+state = "Publish"
+journal = [{ task = "publish", outcome = "nothing_to_do", points = [{ kind = "finding", id = "F1" }] }]
+expect = "P2"
+"#;
+    let workflow = Workflow::parse(workflow).unwrap_or_else(|problems| panic!("{problems}"));
+    let cases = Cases::parse(cases).unwrap_or_else(|error| panic!("{error}"));
+
+    assert_eq!(
+        cases.wrong("small", &workflow),
+        [
+            "small, case 3 at Publish: publish has no agent: its report is `done` or `failed`; \
+             publish has no agent: its report has no point"
+        ]
+    );
+}

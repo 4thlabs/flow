@@ -47,6 +47,23 @@ describe("/workflows/:workflow", () => {
     expect(router.state.location.search).toEqual({ state: "Fix" });
   });
 
+  it("says that flow does a task with no agent", async () => {
+    const published = {
+      ...reviewed,
+      states: reviewed.states.map(state => (state.name === "Fix" ? { ...state, agent: null } : state)),
+      tasks: reviewed.tasks.map(task => (task.name === "fix" ? { ...task, agent: null } : task)),
+    };
+
+    network.use(getWorkflowsShowMockHandler(published));
+    renderAt("/workflows/reviewed?state=Fix");
+
+    const panel = await screen.findByRole("complementary");
+
+    expect(within(panel).getByText("does fix · by flow itself")).toBeTruthy();
+    expect(within(panel).queryByText("A run ends here.")).toBeNull();
+    expect(within(screen.getByTestId("rf__wrapper")).getByText("does fix · by flow itself")).toBeTruthy();
+  });
+
   it("draws the tasks asked, with how many times, and says what a question is", async () => {
     network.use(getWorkflowsShowMockHandler(asking));
     renderAt("/workflows/asking");

@@ -1420,7 +1420,7 @@ impl<R: Runner> Run<R> {
             let workflow = &self.loaded().workflow;
             let answers = question
                 .filter(|_| is_given)
-                .and_then(|to| Some(workflow.tasks.get(&to)?.agent.clone()));
+                .and_then(|to| workflow.tasks.get(&to)?.agent.clone());
             let at_work = [
                 self.task().ok().filter(|_| waits).map(|(_, agent)| agent),
                 answers,
@@ -1974,7 +1974,7 @@ impl<R: Runner> Run<R> {
         &self.loaded().workflow.states[&self.kept.state]
     }
 
-    /// The task of the state, and the name of its agent.
+    /// The task of the state, and the name of its agent. None when no agent does it.
     fn task(&self) -> Result<(String, String), RunError> {
         // The state of a run that is over may be gone from its workflow, or its workflow with it.
         let workflow = self.loaded.as_ref().ok().map(|loaded| &loaded.workflow);
@@ -1984,7 +1984,11 @@ impl<R: Runner> Run<R> {
             return Err(self.not_now("it is over"));
         };
 
-        Ok((task.clone(), workflow.tasks[task].agent.clone()))
+        let Some(agent) = &workflow.tasks[task].agent else {
+            return Err(self.not_now("no agent does its task"));
+        };
+
+        Ok((task.clone(), agent.clone()))
     }
 
     /// The task under way, and the name of its agent: the task that the agent of the task of the state asked, until its
@@ -2004,7 +2008,8 @@ impl<R: Runner> Run<R> {
         Ok(workflow
             .tasks
             .get(to)
-            .map_or(of_state, |task| (to.to_owned(), task.agent.clone())))
+            .and_then(|task| Some((to.to_owned(), task.agent.clone()?)))
+            .unwrap_or(of_state))
     }
 
     /// Whether an agent is at work, or waits for an answer.

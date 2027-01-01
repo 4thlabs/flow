@@ -2,6 +2,7 @@ import type { WorkflowDetail } from "#libs/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#modules/common/ui/card.tsx";
 import { AgentLines } from "#modules/workflows/components/agent-lines.tsx";
 import { SelectButton } from "#modules/workflows/components/select-button.tsx";
+import { doneBy } from "#modules/workflows/helpers/done-by.ts";
 import type { Selection } from "#modules/workflows/helpers/selection.ts";
 import { m } from "#paraglide/messages.js";
 
@@ -36,7 +37,7 @@ export function StatePanel({ workflow, name, onSelect }: StatePanelProps) {
           <CardDescription>
             {state.task == null
               ? m.workflows_panel_ends()
-              : `${m.workflows_state_task({ task: state.task })} · ${m.workflows_state_agent({ agent: state.agent ?? "" })}`}
+              : `${m.workflows_state_task({ task: state.task })} · ${doneBy(state.agent)}`}
           </CardDescription>
         </CardHeader>
         {state.agent == null ? null : (

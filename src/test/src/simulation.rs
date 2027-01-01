@@ -40,6 +40,16 @@ fn mended(
 ) -> Result<What, CheckError> {
     let mut tries = 0;
 
+    if workflow.is_published(task) {
+        // flow writes it itself, with no point: the work is merged, or it is red, and always red in a hard run.
+        let outcome = match is_hard || draw.under(2) == 0 {
+            true => Outcome::Failed,
+            false => Outcome::Done,
+        };
+
+        return Ok(report(task, outcome, head, Vec::new()));
+    }
+
     loop {
         let what = random_report(task, head, journal, is_hard, draw, &workflow.points);
 
@@ -363,7 +373,10 @@ impl Walker<'_> {
     /// the answer is checked too. In a hard run, one question more is refused.
     fn ask(&mut self, task: &str) -> Result<(), Wrong> {
         let workflow = &self.loaded.workflow;
-        let agent = &workflow.tasks[task].agent;
+        // A task with no agent asks nobody.
+        let Some(agent) = &workflow.tasks[task].agent else {
+            return Ok(());
+        };
 
         for (to, &most) in &workflow.tasks[task].asks {
             for _ in 0..most {
