@@ -887,14 +887,15 @@ fn the_menu_has_the_runs_the_workflows_and_the_settings() -> Result<(), String> 
     Ok(())
 }
 
-/// The scene on the settings, with `parallel`.
-fn settings(width: f32, parallel: Parallel) -> Result<Headless, String> {
+/// The scene on the settings, with `parallel`, whose client calls `address` when it is given.
+fn settings(width: f32, parallel: Parallel, address: Option<&str>) -> Result<Headless, String> {
     let mut app = start(
         width,
         SceneProps {
             runs: runs(),
             parallel: Some(parallel),
             feed: Feed::Live,
+            address: address.map(str::to_owned),
             ..SceneProps::default()
         },
     );
@@ -919,6 +920,7 @@ fn the_settings_show_the_count_of_runs_at_once_and_the_way_back_to_the_default()
             count: 3,
             default: 2,
         },
+        None,
     )?;
 
     assert_eq!(
@@ -935,6 +937,7 @@ fn the_settings_show_the_count_of_runs_at_once_and_the_way_back_to_the_default()
             count: 2,
             default: 2,
         },
+        None,
     )?;
 
     assert!(!app.shows("Back to 2"));
@@ -951,6 +954,7 @@ fn a_refusal_of_flow_is_a_toast_until_it_is_dismissed() -> Result<(), String> {
             count: 3,
             default: 2,
         },
+        None,
     )?;
 
     // Nothing answers the client of the scene.
@@ -980,6 +984,7 @@ fn on_a_narrow_window_the_settings_show_alone_and_menu_goes_back() -> Result<(),
             count: 1,
             default: 1,
         },
+        None,
     )?;
 
     assert!(!app.shows("flow"));
@@ -1001,6 +1006,7 @@ fn a_field_is_framed_as_every_field_is() -> Result<(), String> {
             count: 1,
             default: 1,
         },
+        None,
     )?;
     let frame = |selector: &str| {
         let style = app.screen().view_style(selector)?;
@@ -1140,6 +1146,7 @@ fn a_count_that_flow_refuses_gives_way_to_the_count_of_flow() -> Result<(), Stri
             count: 3,
             default: 2,
         },
+        None,
     )?;
 
     // A step made without the focus is sent at once, and nothing answers the client of the scene.
@@ -1224,8 +1231,8 @@ fn a_read_of_the_workflows_that_fails_shows_over_the_old_list() -> Result<(), St
     Ok(())
 }
 
-/// A made-up flow over HTTP, on a free port: it answers each `PUT /api/parallel` with the count asked, and keeps the
-/// counts asked, in order. It holds its first answer until `release` is sent, so that what comes meanwhile finds the
+/// A made-up flow over HTTP, on a free port: it answers each `PUT /api/parallel` with the count asked, or its default
+/// 2 for none, and keeps the counts asked, in order, an empty one for none. It holds its first answer until `release` is sent, so that what comes meanwhile finds the
 /// call on its way.
 struct Held {
     address: String,
@@ -1283,7 +1290,8 @@ impl Held {
                         let _ = released.recv();
                     }
 
-                    let body = format!(r#"{{"count":{count},"default":2}}"#);
+                    let shown = if count.is_empty() { "2" } else { &count };
+                    let body = format!(r#"{{"count":{shown},"default":2}}"#);
                     let answer = format!(
                         "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
                         body.len()
@@ -1312,26 +1320,58 @@ impl Held {
 #[test]
 fn a_step_made_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
     let flow = Held::start();
-    let mut app = start(
+    let mut app = settings(
         WIDE,
-        SceneProps {
-            parallel: Some(Parallel {
-                count: 4,
-                default: 2,
-            }),
-            feed: Feed::Live,
-            address: Some(flow.address.clone()),
-            ..SceneProps::default()
+        Parallel {
+            count: 4,
+            default: 2,
         },
-    );
+        Some(&flow.address),
+    )?;
 
-    app.wait_for("role:tab[Settings]")?;
-    app.press("role:tab[Settings]")?;
-    app.wait_for("role:spinbutton[Runs at once]")?;
     app.press("text:+")?;
     app.wait_until("the first call", WAIT, |_| flow.asked() == ["5"])?;
     // The first call is held: the second step finds it on its way.
     app.press("text:+")?;
     flow.release.send(()).map_err(|error| error.to_string())?;
     app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "6"])
+}
+
+#[test]
+fn a_step_back_to_flows_count_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
+    let flow = Held::start();
+    let mut app = settings(
+        WIDE,
+        Parallel {
+            count: 3,
+            default: 2,
+        },
+        Some(&flow.address),
+    )?;
+
+    app.press("text:+")?;
+    app.wait_until("the first call", WAIT, |_| flow.asked() == ["4"])?;
+    // flow still has 3 as the second step gives it: the call on its way gives 4.
+    app.press("text:−")?;
+    flow.release.send(()).map_err(|error| error.to_string())?;
+    app.wait_until("the second call", WAIT, |_| flow.asked() == ["4", "3"])
+}
+
+#[test]
+fn the_way_back_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
+    let flow = Held::start();
+    let mut app = settings(
+        WIDE,
+        Parallel {
+            count: 3,
+            default: 2,
+        },
+        Some(&flow.address),
+    )?;
+
+    app.press("text:+")?;
+    app.wait_until("the first call", WAIT, |_| flow.asked() == ["4"])?;
+    app.press("text:Back to 2")?;
+    flow.release.send(()).map_err(|error| error.to_string())?;
+    app.wait_until("the way back", WAIT, |_| flow.asked() == ["4", ""])
 }

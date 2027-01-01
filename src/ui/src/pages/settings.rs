@@ -47,10 +47,11 @@ const MOST: u32 = 16;
 /// `Runs at once`: the count being chosen, which the field shows, and a button back to the one of the settings while
 /// flow's is another. The field stays, and only the button comes and goes. A key or a step of its buttons changes the
 /// count chosen, which is given to flow once the user gives it: on Return, as the field is left, or at once on a step
-/// made without the focus, as the buttons never take it. A count given while a call is on its way waits for its end,
-/// and one that is flow's already is not sent. While the field does not have the focus, the count chosen follows the
-/// one that the stream brings, and takes it again when flow refuses a call; a field left with nothing to send takes it
-/// too. They take nothing while the stream is not live, or before flow has answered: a count typed then is dropped.
+/// made without the focus, as the buttons never take it. What the user gives while a call is on its way, a count or the
+/// way back, waits for its end, the last one given winning, and goes then unless flow has it: what the call gave, once
+/// flow took it. What is flow's already is not sent. While the field does not have the focus, the count chosen follows
+/// the one that the stream brings, and takes it again when flow refuses a call; a field left with nothing to send takes
+/// it too. They take nothing while the stream is not live, or before flow has answered: a count typed then is dropped.
 fn parallel() -> View {
     let caller = use_context::<Caller>();
     let closed = {
@@ -67,39 +68,52 @@ fn parallel() -> View {
             });
         }
     };
-    // The count chosen, whether the user changed it since it was given, the count given while a call was on its way,
-    // whether the field has the focus, as a change without it is a step of a button, and whether a count was sent
-    // while it had it.
+    // The count chosen, whether the user changed it since it was given, what the call on its way gives, what the user
+    // gave meanwhile, whether the field has the focus, as a change without it is a step of a button, and whether a
+    // count was sent while it had it. What is given is a count, or none for the one of the settings.
     let chosen = signal(None::<f64>);
     let changed = stored(false);
-    let pending = stored(None::<u32>);
+    let going = stored(None::<u32>);
+    let pending = stored(None::<Option<u32>>);
     let focused = stored(false);
     let sent = stored(false);
     let flows = move || store::parallel().map(|parallel| f64::from(parallel.count));
-    // Gives flow `count`: whether it is sent, or waits for the call on its way. Nothing while the stream is not live,
-    // and the field shows flow's count again, nor when it is flow's count already.
-    let give = {
-        let set = set.clone();
+    // Sends `wanted`, unless flow has it already, as its `count`, the one of the settings for none: whether it is sent.
+    let send_unless = move |wanted: Option<u32>, count: Option<u32>| {
+        let default = store::parallel().map(|parallel| parallel.default);
 
-        move |count: u32| {
+        if count.is_some() && wanted.or(default) == count {
+            return false;
+        }
+
+        going.replace(wanted);
+        set(wanted);
+        true
+    };
+    // Gives flow `wanted`: whether it is sent, or waits for the call on its way. Nothing while the stream is not live,
+    // and the field shows flow's count again.
+    let give = {
+        let send_unless = send_unless.clone();
+
+        move |wanted: Option<u32>| {
             untracked(|| {
                 if closed() {
                     chosen.set(flows());
                     return false;
                 }
 
-                if flows() == Some(f64::from(count)) {
-                    return false;
-                }
-
-                if sending.get() == Sending::Going {
-                    pending.replace(Some(count));
+                let given = if sending.get() == Sending::Going {
+                    pending.replace(Some(wanted));
+                    true
                 } else {
-                    set(Some(count));
+                    send_unless(wanted, store::parallel().map(|parallel| parallel.count))
+                };
+
+                if given {
+                    sent.replace(true);
                 }
 
-                sent.replace(true);
-                true
+                given
             })
         }
     };
@@ -110,7 +124,7 @@ fn parallel() -> View {
         move || {
             let count = chosen.get_untracked().and_then(whole);
 
-            changed.replace(false) && count.is_some_and(give.clone())
+            changed.replace(false) && count.is_some_and(|count| give(Some(count)))
         }
     };
 
@@ -121,7 +135,8 @@ fn parallel() -> View {
             chosen.set(count);
         }
     });
-    // The end of a call: the count given meanwhile goes, or after a refusal, the field shows flow's count again.
+    // The end of a call: what was given meanwhile goes, unless flow has it, which is what the call gave once flow took
+    // it, as the stream may not have brought it yet. After a refusal, the field shows flow's count again.
     effect(move || {
         let now = sending.get();
 
@@ -129,11 +144,25 @@ fn parallel() -> View {
             return;
         }
 
-        if let Some(count) = pending.replace(None) {
-            give(count);
-        } else if now == Sending::Not && !focused.get() {
-            chosen.set(untracked(flows));
-        }
+        let gone = going.replace(None);
+
+        untracked(|| {
+            let parallel = store::parallel();
+            let count = match now {
+                Sending::Sent => gone.or(parallel.map(|parallel| parallel.default)),
+                _ => parallel.map(|parallel| parallel.count),
+            };
+
+            if let Some(wanted) = pending.replace(None) {
+                if closed() {
+                    chosen.set(flows());
+                } else {
+                    send_unless(wanted, count);
+                }
+            } else if now == Sending::Not && !focused.get() {
+                chosen.set(flows());
+            }
+        });
     });
 
     let field = move || {
@@ -182,17 +211,19 @@ fn parallel() -> View {
             })
     };
     let back = move || {
-        let set = set.clone();
+        let give = give.clone();
 
         dynamic(move || {
             let parallel =
                 store::parallel().filter(|parallel| parallel.count != parallel.default)?;
-            let set = set.clone();
+            let give = give.clone();
 
             Some(
                 look::quiet(format!("Back to {}", parallel.default))
                     .disabled(closed)
-                    .on_press(move |_: &()| set(None)),
+                    .on_press(move |_: &()| {
+                        give(None);
+                    }),
             )
         })
     };

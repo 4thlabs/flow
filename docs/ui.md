@@ -144,16 +144,20 @@ which fills the height and scrolls on its own.
   view where its call is, `Sending`. A field left with nothing to send takes it too, as it may have changed while the
   field had the focus, unless the field shows a count sent with it, which the stream brings. The count chosen is sent
   with `set_parallel` once the user gives it, a whole number: on Return, as the field is left, or at once on a step made
-  without the focus, as the buttons never take it; never on each key, nor when it is flow's count already. A count given
-  while a call is on its way waits for its end, and goes then if it is not flow's count yet: the last one given is never
-  lost. The field goes up to 16, or to flow's count or its default when one is more, as nsh holds a count to its maximum
-  as the field is left: a count of flow is never lowered by a focus. While the stream is not live, nsh disables the
-  field and takes its focus away: a count typed then is dropped, and the field shows flow's count again. While flow's
-  count is not the one of the settings, a button `Back to <default>` calls `set_parallel` with none. Both take nothing
-  while the stream is not live; before flow answers, the count says it is known once the stream is live. A count that
-  flow takes shows when the stream reads the places again, not from the answer of the call. `The token` says that the
-  page keeps it, and a button `Forget the token` forgets it from nsh's storage, so that the page asks for it again. A
-  window launched with its client has no token of its own, and shows no `The token`.
+  without the focus, as the buttons never take it; never on each key, nor when it is flow's count already. What the user
+  gives while a call is on its way, a count or the way back, waits for its end, the last one given winning, and goes
+  then unless flow has it: what the call gave, once flow took it, as the stream may not have brought it yet, else the
+  count of the store. While the page is open, the last one given is never lost. A call outlives the page that made it,
+  but what waits for it goes with the page: a count given just before the user leaves `Settings` is not sent. The field
+  goes up to 16, or to flow's count or its default when one is more, as nsh holds a count to its maximum as the field is
+  left: a count of flow is never lowered by a focus. While the stream is not live, nsh disables the field and takes its
+  focus away: a count typed then is dropped, and the field shows flow's count again. While flow's count is not the one
+  of the settings, a button `Back to <default>` gives none, which `set_parallel` takes as the count of the settings, by
+  the same way as the field. Both take nothing while the stream is not live; before flow answers, the count says it is
+  known once the stream is live. A count that flow takes shows when the stream reads the places again, not from the
+  answer of the call. `The token` says that the page keeps it, and a button `Forget the token` forgets it from nsh's
+  storage, so that the page asks for it again. A window launched with its client has no token of its own, and shows no
+  `The token`.
 - **A refusal of flow**, when a call of the user fails, shows in nsh's `toast_stack`, at the bottom right, as flow says
   it, in a panel in an edge of `attention`, until its button `Dismiss`, a swipe or Escape takes it away. A refused token
   asks for another one instead. `components/refusals.rs` shows them, and `act.rs` calls flow, under the owner of the
