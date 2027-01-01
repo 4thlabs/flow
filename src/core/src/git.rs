@@ -127,10 +127,8 @@ pub(crate) async fn remove_worktree(worktree: &Path) -> Result<(), GitError> {
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )
     .await?;
-    let repo = Path::new(&common)
-        .parent()
-        .ok_or_else(|| GitError(format!("{} has no repository", worktree.display())))?
-        .to_owned();
+    // The folder of git of the repository, where git finds it: with `--separate-git-dir`, its parent is no repository.
+    let repo = PathBuf::from(common);
     let branch = branch(worktree).await.ok();
     let main = origin_main(&repo).await;
     let Some(folder) = worktree.to_str() else {
@@ -330,6 +328,32 @@ mod tests {
             .await
             .expect("it is removed");
         assert!(!place.path("worktrees/flow-12").exists());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_of_a_repository_with_its_git_apart_is_removed() {
+        let place = Place::new();
+        let separate = place.path("separate.git");
+
+        sh(
+            place.0.path(),
+            &[
+                "clone",
+                "--quiet",
+                "--separate-git-dir",
+                separate.to_str().expect("UTF-8"),
+                "origin",
+                "apart",
+            ],
+        );
+
+        let added = add_worktree(&place.path("apart"), &place.path("worktrees"), "flow-12").await;
+        let worktree = added.unwrap_or_else(|GitError(why)| panic!("{why}"));
+
+        remove_worktree(&worktree).await.expect("it is removed");
+        assert!(!worktree.exists());
+        // Merged: its branch goes too.
+        assert!(sh(&place.path("apart"), &["branch", "--list", "flow-12"]).is_empty());
     }
 
     #[tokio::test]
