@@ -1,7 +1,13 @@
 //! The open run, in the last column. The heading that a run alone gives is here: what an open run shows beyond it comes
 //! below, each part in a file of its own in `run/`.
 
+mod changes;
 mod map;
+mod read;
+mod tabs;
+
+#[cfg(test)]
+pub(crate) use changes::drawn as changes;
 
 use flow_api::Run;
 use nsh_core::prelude::*;
@@ -11,11 +17,13 @@ use crate::store;
 use crate::theme::colour;
 use crate::{clock, look};
 
-/// The open run, or what to do while none is open.
-pub(crate) fn run() -> impl IntoElement {
+/// The open run, or what to do while none is open. `is_seen` says whether someone can see it: its tabs read flow only
+/// then.
+pub(crate) fn run(is_seen: Memo<bool>) -> impl IntoElement {
     let quiet = colour(|theme| theme.quiet);
 
     view()
+        .flex_grow(1.0)
         .gap(px(6.0))
         .child(dynamic(move || match store::open_run() {
             Some(run) => heading(&run).into_element(),
@@ -24,6 +32,7 @@ pub(crate) fn run() -> impl IntoElement {
                 .into_element(),
         }))
         .child(map::map())
+        .child(tabs::tabs(is_seen))
 }
 
 /// The heading of the run: in `quiet`, its repository and its subject, then its workflow; what it is called, big; then

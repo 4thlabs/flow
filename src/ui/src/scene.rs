@@ -1,13 +1,16 @@
-//! What the tests give the UI: made-up runs and workflows, and a scene that draws the shell on them, as the stream
-//! would give them.
+//! What the tests give the UI: made-up runs, workflows and changes, and a scene that draws the
+//! shell on them, as the stream would give them, or a part alone.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
+use axum::Json;
+use axum::http::StatusCode;
+use axum::routing::get;
 use flow_api::{
-    Api, ApiClient, Colour, Page, PageServices, Parallel, Run, Status, Theme, WorkflowAsk,
-    WorkflowDetail, WorkflowState, WorkflowSummary, WorkflowTask, WorkflowTransition,
-    WorkflowsServer,
+    Api, ApiClient, ChangedFile, Changes, Colour, FileChange, Page, PageServices, Parallel, Run,
+    Status, Theme, WorkflowAsk, WorkflowDetail, WorkflowState, WorkflowSummary, WorkflowTask,
+    WorkflowTransition, WorkflowsServer,
 };
 use nsh_base::button;
 use nsh_core::element::{AnyValue, NoEvent, PropError, PropSpec, Props, Slot, TsTypes};
@@ -20,6 +23,7 @@ use quoll::{Authenticate, Bearer, Error, Response, client, server};
 use crate::act::Caller;
 use crate::components::map;
 use crate::fonts;
+use crate::pages;
 use crate::shell::shell;
 use crate::store::{self, Feed};
 
@@ -184,6 +188,94 @@ pub(crate) fn runs() -> Vec<Run> {
     ]
 }
 
+/// A made-up file of a branch, with its patch.
+pub(crate) fn file(
+    path: &str,
+    change: FileChange,
+    added: u32,
+    removed: u32,
+    patch: Option<String>,
+) -> ChangedFile {
+    ChangedFile {
+        path: path.to_owned(),
+        old_path: None,
+        change,
+        added,
+        removed,
+        binary: false,
+        patch,
+    }
+}
+
+/// The patch of `path` that adds `added` lines, each its number, after the line `kept`.
+pub(crate) fn adding(path: &str, added: u32) -> String {
+    let lines: String = (1..=added).map(|n| format!("+line {n}\n")).collect();
+
+    format!(
+        "diff --git a/{path} b/{path}\nindex 1111111..2222222 100644\n--- a/{path}\n+++ b/{path}\n@@ -1 +1,{} @@\n kept\n{lines}",
+        added + 1
+    )
+}
+
+/// The changes of a branch: a file added, one removed, one renamed, a binary one, one folded by flow, one long that
+/// opens folded, one that the worktree changes again, and a path held in no commit only.
+pub(crate) fn changes() -> Changes {
+    let removed = "diff --git a/gone.rs b/gone.rs\ndeleted file mode 100644\nindex 3333333..0000000\n--- a/gone.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-fn gone() {}\n";
+    let renamed = "diff --git a/old.rs b/new.rs\nsimilarity index 90%\nrename from old.rs\nrename to new.rs\nindex 4444444..5555555 100644\n--- a/old.rs\n+++ b/new.rs\n@@ -1,2 +1,2 @@\n-fn old() {}\n+fn new() {}\n /// A line long enough to be wider than the column of the file that the tab gives it, on a wide window.\n";
+
+    Changes {
+        base: "a".repeat(40),
+        head: "b".repeat(40),
+        files: vec![
+            file(
+                "added.rs",
+                FileChange::Added,
+                2,
+                0,
+                Some(adding("added.rs", 2)),
+            ),
+            file(
+                "gone.rs",
+                FileChange::Removed,
+                0,
+                1,
+                Some(removed.to_owned()),
+            ),
+            ChangedFile {
+                old_path: Some("old.rs".to_owned()),
+                ..file(
+                    "new.rs",
+                    FileChange::Renamed,
+                    1,
+                    1,
+                    Some(renamed.to_owned()),
+                )
+            },
+            ChangedFile {
+                binary: true,
+                ..file("logo.png", FileChange::Added, 0, 0, None)
+            },
+            file("lock.json", FileChange::Changed, 3_000, 12, None),
+            file(
+                "long.rs",
+                FileChange::Changed,
+                450,
+                0,
+                Some(adding("long.rs", 450)),
+            ),
+            file(
+                "kept.rs",
+                FileChange::Changed,
+                1,
+                0,
+                Some(adding("kept.rs", 1)),
+            ),
+        ],
+        uncommitted: vec!["kept.rs".to_owned(), "notes.md".to_owned()],
+        left_out: 0,
+    }
+}
+
 /// What the store is given, as the stream would give it: by default, no run, no place, and a stream not answered.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SceneProps {
@@ -197,13 +289,20 @@ pub(crate) struct SceneProps {
     pub(crate) workflows: Vec<WorkflowDetail>,
     /// A workflow whose map is drawn alone in place of the shell, with no run.
     pub(crate) alone: Option<WorkflowDetail>,
+    /// Changes of a branch, as its reads give them: the tab of the changes is drawn alone on the first ones, in place of
+    /// the shell, and a button `Read again` gives the next ones at each press.
+    pub(crate) changes: Vec<Changes>,
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
     pub(crate) fonts: bool,
-    /// What flow lists of its workflows, for the page of the workflows. Given, the client calls a made-up flow that
-    /// serves them alone, by the routes of `Workflows`; else `address`.
+    /// What flow lists of its workflows, for the page of the workflows. Given, or with a `branch`, the client calls a
+    /// made-up flow that serves them alone, by the routes of `Workflows`; else `address`.
     pub(crate) listed: Option<Vec<WorkflowSummary>>,
-    /// The address of the flow that the client calls when no workflows are listed: by default one where nothing
+    /// What the made-up flow gives of the changes of any run, one for each call, in order, then the last one again.
+    pub(crate) branch: Vec<Changes>,
+    /// The calls that the client makes of the made-up flow.
+    pub(crate) calls: Calls,
+    /// The address of the flow that the client calls when there is no made-up one: by default one where nothing
     /// answers, so that a call fails as when flow cannot be reached.
     pub(crate) address: Option<String>,
     /// Whether the made-up flow refuses each call that lists them, in order: past the last, it lists them.
@@ -211,6 +310,27 @@ pub(crate) struct SceneProps {
     /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the focus,
     /// as a cut does not.
     pub(crate) cuts: bool,
+}
+
+/// The calls of a client, each by the name of its route, such as `runs_changes`, as it leaves the UI: a call is there
+/// once the step of the test that makes it has ended, and a test reads them from its own thread.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Calls(Arc<Mutex<Vec<&'static str>>>);
+
+impl Calls {
+    /// How many calls of `route` were made.
+    pub(crate) fn of(&self, route: &str) -> usize {
+        let calls = self.0.lock().expect("no panic with the calls");
+
+        calls.iter().filter(|call| **call == route).count()
+    }
+}
+
+/// The same calls, not as many: the props of a scene are compared.
+impl PartialEq for Calls {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Props that only the test sets, from Rust: no JS sees the scene.
@@ -238,7 +358,7 @@ impl Props for SceneProps {
 
 /// The shell, drawn with the theme of flow, on what the test gives the store, or the map of a workflow alone; and the
 /// buttons that change it and register the fonts, when the test asks for them. Its client calls the made-up flow of the
-/// workflows listed, where any other route is not found, else the address given.
+/// workflows listed and of the changes of a branch, where any other route is not found, else the address given.
 pub(crate) struct Scene;
 
 impl Component for Scene {
@@ -249,17 +369,27 @@ impl Component for Scene {
         let address = props.address;
 
         provide_context(Theme::default());
-        provide_context(Caller::here(props.listed.map_or_else(
-            move || {
+        provide_context(Caller::here(
+            if props.listed.is_some() || !props.branch.is_empty() {
+                made_up(
+                    props.listed.unwrap_or_default(),
+                    props.refuses,
+                    props.branch,
+                    props.calls,
+                )
+            } else {
                 client::builder()
                     .build::<Api>(address.as_deref().unwrap_or("http://127.0.0.1:9"))
                     .expect("an address")
             },
-            |listed| listing(listed, props.refuses),
-        )));
+        ));
 
         let content = if let Some(workflow) = props.alone {
             map(&workflow, || None).into_element()
+        } else if !props.changes.is_empty() {
+            read_again(props.changes, |changes| {
+                pages::changes(changes).into_element()
+            })
         } else {
             store::set_runs(props.runs);
 
@@ -319,6 +449,28 @@ impl Component for Scene {
     }
 }
 
+/// What `drawn` makes of the first of `values`, in a scroll view as the column of the open run, above a button `Read
+/// again`, which gives the next one at each press, as another read of flow would.
+fn read_again<T: Clone + PartialEq + 'static>(
+    values: Vec<T>,
+    drawn: impl FnOnce(Memo<T>) -> AnyElement,
+) -> AnyElement {
+    let at = signal(0);
+    let last = values.len() - 1;
+    let value = computed(move || values[at.get()].clone());
+
+    view()
+        .flex_1()
+        .child(scroll().test_id("open").flex_1().child(drawn(value)))
+        .child(
+            button()
+                .accessibility_label("Read again")
+                .on_press(move |_: &()| at.update(|at| *at = last.min(*at + 1)))
+                .child(text("Read again")),
+        )
+        .into_element()
+}
+
 /// The made-up flow of a scene: it lists the workflows it is given, unless `refuses` says it refuses the call, and
 /// shows none of them.
 #[derive(Debug, Clone)]
@@ -360,19 +512,42 @@ impl WorkflowsServer for Listed {
     }
 }
 
-/// The client of a made-up flow that lists `workflows`, unless `refuses` says it refuses the call, by the routes of
-/// `Page`, served in the process with no port: the client keeps it.
-fn listing(workflows: Vec<WorkflowSummary>, refuses: Vec<bool>) -> ApiClient {
+/// The client of a made-up flow, which keeps its `calls`. It lists `workflows`, unless `refuses` says it refuses the
+/// call, by the routes of `Page`, and gives the changes of any run, those of `branch`: that route alone of `Runs`, as
+/// its trait wants them all. It is served in the process with no port: the client keeps it.
+fn made_up(
+    workflows: Vec<WorkflowSummary>,
+    refuses: Vec<bool>,
+    branch: Vec<Changes>,
+    calls: Calls,
+) -> ApiClient {
+    let branch = Arc::new(Mutex::new(VecDeque::from(branch)));
+    let changes = move || {
+        let mut branch = branch.lock().expect("no panic with the changes");
+        let next = match branch.len() {
+            0 | 1 => branch.front().cloned(),
+            _ => branch.pop_front(),
+        };
+
+        std::future::ready(next.map(Json).ok_or(StatusCode::NOT_FOUND))
+    };
+    let router = Page::router(PageServices {
+        workflows: Listed {
+            workflows,
+            refuses: Arc::new(Mutex::new(refuses.into())),
+        },
+    })
+    .route("/api/runs/{run}/changes", get(changes));
     let served = server::builder()
-        .in_process(Page::router(PageServices {
-            workflows: Listed {
-                workflows,
-                refuses: Arc::new(Mutex::new(refuses.into())),
-            },
-        }))
+        .in_process(router)
         .expect("a runtime for the made-up flow");
 
     client::builder()
+        .with(client::on_request(move |_, route| {
+            let mut calls = calls.0.lock().expect("no panic with the calls");
+
+            calls.push(route.operation_id());
+        }))
         .build::<Api>(&served)
         .expect("a client of the made-up flow")
 }

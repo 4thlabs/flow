@@ -1,10 +1,14 @@
 //! The shell on made-up runs, on nsh's headless engine.
 
-use flow_api::{Colour, Parallel, Run, Status, Theme, WorkflowSummary};
+use std::time::{Duration, SystemTime};
+
+use flow_api::{Colour, FileChange, Parallel, Run, Status, Theme, WorkflowSummary};
+use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
+use nsh_core::time::Clock;
 use nsh_testing::{Headless, WAIT};
 
-use crate::scene::{SceneProps, packed, run, runs, start};
+use crate::scene::{Calls, SceneProps, adding, changes, config, file, packed, run, runs, start};
 use crate::store::Feed;
 
 /// The texts on the screen that are one of `among`, in the order they show.
@@ -103,6 +107,10 @@ fn a_press_opens_a_run() -> Result<(), String> {
 
     assert!(!app.shows("Open a run to see it here."));
     assert!(app.screen().selected("label:api-6, Stopped")?);
+
+    // Its tabs, the first one open.
+    app.wait_for("text:Changes")?;
+    assert!(app.screen().selected("label:Changes")?);
     Ok(())
 }
 
@@ -1375,4 +1383,139 @@ fn the_way_back_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), Stri
     app.press("text:Back to 2")?;
     flow.release.send(()).map_err(|error| error.to_string())?;
     app.wait_until("the way back", WAIT, |_| flow.asked() == ["4", ""])
+}
+
+/// The wait after which the tab of the changes reads them again, while its run is at work.
+const AGAIN: Duration = Duration::from_secs(10);
+
+/// The run at work among the made-up ones, and how many times its changes were asked.
+const WORKING: &str = "label:flow-2, write, at work";
+const CHANGES: &str = "runs_changes";
+
+/// The shell in a window `width` wide, with the run at work open on its changes and its third file open in them. They
+/// were read once, on a clock that only the test moves. Each later read finds one file more: `read-2.rs`, then
+/// `read-3.rs`, and so on. `Change the runs` tells a change of each run, as the stream would.
+fn on_the_changes(width: f32, calls: &Calls) -> Result<Headless, String> {
+    let read = |n: u32| {
+        let mut changes = changes();
+        let path = format!("read-{n}.rs");
+
+        changes
+            .files
+            .push(file(&path, FileChange::Added, 1, 0, Some(adding(&path, 1))));
+        changes
+    };
+    let mut config = config(
+        width,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            then: vec![runs(); 3],
+            branch: (1..=9).map(read).collect(),
+            calls: calls.clone(),
+            ..SceneProps::default()
+        },
+    );
+
+    config.clock = Clock::manual(SystemTime::now());
+
+    let mut app = Headless::start(config).map_err(|error| error.to_string())?;
+
+    app.pause_clock()?;
+    app.wait_for(WORKING)?;
+    app.press(WORKING)?;
+    app.wait_for("label:read-1.rs")?;
+    app.press("label:new.rs")?;
+    app.wait_for("text:fn new() {}")?;
+    assert_eq!(calls.of(CHANGES), 1);
+    Ok(app)
+}
+
+/// With no one on the run, neither a change that the stream tells nor the wait asks flow for the changes.
+fn asks_nothing(app: &mut Headless, calls: &Calls) -> Result<(), String> {
+    let before = calls.of(CHANGES);
+
+    app.press("label:Change the runs")?;
+    assert_eq!(calls.of(CHANGES), before, "a change that the stream told");
+    app.fast_forward(AGAIN)?;
+    app.fast_forward(AGAIN)?;
+    assert_eq!(calls.of(CHANGES), before, "the wait");
+    Ok(())
+}
+
+#[test]
+fn on_a_narrow_window_the_changes_are_read_only_while_the_run_shows() -> Result<(), String> {
+    let calls = Calls::default();
+    let mut app = on_the_changes(NARROW, &calls)?;
+
+    // While it shows, the wait and a change that the stream tells each read them.
+    app.fast_forward(AGAIN)?;
+    app.wait_for("label:read-2.rs")?;
+    app.press("label:Change the runs")?;
+    app.wait_for("label:read-3.rs")?;
+    assert_eq!(calls.of(CHANGES), 3);
+
+    app.press(BACK)?;
+    app.wait_for("text:Waits for you")?;
+    asks_nothing(&mut app, &calls)?;
+
+    // Nor over the side bar.
+    app.press("text:Menu")?;
+    app.wait_for("text:flow")?;
+    app.fast_forward(AGAIN)?;
+    assert_eq!(calls.of(CHANGES), 3);
+    app.press(RUNS)?;
+    app.wait_for(WORKING)?;
+
+    // Back on the run, they are read at once, and the file that the user opened is still the one open.
+    app.press(WORKING)?;
+    app.wait_for("label:read-4.rs")?;
+    assert_eq!(calls.of(CHANGES), 4);
+    assert!(app.shows("fn new() {}"));
+    assert!(app.screen().selected("label:new.rs")?);
+    Ok(())
+}
+
+/// The run stays open when a window gets narrow on the list of the runs: nothing is read until it shows again.
+#[test]
+fn a_window_that_gets_narrow_on_the_list_stops_the_reads() -> Result<(), String> {
+    let calls = Calls::default();
+    let mut app = on_the_changes(WIDE, &calls)?;
+
+    // The user is at the runs, beside the run.
+    app.press(RUNS)?;
+    app.fast_forward(AGAIN)?;
+    app.wait_for("label:read-2.rs")?;
+    app.set_viewport(size(px(NARROW), px(960.0)))?;
+    app.wait_for("text:Menu")?;
+    assert!(app.shows("Waits for you"));
+    asks_nothing(&mut app, &calls)?;
+
+    app.set_viewport(size(px(WIDE), px(960.0)))?;
+    app.wait_for("label:read-3.rs")?;
+    assert_eq!(calls.of(CHANGES), 3);
+    assert!(app.screen().selected("label:new.rs")?);
+    Ok(())
+}
+
+/// A page in a hidden tab of the browser, or a window minimized, has no one on it. One that lost the focus still shows.
+#[test]
+fn a_page_in_the_background_stops_the_reads() -> Result<(), String> {
+    let calls = Calls::default();
+    let mut app = on_the_changes(WIDE, &calls)?;
+
+    app.set_environment("the page is hidden", |environment| {
+        environment.lifecycle = Lifecycle::Background;
+    })?;
+    asks_nothing(&mut app, &calls)?;
+
+    app.set_environment("the page shows, without the focus", |environment| {
+        environment.lifecycle = Lifecycle::Inactive;
+    })?;
+    app.wait_for("label:read-2.rs")?;
+    app.fast_forward(AGAIN)?;
+    app.wait_for("label:read-3.rs")?;
+    assert_eq!(calls.of(CHANGES), 3);
+    assert!(app.screen().selected("label:new.rs")?);
+    Ok(())
 }
