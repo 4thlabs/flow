@@ -1452,6 +1452,8 @@ impl<R: Runner> Run<R> {
             // It stays at its state, which the workflow just read may not have.
             if let Some(before) = before {
                 self.loaded = before;
+                // The push told the change with the other one: a ticket would seem to be in the queue, and never start.
+                self.changed();
             }
 
             return Err(error);

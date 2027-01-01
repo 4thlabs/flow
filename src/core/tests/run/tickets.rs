@@ -1072,6 +1072,60 @@ async fn a_ticket_is_sent_to_a_state_that_its_workflow_has_now() {
     assert_eq!(starts(&stage), ["[4thlabs/flow #1 read] Read."]);
 }
 
+/// The journal cannot be written when a ticket is sent to a state: the ticket is as it was, with its problem. The test runs
+/// itself again in a shell that limits the size of a file, which the words of the user are over.
+#[tokio::test]
+async fn a_ticket_keeps_its_problem_when_the_journal_cannot_be_written() {
+    const LIMITED: &str = "FLOW_TEST_LIMITED";
+
+    if env::var_os(LIMITED).is_none() {
+        let name = "tickets::a_ticket_keeps_its_problem_when_the_journal_cannot_be_written";
+        // With its signal ignored, a write over the limit is an error.
+        let output = std::process::Command::new("sh")
+            .args([
+                "-c",
+                r#"trap '' XFSZ; ulimit -f 64; exec "$0" --exact "$1""#,
+            ])
+            .arg(env::current_exe().expect("the test"))
+            .arg(name)
+            .env(LIMITED, "1")
+            .output()
+            .expect("a shell");
+        let text = String::from_utf8_lossy(&output.stdout);
+
+        assert!(output.status.success(), "{text}");
+        assert!(text.contains("1 passed"), "{text}");
+        return;
+    }
+
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let name = add(&runs, &place, "#1", &[]).await.expect("it is added");
+
+    let_start(&runs, &name).await;
+
+    let file = place.path("workflow/workflow.toml");
+
+    fs::write(&file, "first = 1").expect("it writes");
+
+    let runs = reopen(&place, &stage, runs).await;
+    let before = runs.tickets();
+
+    assert!(before[0].problem.is_some());
+    fs::write(&file, WORKFLOW).expect("it writes");
+
+    let words = "x".repeat(200_000);
+    let restarted = runs.restart(&name, Some("Read"), Some(&words)).await;
+
+    assert!(restarted.expect("it is there").is_err());
+    assert_eq!(runs.tickets(), before);
+    assert_eq!(listed(&runs), Vec::<String>::new());
+
+    // It ends, as no ticket is in the queue.
+    runs.launch().await;
+    assert_eq!(starts(&stage), Vec::<String>::new());
+}
+
 /// The folder of a merged run may be removed by hand, once the run is cleaned. What comes after it knows that it is
 /// merged all the same.
 #[tokio::test]
