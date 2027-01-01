@@ -1142,3 +1142,40 @@ fn the_story_of_a_cleaned_run_goes_with_it() -> Result<(), String> {
     assert!(!page.shows("The run asks."));
     Ok(())
 }
+
+#[test]
+fn a_run_started_from_the_page_comes_in_the_list() -> Result<(), String> {
+    let served = Served::start();
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("role:button[New run]")?;
+
+    // No run is known yet: the repository is written.
+    page.wait_for("role:radio[small]")?;
+    page.press("role:radio[small]")?;
+    page.type_text("label:Repository", "4thlabs/flow")?;
+    page.type_text("label:Issue or short name", "#7")?;
+    page.type_text("label:Title", &"long ".repeat(21))?;
+    press(&mut page, "Start the run")?;
+
+    // How long a title is, flow says: its refusal is a toast, and what is typed stays.
+    says(&mut page, "422 Unprocessable Entity: ")?;
+    page.press("role:button[Dismiss]")?;
+    page.clear("label:Title")?;
+    page.type_text("label:Title", "The map")?;
+    press(&mut page, "Start the run")?;
+
+    // The answer of flow opens nothing: the run comes in the list by the stream.
+    page.wait_for("role:button[The run is started]")?;
+    page.wait_for("text:Leave it empty to take the issue as it is")?;
+    page.press("role:tab[Runs]")?;
+    page.wait_for("label:flow-7, In the queue")?;
+    page.wait_for("text:The map")?;
+    page.wait_for("text:Open a run to see it here.")?;
+
+    // Back on the page, it still says what became of the run.
+    page.press("role:button[New run]")?;
+    page.wait_for("role:button[The run is started]")
+}

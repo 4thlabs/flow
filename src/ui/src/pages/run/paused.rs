@@ -170,6 +170,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
         .child(
             look::action(
                 |theme| theme.working,
+                None,
                 move || match restarting.get() {
                     Sending::Not => "Restart its task",
                     Sending::Going => "Restarting its task…",

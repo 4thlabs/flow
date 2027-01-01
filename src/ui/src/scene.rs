@@ -27,7 +27,7 @@ use crate::fonts;
 use crate::live::Reader;
 use crate::pages;
 use crate::points::fold;
-use crate::shell::shell;
+use crate::shell::{At, shell};
 use crate::store::{self, Feed};
 
 /// A colour of the theme as the screen gives it, `0xRRGGBBAA`.
@@ -454,8 +454,8 @@ pub(crate) struct SceneProps {
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
     pub(crate) fonts: bool,
-    /// What flow lists of its workflows, for the page of the workflows. Given, or with a `branch`, the client calls a
-    /// made-up flow that serves them alone, by the routes of `Workflows`; else `address`.
+    /// What flow lists of its workflows, for the page of the workflows and the start of a run. Given, or with a
+    /// `branch`, the client calls a made-up flow that serves them alone, by the routes of `Workflows`; else `address`.
     pub(crate) listed: Option<Vec<WorkflowSummary>>,
     /// What the made-up flow gives of the changes of any run, one for each call, in order, then the last one again.
     pub(crate) branch: Vec<Changes>,
@@ -578,7 +578,7 @@ impl Component for Scene {
             }
 
             store::set_feed(props.feed);
-            shell().into_element()
+            shell(At::first()).into_element()
         };
         // How many changes were given.
         let given = signal(0);

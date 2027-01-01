@@ -112,6 +112,7 @@ fn asks(asking: Asking) -> impl IntoElement {
 
                 look::action(
                     |theme| theme.attention,
+                    None,
                     move || match sending.get() {
                         Sending::Not => "Send the answer",
                         Sending::Going => "Sending the answer…",

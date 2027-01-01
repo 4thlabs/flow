@@ -1,5 +1,5 @@
-//! The side bar: the mark, the menu of the sections of the page, the repositories of the runs, which filter them, and
-//! at its bottom the places taken and the state of the stream.
+//! The side bar: the mark, the button that opens the start of a run, the menu of the sections of the page, the
+//! repositories of the runs, which filter them, and at its bottom the places taken and the state of the stream.
 
 mod places;
 mod stream;
@@ -17,7 +17,7 @@ use crate::theme::colour;
 use places::places;
 use stream::stream;
 
-/// A section of the page, which an entry of the menu opens.
+/// A section of the page, which an entry of the menu opens, but the start of a run, which has a button of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Section {
     /// The runs, and the open one.
@@ -26,18 +26,21 @@ pub(crate) enum Section {
     Workflows,
     /// The settings.
     Settings,
+    /// The start of a run.
+    Start,
 }
 
 impl Section {
-    /// The sections, in the order of the menu.
-    const ALL: [Self; 3] = [Self::Runs, Self::Workflows, Self::Settings];
+    /// The sections of the menu, in its order.
+    const MENU: [Self; 3] = [Self::Runs, Self::Workflows, Self::Settings];
 
-    /// The name of its entry.
+    /// The name of its entry, or of its button.
     fn name(self) -> &'static str {
         match self {
             Self::Runs => "Runs",
             Self::Workflows => "Workflows",
             Self::Settings => "Settings",
+            Self::Start => "New run",
         }
     }
 
@@ -49,6 +52,7 @@ impl Section {
                 "M4 6a2 2 0 1 0 0-4a2 2 0 1 0 0 4M14 16a2 2 0 1 0 0-4a2 2 0 1 0 0 4M4 6V10a4 4 0 0 0 4 4H12"
             }
             Self::Settings => "M2 5H9M13 5H16M11 3V7M2 13H5M9 13H16M7 11V15",
+            Self::Start => "M9 3.5V14.5M3.5 9H14.5",
         }
     }
 
@@ -56,7 +60,7 @@ impl Section {
     fn waits(self) -> usize {
         match self {
             Self::Runs => waiting(&store::runs()),
-            Self::Workflows | Self::Settings => 0,
+            Self::Workflows | Self::Settings | Self::Start => 0,
         }
     }
 
@@ -64,13 +68,20 @@ impl Section {
     fn column(self) -> ColumnVisibility {
         match self {
             Self::Runs => ColumnVisibility::DoubleColumn,
-            Self::Workflows | Self::Settings => ColumnVisibility::DetailOnly,
+            Self::Workflows | Self::Settings | Self::Start => ColumnVisibility::DetailOnly,
         }
+    }
+
+    /// Opens it in `section`, and shows it in `column`, on a compact window.
+    fn open(self, section: Signal<Self>, column: Signal<ColumnVisibility>) {
+        section.set(self);
+        column.set(self.column());
     }
 }
 
 /// The side bar, which opens a section in `section` and checks the repository that filters the runs in `repo`. On a
-/// compact window, where it shows alone in `column`, a press on an entry of the menu shows its section.
+/// compact window, where it shows alone in `column`, a press on an entry of the menu, or on `New run`, shows its
+/// section.
 pub(crate) fn side(
     section: Signal<Section>,
     repo: Signal<Option<String>>,
@@ -90,6 +101,14 @@ pub(crate) fn side(
                 .text_size(px(26.0))
                 .line_height(LineHeight::Multiple(1.0))
                 .font_weight(FontWeight::EXTRA_BOLD),
+        )
+        .child(
+            look::action(
+                |theme| theme.working,
+                Some(Section::Start.icon()),
+                Section::Start.name(),
+            )
+            .on_press(move |_: &()| Section::Start.open(section, column)),
         )
         .child(menu(section, column))
         .child(filters(repo, section))
@@ -118,7 +137,7 @@ fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl Into
         .accessibility_label("Menu")
         .gap(px(2.0));
 
-    Section::ALL.into_iter().fold(list, |list, shown| {
+    Section::MENU.into_iter().fold(list, |list, shown| {
         let waits = move || shown.waits();
 
         list.child(
@@ -128,10 +147,7 @@ fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl Into
 
                     (waits > 0).then(|| SharedString::from(format!("{waits} wait for you")))
                 })
-                .on_press(move |_: &()| {
-                    section.set(shown);
-                    column.set(shown.column());
-                })
+                .on_press(move |_: &()| shown.open(section, column))
                 .child(when(move || waits() > 0, move || look::badge(waits))),
         )
     })

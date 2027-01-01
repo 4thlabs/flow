@@ -6,10 +6,10 @@ use flow_api::{Colour, Theme};
 use nsh_base::text_view::PartStyle;
 use nsh_base::{
     ButtonElement, DiffViewStyles, Input, MarkdownOptions, NumberInputElement, RadioElement,
-    TabElement, TabsElement, TextViewElement, TextViewLinkPressEvent, TextViewPart, TextViewParts,
-    button, input, number_input, radio, tab, tabs, text_view,
+    SelectElement, SelectEntry, TabElement, TabsElement, TextViewElement, TextViewLinkPressEvent,
+    TextViewPart, TextViewParts, button, input, number_input, radio, select, tab, tabs, text_view,
 };
-use nsh_core::element::{ImageSrc, StyleRefinement, open_url};
+use nsh_core::element::{ImageSrc, StyleRefinement, Svg, open_url};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 use nsh_core::{EdgeInsets, LineHeight};
@@ -68,25 +68,28 @@ pub(crate) fn way(label: &'static str) -> ButtonElement {
         )
 }
 
-/// The button of the main action of a part: `label`, in `ground`, on the colour that `fill` gives. It is dimmed while
-/// it takes no press.
+/// The button of the main action of a part: `label`, in `ground`, on the colour that `fill` gives, after the line of
+/// its `icon`, if any, as an entry of the menu draws it. It is dimmed while it takes no press.
 pub(crate) fn action(
     fill: fn(&Theme) -> Colour,
+    icon: Option<&str>,
     label: impl IntoReactive<SharedString>,
 ) -> ButtonElement {
+    let ground = colour(|theme| theme.ground);
+
     button()
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
         .min_h(px(PRESS))
         .px(px(20.0))
-        .justify_center()
         .rounded(px(CORNER))
         .bg(colour(fill))
         .active(|style| style.opacity(0.85))
         .disabled_style(|style| style.opacity(0.6))
-        .child(
-            text(label)
-                .font_weight(FontWeight::BOLD)
-                .text_color(colour(|theme| theme.ground)),
-        )
+        .children(icon.map(|icon| drawn(icon).text_color(ground)))
+        .child(text(label).font_weight(FontWeight::BOLD).text_color(ground))
 }
 
 /// The button of another action: `label`, in `text`, in an edge, on no ground of its own. It is dimmed while it takes
@@ -194,7 +197,48 @@ pub(crate) fn lines() -> Input {
     field().multiline(true).py(px(12.0))
 }
 
-/// The frame of a field, a text or a number: on `ground`, in an edge, as high as a press, its text in `text`.
+/// A field of several lines, such as what an agent has to do, as high as a paragraph from the start.
+pub(crate) fn area() -> Input {
+    lines().min_h(px(150.0))
+}
+
+/// A choice among items, nsh-base's `select`, whose trigger is drawn as a field that says `said`, then a mark: its list
+/// on `panel` in an edge, the item under the pointer on `selected`.
+pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
+    let (panel, edge, selected) = (
+        colour(|theme| theme.panel),
+        colour(|theme| theme.edge),
+        colour(|theme| theme.selected),
+    );
+
+    select()
+        .trigger(
+            framed(view())
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(text(said))
+                .child(text("▾").text_color(colour(|theme| theme.quiet))),
+        )
+        .popup_style(move |style| {
+            style
+                .bg(panel)
+                .border_1()
+                .border_color(edge)
+                .rounded(px(CORNER))
+                .p(px(6.0))
+        })
+        .render_item(move |entry: &SelectEntry| {
+            text(entry.title.clone())
+                .px(px(10.0))
+                .py(px(9.0))
+                .rounded(px(6.0))
+                .hover(move |style| style.bg(selected))
+        })
+}
+
+/// The frame of a field, a text, a number or a choice: on `ground`, in an edge, as high as a press, its text in `text`.
 fn framed<S: Styled>(style: S) -> S {
     style
         .min_h(px(PRESS))
@@ -285,6 +329,20 @@ pub(crate) fn file(
         .child(dynamic(move || note_of().map(note)))
 }
 
+/// An icon: a line along `icon`, an SVG path in a box of 18 points, in the colour of its text, `currentColor`. Screen
+/// readers do not hear it: the label beside it says what it is for.
+fn drawn(icon: &str) -> Svg {
+    let markup = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{icon}"/></svg>"#
+    );
+
+    svg(ImageSrc::svg_markup(&markup))
+        .accessibility_elements_hidden(true)
+        .w(px(18.0))
+        .h(px(18.0))
+        .flex_shrink(0.0)
+}
+
 /// An entry of a menu, nsh-base's `tab`, which says `label` after its icon, a line along `icon`, an SVG path in a box
 /// of 18 points: in `quiet`, and once it is the `selected` one, in `text`, on `selected`. What follows the label, such
 /// as a badge, is the caller's child.
@@ -296,10 +354,6 @@ pub(crate) fn entry(
     let (quiet, text_ink) = (colour(|theme| theme.quiet), colour(|theme| theme.text));
     let ground = colour(|theme| theme.selected);
     let ink = move || if selected() { text_ink } else { quiet };
-    // The icon draws in the colour of its text, `currentColor`.
-    let drawn = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{icon}"/></svg>"#
-    );
 
     tab()
         .selected(selected)
@@ -312,15 +366,7 @@ pub(crate) fn entry(
         .rounded(px(CORNER))
         .selected_style(move |style| style.bg(ground))
         .active(|style| style.opacity(0.85))
-        .child(
-            svg(ImageSrc::svg_markup(&drawn))
-                .test_id("icon")
-                .accessibility_elements_hidden(true)
-                .w(px(18.0))
-                .h(px(18.0))
-                .flex_shrink(0.0)
-                .text_color(ink),
-        )
+        .child(drawn(icon).test_id("icon").text_color(ink))
         .child(
             text(label)
                 .flex_1()

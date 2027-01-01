@@ -439,6 +439,9 @@ const NARROW: f32 = 480.0;
 const BACK: &str = "role:button[Runs]";
 const RUNS: &str = "role:tab[Runs]";
 
+/// The button that opens the start of a run.
+const NEW: &str = "role:button[New run]";
+
 /// What the open run `flow-3` says of itself.
 const ASKING: &str = "4thlabs/flow #3, workflow review";
 
@@ -522,7 +525,8 @@ fn on_a_narrow_window_an_arrow_in_the_repositories_keeps_the_side_bar() -> Resul
     app.wait_for("text:Menu")?;
     app.press("text:Menu")?;
     app.wait_for("role:radio[All]")?;
-    // Tab goes to the menu, then to the repositories, at the one checked.
+    // Tab goes to New run, to the menu, then to the repositories, at the one checked.
+    app.press_key("tab")?;
     app.press_key("tab")?;
     app.press_key("tab")?;
     app.press_key("down")?;
@@ -914,7 +918,8 @@ fn on_a_narrow_window_an_arrow_in_the_menu_opens_the_next_section() -> Result<()
     app.wait_for("text:Menu")?;
     app.press("text:Menu")?;
     app.wait_for(RUNS)?;
-    // Tab goes to the menu, at the entry open.
+    // Tab goes to New run, then to the menu, at the entry open.
+    app.press_key("tab")?;
     app.press_key("tab")?;
     app.press_key("down")?;
     app.wait_for("text:One review, for a small change.")?;
@@ -941,6 +946,63 @@ fn the_menu_has_the_runs_the_workflows_and_the_settings() -> Result<(), String> 
         shown(&app, &["Runs", "Workflows", "Settings"]),
         ["Runs", "Workflows", "Settings"]
     );
+    Ok(())
+}
+
+#[test]
+fn new_run_opens_the_start_of_a_run_and_keeps_the_run_open() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("label:flow-3, Asks you a question")?;
+    app.press("label:flow-3, Asks you a question")?;
+    app.wait_for(&format!("text:{ASKING}"))?;
+    app.press(NEW)?;
+    app.wait_for("text:Issue or short name")?;
+
+    // Two columns, and no entry of the menu is open: the start of a run is none of them.
+    assert_eq!(columns(&app), [true, false, false]);
+    assert!(!app.shows(ASKING));
+
+    for entry in [RUNS, "role:tab[Workflows]", "role:tab[Settings]"] {
+        assert!(!app.screen().selected(entry)?, "{entry}");
+    }
+
+    app.press(RUNS)?;
+    app.wait_for(&format!("text:{ASKING}"))
+}
+
+#[test]
+fn on_a_narrow_window_the_start_of_a_run_shows_alone_and_menu_goes_back() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Menu")?;
+    app.press("text:Menu")?;
+    app.wait_for(NEW)?;
+    app.press(NEW)?;
+    app.wait_for("text:Issue or short name")?;
+
+    assert!(!app.shows("flow"));
+
+    app.press("role:button[Menu]")?;
+    app.wait_for(NEW)?;
+
+    assert!(!app.shows("Issue or short name"));
     Ok(())
 }
 
@@ -1544,6 +1606,24 @@ fn a_window_that_gets_narrow_on_the_list_stops_the_reads() -> Result<(), String>
     app.wait_for("label:read-3.rs")?;
     assert_eq!(calls.of(CHANGES), 3);
     assert!(app.screen().selected("label:new.rs")?);
+    Ok(())
+}
+
+/// The open run goes as another section opens, with its tabs: they read nothing, on a wide window too.
+#[test]
+fn another_section_stops_the_reads() -> Result<(), String> {
+    let calls = Calls::default();
+    let mut app = on_the_changes(WIDE, &calls)?;
+
+    for (entry, title) in [
+        ("role:tab[Settings]", "text:Runs at once"),
+        ("role:button[New run]", "text:What to do"),
+    ] {
+        app.press(entry)?;
+        app.wait_for(title)?;
+        asks_nothing(&mut app, &calls)?;
+    }
+
     Ok(())
 }
 

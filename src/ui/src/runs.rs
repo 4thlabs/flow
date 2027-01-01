@@ -1,11 +1,13 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, their repositories, the
 //! places they take, what a row says a run does, and for how long, its tone, the task asked that the map lights,
 //! whether a workflow can show a run, what the changes of a file count, the questions of a run and their answer, what
-//! cleaning it removes, and what its story says of each entry of its journal.
+//! cleaning it removes, what its story says of each entry of its journal, and the run that the user starts.
 
 use std::collections::BTreeMap;
 
-use flow_api::{Colour, Outcome, Point, Run, RunDetail, Status, Theme, What, WorkflowDetail};
+use flow_api::{
+    Colour, NewRun, Outcome, Point, Run, RunDetail, Status, Theme, What, WorkflowDetail,
+};
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 
@@ -403,6 +405,53 @@ pub(crate) fn beginning(text: &str) -> Option<String> {
     ))
 }
 
+/// The run that what the user typed, `typed`, starts: each of its words with no blank around it, and the subject as the
+/// brief when the brief is empty, as the issue is then what to do, and no title when it is empty. None while the
+/// workflow, the repository or the subject is missing.
+pub(crate) fn new_run(typed: &NewRun) -> Option<NewRun> {
+    let [workflow, repo, subject, brief] =
+        [&typed.workflow, &typed.repo, &typed.subject, &typed.brief].map(|typed| typed.trim());
+
+    if [workflow, repo, subject]
+        .iter()
+        .any(|typed| typed.is_empty())
+    {
+        return None;
+    }
+
+    let title = typed.title.as_deref().map(str::trim);
+
+    Some(NewRun {
+        workflow: workflow.to_owned(),
+        repo: repo.to_owned(),
+        subject: subject.to_owned(),
+        title: title.filter(|title| !title.is_empty()).map(str::to_owned),
+        brief: match brief {
+            "" => subject,
+            brief => brief,
+        }
+        .to_owned(),
+        worktree: None,
+    })
+}
+
+/// Forgets of what the user typed, `typed`, once flow has taken `run`, each word that is still what was sent: what the
+/// user typed meanwhile stays.
+pub(crate) fn forget_started(typed: &mut NewRun, run: &NewRun) {
+    for (field, sent) in [
+        (&mut typed.subject, &run.subject),
+        (&mut typed.brief, &run.brief),
+    ] {
+        if field.trim() == sent.as_str() {
+            field.clear();
+        }
+    }
+
+    if typed.title.as_deref().map(str::trim) == run.title.as_deref() {
+        typed.title = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -667,6 +716,79 @@ mod tests {
 
         detail.run.status = Status::Working;
         assert_eq!(questions(&detail), []);
+    }
+
+    /// What the user typed to start a run.
+    fn typed(workflow: &str, repo: &str, subject: &str, brief: &str) -> NewRun {
+        NewRun {
+            workflow: workflow.to_owned(),
+            repo: repo.to_owned(),
+            subject: subject.to_owned(),
+            title: None,
+            brief: brief.to_owned(),
+            worktree: None,
+        }
+    }
+
+    #[test]
+    fn a_run_starts_with_the_words_typed_and_the_subject_as_the_brief_left_empty() {
+        assert_eq!(
+            new_run(&typed(
+                " team ",
+                "4thlabs/flow\n",
+                " #12 ",
+                " Only the UI. "
+            )),
+            Some(typed("team", "4thlabs/flow", "#12", "Only the UI."))
+        );
+        assert_eq!(
+            new_run(&typed("team", "4thlabs/flow", "#12", "  \n ")),
+            Some(typed("team", "4thlabs/flow", "#12", "#12"))
+        );
+    }
+
+    #[test]
+    fn once_a_run_is_started_only_the_words_that_were_sent_go() {
+        let sent = typed("team", "4thlabs/flow", "#12", "Only the UI.");
+        let mut same = typed("team", "4thlabs/flow", " #12 ", "Only the UI.\n");
+
+        forget_started(&mut same, &sent);
+        assert_eq!(same, typed("team", "4thlabs/flow", "", ""));
+
+        // Typed while flow took the run: the new words stay.
+        let mut changed = typed("team", "4thlabs/flow", "#13", "Only the UI.");
+
+        forget_started(&mut changed, &sent);
+        assert_eq!(changed, typed("team", "4thlabs/flow", "#13", ""));
+    }
+
+    #[test]
+    fn nothing_starts_without_a_workflow_a_repository_and_a_subject() {
+        assert_eq!(new_run(&typed("", "4thlabs/flow", "#12", "")), None);
+        assert_eq!(new_run(&typed("team", " ", "#12", "Do it.")), None);
+        assert_eq!(new_run(&typed("team", "4thlabs/flow", "", "Do it.")), None);
+    }
+
+    #[test]
+    fn a_title_is_given_when_it_is_typed_and_goes_once_it_was_sent() {
+        let titled = |title: &str| NewRun {
+            title: Some(title.to_owned()),
+            ..typed("team", "4thlabs/flow", "#12", "#12")
+        };
+
+        assert_eq!(new_run(&titled(" The map ")), Some(titled("The map")));
+        assert_eq!(
+            new_run(&titled("  ")),
+            Some(typed("team", "4thlabs/flow", "#12", "#12"))
+        );
+
+        let mut same = titled(" The map ");
+        let mut changed = titled("The map of a run");
+
+        forget_started(&mut same, &titled("The map"));
+        forget_started(&mut changed, &titled("The map"));
+        assert_eq!(same.title, None);
+        assert_eq!(changed.title.as_deref(), Some("The map of a run"));
     }
 
     #[test]
