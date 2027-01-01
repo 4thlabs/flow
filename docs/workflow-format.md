@@ -422,13 +422,15 @@ runs each agent in a terminal, in the worktree of its run, through the program `
   flow takes the messages of the user and of the model, and leaves out the rest: the lines of the program's own, the
   thinking of the model, the summary of a compaction, the messages of the program such as the notice that a command
   ended, and the work of a subagent, which is in a file of its own: its tool call and its result are in the
-  conversation. Its format changes with the versions of Claude: a line or a field that flow does not know is skipped,
-  and nothing in a line fails a run. A place is the offset of a line in the file and the index of the entry in it. A
-  part reads at most 256 KiB, past its first line, which it reads whole, and never splits a line: one that is half
-  written is read again once it is whole. A line over 16 MiB is skipped. A part read from its end ends at the place
-  given, or after the last whole line of the file, and begins at the earliest line from which it holds 256 KiB at most,
-  one whole line at least: flow looks for it in those bytes, and further back only for a longer line, so that it costs
-  what the part holds, however long the file is.
+  conversation. Claude takes a long text that reaches its terminal as a paste, and keeps it between two tags of its own,
+  with a blank line around them: flow takes these off, and gives the words as they were sent. Its format changes with
+  the versions of Claude: a line or a field that flow does not know is skipped, and nothing in a line fails a run. A
+  place is the offset of a line in the file and the index of the entry in it. A part reads at most 256 KiB, past its
+  first line, which it reads whole, and never splits a line: one that is half written is read again once it is whole. A
+  line over 16 MiB is skipped. A part read from its end ends at the place given, or after the last whole line of the
+  file, and begins at the earliest line from which it holds 256 KiB at most, one whole line at least: flow looks for it
+  in those bytes, and further back only for a longer line, so that it costs what the part holds, however long the file
+  is.
 - **The change of a file comes as a patch**, in the form of `git diff`: from a line `diff --git a/<path> b/<path>`,
   `--- /dev/null` for a new file, `+++ /dev/null` for one removed, then its hunks, with the counts of its lines added
   and removed. Claude gives it for a tool that edits or writes a file, and for a command that changed files. Its path is

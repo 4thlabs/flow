@@ -4974,6 +4974,29 @@ async fn the_words_of_the_user_are_in_the_conversation_once_as_theirs() {
     );
 }
 
+#[tokio::test]
+async fn words_of_the_user_on_several_lines_are_theirs_once() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let said = "Look at x.\n\n- Then at y.\n- Then at z.\n";
+    let run = runs.run(&name).await.expect("it is there");
+
+    { run }.say(said).await.expect("it is said");
+
+    let part = runs.conversation(&name, &id, Reading::From(1)).await;
+    let by_user = ConversationEvent::Words {
+        text: piece(said),
+        by: By::User,
+    };
+
+    assert_eq!(
+        entries_of(&[part.expect("the run").expect("it reads")]),
+        [(1, by_user)]
+    );
+}
+
 /// A conversation is not a log: names that the scrubber of the logs masks are code here, which the user reads.
 #[tokio::test]
 async fn code_that_names_secrets_is_served_as_it_is() {

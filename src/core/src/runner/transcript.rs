@@ -35,6 +35,9 @@ const NAME: usize = 200;
 /// The longest patch of an [`EditedFile`].
 const PATCH: usize = 64 * 1024;
 
+/// The start of the tag that opens a paste, up to its id.
+const PASTE: &str = "<pasted_content id=\"";
+
 /// The marks of a line that the conversation does not show: the work of a subagent, a message of the program's own,
 /// the summary of a compaction, and what the program shows to the user alone.
 const HIDDEN: [&str; 4] = [
@@ -510,9 +513,53 @@ fn queued(line: &Value) -> Option<ConversationEvent> {
 
 fn words_of(words: &str) -> ConversationEvent {
     ConversationEvent::Words {
-        text: piece(words),
+        text: piece(&unpasted(words)),
         by: By::Flow,
     }
+}
+
+/// `words` as they were sent. Claude Code takes a long text that reaches its terminal as a paste, and keeps it between
+/// two tags of its own, each on its line. It sets that pair apart from what was typed around it by a blank line, and
+/// writes one before it, and the end of a line after it, even when nothing was typed.
+fn unpasted(words: &str) -> String {
+    let mut sent = String::with_capacity(words.len());
+    let mut rest = words;
+
+    while let Some((before, pasted, after)) = paste(rest) {
+        sent.push_str(before.strip_suffix("\n\n").unwrap_or(before));
+        sent.push_str(pasted);
+        rest = match after {
+            "\n" => "",
+            after => after.strip_prefix("\n\n").unwrap_or(after),
+        };
+    }
+
+    sent.push_str(rest);
+    sent
+}
+
+/// The first paste of `words`, with what is before its opening tag and after its closing one. The opening tag begins a
+/// line, and the closing one, which has the same id, ends one: a tag with no such partner is text, and so is one within
+/// the paste.
+fn paste(words: &str) -> Option<(&str, &str, &str)> {
+    words.match_indices(PASTE).find_map(|(start, tag)| {
+        let before = &words[..start];
+        let (id, inside) = words[start + tag.len()..].split_once('"')?;
+        let inside = inside.strip_prefix(">\n")?;
+
+        if !(before.is_empty() || before.ends_with('\n')) {
+            return None;
+        }
+
+        let close = format!("\n</pasted_content id=\"{id}\">");
+
+        inside.match_indices(&close).find_map(|(end, close)| {
+            let after = &inside[end + close.len()..];
+            let is_line_end = after.is_empty() || after.starts_with('\n');
+
+            is_line_end.then_some((before, &inside[..end], after))
+        })
+    })
 }
 
 /// What a tool gave: its text, or its blocks, each text as it is and each other one by its kind.
@@ -1194,6 +1241,77 @@ mod tests {
         ]);
 
         assert_eq!(claude.what(0).0, [words("Look."), words("And this.")]);
+    }
+
+    /// `text` as Claude Code keeps a paste, under `id`.
+    fn pasted(id: &str, text: &str) -> String {
+        format!("<pasted_content id=\"{id}\">\n{text}\n</pasted_content id=\"{id}\">")
+    }
+
+    #[test]
+    fn a_pasted_text_is_read_as_it_was_sent() {
+        let claude = Claude::new();
+        let text = "Look at x.\n\n  Then at y.\n";
+        let pair = pasted("a1b2", text);
+
+        claude.add(&[
+            // At rest: nothing typed, then something typed before, after, and around two of them.
+            user(json!(format!("\n\n{pair}\n"))),
+            user(json!([{ "type": "text", "text": format!("\n\n{pair}\n") }])),
+            user(json!(format!("Read this. \n\n{pair}\n"))),
+            user(json!(format!("\n\n{pair}\n\n Go."))),
+            user(json!(format!(
+                "A \n\n{pair}\n\n B \n\n{}\n",
+                pasted("c3d4", "C")
+            ))),
+            // While it worked: nothing is around the pair.
+            json!({
+                "type": "attachment",
+                "attachment": { "type": "queued_command", "commandMode": "prompt", "prompt": pair },
+            }),
+        ]);
+
+        let expected = [
+            text.to_owned(),
+            text.to_owned(),
+            format!("Read this. {text}"),
+            format!("{text} Go."),
+            format!("A {text} B C"),
+            text.to_owned(),
+        ];
+
+        assert_eq!(claude.what(0).0, expected.map(|text| words(&text)));
+    }
+
+    #[test]
+    fn a_tag_that_is_no_paste_stays() {
+        let within = format!("It says:\n{}\nNo?", pasted("c3d4", "z"));
+
+        assert_eq!(unpasted(&pasted("a1b2", &within)), within);
+
+        for text in [
+            "<pasted_content id=\"a1b2\">\nalone",
+            "alone\n</pasted_content id=\"a1b2\">",
+            "<pasted_content id=\"a1b2\">\nx\n</pasted_content id=\"c3d4\">",
+            "<pasted_content id=\"a1b2\">\nx\n</pasted_content id=\"a1b2\"> and on",
+            "<pasted_content id=\"a1b2\">x\n</pasted_content id=\"a1b2\">",
+            "<pasted_content id=\"a1b2",
+            "Typed.\n\nWith a blank line.\n",
+        ] {
+            assert_eq!(unpasted(text), text);
+        }
+
+        let inline = format!("In a line: {}", pasted("a1b2", "x"));
+
+        assert_eq!(unpasted(&inline), inline);
+
+        // A tag with no partner hides no paste after it.
+        let text = format!(
+            "<pasted_content id=\"c3d4\">\n\n\n{}\n",
+            pasted("a1b2", "x")
+        );
+
+        assert_eq!(unpasted(&text), "<pasted_content id=\"c3d4\">\nx");
     }
 
     #[test]
