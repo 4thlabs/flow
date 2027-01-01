@@ -1,6 +1,8 @@
-//! What keeps the work of a run, and shares it: the trait [`SourceControl`], and [`Git`].
+//! What keeps the work of a run, and shares it: the trait [`SourceControl`], [`Git`], and
+//! [`OrcaWorktrees`], with which Orca makes the worktrees.
 
 mod git;
+mod orca;
 
 use std::error::Error;
 use std::fmt;
@@ -11,6 +13,7 @@ use flow_api::Changes;
 use crate::changes::ChangesError;
 
 pub use git::Git;
+pub use orca::OrcaWorktrees;
 
 /// Makes the worktree of a run, reads its changes, shares its branch, and removes it.
 pub trait SourceControl: Clone + Send + Sync + 'static {

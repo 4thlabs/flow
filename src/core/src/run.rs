@@ -24,7 +24,7 @@ use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What, asked, moment, read_moment};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
-use crate::source_control::{Git, SourceControl};
+use crate::source_control::{SourceControl, SourceError};
 use crate::subject::{Brief, Subject, Title};
 use crate::turns::{Turn, Turns};
 use crate::workflow::{self, EvalError, Facts, Given, LoadError, Loaded, State, Workflow};
@@ -37,10 +37,12 @@ pub(crate) const KEPT: &str = "run.json";
 ///
 /// A method that is dropped before its end may leave an agent that flow does not know: let each one end.
 #[derive(Debug)]
-pub struct Run<R: Runner, S = Git, F = Forges> {
+pub struct Run<R: Runner, S, F = Forges> {
     runner: R,
+    /// What makes its worktree, and shares its work.
+    source: S,
     /// What does the tasks with no agent.
-    publishing: Publishing<S, F>,
+    publishing: Publishing<F>,
     /// The folder of the workflows, to read the one of the run again.
     workflows: PathBuf,
     /// Its workflow, or why there is none, as its files are gone or wrong: a run that is over and a ticket may have none.
@@ -214,6 +216,8 @@ pub enum RunError {
     Broken(Vec<(String, RunError)>),
     /// The runner failed.
     Runner(RunnerError),
+    /// The source control did not make the worktree.
+    Source(SourceError),
     /// These agents cannot be stopped, and may still run.
     Stop(Vec<(String, RunnerError)>),
     /// An expression of the workflow has no value.
@@ -344,36 +348,42 @@ struct Talk<S> {
     session: S,
 }
 
-impl<R: Runner> Run<R> {
-    /// [`Run::create_with`], with git and the forges that flow knows, and the token of none.
+impl<R: Runner, S: SourceControl> Run<R, S> {
+    /// [`Run::create_with`], with the forges that flow knows, and the token of none.
     ///
     /// # Errors
     ///
     /// As [`Run::create_with`].
     pub async fn create(
         runner: R,
+        source: S,
         workflows: &Path,
         folder: PathBuf,
         opening: Opening,
     ) -> Result<Self, RunError> {
         let forges = Forges::default();
 
-        Self::create_with(runner, Git::default(), forges, workflows, folder, opening).await
+        Self::create_with(runner, source, forges, workflows, folder, opening).await
     }
 
-    /// [`Run::open_with`], with git and the forges that flow knows, and the token of none.
+    /// [`Run::open_with`], with the forges that flow knows, and the token of none.
     ///
     /// # Errors
     ///
     /// As [`Run::open_with`].
-    pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
-        Self::open_with(runner, Git::default(), Forges::default(), workflows, folder).await
+    pub async fn open(
+        runner: R,
+        source: S,
+        workflows: &Path,
+        folder: PathBuf,
+    ) -> Result<Self, RunError> {
+        Self::open_with(runner, source, Forges::default(), workflows, folder).await
     }
 }
 
 impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
     /// Makes a run in `folder`, which is created, with one of the workflows of the folder `workflows`. It is in the queue
-    /// until [`Run::launch`]. `source` and `forge` do its tasks with no agent.
+    /// until [`Run::launch`]. `source` makes its worktree, and does its tasks with no agent, with `forge`.
     ///
     /// # Errors
     ///
@@ -425,7 +435,8 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
         };
         let run = Self {
             runner,
-            publishing: Publishing::new(source, forge),
+            source,
+            publishing: Publishing::new(forge),
             workflows,
             loaded: Ok(loaded),
             journal,
@@ -666,7 +677,8 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
 
         let mut run = Self {
             runner,
-            publishing: Publishing::new(source, forge),
+            source,
+            publishing: Publishing::new(forge),
             workflows,
             loaded,
             journal,
@@ -1683,9 +1695,9 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
     async fn settle_in(&mut self) -> Result<(), RunError> {
         if self.kept.worktree.is_none() {
             let (repo, name) = (&self.kept.opening.repo, self.name());
-            let made = self.runner.make_worktree(repo, &name).await;
+            let made = self.source.make_worktree(repo, &name).await;
 
-            self.kept.worktree = Some(made.map_err(RunError::Runner)?);
+            self.kept.worktree = Some(made.map_err(RunError::Source)?);
             self.save().await?;
         }
 
@@ -1866,7 +1878,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
         }
 
         if let Some(made) = self.left() {
-            remove_made(&self.runner, made).await?;
+            remove_made(&self.source, made).await?;
             self.kept.worktree = None;
             self.save().await?;
         }
@@ -2234,7 +2246,10 @@ fn reminder(task: &str) -> String {
 /// # Errors
 ///
 /// When its file does not tell its worktree, or the worktree stays.
-pub(crate) async fn clean_unread<R: Runner>(runner: &R, folder: &Path) -> Result<(), RunError> {
+pub(crate) async fn clean_unread<S: SourceControl>(
+    source: &S,
+    folder: &Path,
+) -> Result<(), RunError> {
     let file = folder.join(KEPT);
     let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
     let kept: serde_json::Value =
@@ -2242,18 +2257,18 @@ pub(crate) async fn clean_unread<R: Runner>(runner: &R, folder: &Path) -> Result
     let is_given = !kept["opening"]["worktree"].is_null();
 
     match kept["worktree"].as_str() {
-        Some(made) if !is_given => remove_made(runner, Path::new(made)).await,
+        Some(made) if !is_given => remove_made(source, Path::new(made)).await,
         _ => Ok(()),
     }
 }
 
 /// Removes `made`, a worktree that flow made, without force, unless it is gone already.
-async fn remove_made<R: Runner>(runner: &R, made: &Path) -> Result<(), RunError> {
+async fn remove_made<S: SourceControl>(source: &S, made: &Path) -> Result<(), RunError> {
     if !tokio::fs::try_exists(made).await.map_err(in_file(made))? {
         return Ok(());
     }
 
-    let removed = runner.remove_worktree(made).await;
+    let removed = source.remove_worktree(made).await;
 
     removed.map_err(|error| {
         RunError::NotNow(format!("its worktree {} stays: {error}", made.display()))
@@ -2430,6 +2445,7 @@ impl fmt::Display for RunError {
                 f.write_str("mend each one, or move its folder away")
             }
             Self::Runner(error) => error.fmt(f),
+            Self::Source(error) => error.fmt(f),
             Self::Stop(left) => {
                 let left = left.iter();
                 let left: Vec<_> = left
@@ -2459,6 +2475,7 @@ impl Error for RunError {
             Self::Workflow(error) => Some(error),
             Self::Broken(runs) => runs.first().map(|(_, error)| error as _),
             Self::Runner(error) => Some(error),
+            Self::Source(error) => Some(error),
             Self::Stop(left) => left.first().map(|(_, error)| error as _),
             Self::Value(error) => Some(error),
             Self::File(_, error) => Some(error),

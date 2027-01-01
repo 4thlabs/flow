@@ -10,7 +10,7 @@ use flow_test::Draw;
 use super::*;
 
 /// Runs of `place` with nothing in them, and a stage that makes the worktree of each run.
-async fn board(place: &Place) -> (Stage, Runs<Stage>) {
+async fn board(place: &Place) -> (Stage, Runs<Stage, Stage>) {
     let stage = Stage::default();
 
     stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
@@ -31,7 +31,7 @@ fn ticket_on(place: &Place, subject: &str) -> Opening {
 
 /// Adds a ticket on `subject`, which waits for the runs `after`. Gives its name.
 async fn add(
-    runs: &Runs<Stage>,
+    runs: &Runs<Stage, Stage>,
     place: &Place,
     subject: &str,
     after: &[&str],
@@ -45,12 +45,12 @@ async fn add(
 }
 
 /// The names of the runs of the list.
-fn listed(runs: &Runs<Stage>) -> Vec<String> {
+fn listed(runs: &Runs<Stage, Stage>) -> Vec<String> {
     runs.views().into_iter().map(|run| run.name).collect()
 }
 
 /// The names of the tickets, in their order.
-fn tickets(runs: &Runs<Stage>) -> Vec<String> {
+fn tickets(runs: &Runs<Stage, Stage>) -> Vec<String> {
     runs.tickets()
         .into_iter()
         .map(|ticket| ticket.name)
@@ -58,7 +58,7 @@ fn tickets(runs: &Runs<Stage>) -> Vec<String> {
 }
 
 /// The user says that the work of the run `name` is merged, which is taken.
-async fn merged(runs: &Runs<Stage>, name: &str) -> Vec<String> {
+async fn merged(runs: &Runs<Stage, Stage>, name: &str) -> Vec<String> {
     let merged = runs.merged(name).await.expect("it is known");
 
     merged.expect("it is over")
@@ -72,12 +72,16 @@ fn kept_tickets(place: &Place) -> serde_json::Value {
 }
 
 /// Changes the ticket `name`, which is there.
-async fn change(runs: &Runs<Stage>, name: &str, edit: TicketEdit) -> Result<Ticket, RunError> {
+async fn change(
+    runs: &Runs<Stage, Stage>,
+    name: &str,
+    edit: TicketEdit,
+) -> Result<Ticket, RunError> {
     runs.change_ticket(name, edit).await.expect("it is known")
 }
 
 /// The user lets the ticket `name` start.
-async fn let_start(runs: &Runs<Stage>, name: &str) {
+async fn let_start(runs: &Runs<Stage, Stage>, name: &str) {
     let edit = TicketEdit {
         to_sort: Some(false),
         ..TicketEdit::default()
@@ -88,7 +92,7 @@ async fn let_start(runs: &Runs<Stage>, name: &str) {
 }
 
 /// The user moves the ticket `name` to `place`.
-async fn put(runs: &Runs<Stage>, name: &str, place: Spot) {
+async fn put(runs: &Runs<Stage, Stage>, name: &str, place: Spot) {
     let edit = TicketEdit {
         place: Some(place),
         ..TicketEdit::default()
@@ -98,7 +102,7 @@ async fn put(runs: &Runs<Stage>, name: &str, place: Spot) {
 }
 
 /// The run `name`, whose task is at `state`, goes to its end.
-async fn end(runs: &Runs<Stage>, place: &Place, name: &str) {
+async fn end(runs: &Runs<Stage, Stage>, place: &Place, name: &str) {
     let mut run = runs.run(name).await.expect("it is there");
 
     if run.state() == "Write" {
@@ -110,7 +114,7 @@ async fn end(runs: &Runs<Stage>, place: &Place, name: &str) {
 }
 
 /// flow stops, and starts again.
-async fn reopen(place: &Place, stage: &Stage, runs: Runs<Stage>) -> Runs<Stage> {
+async fn reopen(place: &Place, stage: &Stage, runs: Runs<Stage, Stage>) -> Runs<Stage, Stage> {
     let mut ends = Vec::new();
 
     for name in runs.names() {
@@ -540,7 +544,7 @@ async fn flow_does_not_start_when_the_file_of_the_tickets_is_wrong() {
     fs::write(place.path("runs/tickets.json"), "{").expect("it writes");
 
     let folder = place.path("runs");
-    let opened = Runs::open(stage, place.0.path(), &folder, nobody(), 9).await;
+    let opened = Runs::open(stage.clone(), stage, place.0.path(), &folder, nobody(), 9).await;
     let error = opened.expect_err("it is wrong").to_string();
 
     assert!(error.contains("tickets.json"), "{error}");
@@ -997,7 +1001,7 @@ async fn a_started_run_whose_workflow_is_wrong_keeps_flow_from_starting() {
         fs::write(place.path("workflow/workflow.toml"), "first = 1").expect("it writes");
 
         let folder = place.path("runs");
-        let opened = Runs::open(stage, place.0.path(), &folder, nobody(), 9).await;
+        let opened = Runs::open(stage.clone(), stage, place.0.path(), &folder, nobody(), 9).await;
         let error = opened.expect_err("it is wrong").to_string();
 
         assert!(
@@ -1040,7 +1044,7 @@ async fn a_ticket_is_sent_to_a_state_that_its_workflow_has_now() {
     let place = Place::new();
     let (stage, runs) = board(&place).await;
     let name = add(&runs, &place, "#1", &[]).await.expect("it is added");
-    let send = async |runs: &Runs<Stage>, state: &str| {
+    let send = async |runs: &Runs<Stage, Stage>, state: &str| {
         let restarted = runs.restart(&name, Some(state), None).await;
 
         restarted.expect("it is there").map(drop)
@@ -1874,10 +1878,10 @@ async fn the_tickets_do_as_a_small_model() {
 async fn step(
     place: &Place,
     stage: &Stage,
-    runs: Runs<Stage>,
+    runs: Runs<Stage, Stage>,
     model: &mut Model,
     draw: &mut Draw,
-) -> Runs<Stage> {
+) -> Runs<Stage, Stage> {
     let name = model.draw(draw);
     let at = model.item(&name).map(|item| item.at);
 

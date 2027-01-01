@@ -372,9 +372,9 @@ What the maintainer said: {{all.maintainer}}
 ## The agents
 
 flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs, whether it is at
-rest and when it ends, stop it, and read its conversation. It makes the worktrees too. `Orca` is its one runner, which
-runs each agent in a terminal, in the worktree of its run, through the program `orca`. Each choice here was tried in Orca
-1.4.310:
+rest and when it ends, stop it, and read its conversation. It makes no worktree: the trait `SourceControl` does. `Orca`
+is its one runner, which runs each agent in a terminal, in the worktree of its run, through the program `orca`. Each
+choice here was tried in Orca 1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
@@ -560,10 +560,20 @@ work to an agent. flow knows nothing of the issues either.
 The merge that flow sees ends the task, and frees no ticket: the user says it with `runs_merged`, once the run is over,
 as for any other run. See "The tickets".
 
-The engine reaches git through the trait `SourceControl`, and the forge through the trait `Forge`, and names neither.
-`Git` is the one source control, and GitHub the one forge. The host of the remote `origin` says which forge it is, and
-the settings name the variable of its token, under `[forges]`: see "The tools". flow pushes with the credentials that
-git has, not with that token.
+The engine reaches the code of a run through the trait `SourceControl`, and the forge through the trait `Forge`, and
+names no implementation. `SourceControl` makes the worktree of a run, reads its changes, brings its branch up to date,
+pushes it, and removes the worktree. It has two implementations:
+
+- **`OrcaWorktrees` is the one of `flow serve`**, as the agents run in Orca: Orca makes the worktrees and removes them,
+  and git does the rest.
+- **`Git` does it all with git alone**, for a flow without Orca. It is given the folder of the worktrees and the clone
+  of each repository. It fetches, then makes the worktree with `git worktree add`, in a folder named after the clone.
+  When the name is taken, by a branch or a folder, git refuses: flow gives its message, and tries no other name. It
+  removes a worktree without force. The branch that has the name of the worktree goes only when the default branch of
+  `origin` has all its work, and never another one that an agent checked out there.
+
+GitHub is the one forge. The host of the remote `origin` says which forge it is, and the settings name the variable of
+its token, under `[forges]`: see "The tools". flow pushes with the credentials that git has, not with that token.
 
 ## The tools
 
@@ -818,8 +828,9 @@ a browser, and needs no route.
   restart, it has it until it asks or ends.
 - **`runs_set_parallel` changes the number while flow runs.** It is kept in `parallel`, in the folder of the runs, until
   the maintainer wants the one of the settings again. A smaller one stops no run, and 0 keeps the queue from going on.
-- **flow makes the worktree of a run**, through Orca, on a branch with the name of the run, such as `flow-12`. The
-  maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
+- **flow makes the worktree of a run**, through the trait `SourceControl`, on a branch with the name of the run, such as
+  `flow-12`. Orca makes it while the agents run there. The user can give one of theirs to `runs_start` instead: flow
+  never removes it. Two runs never work in one worktree.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
 - **It is removed when the maintainer cleans the run**, with `runs_clean`, without force. Until then, a run that ended
   waits for them, with no agent and no place: its pull request may go on, and a run sent to a state after its end goes

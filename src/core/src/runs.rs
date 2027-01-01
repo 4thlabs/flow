@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, broadcast, watch};
 use uuid::Uuid;
 
-use crate::changes::{self, ChangesError};
+use crate::changes::ChangesError;
 use crate::conversation::{Following, Reading, Voices};
 use crate::forge::{Forge, Forges};
 use crate::journal::{self, Journal};
@@ -26,16 +26,16 @@ use crate::run::{
     in_file, lock, new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
-use crate::source_control::{Git, SourceControl};
+use crate::source_control::SourceControl;
 use crate::tickets::{TicketEdit, Tickets};
 use crate::turns::{Turn, Turns};
 use crate::workflow;
 
 /// The runs of a folder, by name. A run is named after its folder.
 #[derive(Debug)]
-pub struct Runs<R: Runner, S = Git, F = Forges> {
+pub struct Runs<R: Runner, S, F = Forges> {
     runner: R,
-    /// What does the tasks with no agent, with `forge`.
+    /// What makes the worktrees, and does the tasks with no agent, with `forge`.
     source: S,
     forge: F,
     workflows: PathBuf,
@@ -66,7 +66,7 @@ pub struct Runs<R: Runner, S = Git, F = Forges> {
 type Shared<R, S, F> = Arc<AsyncMutex<Run<R, S, F>>>;
 
 /// A run that one caller has alone, until it drops it.
-pub type Held<R, S = Git, F = Forges> = OwnedMutexGuard<Run<R, S, F>>;
+pub type Held<R, S, F = Forges> = OwnedMutexGuard<Run<R, S, F>>;
 
 /// The hold of `queuing`, which who writes the tickets shows.
 type Queuing<'a> = tokio::sync::MutexGuard<'a, ()>;
@@ -139,14 +139,15 @@ const CHANGES: usize = 256;
 /// The time before flow looks again at an agent, when the runner could not tell how it is, or not for sure.
 const AGAIN: Duration = Duration::from_secs(60);
 
-impl<R: Runner> Runs<R> {
-    /// [`Runs::open_with`], with git and the forges that flow knows, and the token of none.
+impl<R: Runner, S: SourceControl> Runs<R, S> {
+    /// [`Runs::open_with`], with the forges that flow knows, and the token of none.
     ///
     /// # Errors
     ///
     /// As [`Runs::open_with`].
     pub async fn open(
         runner: R,
+        source: S,
         workflows: &Path,
         folder: &Path,
         news: UnboundedSender<News>,
@@ -154,24 +155,15 @@ impl<R: Runner> Runs<R> {
     ) -> Result<(Self, Vec<Failure>), RunError> {
         let forges = Forges::default();
 
-        Self::open_with(
-            runner,
-            Git::default(),
-            forges,
-            workflows,
-            folder,
-            news,
-            parallel,
-        )
-        .await
+        Self::open_with(runner, source, forges, workflows, folder, news, parallel).await
     }
 }
 
 impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     /// Opens each run of `folder`, which is created when it is not there, with the workflows of the folder `workflows`.
     /// Each one then goes on alone, and tells its news to `news`. `parallel` runs work at once, unless the maintainer wanted
-    /// another number. `source` and `forge` do the tasks with no agent. One that is over and cannot be opened is left
-    /// out, and given with the reason.
+    /// another number. `source` makes the worktrees, and does the tasks with no agent, with `forge`. A run that is over
+    /// and cannot be opened is left out, and given with the reason.
     ///
     /// # Errors
     ///
@@ -974,7 +966,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
             return Some(Err(ChangesError::NoWorktree));
         };
 
-        Some(changes::read(Path::new(&worktree)).await)
+        Some(self.source.changes(Path::new(&worktree)).await)
     }
 
     /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list, without the lock of the
@@ -1171,7 +1163,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
                 None => {
                     let folder = self.folder.join(name);
 
-                    clean_unread(&self.runner, &folder).await?;
+                    clean_unread(&self.source, &folder).await?;
                     folder
                 }
             };

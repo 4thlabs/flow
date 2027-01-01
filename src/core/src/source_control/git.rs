@@ -1,4 +1,4 @@
-//! [`Git`], the source control that flow knows.
+//! [`Git`], the source control of git alone.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -140,13 +140,15 @@ async fn remove_merged(repository: &Path, branch: &str) -> Result<(), SourceErro
 async fn last_state(folder: &Path) -> Result<String, SourceError> {
     let base = default_branch(folder).await?;
 
-    ask(
-        folder,
-        &["fetch", "--quiet", "origin"],
-        SourceError::NoAnswer,
-    )
-    .await?;
+    fetch(folder).await?;
     Ok(base)
+}
+
+/// Gets the last state of the branches of `origin` in the repository at `folder`.
+pub(super) async fn fetch(folder: &Path) -> Result<(), SourceError> {
+    let args = ["fetch", "--quiet", "origin"];
+
+    ask(folder, &args, SourceError::NoAnswer).await.map(drop)
 }
 
 /// `path` from the root, as git runs in another folder than flow.

@@ -12,15 +12,13 @@ use uuid::Uuid;
 
 use super::{Runner, RunnerError, Start, encode_conversation, transcript};
 use crate::conversation::Reading;
-use crate::git::{self, GitError};
-use crate::orca::{Program, TIMEOUT, find, flag, is_gone, text, value, yes};
+use crate::orca::{
+    Program, TIMEOUT, find, flag, in_worktree, is_gone, is_worktree_gone, text, value, yes,
+};
 use crate::workflow::{Agent, Cli};
 
 /// The time that one wait for the end of an agent lasts, before the next one.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
-
-/// The longest that Orca takes to make a worktree: one that comes later is there, and flow does not know it.
-const CREATE: Duration = Duration::from_secs(5 * 60);
 
 /// The longest before an agent has taken its first prompt.
 const START: Duration = Duration::from_secs(60);
@@ -181,57 +179,6 @@ impl Orca {
 impl Runner for Orca {
     type Session = Terminal;
 
-    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, RunnerError> {
-        let refused = |why: String| RunnerError::Refused {
-            code: "no_worktree".to_owned(),
-            message: why,
-        };
-        let listed = self.program.call(["project", "setups"], &[]).await?;
-        let setups: Vec<&Value> = value(&listed, "/setups", Value::as_array)?
-            .iter()
-            .filter(|setup| is_of(setup, repo))
-            .collect();
-        let [setup] = setups[..] else {
-            let count = setups.len();
-
-            return Err(refused(format!(
-                "Orca has {count} repositories {repo} on this machine, and flow needs one"
-            )));
-        };
-
-        // Orca starts from what the repository knew of its main branch, which may be old.
-        git::fetch(Path::new(&text(setup, "/path")?))
-            .await
-            .map_err(|GitError(why)| refused(why))?;
-
-        let args = [
-            flag("--repo=id:", text(setup, "/repoId")?),
-            flag("--name=", name),
-            flag("--branch=", name),
-            "--no-parent".into(),
-        ];
-        let made = self
-            .program
-            .call_for(CREATE, ["worktree", "create"], &args)
-            .await?;
-
-        Ok(text(&made, "/worktree/path")?.into())
-    }
-
-    async fn remove_worktree(&self, worktree: &Path) -> Result<(), RunnerError> {
-        // Orca removes the branch when it is in what the repository knows of main. One that stays is no failure.
-        if let Err(GitError(why)) = git::fetch(worktree).await {
-            tracing::warn!("{why}");
-        }
-
-        let args = [in_worktree(worktree), "--delete-branch".into()];
-
-        match self.program.call(["worktree", "rm"], &args).await {
-            Err(error) if is_worktree_gone(&error, worktree) => Ok(()),
-            result => result.map(drop),
-        }
-    }
-
     async fn start(&self, start: Start<'_>) -> Result<Terminal, RunnerError> {
         check_files(start).await?;
 
@@ -376,30 +323,6 @@ impl Runner for Orca {
     ) -> Result<ConversationPart, RunnerError> {
         transcript::read(worktree, id, reading).await
     }
-}
-
-/// Whether `setup`, a project of Orca, is the repository `repo` on this machine. Its id is `github:4thlabs/flow`, or
-/// `git:forge.example.com/4thlabs/flow` for another forge.
-fn is_of(setup: &Value, repo: &str) -> bool {
-    let read = |key: &str| setup.get(key).and_then(Value::as_str).unwrap_or_default();
-    let id = read("projectId").to_ascii_lowercase();
-    let repo = repo.to_ascii_lowercase();
-
-    read("hostId") == "local"
-        && id
-            .strip_suffix(&repo)
-            .is_some_and(|start| start.ends_with([':', '/']))
-}
-
-/// Whether `error` refuses `worktree` as Orca does not know it, and it is gone from the disk: then nothing is in it.
-fn is_worktree_gone(error: &RunnerError, worktree: &Path) -> bool {
-    matches!(error, RunnerError::Refused { code, .. } if code == "selector_not_found")
-        && !worktree.exists()
-}
-
-/// The option that names `worktree`.
-fn in_worktree(worktree: &Path) -> OsString {
-    flag("--worktree=path:", worktree)
 }
 
 /// Checks what the shell of the terminal would not tell: without its prompt, an agent starts and waits for ever.

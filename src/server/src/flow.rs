@@ -11,7 +11,7 @@ use axum::Router;
 use flow_api::{Api, ApiClient};
 use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
-use flow_core::{Forges, Git, Runs};
+use flow_core::{Forges, OrcaWorktrees, Runs};
 use quoll::client;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
@@ -27,7 +27,7 @@ const LOCK: &str = "flow.lock";
 pub struct Flow {
     /// What the routes are served on, which the window of the process is given too.
     app: App,
-    runs: Arc<Runs<Orca>>,
+    runs: Arc<Runs<Orca, OrcaWorktrees>>,
     url: String,
     listener: TcpListener,
     router: Router,
@@ -57,6 +57,7 @@ impl Flow {
             None => None,
         };
         let mail = OrcaMail::new(&settings.orca, settings.runs.join("maintainer"));
+        let source = OrcaWorktrees::new(&settings.orca);
         let orca = Orca::new(
             settings.orca,
             format!("{url}{}", crate::AGENTS),
@@ -70,7 +71,7 @@ impl Flow {
         let (tell, news) = mpsc::unbounded_channel();
         let (runs, failures) = Runs::open_with(
             orca,
-            Git::default(),
+            source,
             Forges::new(forges),
             &settings.workflows,
             &settings.runs,

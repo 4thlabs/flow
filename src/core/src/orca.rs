@@ -1,7 +1,7 @@
 //! The program `orca`: how flow calls it, and reads its answers.
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -101,6 +101,17 @@ pub(crate) fn is_gone(error: &RunnerError) -> bool {
     ];
 
     matches!(error, RunnerError::Refused { code, .. } if gone.contains(&code.as_str()))
+}
+
+/// Whether `error` refuses `worktree` as Orca does not know it, and it is gone from the disk: then nothing is in it.
+pub(crate) fn is_worktree_gone(error: &RunnerError, worktree: &Path) -> bool {
+    matches!(error, RunnerError::Refused { code, .. } if code == "selector_not_found")
+        && !worktree.exists()
+}
+
+/// The option that names `worktree`.
+pub(crate) fn in_worktree(worktree: &Path) -> OsString {
+    flag("--worktree=path:", worktree)
 }
 
 /// The value at `place` in `result`, as `read` takes it.

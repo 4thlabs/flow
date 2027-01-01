@@ -25,10 +25,9 @@ const NO_CHECK: Duration = Duration::from_secs(5 * 60);
 /// How long flow tries again with no answer before it tells the user, such as when it has not the rights to push.
 const SILENCE: Duration = Duration::from_secs(60 * 60);
 
-/// What shares the work of a run, where its pull request is, and what this process did since the run came to its state.
+/// Where the pull request of a run is, and what this process did since the run came to its state.
 #[derive(Debug)]
-pub(super) struct Publishing<S, F> {
-    source: S,
+pub(super) struct Publishing<F> {
     forge: F,
     stay: Stay,
 }
@@ -66,10 +65,9 @@ enum Halt {
     Stuck(String),
 }
 
-impl<S, F> Publishing<S, F> {
-    pub(super) fn new(source: S, forge: F) -> Self {
+impl<F> Publishing<F> {
+    pub(super) fn new(forge: F) -> Self {
         Self {
-            source,
             forge,
             stay: Stay::new(),
         }
@@ -189,8 +187,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
 
         self.check_worktree().await?;
 
-        let source = &self.publishing.source;
-        let branch = match source.bring_up_to_date(self.desk()?).await {
+        let branch = match self.source.bring_up_to_date(self.desk()?).await {
             Ok(branch) => branch,
             Err(SourceError::Refused(why)) => return Ok(Found::Over(Outcome::Failed, why)),
             Err(SourceError::NoAnswer(why)) => return Err(Halt::NoAnswer(why)),

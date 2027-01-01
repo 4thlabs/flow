@@ -1,4 +1,4 @@
-//! [`Git`] on real repositories.
+//! [`Git`] on real repositories, and [`OrcaWorktrees`](flow_core::OrcaWorktrees) with a made-up Orca.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -10,6 +10,9 @@ use flow_core::source_control::{Git, SourceControl as _, SourceError, UpToDate};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
+
+#[path = "source_control/orca.rs"]
+mod orca;
 
 /// A bare `origin`, its clone `repo`, the worktree `work` of the clone on the branch `work`, and the clone `other` of
 /// someone else.
