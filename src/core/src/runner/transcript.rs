@@ -819,17 +819,25 @@ mod tests {
         )
         .expect("it writes");
 
-        let part = read_in(claude.config.path(), &link, claude.id, 0).expect("a part");
-        let paths: Vec<&str> = part
-            .entries
-            .iter()
-            .filter_map(|entry| match &entry.what {
-                ConversationEvent::Edit { file, .. } => Some(file.path.as_str()),
-                _ => None,
-            })
-            .collect();
+        let read = |worktree: &Path| {
+            let part = read_in(claude.config.path(), worktree, claude.id, 0).expect("a part");
+            let paths = part
+                .entries
+                .into_iter()
+                .filter_map(|entry| match entry.what {
+                    ConversationEvent::Edit { file, .. } => Some(file.path),
+                    _ => None,
+                });
 
-        assert_eq!(paths, ["src/a.rs"]);
+            paths.collect::<Vec<_>>()
+        };
+
+        assert_eq!(read(&link), ["src/a.rs"]);
+
+        // Once the worktree is gone, its real path, which the run keeps, still finds the file: the link no longer does.
+        fs::remove_dir(&real).expect("it is removed");
+        assert_eq!(read(&real), ["src/a.rs"]);
+        assert_eq!(read(&link), Vec::<String>::new());
     }
 
     #[test]

@@ -605,6 +605,7 @@ impl<R: Runner> Runs<R> {
             worktree,
             id,
             voices,
+            Arc::downgrade(&apart.talks),
             from,
         )))
     }

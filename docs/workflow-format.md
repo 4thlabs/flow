@@ -366,8 +366,9 @@ What the maintainer said: {{all.maintainer}}
 ## The agents
 
 flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs, whether it is at
-rest and when it ends, stop it, and read its conversation. It makes the worktrees too. `Orca` is its one runner, which runs each agent in a
-terminal, in the worktree of its run, through the program `orca`. Each choice here was tried in Orca 1.4.310:
+rest and when it ends, stop it, and read its conversation. It makes the worktrees too. `Orca` is its one runner, which
+runs each agent in a terminal, in the worktree of its run, through the program `orca`. Each choice here was tried in Orca
+1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
@@ -411,18 +412,19 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
   on from besides 0: another place is refused, and the client reads from 0. The runner says `by: flow` of every
   word: the engine says which are the user's.
 - **Claude keeps each conversation in a file**, `<config>/projects/<folder>/<id>.jsonl`, where `<config>` is
-  `CLAUDE_CONFIG_DIR`, else `~/.claude`, and `<folder>` is the path of the worktree with each character that is not
-  an ASCII letter or digit written `-`. A name past 200 characters is cut by Claude, which adds a hash: flow then looks
-  for the file in the folders whose name begins the same. The reading of that file is in `src/core/src/runner/transcript.rs`,
-  apart from Orca, for any runner that starts Claude. It holds a JSON object on each line, appended as the
-  conversation goes, after a resume and through a compaction too, with no line written twice. flow takes the messages
-  of the user and of the model, and leaves out the rest: the lines of the program's own, the thinking of the model,
-  the summary of a compaction, the messages of the program such as the notice that a command ended, and the work of a
-  subagent, which is in a file of its own: its tool call and its result are in the conversation. Its format changes
-  with the versions of Claude: a line or a field that flow does not know is skipped, and nothing in a line fails a run.
-  A place is the offset of a line in the file and the index of the entry in it. A part reads at most 256 KiB, past
-  its first line, which it reads whole, and never splits a line: one that is half written is read again once it is
-  whole. A line over 16 MiB is skipped.
+  `CLAUDE_CONFIG_DIR`, else `~/.claude`, and `<folder>` is the real path of the worktree, its links resolved, with each
+  character that is not an ASCII letter or digit written `-`. flow keeps that real path when the agent starts, so that a
+  link that is gone since still finds the file. A name past 200 characters is cut by Claude, which adds a hash: flow
+  then looks for the file in the folders whose name begins the same. The reading of that file is in
+  `src/core/src/runner/transcript.rs`, apart from Orca, for any runner that starts Claude. It holds a JSON object on
+  each line, appended as the conversation goes, after a resume and through a compaction too, with no line written twice.
+  flow takes the messages of the user and of the model, and leaves out the rest: the lines of the program's own, the
+  thinking of the model, the summary of a compaction, the messages of the program such as the notice that a command
+  ended, and the work of a subagent, which is in a file of its own: its tool call and its result are in the
+  conversation. Its format changes with the versions of Claude: a line or a field that flow does not know is skipped,
+  and nothing in a line fails a run. A place is the offset of a line in the file and the index of the entry in it. A
+  part reads at most 256 KiB, past its first line, which it reads whole, and never splits a line: one that is half
+  written is read again once it is whole. A line over 16 MiB is skipped.
 - **The change of a file comes as a patch**, in the form of `git diff`: from a line `diff --git a/<path> b/<path>`,
   `--- /dev/null` for a new file, `+++ /dev/null` for one removed, then its hunks, with the counts of its lines added
   and removed. Claude gives it for a tool that edits or writes a file, and for a command that changed files. Its path is
@@ -593,8 +595,8 @@ a browser, and needs no route.
   agent started, and `live`, while the process of its agent runs. flow keeps that list in `run.json`, with the worktree
   of each agent, and answers it with no call to the runner: a run that forgot its worktree, as removed by hand, still
   serves its conversations. A run kept by an older flow lists those that its kept agents go on with, with no time. A
-  cleaned run is in no list, and its conversations are not served. An id that the run did not begin is a 404, and the
-  runner is never asked for it.
+  cleaned run is in no list, and its conversations are not served: a stream opened before ends once the run has left
+  the list. An id that the run did not begin is a 404, and the runner is never asked for it.
 - **A conversation is read in parts**, from `from`, 0 when it is left out. A `from` that is not 0 nor a `next` that
   flow gave is a 422, which says to read from 0. A part reads at most 256 KiB of the file and never splits an entry;
   `more` says that more is there already, from `next`. The stream gives what is after `from`, in parts, at once, then

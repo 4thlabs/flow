@@ -124,6 +124,8 @@ struct Scene {
     conversations: BTreeMap<Uuid, Vec<ConversationEvent>>,
     /// The id of the conversation of each process.
     kept: BTreeMap<u32, Uuid>,
+    /// The worktree of each read of a conversation.
+    reads: Vec<PathBuf>,
 }
 
 impl Scene {
@@ -409,7 +411,10 @@ impl Runner for Stage {
         id: Uuid,
         from: u64,
     ) -> Result<ConversationPart, RunnerError> {
-        let scene = self.scene.lock().expect("the scene");
+        let mut scene = self.scene.lock().expect("the scene");
+
+        scene.reads.push(worktree.to_owned());
+
         let said = scene.conversations.get(&id).map_or(&[][..], Vec::as_slice);
         let start = usize::try_from(from)
             .ok()
@@ -5091,4 +5096,57 @@ async fn words_being_sent_are_the_users_already() {
     stage.goes_on.notify_one();
     said.await.expect("it ends").expect("it is said");
     assert_eq!(read().await, [(1, by_user)]);
+}
+
+// The program of the agent names its files after the real path of its worktree, which a link may no longer reach.
+#[tokio::test]
+async fn a_conversation_is_read_in_the_real_path_of_its_worktree() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let link = place.path("link");
+
+    std::os::unix::fs::symlink(place.path("worktree"), &link).expect("a link");
+
+    let opening = Opening {
+        worktree: Some(link),
+        ..place.opening()
+    };
+    let name = start(&runs, opening).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let part = runs.conversation(&name, &id, 0).await.expect("the run");
+
+    part.expect("it reads");
+
+    let real = fs::canonicalize(place.path("worktree")).expect("its real path");
+
+    assert_eq!(stage.scene.lock().expect("the scene").reads, [real]);
+}
+
+// A cleaned run leaves every list, and its conversations are no longer served, to a stream opened before too.
+#[tokio::test]
+async fn the_following_of_a_cleaned_run_ends() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let following = runs.follow(&name, &id, 0).expect("the run");
+    let mut following = following.expect("its conversation");
+
+    following.next().await.expect("a part").expect("it reads");
+    runs.run(&name)
+        .await
+        .expect("it is there")
+        .stop()
+        .await
+        .expect("it stops");
+    runs.clean(&name)
+        .await
+        .expect("the run")
+        .expect("it is cleaned");
+
+    // From now on the reads every 250 ms pass with no wait.
+    tokio::time::pause();
+    let ended = tokio::time::timeout(Duration::from_secs(5), following.next()).await;
+
+    assert!(ended.expect("it ends").is_none());
 }

@@ -3,7 +3,7 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use flow_api::{By, ConversationEntry, ConversationEvent, ConversationPart, EditedFile, Piece};
@@ -11,7 +11,7 @@ use quoll::log::Scrubbed;
 use uuid::Uuid;
 
 use crate::journal::{Journal, MAINTAINER, What};
-use crate::run::{RunError, blocking, lock};
+use crate::run::{RunError, Talks, blocking, lock};
 use crate::runner::Runner;
 
 /// The longest text of an entry, in bytes.
@@ -62,9 +62,9 @@ fn safe_event(event: ConversationEvent, words: &[String]) -> ConversationEvent {
             // A new conversation that begins with the user's words reads the prompt of its task first, then them.
             let is_users = words.iter().any(|words| {
                 said == words
-                    || said
-                        .strip_suffix(words.as_str())
-                        .is_some_and(|before| before.ends_with("\n\n"))
+                    || said.strip_suffix(words.as_str()).is_some_and(|before| {
+                        before.trim_end_matches([' ', '\t']).ends_with("\n\n")
+                    })
             });
 
             ConversationEvent::Words {
@@ -194,6 +194,9 @@ pub struct Following<R> {
     worktree: PathBuf,
     id: Uuid,
     voices: Voices,
+    /// What its run shows of its conversations, while the run is in the list: once it has left it, as cleaned, the
+    /// following ends.
+    run: Weak<Mutex<Talks>>,
     /// Where the next part begins.
     from: u64,
     /// Whether the conversation gave all that it holds: the next read waits for [`AGAIN`] first.
@@ -203,12 +206,20 @@ pub struct Following<R> {
 }
 
 impl<R: Runner> Following<R> {
-    pub(crate) fn new(runner: R, worktree: PathBuf, id: Uuid, voices: Voices, from: u64) -> Self {
+    pub(crate) fn new(
+        runner: R,
+        worktree: PathBuf,
+        id: Uuid,
+        voices: Voices,
+        run: Weak<Mutex<Talks>>,
+        from: u64,
+    ) -> Self {
         Self {
             runner,
             worktree,
             id,
             voices,
+            run,
             from,
             is_read: false,
             is_over: false,
@@ -250,7 +261,8 @@ impl<R: Runner> Following<R> {
     /// then once it grows, which it sees by reading it again every [`AGAIN`]. A part with no entry, such as one of lines
     /// that the runner leaves out, is not given, but the next one goes on after it. `None` after an error, which ends
     /// the following. It can be dropped at any time, and misses nothing: the next one goes on from the `next` of the
-    /// last part it gave.
+    /// last part it gave. `None` too once the run has left the list, as cleaned: its conversations are no longer
+    /// served.
     ///
     /// # Errors
     ///
@@ -259,6 +271,12 @@ impl<R: Runner> Following<R> {
         while !self.is_over {
             if self.is_read {
                 tokio::time::sleep(AGAIN).await;
+            }
+
+            if self.run.strong_count() == 0 {
+                self.is_over = true;
+
+                return None;
             }
 
             match self.step().await {
@@ -363,5 +381,11 @@ mod tests {
         );
         assert_eq!(by(safe_one(words("Write. Look at x."), &users)), By::Flow);
         assert_eq!(by(safe_one(words("Write.\nLook at x."), &users)), By::Flow);
+
+        // Words that begin with blanks, which a trim of their own takes away.
+        assert_eq!(
+            by(safe_one(words("Write.\n\n \tLook at x."), &users)),
+            By::User
+        );
     }
 }

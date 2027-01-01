@@ -247,7 +247,8 @@ struct Began {
     id: Uuid,
     /// When its agent started.
     at: SystemTime,
-    /// The worktree of its agent, by which its program finds it.
+    /// The real path of the worktree of its agent, by which its program finds it, or its path as flow had it when it
+    /// had none.
     worktree: PathBuf,
 }
 
@@ -1481,7 +1482,9 @@ impl<R: Runner> Run<R> {
             prompt: &prompt,
         };
         let is_kept = !settings.stateless;
-        let worktree = start.worktree.to_owned();
+        // Its real path, as the program of the agent names its files after it: a link may be gone when they are read.
+        let worktree = tokio::fs::canonicalize(start.worktree).await;
+        let worktree = worktree.unwrap_or_else(|_| start.worktree.to_owned());
         let started = self.runner.start(start).await;
 
         // After another error, the agent may run.
