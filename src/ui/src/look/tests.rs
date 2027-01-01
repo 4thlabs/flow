@@ -717,6 +717,75 @@ fn what_the_side_bar_shows_starts_on_one_vertical() -> Result<(), String> {
     Ok(())
 }
 
+/// The ground that the button takes under the pointer is as wide as the button.
+#[test]
+fn the_way_to_another_column_stays_in_its_own_above_the_texts_of_it() -> Result<(), String> {
+    for idiom in DEVICES {
+        let (mut app, _) = watched(
+            idiom,
+            700.0,
+            SceneProps {
+                runs: vec![run("flow-3", "#3", Status::Asking)],
+                feed: Feed::Live,
+                ..SceneProps::default()
+            },
+        )?;
+        let start =
+            |app: &Headless, selector: &str| bounds(app, selector).map(|bounds| bounds.origin.x.0);
+
+        app.wait_for("role:button[Menu]")?;
+        assert!(start(&app, "role:button[Menu]")? >= 0.0);
+        assert_eq!(
+            start(&app, "text:Menu")?,
+            start(&app, "text:Waits for you")?
+        );
+
+        app.press("role:button[Menu]")?;
+        app.wait_for("role:button[Runs]")?;
+        assert!(start(&app, "role:button[Runs]")? >= 0.0);
+        assert_eq!(
+            start(&app, "role:button[Runs] >> text:Runs")?,
+            start(&app, "text:Repositories")?
+        );
+    }
+
+    Ok(())
+}
+
+/// Where the upright scroll bar of `column` ends, before the right edge of it.
+fn bar(app: &Headless, column: &str) -> Result<f32, String> {
+    let column = bounds(app, column)?;
+    let nodes = app.screen().layout_nodes();
+    let bar = nodes
+        .iter()
+        .filter(|node| node.bounds.size == size(px(8.0), column.size.height))
+        .find(|node| node.bounds.left() > column.left() && node.bounds.right() <= column.right())
+        .ok_or("no bar")?;
+
+    Ok((column.right() - bar.bounds.right()).0)
+}
+
+/// nsh's handle takes the mouse on the last points of a column whose line the user pulls.
+#[test]
+fn the_bar_of_a_column_is_beside_the_handle_that_resizes_it() -> Result<(), String> {
+    let (app, _) = open_run(Idiom::Desktop)?;
+
+    for (column, handle) in [("id:side", "nth=0"), ("id:runs", "nth=1")] {
+        let end = bar(&app, column)?;
+        let handle = bounds(&app, &format!("role:splitter >> {handle}"))?;
+        let under = (bounds(&app, column)?.right() - handle.left()).0;
+
+        assert!(
+            under > 0.0 && end >= under,
+            "{column}: {end}, {under} under"
+        );
+    }
+
+    // No line is at the right of the open run.
+    assert_eq!(bar(&app, "id:open")?, 0.0);
+    Ok(())
+}
+
 #[test]
 fn one_line_parts_the_runs_from_the_open_run() -> Result<(), String> {
     let (app, given) = open_run(Idiom::Desktop)?;

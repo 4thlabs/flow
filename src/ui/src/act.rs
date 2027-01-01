@@ -144,3 +144,76 @@ pub(crate) fn closed(sending: Signal<Sending>) -> impl Fn() -> bool + Clone + 's
 
     move || !has_caller || store::feed() != Feed::Live || sending.get() != Sending::Not
 }
+
+#[cfg(test)]
+mod tests {
+    use flow_api::Api;
+    use nsh_core::element::{Runtime, create_root};
+    use quoll::client;
+
+    use super::*;
+
+    /// A caller under the owner of a test, on a stream that is live, of a flow that nothing serves.
+    fn caller() -> Caller {
+        let api = client::builder().build::<Api>("http://127.0.0.1:9");
+
+        store::set_feed(Feed::Live);
+        Caller::here(api.expect("an address"))
+    }
+
+    /// Asks the question `title` with `caller`, for a call that `sending` follows.
+    fn ask(caller: &Caller, sending: Signal<Sending>, title: &str) {
+        let words = Words {
+            title: title.to_owned(),
+            text: String::new(),
+            keep: "Keep it",
+            act: "Do it",
+        };
+
+        caller.ask(sending, words, |_| async { Ok(Sending::Sent) });
+    }
+
+    /// The title of the question that `caller` shows.
+    fn title(caller: &Caller) -> Option<String> {
+        let asked = caller.asked().get_untracked();
+
+        asked.map(|asked| asked.words.title)
+    }
+
+    #[test]
+    fn a_second_question_does_not_take_the_place_of_the_first() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let caller = caller();
+
+            ask(&caller, signal(Sending::Not), "First?");
+            ask(&caller, signal(Sending::Not), "Second?");
+            assert_eq!(title(&caller).as_deref(), Some("First?"));
+        });
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn the_first_answer_to_a_question_is_the_one() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let caller = caller();
+            let sending = signal(Sending::Not);
+
+            ask(&caller, sending, "Stop it?");
+
+            let asked = caller.asked().get_untracked().expect("a question");
+
+            // Kept, then the press that the dialog still takes as it goes away.
+            (asked.answer)(false);
+            (asked.answer)(true);
+            assert_eq!(title(&caller), None);
+            assert_eq!(sending.get_untracked(), Sending::Not);
+        });
+
+        owner.dispose();
+    }
+}

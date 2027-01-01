@@ -23,7 +23,7 @@ use crate::theme::colour;
 const SIDEBAR: f32 = 224.0;
 const CONTENT: f32 = 300.0;
 
-/// The width that the open run always has beside another column.
+/// The width that the open run, or the page of another section, always has beside another column.
 const OPEN: f32 = 300.0;
 
 /// The line that nsh leaves between the runs and the open run.
@@ -54,6 +54,19 @@ fn room() -> Room {
     }
 }
 
+/// The widest that the user may pull the side bar, and the runs, in a `window` with this `room` that shows `section`,
+/// so that what is beside them keeps [`OPEN`]. With the three columns, each has half of what the window has to spare:
+/// the two hold together, whichever is pulled first, and as the window narrows.
+fn widest(window: f32, room: Room, section: Section) -> (f32, f32) {
+    if section == Section::Runs && room == Room::Three {
+        let spare = (window - SIDEBAR - CONTENT - LINE - OPEN) / 2.0;
+
+        (SIDEBAR + spare, CONTENT + spare)
+    } else {
+        (window - OPEN, window - LINE - OPEN)
+    }
+}
+
 /// Where the user is, and the run that they type. The root makes it, above the shell drawn while flow is called and the
 /// one drawn once it has answered, so that nothing of it goes as flow answers.
 #[derive(Debug, Clone, Copy)]
@@ -77,9 +90,9 @@ impl At {
     }
 }
 
-/// The shell, where the user is `at`, on what the store holds, and above it the refusals of flow, then
-/// what is asked before an action. Opening a run only
-/// reads, so it works while the stream is lost: what changes flow takes nothing then.
+/// The shell, where the user is `at`, on what the store holds, and above it the refusals of flow, then what is asked
+/// before an action. Opening a run only reads, so it works while the stream is lost: what changes flow takes nothing
+/// then.
 pub(crate) fn shell(at: At) -> impl IntoElement {
     let At {
         section,
@@ -121,17 +134,24 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         }
     });
 
+    // The side bar takes the place of the runs only where the user asks for it: shown on a compact window, or open as
+    // the window gets room for three columns, it does not come there by itself.
+    effect(move || {
+        if room.get() != Room::One && column.get_untracked() == ColumnVisibility::All {
+            column.set(ColumnVisibility::DoubleColumn);
+        }
+    });
+
     // A column of the split view is given once: a section with no column of its own between the side bar and the
     // detail leaves it out, so the view is made again as the section changes.
     let frame = dynamic(move || {
         let shown = section.get();
         // On a compact window, the way back from the detail: to the runs from the run open, else to the side bar.
         let back = move || match shown {
-            Section::Runs => {
-                look::way("Runs").on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn))
-            }
+            Section::Runs => look::way("Runs", 0.0)
+                .on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn)),
             Section::Start | Section::Workflows | Section::Settings => {
-                look::way("Menu").on_press(move |_: &()| column.set(ColumnVisibility::All))
+                look::way("Menu", 0.0).on_press(move |_: &()| column.set(ColumnVisibility::All))
             }
         };
         let detail = match shown {
@@ -144,10 +164,13 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         let is_folded = move || shown == Section::Runs && room.get() == Room::Two;
         let columns = split_view()
             .flex_1()
-            .sidebar_width(px(SIDEBAR))
+            .sidebar_width(move || {
+                let (most, _) = widest(window().width.0, room.get(), shown);
+
+                SplitColumnWidth::new().ideal(px(SIDEBAR)).max(px(most))
+            })
             .content_width(move || {
-                let side = if is_folded() { 0.0 } else { SIDEBAR };
-                let most = window().width.0 - side - LINE - OPEN;
+                let (_, most) = widest(window().width.0, room.get(), shown);
 
                 SplitColumnWidth::new().ideal(px(CONTENT)).max(px(most))
             })
@@ -161,12 +184,14 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
             .on_column_visibility_change(move |shown: &ColumnVisibility| column.set(*shown))
             .sidebar(nav_stack().child(page(
                 "side",
+                scroll().scrollbar(look::bars_by_a_line()),
                 colour(|theme| theme.well),
                 side(section, repo, column, Place::Column),
             )))
             .detail(
                 nav_stack().child(page(
                     "open",
+                    scroll(),
                     colour(|theme| theme.ground),
                     view()
                         .flex_grow(1.0)
@@ -184,6 +209,7 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
             Section::Runs => {
                 let runs = page(
                     "runs",
+                    scroll().scrollbar(look::bars_by_a_line()),
                     colour(|theme| theme.ground),
                     view()
                         .flex_grow(1.0)
@@ -198,7 +224,7 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
                         .child(when(
                             move || room.get() != Room::Three,
                             move || {
-                                look::way("Menu")
+                                look::way("Menu", look::ROW)
                                     .on_press(move |_: &()| column.set(ColumnVisibility::All))
                             },
                         ))
@@ -211,6 +237,7 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
                     move || {
                         page(
                             "menu",
+                            scroll().scrollbar(look::bars_by_a_line()),
                             colour(|theme| theme.well),
                             side(section, repo, column, Place::Runs),
                         )
@@ -232,11 +259,11 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         .children(use_context::<Caller>().map(|caller| confirm(caller.asked())))
 }
 
-/// The page of a column of the split view, named `id` for the tests: on `ground`, with no header, it scrolls on its own,
-/// and its `content` grows to its height at least.
-fn page(id: &str, ground: AdaptiveColor, content: View) -> NavPage {
+/// The page of a column of the split view, named `id` for the tests: on `ground`, with no header, it scrolls on its own
+/// in `column`, and its `content` grows to its height at least.
+fn page(id: &str, column: Scroll, ground: AdaptiveColor, content: View) -> NavPage {
     nav_page().header_visible(false).child(
-        scroll()
+        column
             .test_id(id)
             .flex_1()
             .bg(ground)

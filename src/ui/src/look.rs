@@ -25,7 +25,7 @@ mod text;
 pub(crate) use button::{Fold, action, fold, quiet, way};
 pub(crate) use choice::{filter, option};
 pub(crate) use diff::{diff, diff_head, diff_inset};
-pub(crate) use dress::dress;
+pub(crate) use dress::{bars_by_a_line, dress};
 pub(crate) use field::{Step, area, choice, count, field, lines, step, stepper};
 pub(crate) use overlay::{card, scrim};
 pub(crate) use row::{entry, file, row};

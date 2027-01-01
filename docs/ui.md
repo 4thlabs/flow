@@ -82,8 +82,9 @@ each module of `look/` says from which files. They are under the Apache License 
 - **What nsh draws by itself** takes the theme too. nsh's components, such as the quotations, the tables and the lists
   of a text, take their colours from nsh's tokens: `look::dress` gives each token a colour of the theme, at the root,
   with the families of the fonts, as nsh takes its tokens whole. It gives the scroll bars, thin and in `quiet`: one
-  shows while what it is on scrolls, and while the mouse is where it is, which can drag it. It has the code of a text
-  all in `text`, as the changes of a run are. nsh lets no style reach two colours: the sign in the ring of an alert of a
+  shows while what it is on scrolls, and while the mouse is where it is, which can drag it. The one of a column whose
+  line the user pulls is 5 points from that line, as nsh's handle takes the mouse there. It has the code of a text all
+  in `text`, as the changes of a run are. nsh lets no style reach two colours: the sign in the ring of an alert of a
   text, such as `[!NOTE]`, and the ground of the web page until the UI draws.
 
 | For | nsh's component | In flow now |
@@ -125,11 +126,13 @@ Where nsh has no component that fits, the UI draws its own views, and says why:
 ## The frame
 
 The frame is nsh's `split_view`, in three columns: the side bar, about 224 points wide, the runs, about 300, and the
-open run, which takes the rest, 300 at least beside the other two: a drag of the line between them stops there. While
-another section than `Runs` is open, it has two: the side bar, and the page of the section as its detail, with no column
-between them. Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height and scrolls on its
-own. One line in `line` parts two columns: the one of the side bar is its own edge, and the one of the runs is the point
-that nsh leaves between them and the open run, where the ground of the shell shows.
+open run, which takes the rest, 300 at least. While another section than `Runs` is open, it has two: the side bar, and
+the page of the section as its detail, with no column between them, 300 wide at least too. The user pulls the line at
+the right of the side bar, and of the runs, as far as `shell::widest` says: with three columns, each of the two has half
+of what the window has to spare, so that neither depends on the other, and a narrower window takes back what it lacks.
+Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height and scrolls on its own. One line
+in `line` parts two columns: the one of the side bar is its own edge, and the one of the runs is the point that nsh
+leaves between them and the open run, where the ground of the shell shows.
 
 - **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
   - the mark `flow`;
@@ -209,8 +212,8 @@ that nsh leaves between them and the open run, where the ground of the shell sho
 - **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name and what
   it is in `quiet`, then what changes it. `Runs at once` is the count of flow between two buttons, `−` and `+`, as
   `− 4 +`, in the frame of one field, with a line in `line` beside each button, and nothing to type. The count is
-  `store::parallel().count` alone, as the stream brings it, or the answer of flow to a press, unless the stream has
-  brought another one since that press. A press gives flow the next count, from the one that flow has, with
+  `store::parallel().count` alone, as the stream brings it, or the answer of flow to a press, unless the stream has told
+  the count again since that press, be it the same. A press gives flow the next count, from the one that flow has, with
   `set_parallel`: 0 at least, and 16 at most, unless flow has more already, which `−` alone leaves. While flow's count
   is not the one of the settings, a button `Back to <default>` gives none, which `set_parallel` takes as the count of
   the settings. The three take nothing while a call is on its way, nor while the stream is not live; before flow
@@ -237,8 +240,9 @@ that nsh leaves between them and the open run, where the ground of the shell sho
   over theirs in the same `nav_stack`, so that both the runs and the open run stay as they are. An entry of the menu,
   `New run` or a press that checks another repository closes it. With nothing chosen, the button `Runs` at its top, the
   entry `Runs`, Escape and the way back of a browser go back to the runs. An arrow key in the repositories keeps it
-  open, and so does a press on the repository already checked, as a radio reports neither as a press. The other sections
-  keep the side bar beside their page.
+  open, and so does a press on the repository already checked, as a radio reports neither as a press. It closes as the
+  window gets room for three columns, and a side bar shown alone on a compact window does not come there as the window
+  widens. The other sections keep the side bar beside their page, where a press on a repository shows its runs.
 - **On a compact window while the stream is not live**, the column open says it at its top, the runs, the run open and
   the page of each other section, as the side bar does at its bottom, with the same view, `components/stream.rs`:
   `Connecting…`, or `Not live`, with why below it, in full. Once the stream is live, nothing shows there. Between 600

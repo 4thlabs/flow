@@ -31,6 +31,7 @@ use crate::pages;
 use crate::points::fold;
 use crate::shell::{At, shell};
 use crate::store::{self, Feed};
+use crate::theme::colour;
 
 /// A colour of the theme as the screen gives it, `0xRRGGBBAA`.
 pub(crate) fn packed(colour: Colour) -> u32 {
@@ -458,6 +459,9 @@ pub(crate) struct SceneProps {
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
     pub(crate) fonts: bool,
+    /// Whether the button `Change the colours` is there, which writes nsh's tokens with another colour, and the same
+    /// fonts.
+    pub(crate) colours: bool,
     /// What flow lists of its workflows, for the page of the workflows and the start of a run. Given, or with a
     /// `branch`, the client calls a made-up flow that serves them alone, by the routes of `Workflows`; else `address`.
     pub(crate) listed: Option<Vec<WorkflowSummary>>,
@@ -640,12 +644,25 @@ impl Component for Scene {
                 .child(text("Register the fonts"))
         });
 
+        let colours = props.colours.then(|| {
+            button()
+                .accessibility_label("Change the colours")
+                .on_press(|_: &()| {
+                    let mut drawn = Tokens::clone(&untracked(tokens));
+
+                    drawn.set_color("brand", colour(|theme| theme.attention));
+                    set_tokens(drawn);
+                })
+                .child(text("Change the colours"))
+        });
+
         view()
             .flex_1()
             .child(content)
             .children(changes)
             .children(cuts)
             .children(register)
+            .children(colours)
             .into_element()
     }
 }

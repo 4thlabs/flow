@@ -1825,6 +1825,116 @@ fn the_runs_pulled_wide_leave_its_width_to_the_open_run() -> Result<(), String> 
     Ok(())
 }
 
+/// Pulls the line `nth` between two columns to the right, further than it goes.
+fn pull(app: &mut Headless, nth: usize) -> Result<(), String> {
+    app.drag(
+        &format!("role:splitter >> nth={nth}"),
+        point(px(1_200.0), px(0.0)),
+        DragOptions::default(),
+    )
+}
+
+/// How wide the column `id` is.
+fn wide(app: &Headless, id: &str) -> Result<f32, String> {
+    let layout = app.screen().layout(id)?.ok_or_else(|| format!("no {id}"))?;
+
+    Ok(layout.bounds.size.width.0)
+}
+
+/// Whichever line is pulled first, and as the window narrows.
+#[test]
+fn the_side_bar_and_the_runs_pulled_wide_leave_its_width_to_the_open_run() -> Result<(), String> {
+    for lines in [[0, 1], [1, 0]] {
+        let mut app = asks_in(WIDE)?;
+        let before = (wide(&app, "id:side")?, wide(&app, "id:runs")?);
+
+        for line in lines {
+            pull(&mut app, line)?;
+            assert!(wide(&app, "id:open")? >= 300.0, "{lines:?}, {line}");
+        }
+
+        assert!(wide(&app, "id:side")? > before.0 + 200.0, "{lines:?}");
+        assert!(wide(&app, "id:runs")? > before.1 + 200.0, "{lines:?}");
+
+        for width in [WIDE, 1_000.0, 900.0, 899.0, 600.0, 900.0] {
+            app.set_viewport(size(px(width), px(960.0)))?;
+            assert_eq!(wide(&app, "id:open")?, 300.0, "{lines:?}, {width}");
+        }
+    }
+
+    Ok(())
+}
+
+/// The side bar alone is pulled, then the window narrows.
+#[test]
+fn the_side_bar_pulled_wide_leaves_its_width_to_the_page_beside_it() -> Result<(), String> {
+    let mut app = asks_in(WIDE)?;
+
+    pull(&mut app, 0)?;
+    app.set_viewport(size(px(900.0), px(960.0)))?;
+    assert!(wide(&app, "id:open")? >= 300.0);
+
+    // Another section has two columns.
+    app.press("role:tab[Settings]")?;
+    app.wait_for("text:The token")?;
+    pull(&mut app, 0)?;
+
+    for width in [900.0, 700.0, 600.0] {
+        app.set_viewport(size(px(width), px(960.0)))?;
+        assert_eq!(wide(&app, "id:open")?, 300.0, "{width}");
+    }
+
+    Ok(())
+}
+
+/// From the page of another section, on a window that was compact: with the side bar shown alone, or with the page.
+#[test]
+fn a_press_on_a_repository_shows_its_runs_on_a_window_that_was_compact() -> Result<(), String> {
+    for shows_menu in [true, false] {
+        let mut app = settings(
+            NARROW,
+            Parallel {
+                count: 1,
+                default: 1,
+            },
+            None,
+        )?;
+
+        if shows_menu {
+            app.press(MENU)?;
+            app.wait_for(RUNS)?;
+        }
+
+        app.set_viewport(size(px(700.0), px(960.0)))?;
+        app.wait_for("role:radio[api]")?;
+        app.press("role:radio[api]")?;
+        app.wait_for(MENU)?;
+        assert!(app.shows("api-6"));
+        assert!(!app.shows("flow"), "the side bar is over the runs");
+
+        // Compact again, the runs are the column that shows.
+        app.set_viewport(size(px(NARROW), px(960.0)))?;
+        app.wait_for(MENU)?;
+        assert!(app.shows("api-6"));
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_menu_left_open_closes_as_the_window_gets_room_for_three_columns() -> Result<(), String> {
+    let mut app = asks_in(700.0)?;
+
+    app.press(MENU)?;
+    app.wait_for(BACK)?;
+    app.set_viewport(size(px(1_000.0), px(960.0)))?;
+    app.wait_for("text:Waits for you")?;
+    app.set_viewport(size(px(700.0), px(960.0)))?;
+    app.wait_for(MENU)?;
+    assert_eq!(beside(&app), [false, true, true]);
+    Ok(())
+}
+
 /// The open run is never made again: what it shows stays.
 #[test]
 fn the_open_tab_stays_as_the_side_bar_comes_and_goes() -> Result<(), String> {
@@ -1843,12 +1953,13 @@ fn the_open_tab_stays_as_the_side_bar_comes_and_goes() -> Result<(), String> {
     app.wait_for(RUNS)?;
     stays(&app)?;
 
-    for width in [900.0, 700.0] {
+    for (width, shown) in [(900.0, RUNS), (700.0, MENU)] {
         app.set_viewport(size(px(width), px(960.0)))?;
-        app.wait_for(RUNS)?;
+        app.wait_for(shown)?;
         stays(&app)?;
     }
 
+    app.press(MENU)?;
     app.press(BACK)?;
     app.wait_for("text:Waits for you")?;
     stays(&app)

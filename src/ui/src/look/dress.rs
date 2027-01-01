@@ -67,16 +67,22 @@ pub(crate) fn dress(theme: Theme) {
         set_tokens(drawn);
     });
 
-    set_scrollbar_theme(Some(bars()));
+    set_scrollbar_theme(Some(bars("right-0")));
+}
+
+/// The scroll bars of a column whose right edge the user pulls: nsh's handle takes the mouse on its last 5 points, and
+/// the bar is beside them.
+pub(crate) fn bars_by_a_line() -> ScrollbarTheme {
+    bars("right-[5px]")
 }
 
 /// The scroll bars: a thin thumb in `quiet`, seen while what it is on scrolls, and while the pointer is where it is: a
-/// mouse whose wheel goes one way finds it there, and drags it.
-fn bars() -> ScrollbarTheme {
+/// mouse whose wheel goes one way finds it there, and drags it. `right` is the class that places the upright one.
+fn bars(right: &str) -> ScrollbarTheme {
     let thumb = StyleRefinement::default()
         .rounded_full()
         .bg(colour(|theme| theme.quiet).opacity(0.5));
-    let look = |class: &'static str| {
+    let look = |class: String| {
         let mut look = ScrollbarLook::default();
 
         look.class = Some(SharedString::from(class));
@@ -88,7 +94,7 @@ fn bars() -> ScrollbarTheme {
     bars.mode = ScrollbarMode::Hover;
     bars.motion.idle = 1000.0;
     bars.motion.exit = 300.0;
-    bars.vertical = Some(look("absolute inset-y-0 right-0 w-2 p-[2px]"));
-    bars.horizontal = Some(look("absolute inset-x-0 bottom-0 h-2 p-[2px]"));
+    bars.vertical = Some(look(format!("absolute inset-y-0 {right} w-2 p-[2px]")));
+    bars.horizontal = Some(look("absolute inset-x-0 bottom-0 h-2 p-[2px]".to_owned()));
     bars
 }

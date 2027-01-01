@@ -52,14 +52,14 @@ fn bare(size: Control) -> ButtonElement {
         .disabled_style(|style| style.opacity(DIMMED))
 }
 
-/// The button that goes to another column of a compact window: `label`, in `working`, on no ground of its own, at the
-/// start of its line, which its label is aligned with.
-pub(crate) fn way(label: &'static str) -> ButtonElement {
+/// The button that goes to another column: `label`, in `working`, on no ground of its own, at the start of its line,
+/// where its label starts `inset` points in, as the texts that it is above.
+pub(crate) fn way(label: &'static str, inset: f32) -> ButtonElement {
     let size = sizes().button;
 
     bare(size)
         .self_start()
-        .ml(px(-size.pad - EDGE))
+        .ml(px(inset - size.pad - EDGE))
         .text_color(colour(|theme| theme.working))
         .child(text(label))
 }

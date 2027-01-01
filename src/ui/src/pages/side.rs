@@ -96,7 +96,8 @@ pub(crate) fn side(
     place: Place,
 ) -> View {
     let back = (place == Place::Runs).then(|| {
-        look::way("Runs").on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn))
+        look::way("Runs", look::entry_inset())
+            .on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn))
     });
 
     look::lined_right()
@@ -163,8 +164,8 @@ fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl Into
 }
 
 /// The repositories of the runs, nsh-base's radios: `All`, then each with its number of runs. A press, or an arrow key,
-/// checks one in `repo`, and opens the runs in `section`. On a compact window the side bar stays. In the `place` of the
-/// runs, a press shows them in `column`, and an arrow key, which goes through the repositories, leaves the side bar.
+/// checks one in `repo`, and opens the runs in `section`, which `column` shows. On a compact window the side bar stays.
+/// In the `place` of the runs, it stays for an arrow key, which goes through the repositories.
 fn filters(
     repo: Signal<Option<String>>,
     section: Signal<Section>,
@@ -175,7 +176,12 @@ fn filters(
         repo.set(chosen);
         section.set(Section::Runs);
 
-        if place == Place::Runs && input_modality() != Some(InputModality::Keyboard) {
+        let stays = match place {
+            Place::Column => untracked(horizontal_size_class) == SizeClass::Compact,
+            Place::Runs => input_modality() == Some(InputModality::Keyboard),
+        };
+
+        if !stays {
             column.set(ColumnVisibility::DoubleColumn);
         }
     };

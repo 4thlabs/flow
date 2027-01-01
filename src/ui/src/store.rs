@@ -36,6 +36,10 @@ struct Workflows(Vec<WorkflowDetail>);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Places(Option<Parallel>);
 
+/// How many times the stream told the places.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct PlacesTold(u64);
+
 /// Where the stream is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Stream(Feed);
@@ -259,16 +263,23 @@ pub(crate) fn set_workflow(workflow: WorkflowDetail) {
     write(Workflows(workflows));
 }
 
-/// Sets the places of flow.
+/// How many times the stream told the places: a change of them keeps it as it is asked, for [`answer_parallel`].
+pub(crate) fn places_told() -> u64 {
+    global::<PlacesTold>().with_untracked(|told| told.0)
+}
+
+/// Sets the places of flow, as the stream tells them.
 pub(crate) fn set_parallel(parallel: Parallel) {
+    write(PlacesTold(places_told() + 1));
     write(Places(Some(parallel)));
 }
 
-/// Sets the places that flow answered to a change of them, which were `before` when it was asked, so that the next
-/// change starts from there. Once the stream has told others meanwhile, it said newer ones, which stay.
-pub(crate) fn answer_parallel(before: Option<Parallel>, parallel: Parallel) {
-    if untracked(self::parallel) == before {
-        set_parallel(parallel);
+/// Sets the places that flow answered to a change of them, so that the next change starts from there. `told` is how
+/// many times the stream had told them when it was asked: once it has told them again, be they the same, it said newer
+/// ones, which stay.
+pub(crate) fn answer_parallel(told: u64, parallel: Parallel) {
+    if places_told() == told {
+        write(Places(Some(parallel)));
     }
 }
 
@@ -325,17 +336,24 @@ mod tests {
         let (owner, ()) = create_root(|| {
             set_parallel(count(4));
 
-            let before = parallel();
-
-            answer_parallel(before, count(5));
+            answer_parallel(places_told(), count(5));
             assert_eq!(parallel(), Some(count(5)));
 
             // The stream has told 7 since the change was asked from 5.
-            let before = parallel();
+            let told = places_told();
 
             set_parallel(count(7));
-            answer_parallel(before, count(6));
+            answer_parallel(told, count(6));
             assert_eq!(parallel(), Some(count(7)));
+
+            // It has told 4 again since the change was asked from 4: someone else set it back.
+            set_parallel(count(4));
+
+            let told = places_told();
+
+            set_parallel(count(4));
+            answer_parallel(told, count(5));
+            assert_eq!(parallel(), Some(count(4)));
         });
 
         owner.dispose();

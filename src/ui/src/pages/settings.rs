@@ -58,13 +58,13 @@ fn parallel() -> View {
         move || !has_caller || store::feed() != Feed::Live || sending.get() == Sending::Going
     };
     let give = move |count: Option<u32>| {
-        let before = untracked(store::parallel);
+        let told = store::places_told();
 
         if let Some(caller) = &caller {
             caller.call(sending, move |api| async move {
                 let now = api.runs().set_parallel(count).await?;
 
-                store::answer_parallel(before, now);
+                store::answer_parallel(told, now);
                 Ok(Sending::Sent)
             });
         }

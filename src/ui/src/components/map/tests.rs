@@ -79,6 +79,27 @@ fn station(screen: &Screen, name: &str) -> Result<Bounds<Points>, String> {
     Ok(outer)
 }
 
+/// Made again, a map closes the state that the user reads, and nsh's popovers are read after their owner is gone.
+#[test]
+fn a_change_of_the_colours_of_nsh_keeps_the_map_as_it_is() -> Result<(), String> {
+    let mut app = start(
+        1440.0,
+        SceneProps {
+            alone: Some(workflow()),
+            colours: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:plan")?;
+
+    let made = app.screen().id("text:plan")?;
+
+    app.press("label:Change the colours")?;
+    assert_eq!(app.screen().id("text:plan")?, made);
+    Ok(())
+}
+
 #[test]
 fn each_station_holds_its_name_on_one_line() -> Result<(), String> {
     let mut app = alone(workflow());
