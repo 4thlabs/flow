@@ -296,12 +296,12 @@ keys.also     = "refs finding?: The other findings that it answers."
   task, they are not its kinds, as they would change the prefixes of its ids. A `blocker` is what keeps a pull request
   from its merge, in a report of a forge task only: `id`; `on`, `branch | check | thread | review`; `name`, the base for
   `branch`, the check, the id of the thread, or the id of the review; `text`; and `detail?`, the message of git for a
-  branch that could not be brought onto its base nor published, the end of the log of a red job, 100 lines at most, the
-  link of a check with no log, the comments of a thread, or the body of a review. The name of a check is unique in a
-  look: its name, with its workflow where the forge has one, and its id when two still share it. A `reply` answers a
-  blocker, and any agent writes it: `to`, `ref blocker`, and `text`, which flow posts in the thread of that blocker,
-  then resolves it where the forge can. flow refuses, as a rule of its own, a `reply` whose blocker is neither
-  `on = thread` nor `on = review`.
+  branch that could not be brought onto its base nor published, or what the forge says of a conflict, the end of the log
+  of a red job, 100 lines at most, the link of a check with no log, the comments of a thread, or the body of a review.
+  The name of a check is unique in a look: its name, with its workflow where the forge has one, and its id when two
+  still share it. A `reply` answers a blocker, and any agent writes it: `to`, `ref blocker`, and `text`, which flow
+  posts in the thread of that blocker, then resolves it where the forge can. flow refuses, as a rule of its own, a
+  `reply` whose blocker is neither `on = thread` nor `on = review`.
 - **A review that flow answered is no blocker**, as a thread whose last comment has a marker of flow: once flow has
   posted a `reply` to it after it was given. flow knows it from the journal, by the `to` of the reply and the id of the
   review that its blocker names, and from the marker `<!-- flow <n>.<place> -->` of its comment on the pull request. A
@@ -454,16 +454,19 @@ workflow has flow do the work of its pull request in a forge task, a task with n
 - **`look(repo, pull request)` gives a `Look`**: `state`, open, merged or closed; `head`, the commit that the forge
   sees; `strict`, whether the forge wants the branch up to date with its base before the merge; `checks`, each with its
   name, pending, passed or failed, whether it is required, its link, and its job when the forge runs it itself, with
-  each required check of the base, pending while it has not reported on the head; `threads`, each with its id, whether
-  it is resolved, and its comments, each with its author and its body; `reviews`, those that ask for changes, given on
-  the head, each with its id and its body; `pending`, the reviews asked of a bot and not given on the head; and `merge`,
-  what the forge still asks before the merge, in its own terms, such as an approval, a review that still asks for
-  changes after a fix or an answer, or a branch behind on a forge that is `strict`. A look whose `head` is not the
-  worktree's `HEAD`, which `publish` of `SourceControl` gave, counts as pending at one look: the forge has not seen the
-  push yet. A new head counts as pending too until a check reports on it, or 5 minutes after the push when none does: so
-  a repository with no CI still goes on, and a run does not turn `ready` before its CI has started. The comments on the
-  pull request itself are left out, as most are the notices of bots, except those that carry a marker of flow: so flow
-  sees its answer to a review, and does not post it twice.
+  each required check of the base, pending while it has not reported on the head; `conflict`, true when the forge says
+  that the pull request has one: `mergeable` `CONFLICTING` on GitHub, `mergeable` false on Forgejo, `mergeStatus`
+  `conflicts` on Azure DevOps; `threads`, each with its id, whether it is resolved, and its comments, each with its
+  author and its body; `reviews`, those that ask for changes, given on the head, each with its id and its body;
+  `pending`, the reviews asked of a bot and not given on the head; and `merge`, what the forge still asks before the
+  merge, in its own terms, such as an approval, a review that still asks for changes after a fix or an answer, or a
+  branch behind on a forge that is `strict`. A `conflict` is a blocker `on = branch`, named by the base, with what the
+  forge says in `detail`: the next forge task calls `publish`, which rebases, and git tells the agent the conflict. A
+  look whose `head` is not the worktree's `HEAD`, which `publish` of `SourceControl` gave, counts as pending at one
+  look: the forge has not seen the push yet. A new head counts as pending too until a check reports on it, or 5 minutes
+  after the push when none does: so a repository with no CI still goes on, and a run does not turn `ready` before its CI
+  has started. The comments on the pull request itself are left out, as most are the notices of bots, except those that
+  carry a marker of flow: so flow sees its answer to a review, and does not post it twice.
 - **`log_tail(repo, job, lines)` gives the end of the log of a job that the forge runs.** A status of an outside CI has
   only its link.
 - **`answer(repo, pull request, to, text)` posts the text in the thread `to`, and resolves it** where the forge can.
@@ -497,7 +500,9 @@ commit of someone else on the branch stays on the remote, as `--force-if-include
 flow aborts only the rebase that it began itself, never one that an agent left under way: git then refuses, and its
 message goes to the agent. A `git fetch` or a push that fails because the network or the forge does not answer is
 `Unreachable`: it is tried again later, as a call to the API is, and goes to no agent. git pushes with the credentials
-that it has already, the user's helper or SSH key, as an agent pushes: flow gives git no token.
+that it has already, the user's helper or SSH key, as an agent pushes: flow gives git no token. `publish` runs once at a
+time for each repository, as its worktrees share `refs/remotes/origin/*`, and two fetches at once fail on the lock of a
+ref.
 
 When `run.json` knows a pull request, the forge task looks at it first: merged, the task reports no blocker; closed,
 the run stops. So it is at each start of the task: after a restart of flow, a push refused, or a `publish` or an
@@ -614,7 +619,8 @@ Still to try, as the docs leave it open:
 - **Forgejo**: what the page groups a conversation by; the value `REQUEST_CHANGES` of the `state` of a review, which its
   API description does not list; whether a comment may be added to a review already given, and whether the page shows an
   answer in the conversation of its thread; which protection is the one of the base, as `rule_name` is a pattern; which
-  job of `actions/runs` is which status; and who may read `branch_protections`.
+  job of `actions/runs` is which status; who may read `branch_protections`; and whether the `merge_base` of a pull
+  request moves when the base moves, and whether its differing from `base.sha` means that the branch is behind.
 
 ### The forge task
 
@@ -643,12 +649,12 @@ next = [
 - **It gets no notice of a send, nor the list of the tasks that it may ask**, as no agent reads them. A run sent to a
   forge state starts its task at once, with no place.
 - **It reports its blockers once the required checks have ended** and no review asked of a bot is pending, and at once
-  for a blocker `on = branch` or a conflict. A required check that is pending holds the report, with no limit; the wait
-  for the review of a bot ends 30 minutes after the push. A required check that has not reported an hour after the push
-  is told to the user once, with its name, and the run keeps waiting. Once the run is `ready`, it reports any blocker at
-  once: a check turned red, a conflict that the forge says, a new thread, a new review that asks for changes. A report
-  with no blocker comes at the merge only. A pull request closed with no merge stops the run, as `runs_stop` does, and
-  the user is told why.
+  for a blocker `on = branch`, from git or from the `conflict` of a look. A required check that is pending holds the
+  report, with no limit; the wait for the review of a bot ends 30 minutes after the push. A required check that has not
+  reported an hour after the push is told to the user once, with its name, and the run keeps waiting. Once the run is
+  `ready`, it reports any blocker at once: a check turned red, a `conflict`, a new thread, a new review that asks for
+  changes. A report with no blocker comes at the merge only. A pull request closed with no merge stops the run, as
+  `runs_stop` does, and the user is told why.
 - **It reports the required checks only** when the forge says which, and every check otherwise, as when it says that
   none is: a red check that is not required would else send the run round for ever. With no required check named,
   every check on the head holds the report until it ends, as a required one does.
