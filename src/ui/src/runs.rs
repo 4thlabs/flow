@@ -1,10 +1,10 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, their repositories, the
 //! places they take, what a row says a run does, and for how long, its tone, the task asked that the map lights,
-//! whether a workflow can show a run, and what the changes of a file count.
+//! whether a workflow can show a run, what the changes of a file count, and the questions of a run and their answer.
 
 use std::collections::BTreeMap;
 
-use flow_api::{Colour, Run, Status, Theme, WorkflowDetail};
+use flow_api::{Colour, Point, Run, RunDetail, Status, Theme, WorkflowDetail};
 use jiff::Timestamp;
 
 /// The three groups of runs, in the order they show.
@@ -209,10 +209,86 @@ pub(crate) fn counts(added: u32, removed: u32) -> String {
         .join(" ")
 }
 
+/// The kind of point that asks the user, flow's own, and its keys: what it asks, what explains it, and the choices.
+const QUESTION: &str = "question";
+const ASKED: &str = "text";
+const DETAIL: &str = "detail";
+const OPTIONS: &str = "options";
+
+/// What a question asks, which stands on its own.
+pub(crate) fn asked(question: &Point) -> &str {
+    question.text(ASKED).unwrap_or_default()
+}
+
+/// What explains a question, when it says it.
+pub(crate) fn detail(question: &Point) -> Option<&str> {
+    question.text(DETAIL)
+}
+
+/// The choices of a question, the recommended one first: none when it gives none.
+pub(crate) fn options(question: &Point) -> &[String] {
+    question.texts(OPTIONS)
+}
+
+/// The questions of `detail`: the points `question` of its last report, in their order, while its run asks. None once
+/// it asks no more.
+pub(crate) fn questions(detail: &RunDetail) -> Vec<Point> {
+    if detail.run.status != Status::Asking {
+        return Vec::new();
+    }
+
+    let points = detail.last_report.iter().flat_map(|report| &report.points);
+
+    points
+        .filter(|point| point.kind == QUESTION)
+        .cloned()
+        .collect()
+}
+
+/// What the user gives to one question: the option chosen, and the words typed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Reply {
+    pub(crate) chosen: Option<String>,
+    pub(crate) typed: String,
+}
+
+impl Reply {
+    /// Its answer: the words typed, as they are, unless they are only blanks; else the option chosen.
+    fn answer(&self) -> Option<&str> {
+        match self.typed.trim().is_empty() {
+            false => Some(&self.typed),
+            true => self.chosen.as_deref(),
+        }
+    }
+}
+
+/// The words that answer `questions` with `replies`, one each, in order: one question takes its answer as it is;
+/// several, each its question, a line break and its answer, with a blank line between two. Nothing while a question
+/// has no answer.
+pub(crate) fn answer(questions: &[Point], replies: &[Reply]) -> Option<String> {
+    let answers: Vec<&str> = replies.iter().map(Reply::answer).collect::<Option<_>>()?;
+
+    if answers.is_empty() || answers.len() != questions.len() {
+        return None;
+    }
+
+    if let [one] = answers.as_slice() {
+        return Some((*one).to_owned());
+    }
+
+    let each: Vec<String> = questions
+        .iter()
+        .zip(answers)
+        .map(|(question, answer)| format!("{}\n{answer}", asked(question)))
+        .collect();
+
+    Some(each.join("\n\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{run, runs, workflow};
+    use crate::scene::{question, run, runs, shown, workflow};
 
     #[test]
     fn a_run_is_in_the_group_of_its_status() {
@@ -456,5 +532,66 @@ mod tests {
         assert_eq!(counts(3, 1), "+3 \u{2212}1");
         assert_eq!(counts(0, 7), "\u{2212}7");
         assert_eq!(counts(0, 0), "");
+    }
+
+    #[test]
+    fn the_questions_are_those_of_the_last_report_while_the_run_asks() {
+        let points = vec![
+            question("Which one?", &["a", "b"]),
+            Point::new("finding", [("text", "x".into())]),
+            question("Why?", &[]),
+        ];
+        let mut detail = shown(Status::Asking, points);
+        let shown = questions(&detail);
+        let asks: Vec<&str> = shown.iter().map(asked).collect();
+
+        assert_eq!(asks, ["Which one?", "Why?"]);
+
+        detail.run.status = Status::Working;
+        assert_eq!(questions(&detail), []);
+    }
+
+    #[test]
+    fn an_answer_is_the_words_typed_else_the_option_chosen() {
+        let asked = [question("Which one?", &["a", "b"])];
+        let reply = |chosen: Option<&str>, typed: &str| Reply {
+            chosen: chosen.map(str::to_owned),
+            typed: typed.to_owned(),
+        };
+
+        assert_eq!(
+            answer(&asked, &[reply(Some("a"), "")]).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            answer(&asked, &[reply(Some("a"), " c ")]).as_deref(),
+            Some(" c ")
+        );
+        assert_eq!(
+            answer(&asked, &[reply(Some("b"), " \n ")]).as_deref(),
+            Some("b")
+        );
+        assert_eq!(answer(&asked, &[reply(None, "  ")]), None);
+        assert_eq!(answer(&asked, &[]), None);
+        assert_eq!(answer(&[], &[]), None);
+    }
+
+    #[test]
+    fn several_questions_are_answered_together_each_under_its_question() {
+        let asked = [question("Which one?", &["a", "b"]), question("Why?", &[])];
+        let chosen = Reply {
+            chosen: Some("a".to_owned()),
+            typed: String::new(),
+        };
+        let typed = Reply {
+            chosen: None,
+            typed: "Because.".to_owned(),
+        };
+
+        assert_eq!(
+            answer(&asked, &[chosen.clone(), typed]).as_deref(),
+            Some("Which one?\na\n\nWhy?\nBecause.")
+        );
+        assert_eq!(answer(&asked, &[chosen, Reply::default()]), None);
     }
 }

@@ -8,7 +8,7 @@ use flow_api::{ApiClient, Colour, NewRun, Runs as _};
 use nsh_engine::geometry::{point, px, size};
 use nsh_engine::{EngineConfig, Idiom, Root};
 use nsh_testing::Headless;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
 use place::{Caller, Flow, Place};
@@ -55,6 +55,60 @@ impl Served {
             flow,
             ui,
         }
+    }
+
+    /// A flow where one run takes a place, with `flow-12` at work, its agent at the task `write`.
+    fn working() -> Self {
+        let served = Self::start();
+
+        served
+            .runtime
+            .block_on(async { served.ui.runs().set_parallel(Some(1)).await })
+            .expect("it takes a place");
+        served.queue(12);
+        served
+    }
+
+    /// The agent of `flow-12`, at the task `write`, asks the user `points`, then ends its turn to wait for the answer:
+    /// flow gives it the answer only then.
+    fn ask(&self, points: Value) {
+        let report = self.place.report("write", "needs_decision", points);
+        let agent = Caller::Agent(Some(("flow-12", "1-write")));
+        let over = json!({
+            "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "I asked.",
+            "background_tasks": [], "session_crons": [],
+        });
+
+        self.runtime.block_on(async {
+            self.flow
+                .call(agent, "task_report", report)
+                .await
+                .expect("it asks");
+            assert_eq!(self.flow.turn("flow-12", "1-write", over).await.0, 200);
+        });
+    }
+
+    /// What the made-up `orca` was asked to do in the worktree of the run, such as the words sent to its agent.
+    fn calls(&self) -> String {
+        fs::read_to_string(self.place.path("worktree/calls")).expect("the calls of orca")
+    }
+
+    /// The first line of the last entry of the journal of `flow-12`.
+    fn last_said(&self) -> String {
+        let part = self
+            .runtime
+            .block_on(async {
+                self.ui
+                    .runs()
+                    .journal("flow-12".to_owned(), None, None, Vec::new())
+                    .await
+            })
+            .expect("its journal");
+
+        part.index
+            .last()
+            .map(|line| line.first.clone())
+            .unwrap_or_default()
     }
 
     /// Puts the run `flow-<n>` in the queue.
@@ -665,5 +719,103 @@ fn the_page_is_drawn_with_the_theme_of_flow() -> Result<(), String> {
         mark.map(|mark| mark.border_colors[0]),
         Some(u32::from_be_bytes([red, green, blue, u8::MAX]))
     );
+    Ok(())
+}
+
+/// A page, given the token and live, with `flow-12` open once it is at work.
+fn open_flow_12(served: &Served) -> Result<Headless, String> {
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.wait_for("label:flow-12, Write, at work")?;
+    page.press("label:flow-12, Write, at work")?;
+    page.wait_for("text:4thlabs/flow #12, workflow small")?;
+    Ok(page)
+}
+
+/// Waits until the button of the answer takes a press.
+fn can_send(page: &mut Headless) -> Result<(), String> {
+    page.wait_until("the button takes a press", WAIT, |screen| {
+        screen
+            .enabled("role:button[Send the answer]")
+            .unwrap_or(false)
+    })
+}
+
+#[test]
+fn a_question_is_answered_from_the_page_and_the_run_goes_on() -> Result<(), String> {
+    let served = Served::working();
+    let mut page = open_flow_12(&served)?;
+
+    served.ask(json!([
+        {"kind": "question", "text": "Which one?", "detail": "Both compile.", "options": ["a", "b"]},
+    ]));
+    page.wait_for("label:flow-12, Asks you a question")?;
+    page.wait_for("text:Which one?")?;
+    page.wait_for("text:Both compile.")?;
+
+    page.press("role:radio[b]")?;
+    can_send(&mut page)?;
+    page.press("role:button[Send the answer]")?;
+
+    // The stream moves the run, not the answer of the call.
+    page.wait_for("label:flow-12, Write, at work")?;
+    page.wait_for_gone("text:Which one?", WAIT)?;
+    assert_eq!(served.last_said(), "b");
+    Ok(())
+}
+
+#[test]
+fn two_pages_on_a_run_show_the_same_whoever_answers() -> Result<(), String> {
+    let served = Served::working();
+    let mut one = open_flow_12(&served)?;
+    let mut other = open_flow_12(&served)?;
+
+    served.ask(json!([
+        {"kind": "question", "text": "Which one?", "options": ["a", "b"]},
+        {"kind": "question", "text": "Why?", "options": []},
+    ]));
+
+    for page in [&mut one, &mut other] {
+        page.wait_for("text:Which one?")?;
+        page.wait_for("text:Why?")?;
+    }
+
+    other.press("role:radio[a]")?;
+    other.type_text("id:words-1", "Both compile.")?;
+    can_send(&mut other)?;
+    other.press("role:button[Send the answer]")?;
+
+    for page in [&mut one, &mut other] {
+        page.wait_for("label:flow-12, Write, at work")?;
+        page.wait_for_gone("text:Which one?", WAIT)?;
+    }
+
+    assert!(
+        served
+            .calls()
+            .contains("Which one?\na\n\nWhy?\nBoth compile."),
+        "{}",
+        served.calls()
+    );
+
+    // The other page answers the next one.
+    served.ask(json!([{"kind": "question", "text": "And then?", "options": []}]));
+
+    for page in [&mut one, &mut other] {
+        page.wait_for("text:And then?")?;
+    }
+
+    one.type_text("id:words-0", "Merge it.")?;
+    can_send(&mut one)?;
+    one.press("role:button[Send the answer]")?;
+
+    for page in [&mut one, &mut other] {
+        page.wait_for("label:flow-12, Write, at work")?;
+        page.wait_for_gone("text:And then?", WAIT)?;
+    }
+
+    assert!(served.calls().contains("Merge it."), "{}", served.calls());
     Ok(())
 }

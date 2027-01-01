@@ -2,6 +2,7 @@
 //! titles, its buttons, its rows, its entries of a menu, its tabs, its options and its dots from here, and only lays
 //! them out.
 
+use flow_api::{Colour, Theme};
 use nsh_base::text_view::PartStyle;
 use nsh_base::{
     ButtonElement, DiffViewStyles, Input, NumberInputElement, RadioElement, TabElement,
@@ -34,6 +35,14 @@ pub(crate) fn title(words: impl IntoReactive<SharedString>) -> Text {
         .font_weight(FontWeight::EXTRA_BOLD)
 }
 
+/// The title of a panel: `words`, smaller than the one of a page, and bold.
+pub(crate) fn heading(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(19.0))
+        .line_height(LineHeight::Multiple(1.3))
+        .font_weight(FontWeight::EXTRA_BOLD)
+}
+
 /// The button that goes to another column of a compact window: `label`, in `working`, on no ground of its own, at the
 /// start of its line.
 pub(crate) fn way(label: &'static str) -> ButtonElement {
@@ -46,6 +55,27 @@ pub(crate) fn way(label: &'static str) -> ButtonElement {
             text(label)
                 .font_weight(FontWeight::BOLD)
                 .text_color(colour(|theme| theme.working)),
+        )
+}
+
+/// The button of the main action of a part: `label`, in `ground`, on the colour that `fill` gives. It is dimmed while
+/// it takes no press.
+pub(crate) fn action(
+    fill: fn(&Theme) -> Colour,
+    label: impl IntoReactive<SharedString>,
+) -> ButtonElement {
+    button()
+        .min_h(px(PRESS))
+        .px(px(20.0))
+        .justify_center()
+        .rounded(px(CORNER))
+        .bg(colour(fill))
+        .active(|style| style.opacity(0.85))
+        .disabled_style(|style| style.opacity(0.6))
+        .child(
+            text(label)
+                .font_weight(FontWeight::BOLD)
+                .text_color(colour(|theme| theme.ground)),
         )
 }
 
@@ -68,7 +98,7 @@ pub(crate) fn quiet(label: impl IntoReactive<SharedString>) -> ButtonElement {
         )
 }
 
-/// The panel of what waits for the user, such as a refusal: on `panel`, in an edge of `attention`.
+/// The panel of what waits for the user, such as a question or a refusal: on `panel`, in an edge of `attention`.
 pub(crate) fn waits() -> View {
     view()
         .gap(px(14.0))
@@ -409,4 +439,27 @@ pub(crate) fn filter(
         .active(|style| style.opacity(0.85))
         .child(text(label).text_color(move || if inked() { text_ink } else { quiet }))
         .child(text(count).text_size(px(13.0)).text_color(quiet))
+}
+
+/// An option of a set, nsh-base's `radio`, which says `label`: in an edge, and once it is the one checked, on
+/// `selected`, in an edge of the colour that `tone` gives. It is dimmed while it takes no press.
+pub(crate) fn option(label: String, tone: fn(&Theme) -> Colour) -> RadioElement {
+    let (selected, tone) = (colour(|theme| theme.selected), colour(tone));
+
+    radio()
+        .min_h(px(PRESS))
+        .px(px(14.0))
+        .py(px(9.0))
+        .justify_center()
+        .rounded(px(CORNER))
+        .border(px(1.5))
+        .border_color(colour(|theme| theme.edge))
+        .checked_style(move |style| style.bg(selected).border_color(tone))
+        .active(|style| style.opacity(0.85))
+        .disabled_style(|style| style.opacity(0.45))
+        .child(
+            text(label)
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(colour(|theme| theme.text)),
+        )
 }

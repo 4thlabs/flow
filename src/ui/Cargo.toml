@@ -10,14 +10,16 @@ publish.workspace = true
 flow-api = { path = "../api", default-features = false, features = ["client"] }
 # The layout of a workflow as a metro map, which the map draws.
 flow-map = { path = "../map", default-features = false }
-# The stream of the changes, read one at a time.
+# What tells the task of the stream that another run is open, which it then reads, as it reads every run.
+futures-channel = { version = "0.3", default-features = false, features = ["std"] }
+# The stream of the changes, read one at a time, beside the runs that open.
 futures-util = { version = "0.3", default-features = false }
 # Since when a run is in its status, or at the task of its state, which its row counts from.
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 # What a font that the platform refuses says: the text falls back to the platform's font.
 log = { version = "0.4", default-features = false }
 # The components of the UI, which have no look of their own: the split view, the tabs, the radios, the buttons and
-# the field, and `DiffView`, in `editor`, which draws the changes of a file.
+# the fields, and `DiffView`, in `editor`, which draws the changes of a file.
 nsh-base = { version = "0.12.0", default-features = false, features = ["editor"] }
 # The views, their styles, the signals and the window.
 nsh-core = { version = "0.12.0", default-features = false }

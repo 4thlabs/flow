@@ -9,6 +9,7 @@ mod app;
 mod clock;
 mod components;
 mod fonts;
+mod kept;
 mod live;
 mod look;
 mod pages;

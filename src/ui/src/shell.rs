@@ -9,7 +9,7 @@ use nsh_core::prelude::*;
 
 use crate::components::{refusals, search};
 use crate::look;
-use crate::pages::{Section, list, run, settings, side, workflows};
+use crate::pages::{Section, asking, list, run, settings, side, workflows};
 use crate::runs::holds;
 use crate::store;
 use crate::theme::colour;
@@ -26,6 +26,8 @@ pub(crate) fn shell() -> impl IntoElement {
     let typed = signal(String::new());
     let repo = signal(None::<String>);
     let section = signal(Section::Runs);
+    // What the user does in a section, which stays while another one is open, or another run.
+    let asked = asking();
     // The column the user is at on a compact window, where one shows: the runs first. A regular window leaves the
     // columns to the platform: every one, and on iOS what the user shows.
     let column = signal(ColumnVisibility::DoubleColumn);
@@ -64,7 +66,7 @@ pub(crate) fn shell() -> impl IntoElement {
             }
         };
         let detail = match shown {
-            Section::Runs => run(is_seen).into_element(),
+            Section::Runs => run(is_seen, asked).into_element(),
             Section::Workflows => workflows().into_element(),
             Section::Settings => settings().into_element(),
         };

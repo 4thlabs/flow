@@ -1,9 +1,10 @@
 //! The open run, in the last column. The heading that a run alone gives is here: what an open run shows beyond it comes
-//! below, each part in a file of its own in `run/`.
+//! below, each part in a file of its own in `run/`: its questions, its map, then its tabs.
 
 mod changes;
 mod findings;
 mod map;
+mod question;
 mod read;
 mod tabs;
 
@@ -15,14 +16,17 @@ pub(crate) use findings::drawn as findings;
 use flow_api::Run;
 use nsh_core::prelude::*;
 
+use question::Asking;
+pub(crate) use question::asking;
+
 use crate::runs::{age, called, doing, tone};
 use crate::store;
 use crate::theme::colour;
 use crate::{clock, look};
 
-/// The open run, or what to do while none is open. `is_seen` says whether someone can see it: its tabs read flow only
-/// then.
-pub(crate) fn run(is_seen: Memo<bool>) -> impl IntoElement {
+/// The open run, or what to do while none is open, with what it asks, `asking`. `is_seen` says whether someone can see
+/// it: its tabs read flow only then.
+pub(crate) fn run(is_seen: Memo<bool>, asking: Memo<Option<Asking>>) -> impl IntoElement {
     let quiet = colour(|theme| theme.quiet);
 
     view()
@@ -34,6 +38,7 @@ pub(crate) fn run(is_seen: Memo<bool>) -> impl IntoElement {
                 .text_color(quiet)
                 .into_element(),
         }))
+        .child(question::question(asking))
         .child(map::map())
         .child(tabs::tabs(is_seen))
 }

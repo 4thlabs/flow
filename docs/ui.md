@@ -7,8 +7,8 @@ and it draws every colour from the theme of flow, which flow gives.
 ## The look
 
 The user validated this mock-up. It shows the whole UI, on made-up runs: the side bar on the left, then the runs, then
-the open run. `flow-ui` draws its columns, its side bar, its list of the runs, and of the open run its heading, its map
-and two of its tabs, `Changes` and `Findings`.
+the open run. `flow-ui` draws its columns, its side bar, its list of the runs, and of the open run its heading, its
+questions, its map and two of its tabs, `Changes` and `Findings`.
 
 ![The mock-up, with a run at work open](ui/work.png)
 
@@ -42,14 +42,15 @@ tried, and why it does not fit.
 | the three columns | `split_view`, `nav_stack` | `split_view`, a `nav_stack` of one `nav_page` each |
 | the menu | `tabs` | `tabs` and `tab`, dressed by `look::entry` |
 | the repositories | `radio_group` | `radio_group` and `radio`, dressed by `look::filter` |
-| a run, a way to a column, an action | `button` | `button`, dressed by `look::row`, `look::way`, `look::quiet` |
+| a run, a way to a column, an action | `button` | `button`, dressed by `look::row`, `look::way`, `look::action`, `look::quiet` |
 | a file in the list of the changes | `button` | `button`, dressed by `look::file`, on `look::row` |
-| the search, the token | `input` | `input`, dressed by `look::field` |
+| the search, the token, the words of an answer | `input` | `input`, dressed by `look::field` |
 | the runs at once | `number_input` | `number_input`, dressed by `look::count`, its field framed as `look::field` |
 | a refusal of flow | `toast_stack` | `toast_stack` and `toast`, in `components/refusals.rs` |
 | a station of the map, the state it shows | `button`, `popover` | `button` and `popover`, in `components/map.rs` |
 | the tabs of a run | `tabs` | `tabs` and `tab`, dressed by `look::parts` and `look::part` |
-| the workflow of a new run, a set of options | `radio_group` or `toggle_group` | not here yet |
+| the options of a question | `radio_group` | `radio_group` and `radio`, dressed by `look::option` |
+| the workflow of a new run | `radio_group` or `toggle_group` | not here yet |
 | the repository of a new run | `select` | not here yet |
 | to stop or clean a run | `alert_dialog` | not here yet |
 | a text in Markdown | `text_view` | not here yet |
@@ -132,11 +133,11 @@ which fills the height and scrolls on its own.
   6 min`, in bold, in the tone of its status, as its mark: `attention` while it waits, `working` while it works, and
   `quiet` otherwise. On a compact window, the button `Runs` is above it. With no run open, it says
   `Open a run to see it here.` A run that leaves the list closes.
-- **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
-  `pages/run/map.rs`, as in the mock-up, then its tabs. The map is made again only when
-  the workflow of the open run changes or another run opens. It never widens its column: wider than it, on a compact
-  window or for a long workflow, it scrolls sideways within it, below the heading and the button `Runs`. The map of a
-  workflow alone, with no run, is the same component, with no train.
+- **The map of the open run**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
+  `pages/run/map.rs`, as in the mock-up. The map is made again only when the workflow of the open run changes or another
+  run opens. It never widens its column: wider than it, on a compact window or for a long workflow, it scrolls sideways
+  within it, below the heading and the button `Runs`. The map of a workflow alone, with no run, is the same component,
+  with no train.
 - **The tabs of the open run**, below its map, in `pages/run/tabs.rs`, while a run is open: `Changes`, the first one
   open, and `Findings`. Each name is in `quiet`, the open one in `text` over a line in `working`, and a line in `line`
   is under the row. They take the whole width of the column, past the margins of a page, `look::MARGIN`, and go down to
@@ -195,6 +196,35 @@ which fills the height and scrolls on its own.
   that goes where it is placed, and nsh has nothing that moves a side bar made once into the split view made again;
   and a tab focuses through its own `ElementRef`, which an app cannot reach to give it the focus back.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
+
+## The open run
+
+Below its heading, the parts of the open run come in this order, each in a file of its own in `pages/run/`: its
+questions, its map, then its tabs, which have [a section of their own](#the-tabs-of-a-run).
+
+- **Its questions**, `question.rs`, above everything else, while the run asks: the points `question` of its last report,
+  in their order, each in full, never cut. A question shows what it asks, its `detail` in `quiet`, then its `options`,
+  nsh's `radio_group`: an option chosen is checked, on `selected` with an edge in `attention`, and fills nothing in.
+  Then a field, `Or in your own words`. One button, `Send the answer`, beside the last field, sends the answers of all
+  the questions together. It takes a press only once each question has its answer.
+
+  The answer to a question is the words typed, unless they are only blanks, else the option chosen. One question sends
+  its answer as it is. Several send, in order, each question, a line break and its answer, with a blank line between
+  two. The button sends them by the route `say`, then says `The answer is sent`; after a refusal, the answer stays to
+  send again. The panel is `look::waits`, and the button is filled with `attention`. Each time the run asks, even the
+  same questions again, they show afresh, with nothing given yet. What the user replies stays while another section or
+  another run is open, and so does what the button says.
+
+Each button of an action takes a press only while the UI has its caller and the stream is live. Then it says that it is
+sent, until the stream moves the run: its answer changes nothing that is shown. A refusal is a toast, as flow says it,
+and the button takes a press again; a refused token asks for another one.
+
+The UI reads the run open by the route `show` as it opens, again at each change of it, and again each time it reads
+everything. Only a change that the stream tells counts for its tabs: the reads of the run open make them read nothing
+again. The task of the stream makes every read, one at a time, so that no answer overtakes a newer one, and it alone
+says where the stream is. The store keeps what flow shows of the run open alone: a late answer for another run shows
+nothing, and what was shown of a run goes as another one opens, so that a run opened again shows no old question while
+it is read.
 
 ## The tabs of a run
 
@@ -276,7 +306,6 @@ what the reports of the run told of it. It names no kind and no key: a workflow 
   a kind that its file now declares. The points change only by a report, which the stream tells: no poll.
 - **What stays when it is read again**: a point is kept by its kind and its id, or its place when it has none, so a text
   that the user unfolded stays so.
-
 ## The token and the stream
 
 A page that the program `flow` did not launch asks for the token first: a field, `The token`, and a button,
@@ -287,11 +316,11 @@ would not send it. When flow answers 401, the UI forgets the token and asks agai
 `attention`. The settings forget it, as the user asks. A window that `flow window` launches has its client, and its
 token, and never asks.
 
-Then the UI calls flow, at the address it was built with, `FLOW_URL`, else at the origin of its page. It reads the
-theme first: until flow answers, the frame is drawn with `Theme::default()`, and its side bar says why, as it calls
-again each second. Once it has, the UI follows the stream of the runs, `/api/events`. At each connection it reads the
-places and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer
-has it. A change of the places reads them. A read that fails reads everything again.
+Then the UI calls flow, at the address it was built with, `FLOW_URL`, else at the origin of its page. It reads the theme
+first: until flow answers, the frame is drawn with `Theme::default()`, and its side bar says why, as it calls again each
+second. Once it has, the UI follows the stream of the runs, `/api/events`. At each connection it reads the places, the
+runs and the run open again, then it is live. A change of a run reads that run, which leaves the list when flow no
+longer has it. A change of the places reads them. A read that fails reads everything again.
 
 The map of a run needs its workflow, `GET /api/workflows/{workflow}`, as its files may have changed. Each time the UI
 reads all the runs, it reads again each workflow that they follow. A run read alone has its workflow read when the UI
@@ -399,9 +428,10 @@ src/ui/
   src/act.rs          what the parts call flow with, beside the stream: the client, and the calls of the user
   src/address.rs      where the UI calls flow: the client a window was launched with, `FLOW_URL`, or its page
   src/token.rs        the token, in nsh's storage, why it was refused, and its forgetting
-  src/live.rs         what feeds the store: the call that waits for flow, then the stream of the runs, and the
-                      workflows they follow
+  src/live.rs         what feeds the store: the call that waits for flow, then the stream of the runs, the run open,
+                      and the workflows they follow
   src/clock.rs        the time that the age of a run counts to, moved on each minute
+  src/kept.rs         what the user does about each thing of a run, kept while another section or another run is open
   src/shell.rs        the shell, with no logic of a page: nsh's split view, its three columns and the column shown on
                       a compact window
   src/pages/          the panes, one file each: `side.rs`, the side bar, with its places and its state of the stream
@@ -415,18 +445,18 @@ src/ui/
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
                       station shows
-  src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow; `tabs.rs`, its
-                      tabs and the one open; `read.rs`, what a tab reads of the run, and how it follows it;
-                      `changes.rs`, the tab of the changes, with the patch of a file in `changes/`; `findings.rs`,
-                      the tab of the findings
+  src/pages/run/      the parts of the open run under its heading: `question.rs`, its questions; `map.rs`, the map of
+                      its workflow; `tabs.rs`, its tabs and the one open; `read.rs`, what a tab reads of the run, and
+                      how it follows it; `changes.rs`, the tab of the changes, with the patch of a file in `changes/`;
+                      `findings.rs`, the tab of the findings
   src/look.rs         the look of nsh's components, each written once from the theme
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
                       them, the runs that wait, the places taken, what a run is called, what its row says, its age,
-                      the tone of a run, the task asked that the map lights, whether a workflow can show a run, and
-                      what the changes of a file count
+                      the tone of a run, the task asked that the map lights, whether a workflow can show a run, what
+                      the changes of a file count, and the questions of a run and their answer
   src/points.rs       the rule on the points of a run, with no view: what the tab of the findings shows of each kind
-  src/store.rs        what the stream feeds, the runs, how many changes of each one it told, and their workflows, and
-                      the run open, read and changed through its functions
+  src/store.rs        what the stream feeds, the runs, how many changes of each one it told, their workflows, the run
+                      open, and what flow shows of it, read and changed through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name
   src/fonts.rs        the fonts, registered as the UI starts
   src/scene.rs        what the tests mount: made-up runs, workflows, changes, kinds of points and reports, a made-up
@@ -439,11 +469,19 @@ Where a new part goes:
 - **A part of the open run** goes in a file of its own in `pages/run/`, with one line in `pages/run.rs` that places it.
 - **What two places share** goes in `components/`, declared in `components.rs`.
 - **A rule with no view** goes in `runs.rs`, with its tests.
-- **State that the stream feeds** goes in `store.rs`, and `live.rs` alone sets it from flow. Its signals stay
-  private: the views read and change it through its functions. Each part, the runs, the changes told of each, their
-  workflows, the places, the stream and the run open, is a signal of its own, written only when its value changes: what
-  reads the places does not run again at a change of a run. What a view alone keeps, such as the text of the search,
-  stays with the view that makes it.
+- **State that the stream feeds** goes in `store.rs`, and `live.rs` alone sets it from flow. Its signals stay private:
+  the views read and change it through its functions. Each part, the runs, the changes told of each, their workflows,
+  the places, the stream and the run open, is a signal of its own, written only when its value changes: what reads the
+  places does not run again at a change of a run. What a view alone keeps, such as the text of the search, stays with
+  the view that makes it. What the user does in a section, such as the answer to a question, is made in the shell, which
+  gives it to the part: it stays while another section is open, as the part goes. What the user does about a run is a
+  `kept::Kept` there, one for each thing, such as a question by its run and by when it was asked: it stays while another
+  run is open too.
+- **An action** calls flow through `act::Caller`, which the root provides once flow has answered, none before: a part
+  takes it with `use_context::<Caller>()`. `Caller::call` runs the call under the owner of the shell, so that it
+  outlives the part that made it, and a `Sending` of the part follows it. Its answer changes nothing that is shown of
+  the runs, which the stream alone changes, and `act::closed` says when an action of the open run takes no press: with
+  no caller, while the stream is not live, and once it is sent.
 - **What a part reads of flow on its own**, such as the changes of a run, stays with its view, in an nsh `resource`: it
   takes the client with `use_context::<Caller>()`, and reads nothing while nobody can see it. A tab of the open run does
   it by `pages/run/read.rs`, and draws what follows the value, not one drawing for each answer.
@@ -463,27 +501,30 @@ cargo test -p flow-ui
 
 `scene::Scene` provides flow's theme, gives the store made-up runs, their workflows, the places and where the stream is,
 then draws the shell. Given changes of the runs, `then`, it draws a button `Change the runs` too, which gives them to
-the store as the stream would, the next one at each press. Given `cuts`, it draws a button `Change the stream`, which
-never takes the focus, and cuts the stream at one press and gives it back at the next. Given a workflow `alone`, it
-draws its map in place of the shell. Given the `changes` of a branch, or `points`, kinds of points and the entries of a
-journal, one for each read, it draws the tab of the changes or the one of the findings alone on the first ones, in a
-scroll view, and a button `Read again` gives the next ones at each press, as another read would. Given `fonts`, it draws
-a button `Register the fonts`, which registers the fonts of the UI as the app does at its start. The made-up workflows
-are `scene::workflow`, which the made-up runs follow, and `scene::row`, states in a row. Given the workflows `listed`,
-its client calls a made-up flow that lists them, served in the process with no port, where any other route is not found,
-and which refuses a call whose turn in `refuses` is `true`, and lists them at the others and past the last. Given a
-`branch`, the changes of each read in order, that flow gives them too, and `calls` keeps the name of each route called.
-Else it calls `address`, by default one where nothing answers, so that a call fails as when flow cannot be reached.
-`scene::start` mounts it in a page of a browser, as high as the mock-up, 960, and as wide as the test says: 1440 for the
-mock-up, 480 for a phone. The test presses, types and reads what is on the screen. Every made-up run comes from the one
-function `scene::run`. `tests/app.rs` mounts the root itself, with no flow to call.
+the store as the stream would, the next one at each press, and the run open among them, which it shows again once it is
+open again. Given the run open as flow shows it, `detail`, it opens it. Given `cuts`, it draws a button `Change the
+stream`, which never takes the focus, and cuts the stream at one press and gives it back at the next. Given a workflow
+`alone`, it draws its map in place of the shell. Given the `changes` of a branch, or `points`, kinds of points and the
+entries of a journal, one for each read, it draws the tab of the changes or the one of the findings alone on the first
+ones, in a scroll view, and a button `Read again` gives the next ones at each press, as another read would. Given
+`fonts`, it draws a button `Register the fonts`, which registers the fonts of the UI as the app does at its start. The
+made-up workflows are `scene::workflow`, which the made-up runs follow, and `scene::row`, states in a row. Given the
+workflows `listed`, its client calls a made-up flow that lists them, served in the process with no port, where any other
+route is not found, and which refuses a call whose turn in `refuses` is `true`, and lists them at the others and past
+the last. Given a `branch`, the changes of each read in order, that flow gives them too, and `calls` keeps the name of
+each route called. Else it calls `address`, by default one where nothing answers, so that a call fails as when flow
+cannot be reached. `scene::start` mounts it in a page of a browser, as high as the mock-up, 960, and as wide as the test
+says: 1440 for the mock-up, 480 for a phone. The test presses, types and reads what is on the screen. Every made-up run
+comes from the one function `scene::run`, and the run open as flow shows it from `scene::shown`. `tests/app.rs` mounts
+the root itself, with no flow to call.
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
 runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440
 wide, where every column shows, and waits for `Live` in its side bar. It types the token, wrong then right, sees the
 runs, a change that flow makes, the theme of the settings, the count of runs at once that the settings change, a count
 typed while the runs change, the changes of a run, on a worktree with commits and on a run with none, a commit made
-while a long patch is open and scrolled, and the points of a report:
+while a long patch is open and scrolled, and the points of a report. A run asks, the page answers it, and the run goes
+on; two pages on the same run show the same, whichever answers:
 
 ```bash
 cargo test -p flow-server --test page

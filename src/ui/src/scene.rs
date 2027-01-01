@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use flow_api::{
     Api, ApiClient, ChangedFile, Changes, Colour, Entry, FileChange, Form, Outcome, Page,
-    PageServices, Parallel, Point, Report, Run, Said, Status, Theme, What, WorkflowAsk,
+    PageServices, Parallel, Point, Report, Run, RunDetail, Said, Status, Theme, What, WorkflowAsk,
     WorkflowDetail, WorkflowKey, WorkflowPoint, WorkflowState, WorkflowSummary, WorkflowTask,
     WorkflowTransition, WorkflowsServer,
 };
@@ -372,14 +372,47 @@ pub(crate) fn reports() -> Vec<Entry> {
     ]
 }
 
+/// The run `flow-3`, open, as flow shows it while it does `status`, with `points` in its last report.
+pub(crate) fn shown(status: Status, points: Vec<Point>) -> RunDetail {
+    RunDetail {
+        run: run("flow-3", "#3", status),
+        last_report: Some(Report {
+            task: "write".to_owned(),
+            outcome: Outcome::NeedsDecision,
+            head: "3e03".to_owned(),
+            summary: "It asks.".to_owned(),
+            points,
+        }),
+        worktree: None,
+        folder: "runs/flow-3".to_owned(),
+    }
+}
+
+/// A question that asks `text`, with its detail, and `options`.
+pub(crate) fn question(text: &str, options: &[&str]) -> Point {
+    let options = options.iter().map(|option| (*option).to_owned()).collect();
+
+    Point::new(
+        "question",
+        [
+            ("text", Said::from(text)),
+            ("detail", Said::Text(format!("Why it asks: {text}"))),
+            ("options", Said::Texts(options)),
+        ],
+    )
+}
+
 /// What the store is given, as the stream would give it: by default, no run, no place, and a stream not answered.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SceneProps {
     pub(crate) runs: Vec<Run>,
     pub(crate) parallel: Option<Parallel>,
     pub(crate) feed: Feed,
+    /// The run open, as flow shows it: it joins the runs.
+    pub(crate) detail: Option<RunDetail>,
     /// The runs that the button `Change the runs` gives the store, as the stream would, one after the other at each
-    /// press: no button without them. The test thread cannot reach the engine's signals, so a press is its way in.
+    /// press, and the run open among them as flow would show it again: no button without them. The test thread cannot
+    /// reach the engine's signals, so a press is its way in.
     pub(crate) then: Vec<Vec<Run>>,
     /// The workflows of the runs, as flow gives them.
     pub(crate) workflows: Vec<WorkflowDetail>,
@@ -497,6 +530,12 @@ impl Component for Scene {
         } else {
             store::set_runs(props.runs);
 
+            if let Some(detail) = props.detail.clone() {
+                store::set_run(&detail.run.name, Some(detail.run.clone()));
+                store::open(detail.run.name.clone());
+                store::set_detail(detail);
+            }
+
             for workflow in props.workflows {
                 store::set_workflow(workflow);
             }
@@ -510,7 +549,7 @@ impl Component for Scene {
         };
         // How many changes were given.
         let given = signal(0);
-        let then = props.then;
+        let (then, shown) = (props.then, props.detail);
         let changes = (!then.is_empty()).then(|| {
             button()
                 .accessibility_label("Change the runs")
@@ -518,7 +557,7 @@ impl Component for Scene {
                     let next = given.get_untracked();
 
                     if let Some(runs) = then.get(next) {
-                        store::set_runs(runs.clone());
+                        change_runs(runs, shown.as_ref());
                         given.set(next + 1);
                     }
                 })
@@ -573,6 +612,23 @@ fn read_again<T: Clone + PartialEq + 'static>(
                 .child(text("Read again")),
         )
         .into_element()
+}
+
+/// Gives the store `then` as the stream would: the runs, and the run open among them as flow would show it again, as
+/// `shown` when it was open before another one.
+fn change_runs(then: &[Run], shown: Option<&RunDetail>) {
+    store::set_runs(then.to_vec());
+
+    // The stream reads the run open again at each change of it.
+    let Some(mut detail) = store::open_detail().or_else(|| shown.cloned()) else {
+        return;
+    };
+    let Some(run) = then.iter().find(|run| run.name == detail.run.name) else {
+        return;
+    };
+
+    detail.run = run.clone();
+    store::set_detail(detail);
 }
 
 /// The made-up flow of a scene: it lists the workflows it is given, unless `refuses` says it refuses the call, and

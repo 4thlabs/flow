@@ -1049,6 +1049,7 @@ dependencies = [
  "axum",
  "flow-api",
  "flow-map",
+ "futures-channel",
  "futures-util",
  "jiff",
  "log",

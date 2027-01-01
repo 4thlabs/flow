@@ -9,7 +9,7 @@ mod token;
 mod workflows;
 
 pub(crate) use list::list;
-pub(crate) use run::run;
+pub(crate) use run::{asking, run};
 #[cfg(test)]
 pub(crate) use run::{changes, findings};
 pub(crate) use settings::settings;

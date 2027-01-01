@@ -10,6 +10,7 @@ use flow_api::ApiClient;
 use nsh_core::prelude::*;
 
 use crate::live;
+use crate::store::{self, Feed};
 
 /// Where the call of an action is: the view's own, until the stream moves the run.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -86,4 +87,12 @@ impl Caller {
             })
         });
     }
+}
+
+/// Whether an action that `sending` follows takes no press: with no client, while the stream is not live, and once it
+/// is sent, until the stream moves the run.
+pub(crate) fn closed(sending: Signal<Sending>) -> impl Fn() -> bool + Clone + 'static {
+    let has_caller = use_context::<Caller>().is_some();
+
+    move || !has_caller || store::feed() != Feed::Live || sending.get() != Sending::Not
 }
