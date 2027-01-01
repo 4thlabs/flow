@@ -5,7 +5,7 @@ mod places;
 
 use nsh_base::{ColumnVisibility, radio_group, tabs};
 use nsh_core::geometry::Axis;
-use nsh_core::platform::SizeClass;
+use nsh_core::platform::{InputModality, SizeClass};
 use nsh_core::prelude::*;
 
 use crate::components::stream;
@@ -77,25 +77,43 @@ impl Section {
     }
 }
 
-/// The side bar, which opens a section in `section` and checks the repository that filters the runs in `repo`. On a
-/// compact window, where it shows alone in `column`, a press on an entry of the menu, or on `New run`, shows its
-/// section.
+/// Where the side bar shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Place {
+    /// In its own column.
+    Column,
+    /// In the column of the runs, in their place, until the user chooses something in it or goes back to them.
+    Runs,
+}
+
+/// The side bar, which opens a section in `section` and checks the repository that filters the runs in `repo`, at its
+/// `place`. On a compact window, where it shows alone in `column`, a press on an entry of the menu, or on `New run`,
+/// shows its section. In the place of the runs, a button `Runs` and a press on a repository show them again too.
 pub(crate) fn side(
     section: Signal<Section>,
     repo: Signal<Option<String>>,
     column: Signal<ColumnVisibility>,
+    place: Place,
 ) -> View {
+    let back = (place == Place::Runs).then(|| {
+        look::way("Runs").on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn))
+    });
+
     look::lined_right()
-        // Alone in the window, it has no other column to be parted from.
-        .style_with(|style| match horizontal_size_class() {
-            SizeClass::Compact => style.border_r(px(0.0)),
-            _ => style,
+        // Alone in the window, it has no other column to be parted from, and nsh parts the one of the runs.
+        .style_with(move |style| {
+            if place == Place::Runs || horizontal_size_class() == SizeClass::Compact {
+                style.border_r(px(0.0))
+            } else {
+                style
+            }
         })
         .flex_grow(1.0)
         .gap(px(look::PARTS))
         .px(px(look::SIDE))
         .pt(px(look::TOP))
         .pb(px(16.0))
+        .children(back)
         .child(look::mark().mx(px(look::entry_inset())))
         .child(
             look::action(
@@ -106,7 +124,7 @@ pub(crate) fn side(
             .on_press(move |_: &()| Section::Start.open(section, column)),
         )
         .child(menu(section, column))
-        .child(filters(repo, section))
+        .child(filters(repo, section, column, place))
         .child(
             look::lined()
                 .mt(auto())
@@ -145,11 +163,21 @@ fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl Into
 }
 
 /// The repositories of the runs, nsh-base's radios: `All`, then each with its number of runs. A press, or an arrow key,
-/// checks one in `repo`, and opens the runs in `section`. On a compact window the side bar stays.
-fn filters(repo: Signal<Option<String>>, section: Signal<Section>) -> impl IntoElement {
+/// checks one in `repo`, and opens the runs in `section`. On a compact window the side bar stays. In the `place` of the
+/// runs, a press shows them in `column`, and an arrow key, which goes through the repositories, leaves the side bar.
+fn filters(
+    repo: Signal<Option<String>>,
+    section: Signal<Section>,
+    column: Signal<ColumnVisibility>,
+    place: Place,
+) -> impl IntoElement {
     let choose = move |chosen: Option<String>| {
         repo.set(chosen);
         section.set(Section::Runs);
+
+        if place == Place::Runs && input_modality() != Some(InputModality::Keyboard) {
+            column.set(ColumnVisibility::DoubleColumn);
+        }
     };
 
     view()

@@ -125,11 +125,11 @@ Where nsh has no component that fits, the UI draws its own views, and says why:
 ## The frame
 
 The frame is nsh's `split_view`, in three columns: the side bar, about 224 points wide, the runs, about 300, and the
-open run, which takes the rest. While another section than `Runs` is open, it has two: the side bar, and the page of
-the section as its detail, with no column between them. Each column is a `nav_stack` of one `nav_page`, with no header,
-which fills the height and scrolls on its own. One line in `line` parts two columns: the one of the side bar is its own
-edge, and the one of the runs is the point that nsh leaves between them and the open run, where the ground of the shell
-shows.
+open run, which takes the rest, 300 at least beside the other two: a drag of the line between them stops there. While
+another section than `Runs` is open, it has two: the side bar, and the page of the section as its detail, with no column
+between them. Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height and scrolls on its
+own. One line in `line` parts two columns: the one of the side bar is its own edge, and the one of the runs is the point
+that nsh leaves between them and the open run, where the ground of the shell shows.
 
 - **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
   - the mark `flow`;
@@ -231,19 +231,27 @@ shows.
   next section, as a tab opens its panel, and the button `Menu` is the way back. A radio has no press of its own, and
   checks as an arrow key moves the focus: checking a repository opens the runs, and keeps the side bar. nsh shows the
   way back on iOS alone: elsewhere it is the app's.
+- **Between 600 and 900 points**, three columns do not hold: `Runs` shows the runs and the open run, by nsh's
+  `DoubleColumn`. A button `Menu`, at the top of the runs, shows the side bar in their place, in the same column: a page
+  over theirs in the same `nav_stack`, so that both the runs and the open run stay as they are. An entry of the menu,
+  `New run` or a press that checks another repository closes it. With nothing chosen, the button `Runs` at its top, the
+  entry `Runs`, Escape and the way back of a browser go back to the runs. An arrow key in the repositories keeps it
+  open, and so does a press on the repository already checked, as a radio reports neither as a press. The other sections
+  keep the side bar beside their page.
 - **On a compact window while the stream is not live**, the column open says it at its top, the runs, the run open and
   the page of each other section, as the side bar does at its bottom, with the same view, `components/stream.rs`:
-  `Connecting…`, or `Not live`, with why below it, in full. Once the stream is live, nothing shows there. On a regular
-  window, the side bar alone says it, as it always shows.
-- **On a regular window**, the shell gives the split view `automatic`: off iOS it shows every column, and on iOS it
-  follows what the user shows. iOS was not tried. A column of the split view is given once, so the shell makes it
-  again as the section changes: a section with no column between the side bar and the detail leaves it out. The side
-  bar is made again with it, and the entry of the menu that had the focus loses it: an arrow key opens the next
-  section, and the second one does nothing until Tab comes back to the menu. nsh gives no way to keep it: a slot of
-  its components is filled once, from Rust, so the column of the runs can neither come nor go in the same split view;
-  none of the visibilities of three columns shows the side bar and the detail without the runs; an element is a value
-  that goes where it is placed, and nsh has nothing that moves a side bar made once into the split view made again;
-  and a tab focuses through its own `ElementRef`, which an app cannot reach to give it the focus back.
+  `Connecting…`, or `Not live`, with why below it, in full. Once the stream is live, nothing shows there. Between 600
+  and 900 points, the runs alone say it, while the side bar has no column. Elsewhere the side bar alone says it.
+- **From 900 points**, `shell::THREE`, the shell gives the split view `automatic`, as it does from 600 for the two
+  columns of another section than `Runs`: off iOS it shows every column, and on iOS it follows what the user shows. iOS
+  was not tried. A column of the split view is given once, so the shell makes it again as the section changes: a section
+  with no column between the side bar and the detail leaves it out. The side bar is made again with it, and the entry of
+  the menu that had the focus loses it: an arrow key opens the next section, and the second one does nothing until Tab
+  comes back to the menu. nsh gives no way to keep it: a slot of its components is filled once, from Rust, so the column
+  of the runs can neither come nor go in the same split view; none of the visibilities of three columns shows the side
+  bar and the detail without the runs; an element is a value that goes where it is placed, and nsh has nothing that
+  moves a side bar made once into the split view made again; and a tab focuses through its own `ElementRef`, which an
+  app cannot reach to give it the focus back.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
 
 ## The open run

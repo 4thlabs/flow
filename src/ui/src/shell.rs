@@ -1,9 +1,10 @@
 //! The shell of the UI, with no logic of a page: nsh's split view, whose three columns are the side bar, the runs and
 //! the open run, or two, the side bar and the page of another section, the start of a run among them. On a compact
-//! window it shows one column at a time, and a button goes from one to the next.
+//! window it shows one column at a time, and a button goes from one to the next. On one with no room for three, the runs
+//! and the open run show, and the side bar takes the place of the runs when the user asks for it.
 
-use nsh_base::{ColumnVisibility, nav_page, nav_stack, split_view};
-use nsh_core::element::NavStack;
+use nsh_base::{ColumnVisibility, SplitColumnWidth, nav_page, nav_stack, split_view};
+use nsh_core::element::NavPage;
 use nsh_core::platform::{Lifecycle, SizeClass};
 use nsh_core::prelude::*;
 
@@ -11,7 +12,7 @@ use crate::components::{refusals, search, stream};
 use crate::kept::Kept;
 use crate::look;
 use crate::pages::{
-    Draft, Section, asking, form, list, run, settings, side, start, stuck, workflows,
+    Draft, Place, Section, asking, form, list, run, settings, side, start, stuck, workflows,
 };
 use crate::runs::holds;
 use crate::store::{self, Feed};
@@ -21,14 +22,45 @@ use crate::theme::colour;
 const SIDEBAR: f32 = 224.0;
 const CONTENT: f32 = 300.0;
 
+/// The width that the open run always has beside another column.
+const OPEN: f32 = 300.0;
+
+/// The line that nsh leaves between the runs and the open run.
+const LINE: f32 = 1.0;
+
+/// The width from which a window has room for the side bar, the runs and the open run.
+const THREE: f32 = 900.0;
+
+/// How many columns the window has room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Room {
+    /// One at a time: nsh's compact window.
+    One,
+    /// The runs and the open run, or the side bar and the page of another section.
+    Two,
+    /// Every one.
+    Three,
+}
+
+/// The room of the window.
+fn room() -> Room {
+    if horizontal_size_class() == SizeClass::Compact {
+        Room::One
+    } else if window().width.0 < THREE {
+        Room::Two
+    } else {
+        Room::Three
+    }
+}
+
 /// Where the user is, and the run that they type. The root makes it, above the shell drawn while flow is called and the
 /// one drawn once it has answered, so that nothing of it goes as flow answers.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct At {
     /// The section of the page open.
     section: Signal<Section>,
-    /// The column on a compact window, where one shows. A regular window leaves the columns to the platform: every one,
-    /// and on iOS what the user shows.
+    /// The column on a compact window, where one shows. Where two hold, `All` is the side bar in the place of the runs.
+    /// A window with room for the three leaves them to the platform: every one, and on iOS what the user shows.
     column: Signal<ColumnVisibility>,
     draft: Draft,
 }
@@ -59,7 +91,8 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
     // What the user does in a section, which stays while another one is open, or another run.
     let words = Kept::here();
     let (asked, paused, new) = (asking(words.clone()), stuck(words), form(draft));
-    let compact = move || horizontal_size_class() == SizeClass::Compact;
+    let room = computed(room);
+    let compact = move || room.get() == Room::One;
     // Whether someone can see the column of the open run. nsh keeps a column that does not show, with what the user
     // opened in it: what reads flow there stops meanwhile. A window without the focus still shows it. Another section
     // takes the open run away, and its reads with it.
@@ -69,9 +102,10 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         is_shown && lifecycle() != Lifecycle::Background
     });
 
-    // On a compact window, the side bar, which says where the stream is, is a column away: the one open says it too
-    // while the stream is not live.
-    let cut = move || compact() && store::feed() != Feed::Live;
+    // The side bar says where the stream is. Where it does not show, a column open says it while the stream is not live:
+    // on a compact window the one that shows, and where two hold, the runs.
+    let is_cut = || store::feed() != Feed::Live;
+    let cut = move || compact() && is_cut();
 
     // A repository that no run has any more is chosen no more, so that it does not come back with a run of it.
     effect(move || {
@@ -104,54 +138,86 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
             Section::Workflows => workflows().into_element(),
             Section::Settings => settings().into_element(),
         };
+        // Whether the side bar has no column of its own, and takes the place of the runs in theirs.
+        let is_folded = move || shown == Section::Runs && room.get() == Room::Two;
         let columns = split_view()
             .flex_1()
             .sidebar_width(px(SIDEBAR))
-            .content_width(px(CONTENT))
+            .content_width(move || {
+                let side = if is_folded() { 0.0 } else { SIDEBAR };
+                let most = window().width.0 - side - LINE - OPEN;
+
+                SplitColumnWidth::new().ideal(px(CONTENT)).max(px(most))
+            })
             .column_visibility(move || {
-                Some(if compact() {
-                    column.get()
-                } else {
-                    ColumnVisibility::Automatic
+                Some(match room.get() {
+                    Room::One => column.get(),
+                    Room::Two if shown == Section::Runs => ColumnVisibility::DoubleColumn,
+                    Room::Two | Room::Three => ColumnVisibility::Automatic,
                 })
             })
             .on_column_visibility_change(move |shown: &ColumnVisibility| column.set(*shown))
-            .sidebar(page(
+            .sidebar(nav_stack().child(page(
                 "side",
                 colour(|theme| theme.well),
-                side(section, repo, column),
-            ))
-            .detail(page(
-                "open",
-                colour(|theme| theme.ground),
-                view()
-                    .flex_grow(1.0)
-                    .px(px(look::MARGIN))
-                    .pt(px(look::TOP))
-                    .pb(px(look::MARGIN))
-                    .gap(px(12.0))
-                    .child(when(cut, stream))
-                    .child(when(compact, back))
-                    .child(detail),
-            ));
+                side(section, repo, column, Place::Column),
+            )))
+            .detail(
+                nav_stack().child(page(
+                    "open",
+                    colour(|theme| theme.ground),
+                    view()
+                        .flex_grow(1.0)
+                        .px(px(look::MARGIN))
+                        .pt(px(look::TOP))
+                        .pb(px(look::MARGIN))
+                        .gap(px(12.0))
+                        .child(when(cut, stream))
+                        .child(when(compact, back))
+                        .child(detail),
+                )),
+            );
 
         match shown {
-            Section::Runs => columns.content(page(
-                "runs",
-                colour(|theme| theme.ground),
-                view()
-                    .flex_grow(1.0)
-                    .gap(px(look::PARTS))
-                    .px(px(look::SIDE))
-                    .pt(px(look::TOP))
-                    .pb(px(look::MARGIN))
-                    .child(when(cut, || view().px(px(look::ROW)).child(stream())))
-                    .child(when(compact, move || {
-                        look::way("Menu").on_press(move |_: &()| column.set(ColumnVisibility::All))
-                    }))
-                    .child(search(typed))
-                    .child(list(typed, repo, column)),
-            )),
+            Section::Runs => {
+                let runs = page(
+                    "runs",
+                    colour(|theme| theme.ground),
+                    view()
+                        .flex_grow(1.0)
+                        .gap(px(look::PARTS))
+                        .px(px(look::SIDE))
+                        .pt(px(look::TOP))
+                        .pb(px(look::MARGIN))
+                        .child(when(
+                            move || room.get() != Room::Three && is_cut(),
+                            || view().px(px(look::ROW)).child(stream()),
+                        ))
+                        .child(when(
+                            move || room.get() != Room::Three,
+                            move || {
+                                look::way("Menu")
+                                    .on_press(move |_: &()| column.set(ColumnVisibility::All))
+                            },
+                        ))
+                        .child(search(typed))
+                        .child(list(typed, repo, column)),
+                );
+                // A page above the runs, which keeps them as they are below, and which Escape takes away.
+                let menu = when(
+                    move || is_folded() && column.get() == ColumnVisibility::All,
+                    move || {
+                        page(
+                            "menu",
+                            colour(|theme| theme.well),
+                            side(section, repo, column, Place::Runs),
+                        )
+                        .on_dismiss(move || column.set(ColumnVisibility::DoubleColumn))
+                    },
+                );
+
+                columns.content(nav_stack().child(runs).child(menu))
+            }
             Section::Start | Section::Workflows | Section::Settings => columns,
         }
     });
@@ -163,18 +229,16 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         .child(refusals())
 }
 
-/// A column of the split view, named `id` for the tests: a stack of one page, on `ground`, with no header, which
-/// scrolls on its own and whose `content` grows to its height at least.
-fn page(id: &str, ground: AdaptiveColor, content: View) -> NavStack {
-    nav_stack().child(
-        nav_page().header_visible(false).child(
-            scroll()
-                .test_id(id)
-                .flex_1()
-                .bg(ground)
-                .text_color(colour(|theme| theme.text))
-                .child(content),
-        ),
+/// The page of a column of the split view, named `id` for the tests: on `ground`, with no header, it scrolls on its own,
+/// and its `content` grows to its height at least.
+fn page(id: &str, ground: AdaptiveColor, content: View) -> NavPage {
+    nav_page().header_visible(false).child(
+        scroll()
+            .test_id(id)
+            .flex_1()
+            .bg(ground)
+            .text_color(colour(|theme| theme.text))
+            .child(content),
     )
 }
 

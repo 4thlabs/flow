@@ -261,7 +261,7 @@ fn new_run(idiom: Idiom, width: f32, repo: &str) -> Result<(Headless, Arc<Mutex<
         },
     )?;
 
-    if width < 600.0 {
+    if width < 900.0 {
         app.wait_for("role:button[Menu]")?;
         app.press("role:button[Menu]")?;
     }
