@@ -13,7 +13,8 @@
 # - `deaf`: it begins at once, and never reads its input;
 # - `failing`: its results are errors;
 # - `secret`: at its second message, it writes a secret on its errors, and exits with 3;
-# - `hush`: it does not answer a message that has the word `hush`;
+# - `hush`: it does not answer a message that has the word `hush`, in any mode;
+# - `last`: it ends once it has answered a message that has the word `last`, so that a test can await what it read;
 # - `escape`: it starts a `sleep` that leaves its group and keeps its output, whose pid is in the file `escaped.pid`.
 
 modes=
@@ -96,4 +97,10 @@ while IFS= read -r line; do
   fi
 
   [ $n -eq 1 ] && init
+
+  if has last; then
+    case $line in
+      *last*) exit 0 ;;
+    esac
+  fi
 done

@@ -167,7 +167,7 @@ async fn an_agent_starts_and_reads_its_messages() {
     let place = Place::new();
     let process = place.process().await;
     let spawned = place
-        .start(&process, "1-write", "", "Write.")
+        .start(&process, "1-write", "last", "Write.")
         .await
         .expect("it starts");
 
@@ -180,17 +180,26 @@ async fn an_agent_starts_and_reads_its_messages() {
         Ok(Some(spawned.clone()))
     );
 
+    // Never answered: it is at work until the next one.
     process
         .send(&spawned, "Go on, hush.")
         .await
         .expect("it is sent");
     assert!(!process.is_at_rest(&spawned).await.expect("it says"));
 
-    process.stop(&spawned).await.expect("it stops");
-    assert_eq!(place.received(), ["Write.", "Go on, hush."]);
+    // It ends once it has read it.
+    process
+        .send(&spawned, "The last one.")
+        .await
+        .expect("it is sent");
+    process.ended(&spawned).await.expect("it has ended");
+    assert_eq!(
+        place.received(),
+        ["Write.", "Go on, hush.", "The last one."]
+    );
+    process.stop(&spawned).await.expect("it is stopped already");
     assert!(!process.is_running(&spawned).await.expect("it says"));
     assert!(!place.file_of(&spawned).exists());
-    process.ended(&spawned).await.expect("it has ended");
     assert_eq!(
         process.find(&place.path("worktree"), "1-write").await,
         Ok(None)
@@ -220,13 +229,16 @@ async fn an_agent_that_writes_much_is_not_stopped() {
     let place = Place::new();
     let process = place.process().await;
     let spawned = place
-        .start(&process, "1-write", "loud", "Write.")
+        .start(&process, "1-write", "loud,last", "Write.")
         .await
         .expect("it starts");
 
-    process.send(&spawned, "Go on.").await.expect("it is sent");
-    process.stop(&spawned).await.expect("it stops");
-    assert_eq!(place.received(), ["Write.", "Go on."]);
+    process
+        .send(&spawned, "The last one.")
+        .await
+        .expect("it is sent");
+    process.ended(&spawned).await.expect("it has ended");
+    assert_eq!(place.received(), ["Write.", "The last one."]);
 }
 
 #[tokio::test]
