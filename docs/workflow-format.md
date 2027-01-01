@@ -379,8 +379,11 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
   on any forge, and ends with the name of its conversation: by it, with `orca terminal list`, flow finds the agent that
   a cut start left, among the terminals whose process runs. The title given when the terminal is made stays when the
   agent sets its own. A tab that the maintainer renamed is not found.
-- **A repository is found among the projects of Orca by its id**: `github:<owner>/<name>` on GitHub, and
-  `git:<host>/<path>` on another forge. On Azure DevOps, flow drops the `_git/` that the id holds: still to try in Orca.
+- **A repository is found among the projects of Orca by its id**, in `is_of`, the same for any forge:
+  `github.com/<owner>/<name>` matches the id `github:<owner>/<name>`, `<host>/<path>` the id `git:<host>/<path>`, and
+  a path with no host the one project whose id ends with it. When two projects have it, as a repository on GitHub and
+  on a Forgejo, flow refuses it, and says to write its host first. It drops the `_git/` of the id of Azure DevOps: still
+  to try in Orca.
 - **An agent is known by its process**, the `incarnationId` of Orca. When an agent crashed, Orca may open a shell at its
   place, with the same tab and the same `ptyId`: flow sees that its agent has ended, and types nothing there. A handle
   that Orca no longer knows is looked for again by this process. When the machine of Orca restarts, the agents
@@ -426,7 +429,8 @@ prompts and the UI name none. A workflow has flow do the work of its pull reques
   request of the branch and updates its title and its description, or opens one.
 - **`look(repo, pull request)` gives a `Look`**: `state`, open, merged or closed; `head`, the commit that the forge
   sees; `strict`, whether the forge wants the branch up to date with its base before the merge; `checks`, each with its
-  name, pending, passed or failed, whether it is required, its link, and its job when the forge runs it itself;
+  name, pending, passed or failed, whether it is required, its link, and its job when the forge runs it itself, with
+  each required check of the base, pending while it has not reported on the head;
   `threads`, each with its id, whether it is resolved, and its comments, each with its author and its body; and
   `pending`, the reviews asked of a bot and not given on the head.
 - **`log_tail(repo, job, lines)` gives the end of the log of a job that the forge runs.** A status of an outside CI has
@@ -435,15 +439,25 @@ prompts and the UI name none. A workflow has flow do the work of its pull reques
   Where it cannot, it only posts: the engine never knows which.
 
 **Push, behind and conflict are not the forge's: they are git's**, the same for the three, in `src/core/src/git.rs`.
-flow fetches, finds a conflict with `git merge-tree --write-tree`, finds a branch behind its base with
-`git merge-base --is-ancestor`, rebases, and pushes with `git push --force-with-lease`. git pushes with the credentials
-that it has already, the user's helper or SSH key, as an agent pushes: flow gives git no token.
+git pushes with the credentials that it has already, the user's helper or SSH key, as an agent pushes: flow gives git
+no token. In order:
 
-- **The forge of a repository is the host of its remote.** `github.com` is GitHub, and `dev.azure.com`, with the
-  `ssh.dev.azure.com` of its SSH remotes, is Azure DevOps. Any other host needs `[forges."<host>"]` in the settings,
-  with `kind`, `github`, `forgejo` or `azure`, and `api` when its API is not at the usual place of that kind, as on a
-  server of GitHub Enterprise. So one flow runs the repositories of several forges, such as GitHub and a Forgejo of the
-  user's own: see the settings in "The tools".
+1. flow fetches. Changes in no commit in the worktree pause the run, with why.
+2. It takes the commits that `origin/<branch>` has and the worktree lacks, pushed by someone else, with a rebase on it.
+3. It rebases on the base when the branch is behind it, as `git merge-base --is-ancestor` says, and
+   `git merge-tree --write-tree` finds no conflict.
+4. It pushes with `--force-with-lease=<branch>:<the commit of origin/<branch> that it fetched>` and
+   `--force-if-includes`. A push refused as the branch moved meanwhile starts the task again from the fetch.
+
+A conflict, with the base or with the remote branch, is a blocker `conflict`, and nothing is pushed.
+
+- **The forge of a repository is the host of its remote**, as its URL has it, `https://host[:port]/path`,
+  `ssh://git@host[:port]/path` or `git@host:path`, with no port and no `.git`. `github.com` is GitHub, and
+  `dev.azure.com`, with the `ssh.dev.azure.com` of its SSH remotes, is Azure DevOps. Any other host needs
+  `[forges."<host>"]` in the settings, with `kind`, `github`, `forgejo` or `azure`, and `api` when its API is not at
+  the usual place of that kind, as on a server of GitHub Enterprise. An SSH alias of `~/.ssh/config` is a host of its
+  own, which takes `kind` and `api` so. One flow runs the repositories of several forges, such as GitHub and a Forgejo
+  of the user's own: see the settings in "The tools".
 - **Each host names its token with `token_env`**, the variable of the environment that holds it, never the token: the
   settings hold no secret, as they hold only the hash of flow's own token. flow reads it when a forge task starts. An
   unknown host, or a variable that the environment lacks, pauses the run then, with a reason that names the host.
@@ -458,12 +472,14 @@ A call to a forge fails in four ways:
 
 | Error | When | What the run does |
 | --- | --- | --- |
-| `Refused` | a 401 or a 403 | pauses, with a reason that names the token of its host |
-| `Limited { until }` | a rate limit | waits until then, with no pause |
-| `Unreachable` | no answer, or a 5xx after the retries of quoll | tries again at the next look, and never pauses |
+| `Limited { until }` | a 429, or a 403 with `x-ratelimit-remaining: 0` or a `Retry-After` | waits until then, with no pause |
+| `Refused` | any other 401 or 403 | pauses, with a reason that names the token of its host |
+| `Unreachable` | no answer, or a 5xx after the retries of quoll | tries again at each look; after an hour with no answer from the host, pauses, with a reason that names the host and its `api` |
 | `Other` | any other failure | pauses, with the message of the forge |
 
-A thing that is not found is an answer where it may be absent, as a pull request not opened yet, and else `Other`.
+A thing that is not found is an answer where it may be absent, as a pull request not opened yet, and else `Other`. A
+`publish` or an `answer` that fails with no pause is tried again from the top of the forge task, whose steps can each
+be done twice.
 
 The tests of the engine have a made-up forge, in `src/core/tests/fixtures/`, as they have a made-up runner. `flow test`
 and the simulation call no forge: they draw the reports of a forge task, as they draw those of an agent.
@@ -485,12 +501,12 @@ the REST API 7.1 of Azure DevOps. `R` is `/repos/{owner}/{repo}` under `https://
 | update its title and description | `PATCH R/pulls/{number}`: `title`, `body` | `PATCH R/pulls/{index}`: `title`, `body` | `PATCH R/pullrequests/{id}`: `title`, `description` |
 | its state and head | GraphQL `PullRequest`: `state`, `OPEN`, `MERGED` or `CLOSED`, and `headRefOid` | `GET R/pulls/{index}`: `state`, `merged`, `head.sha` | `GET R/pullrequests/{id}`: `status`, `active`, `completed` or `abandoned`, and `lastMergeSourceCommit` |
 | its conflicts | git's; `mergeable`, `CONFLICTING` or `UNKNOWN` while GitHub computes it | git's; `mergeable` | git's; `mergeStatus`, `conflicts` |
-| behind, and `strict` | git's; `strict_required_status_checks_policy` of `GET R/rules/branches/{base}` | git's; `block_on_outdated_branch` of `GET R/branch_protections` | git's; no policy asks for it: `strict` is false |
+| behind, and `strict` | git's; GraphQL `baseRef.branchProtectionRule.requiresStrictStatusChecks`, and the rules of its rulesets, `Ref.rules` or `GET R/rules/branches/{base}`; `mergeStateStatus` `BEHIND` | git's; `block_on_outdated_branch` of `GET R/branch_protections` | git's; no policy asks for it: `strict` is false |
 | its checks, on the head | GraphQL `Commit.statusCheckRollup.contexts`: `CheckRun` (`name`, `status`, `conclusion`, `detailsUrl`, `databaseId`) and `StatusContext` (`context`, `state`, `targetUrl`) | `GET R/commits/{sha}/status`: `statuses` (`context`, `status`, `target_url`); the jobs: `GET R/actions/runs?head_sha={sha}`, then `GET R/actions/runs/{run_id}/jobs` | `GET policy/evaluations?artifactId=vstfs:///CodeReview/CodeReviewId/{projectId}/{id}`, `7.1-preview.1`: `status`, `context`; `GET R/pullRequests/{id}/statuses`: `state`, `context.name`, `targetUrl` |
 | the end of the log of a red job | `GET R/actions/jobs/{job_id}/logs`: a 302 to another origin, valid a minute | `GET R/actions/jobs/{job_id}/logs`: `text/plain` | `GET build/builds/{buildId}/timeline`: the record `failed` and its `log.id`; `GET build/builds/{buildId}/logs`: `lineCount`; then `GET build/builds/{buildId}/logs/{logId}?startLine=&endLine=` |
-| which checks are required | GraphQL `isRequired(pullRequestNumber:)` of `CheckRun` and of `StatusContext` | `enable_status_check` and `status_check_contexts`, patterns, of `GET R/branch_protections` | `configuration.isBlocking` of each policy evaluation |
+| which checks are required | GraphQL `baseRef.branchProtectionRule.requiredStatusCheckContexts`, and the rules of its rulesets; `isRequired(pullRequestNumber:)` of `CheckRun` and of `StatusContext` | `enable_status_check` and `status_check_contexts`, patterns, of `GET R/branch_protections` | `configuration.isBlocking` of each policy evaluation |
 | the threads, and whether each is resolved | GraphQL `PullRequest.reviewThreads`: `id`, `isResolved`, `comments` (`author`, `body`) | no thread: `GET R/pulls/{index}/reviews`, then `GET R/pulls/{index}/reviews/{id}/comments`: `path`, `position`, `resolver`, `user`, `body` | `GET R/pullRequests/{id}/threads`: `id`, `status`, open while `active` or `pending`, `comments` (`author`, `content`, `commentType`) |
-| an answer in a thread | GraphQL `addPullRequestReviewThreadReply`: `pullRequestReviewThreadId`, `body` | none | `POST R/pullRequests/{id}/threads/{threadId}/comments`: `content`, `parentCommentId` |
+| an answer in a thread | GraphQL `addPullRequestReviewThreadReply`: `pullRequestReviewThreadId`, `body` | `POST R/pulls/{index}/reviews/{id}/comments`, in the review of its first comment: `path`, `new_position`, `body` | `POST R/pullRequests/{id}/threads/{threadId}/comments`: `content`, `parentCommentId` |
 | resolve a thread | GraphQL `resolveReviewThread`: `threadId` | none | `PATCH R/pullRequests/{id}/threads/{threadId}`: `status` `fixed` |
 | the review of a bot, not given on the head | GraphQL `PullRequest.reviewRequests`, whose `requestedReviewer` may be a `Bot`; `GET R/pulls/{number}/reviews`: `user`, `commit_id` | `requested_reviewers` of the pull request; `GET R/pulls/{index}/reviews`: `user`, `commit_id`, `stale` | none |
 | an issue, and its close | `#12`, `owner/name#12`; closed by a keyword, as `Closes #12`, at the merge into the default branch | the same, at the merge | a work item `#12`, linked when the description names it; closed at the merge by `completionOptions.transitionWorkItems`, which flow sets |
@@ -501,11 +517,11 @@ the REST API 7.1 of Azure DevOps. `R` is `/repos/{owner}/{repo}` under `https://
 
 Where a forge lacks something:
 
-- **Forgejo has no thread, and no route to answer nor to resolve one.** A thread is the review comments of one `path`
-  and line, and its id is the id of the first one. It is resolved when its `resolver` is set, by the user in the page.
-  flow answers with `POST R/pulls/{index}/reviews`, a review `COMMENT` of one comment at the same `path` and line, which
-  the page may show in the same conversation; else with a comment on the pull request, `POST R/issues/{index}/comments`,
-  that quotes the thread. A thread whose last comment is the answer of flow, with its marker, is open no more.
+- **Forgejo has no thread, and no route to resolve one.** A thread is the review comments of one `path` and line, and
+  its id is the id of the first one. It is resolved when its `resolver` is set, by the user in the page. flow answers
+  with a comment in the review of its first comment, at its `path` and line; else with a new review `COMMENT` of one
+  comment at the same `path` and line, `POST R/pulls/{index}/reviews`. Both are review comments of that `path` and line,
+  so of the thread. A thread whose last comment is the answer of flow, with its marker, is open no more.
 - **Azure DevOps asks no bot for a review, and has no `strict`**: `pending` stays empty, and `strict` false. A build of
   a policy that expires when the base moves is pending again, and flow waits for it as for any check.
 - **A status of an outside CI has no log**, on any forge: its finding gives its link.
@@ -531,7 +547,8 @@ Still to try, as the docs leave it open:
   remotes of `<organization>.visualstudio.com`; and the id that Orca gives its repositories.
 - **GitHub**: the `databaseId` of a check run as the id of its job; the rules of a branch, and the review that a bot
   is asked for, read with a token that is not an admin's.
-- **Forgejo**: whether the page shows an answer in the conversation of its thread; which protection is the one of the
+- **Forgejo**: whether a comment may be added to a review already given, and whether the page shows an answer in the
+  conversation of its thread; which protection is the one of the
   base, as `rule_name` is a pattern; which job of `actions/runs` is which status; and who may read `branch_protections`.
 
 ## The run
@@ -550,8 +567,9 @@ and a third one if they want:
   forge for it. `run.json` keeps it, and a run written before titles has none, and still opens. No prompt and no guard
   reads it.
 
-Its repository is written as Orca knows it: `owner/name`, or `organization/project/name` on Azure DevOps, with its host
-first, as `forge.example.com/owner/name`, when two forges have a repository of that path. The name of the run takes
+Its repository is a path, `owner/name`, or `organization/project/name` on Azure DevOps, which names the one project of
+Orca that has it. When two forges have it, its host comes first, as `github.com/owner/name` or
+`forge.example.com/owner/name`: see "The agents". The name of the run takes
 its last segment, as `flow-12` for the subject `#12` of `owner/flow`. An issue is `#12`, or `owner/name#12` in another
 repository. On Azure DevOps, a work item is `#12` alone: its number is unique in the organization, so it needs no
 repository.
