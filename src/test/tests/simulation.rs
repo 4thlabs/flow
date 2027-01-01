@@ -426,3 +426,76 @@ fn a_prompt_that_gives_two_reports_of_a_task_gives_its_seed() {
         );
     }
 }
+
+/// A workflow that publishes the work, and fixes it at most twice while it is red.
+const PUBLISHES: &str = r#"description = "Writes, then publishes."
+first = "Write"
+
+[state.Write]
+do = "write"
+next = [{ id = "W1", to = "Publish" }]
+
+[state.Publish]
+do = "publish"
+next = [
+  { id = "P1", if = "report.outcome == 'failed' && size(all.publish) < 3", to = "Write" },
+  { id = "P2", if = "report.outcome == 'failed'", to = "GivenUp" },
+  { id = "P3", to = "End" },
+]
+
+[state.GivenUp]
+
+[state.End]
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+publish = { forge = "publish.md" }
+
+[points.finding]
+about = "Something to fix."
+keys = { id = "text: Its name." }
+"#;
+
+#[test]
+fn a_task_with_no_agent_is_merged_or_red() {
+    let folder = tempfile::tempdir().expect("a folder");
+
+    write(
+        folder.path(),
+        &[
+            ("workflow.toml", PUBLISHES),
+            ("write.md", "Write. Red: {{ last.publish.summary }}."),
+            (
+                "publish.md",
+                "{{ run.subject }}\n\n{{ last.write.summary }}",
+            ),
+        ],
+    );
+
+    let loaded = Loaded::open(folder.path()).unwrap_or_else(|error| panic!("{error}"));
+    let cases = Cases::parse("most = 6").expect("cases");
+    let summary = simulate("publishes", &loaded, &cases, Seeds::Default)
+        .unwrap_or_else(|failures| panic!("{}", failures[0]));
+
+    // Each way is taken, and a hard run is always red: 3 times a write, then a publication.
+    assert_eq!(summary.never, Vec::<String>::new());
+    assert_eq!(summary.hard_quiet, 6);
+
+    // The text is filled as a prompt is: one that gives no value is told.
+    write(
+        folder.path(),
+        &[("publish.md", "{{ all.write[9].summary }}")],
+    );
+
+    let loaded = Loaded::open(folder.path()).unwrap_or_else(|error| panic!("{error}"));
+    let failures = simulate("publishes", &loaded, &cases, Seeds::One(1)).expect_err("no value");
+
+    assert!(
+        failures[0].to_string().contains("publish"),
+        "{}",
+        failures[0]
+    );
+}

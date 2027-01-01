@@ -1,6 +1,6 @@
 //! The memory of a run: what the expressions read of its journal, kept as the journal grows, entry by entry.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::mem;
 
 use cel::Value;
@@ -13,7 +13,7 @@ use serde::Serialize;
 use super::Workflow;
 use super::expression::{ALL, LAST};
 use super::values::At;
-use crate::journal::{Entry, MAINTAINER, What};
+use crate::journal::{Entry, MAINTAINER, What, is_over};
 
 /// The memory of a run of a workflow: `all` and `last`, as CEL reads them, and the last reports that led the run a
 /// step. It holds only what it took of the journal, entry by entry: [`Memory::follow`] takes the entries that came since,
@@ -22,6 +22,8 @@ use crate::journal::{Entry, MAINTAINER, What};
 pub struct Memory {
     /// The tasks of the workflow, then the maintainer: the names of `all` and `last`.
     names: Vec<String>,
+    /// Those of the tasks with no agent, whose failure a guard reads.
+    published: BTreeSet<String>,
     /// `all`: for each name, its entries in order.
     all: CelMap<'static>,
     /// `last`: for each name, its last entry, or an empty one.
@@ -101,11 +103,13 @@ impl Remembered<'_> {
     }
 }
 
-/// What the memory takes of `entry`: the report of a task that is done or had nothing to do, or a message of the
-/// maintainer. `None` for a report that a guard does not see.
-fn remembered(entry: &Entry) -> Option<Remembered<'_>> {
+/// What the memory takes of `entry`: the report of a task that is over, or a message of the user. `None` for a
+/// report that a guard does not see. `published` holds the tasks with no agent.
+fn remembered<'a>(entry: &'a Entry, published: &BTreeSet<String>) -> Option<Remembered<'a>> {
     match &entry.what {
-        What::Report { report, answers } if report.outcome.is_finished() => {
+        What::Report { report, answers }
+            if is_over(report.outcome, published.contains(&report.task)) =>
+        {
             Some(Remembered::Report(Numbered {
                 n: entry.n,
                 report,
@@ -127,14 +131,18 @@ impl Workflow {
     /// The memory of a run of this workflow before its first entry: [`Memory::follow`] takes its journal.
     pub fn memory(&self) -> Memory {
         let tasks = self.tasks.keys().cloned();
+        let published = self.tasks.keys().filter(|task| self.is_published(task));
 
-        Memory::empty(tasks.chain([MAINTAINER.to_owned()]).collect())
+        Memory::empty(
+            tasks.chain([MAINTAINER.to_owned()]).collect(),
+            published.cloned().collect(),
+        )
     }
 }
 
 impl Memory {
     /// The memory of no entry, with an empty list in `all` and an empty entry in `last` for each of `names`.
-    fn empty(names: Vec<String>) -> Self {
+    fn empty(names: Vec<String>, published: BTreeSet<String>) -> Self {
         let all = names.iter().map(|name| {
             let list: Box<dyn Val> = Box::new(CelList::from(Vec::new()));
 
@@ -157,6 +165,7 @@ impl Memory {
             all: CelMap::from(all.collect::<HashMap<_, _>>()),
             last: CelMap::from(last.collect::<HashMap<_, _>>()),
             names,
+            published,
             seen: 0,
             last_n: None,
             step: None,
@@ -169,7 +178,7 @@ impl Memory {
     /// followed is another one: it starts again from its first entry.
     pub fn follow(&mut self, journal: &[Entry]) {
         if journal.len() < self.seen {
-            *self = Self::empty(mem::take(&mut self.names));
+            *self = Self::empty(mem::take(&mut self.names), mem::take(&mut self.published));
         }
 
         for entry in &journal[self.seen..] {
@@ -187,7 +196,7 @@ impl Memory {
             self.sent = entry.n;
         }
 
-        let Some(remembered) = remembered(entry) else {
+        let Some(remembered) = remembered(entry, &self.published) else {
             return;
         };
         let value = remembered.value();
@@ -375,7 +384,10 @@ keys = { id = "text: Its name." }
     }
 
     impl<'a> Rebuilt<'a> {
-        fn new(journal: &'a [Entry]) -> Self {
+        fn new(journal: &'a [Entry], workflow: &Workflow) -> Self {
+            let published = workflow.memory().published;
+            let remembered = |entry| remembered(entry, &published);
+
             Self {
                 journal,
                 remembered: journal.iter().filter_map(remembered).collect(),
@@ -464,7 +476,7 @@ keys = { id = "text: Its name." }
 
     /// The kept memory gives the values that a rebuild from `journal` gives.
     fn assert_rebuilt(memory: &Memory, journal: &[Entry], workflow: &Workflow) {
-        let rebuilt = Rebuilt::new(journal);
+        let rebuilt = Rebuilt::new(journal, workflow);
         let value = |map: &CelMap<'static>| {
             Value::try_from(map as &dyn Val).expect("the memory converts to a value")
         };
@@ -524,6 +536,41 @@ keys = { id = "text: Its name." }
 
         memory.follow(&other);
         assert_rebuilt(&memory, &other, &workflow);
+    }
+
+    /// The task with no agent says that the work is red with `failed`, and the workflow decides what comes next.
+    #[test]
+    fn a_failure_is_in_the_memory_only_for_a_task_with_no_agent() {
+        let text = WORKFLOW
+            .replace("do = \"write\"", "do = \"publish\"")
+            .replace("[tasks]", "[tasks]\npublish = { forge = \"publish.md\" }");
+        let workflow = Workflow::parse(&text).expect("a workflow");
+        let journal: Vec<Entry> = ["check", "publish", "write"]
+            .into_iter()
+            .zip(1..)
+            .map(|(task, n)| Entry {
+                n,
+                from: "x".to_owned(),
+                at: None,
+                what: report(task, Outcome::Failed, None),
+            })
+            .collect();
+        let mut memory = workflow.memory();
+
+        // The memory keeps the rule when it starts again too.
+        memory.follow(&journal);
+        memory.follow(&[]);
+        memory.follow(&journal);
+        assert_rebuilt(&memory, &journal, &workflow);
+
+        let all = Rebuilt::new(&journal, &workflow).remembered;
+        let names: Vec<&str> = all.iter().map(Remembered::name).collect();
+
+        assert_eq!(names, ["publish"]);
+        assert_eq!(
+            memory.report_and_previous(&At::Prompt).1,
+            Some(all[0].value())
+        );
     }
 
     /// `at` is only shown: a guard sees an entry as it did before flow wrote the time.

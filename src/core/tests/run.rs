@@ -25,6 +25,8 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::time::Instant;
 use uuid::Uuid;
 
+#[path = "run/publish.rs"]
+mod publish;
 #[path = "run/tickets.rs"]
 mod tickets;
 

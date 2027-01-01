@@ -508,7 +508,7 @@ fn asking(mut detail: WorkflowDetail, tasks: &[(&str, &str, &[&str])]) -> Workfl
 
         let new = |name: &str, asks: &[&str]| WorkflowTask {
             name: name.to_owned(),
-            agent: "agent".to_owned(),
+            agent: Some("agent".to_owned()),
             asks: asks
                 .iter()
                 .map(|&task| WorkflowAsk {

@@ -17,7 +17,7 @@ use flow_api::{
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::journal::{Entry, MAINTAINER};
+use crate::journal::{Entry, MAINTAINER, is_over};
 use crate::problems::{Finder, Problems};
 use expression::{Checker, Lets};
 use points::{CheckFile, KindFile};
@@ -91,7 +91,7 @@ struct WorkflowFile {
     description: String,
     first: Spanned<String>,
     agents: BTreeMap<String, Agent>,
-    tasks: BTreeMap<String, TaskFile>,
+    tasks: BTreeMap<String, Spanned<TaskFile>>,
     #[serde(default, rename = "let")]
     lets: BTreeMap<String, Spanned<String>>,
     #[serde(default)]
@@ -103,11 +103,12 @@ struct WorkflowFile {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TaskFile {
-    prompt: String,
-    agent: Spanned<String>,
+    prompt: Option<Spanned<String>>,
+    agent: Option<Spanned<String>>,
     about: Option<Spanned<String>>,
-    #[serde(default)]
-    asks: BTreeMap<String, Spanned<u32>>,
+    asks: Option<Spanned<BTreeMap<String, Spanned<u32>>>>,
+    /// In place of all the others: the text that flow publishes.
+    forge: Option<Spanned<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -213,7 +214,7 @@ impl Workflow {
             let agent = state
                 .task
                 .as_ref()
-                .map(|task| self.tasks[task].agent.clone());
+                .and_then(|task| self.tasks[task].agent.clone());
             let next = state.next.iter().map(|transition| WorkflowTransition {
                 id: transition.id.clone(),
                 guard: transition
@@ -284,6 +285,18 @@ impl Workflow {
             lets: lets.collect(),
             points: points.collect(),
         }
+    }
+
+    /// Whether the task `name` has no agent: flow publishes the work itself.
+    pub fn is_published(&self, name: &str) -> bool {
+        self.tasks
+            .get(name)
+            .is_some_and(|task| task.agent.is_none())
+    }
+
+    /// Whether `report` ends its task, and a guard sees it.
+    pub(crate) fn is_over(&self, report: &Report) -> bool {
+        is_over(report.outcome, self.is_published(&report.task))
     }
 
     /// The transition that a run takes from `state`, once the task of the state is over and its report is the last of
@@ -468,9 +481,9 @@ fn compile_check(
     })
 }
 
-/// The tasks of `files`, each done by one of `agents`, and asking those that it names.
+/// The tasks of `files`, each done by one of `agents`, and asking those that it names, or published by flow.
 fn tasks(
-    files: BTreeMap<String, TaskFile>,
+    files: BTreeMap<String, Spanned<TaskFile>>,
     agents: &BTreeMap<String, Agent>,
     finder: &mut Finder<'_>,
 ) -> BTreeMap<String, Task> {
@@ -478,33 +491,48 @@ fn tasks(
     let mut asked = Vec::new();
     let mut abouts = Vec::new();
 
-    for (
-        name,
-        TaskFile {
-            prompt,
-            agent,
-            about,
-            asks,
-        },
-    ) in files
-    {
-        let at = agent.span().start;
-        let agent = agent.into_inner();
+    for (name, file) in files {
+        let whole = file.span().start;
+        let mut file = file.into_inner();
 
-        if !agents.contains_key(&agent) {
-            finder.add(at, format!("the agent {agent:?} does not exist"));
+        if let Some(text) = file.forge.take() {
+            check_name(&name, text.span().start, finder);
+            tasks.insert(name.clone(), published(&name, text, &file, finder));
+            continue;
         }
 
-        if name == MAINTAINER {
+        let missing = match (&file.prompt, &file.agent) {
+            (None, _) => Some("prompt"),
+            (_, None) => Some("agent"),
+            _ => None,
+        };
+
+        if let Some(missing) = missing {
+            let problem = "a task has both `prompt` and `agent`, or `forge` alone";
+
             finder.add(
-                at,
-                format!("a task cannot be called {MAINTAINER:?}: `last.{MAINTAINER}` is theirs"),
+                whole,
+                format!("the task {name:?} has no `{missing}`: {problem}"),
             );
         }
 
+        let at = file
+            .agent
+            .as_ref()
+            .map_or(whole, |agent| agent.span().start);
+        let agent = file.agent.map(Spanned::into_inner);
+
+        if let Some(agent) = &agent
+            && !agents.contains_key(agent)
+        {
+            finder.add(at, format!("the agent {agent:?} does not exist"));
+        }
+
+        check_name(&name, at, finder);
+
         let mut most = BTreeMap::new();
 
-        for (to, times) in asks {
+        for (to, times) in file.asks.map(Spanned::into_inner).unwrap_or_default() {
             let at = times.span().start;
             let times = times.into_inner();
 
@@ -516,7 +544,7 @@ fn tasks(
             most.insert(to, times);
         }
 
-        let about = about.map(|about| {
+        let about = file.about.map(|about| {
             let at = about.span().start;
             let about = about.into_inner();
 
@@ -530,9 +558,10 @@ fn tasks(
             abouts.push((name.clone(), at));
             about
         });
+        // What is missing is told already: the task is there all the same, for what names it.
         let task = Task {
-            prompt,
-            agent,
+            prompt: file.prompt.map(Spanned::into_inner).unwrap_or_default(),
+            agent: Some(agent.unwrap_or_default()),
             about,
             asks: most,
         };
@@ -559,6 +588,14 @@ fn tasks(
             continue;
         };
 
+        if task.agent.is_none() {
+            finder.add(
+                at,
+                format!("the task {to:?}, which {name:?} asks, has no agent to answer"),
+            );
+            continue;
+        }
+
         // Its answer goes back to the one that asked: a task that is asked asks nobody but the maintainer.
         if !task.asks.is_empty() {
             finder.add(
@@ -577,6 +614,42 @@ fn tasks(
     }
 
     tasks
+}
+
+/// Refuses `name` as the name of a task, when it is the one of the user in the memory.
+fn check_name(name: &str, at: usize, finder: &mut Finder<'_>) {
+    if name == MAINTAINER {
+        finder.add(
+            at,
+            format!("a task cannot be called {MAINTAINER:?}: `last.{MAINTAINER}` is theirs"),
+        );
+    }
+}
+
+/// The task `name` of `file`, which flow does by publishing `text`: what an agent would read has no place in it.
+fn published(name: &str, text: Spanned<String>, file: &TaskFile, finder: &mut Finder<'_>) -> Task {
+    let places = [
+        ("prompt", file.prompt.as_ref().map(Spanned::span)),
+        ("agent", file.agent.as_ref().map(Spanned::span)),
+        ("about", file.about.as_ref().map(Spanned::span)),
+        ("asks", file.asks.as_ref().map(Spanned::span)),
+    ];
+
+    for (key, place) in places {
+        if let Some(place) = place {
+            finder.add(
+                place.start,
+                format!("the task {name:?} has `forge`, so no agent does it: leave `{key}` out"),
+            );
+        }
+    }
+
+    Task {
+        prompt: text.into_inner(),
+        agent: None,
+        about: None,
+        asks: BTreeMap::new(),
+    }
 }
 
 /// The expressions of `[let]`, each with its place in the file. One that does not compile is there without its

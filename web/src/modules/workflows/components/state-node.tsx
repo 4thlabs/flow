@@ -1,5 +1,6 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { cn } from "cn";
+import { doneBy } from "#modules/workflows/helpers/done-by.ts";
 import { stateSize, type PlacedState } from "#modules/workflows/helpers/workflow-layout.ts";
 import { m } from "#paraglide/messages.js";
 
@@ -7,7 +8,7 @@ import { m } from "#paraglide/messages.js";
 export type StateNode = Node<PlacedState & { isSelected: boolean }, "state">;
 
 /**
- * A state: its name, the task a run does there and its agent. The first is marked, and a state that ends the run is
+ * A state: its name, the task a run does there and who does it. The first is marked, and a state that ends the run is
  * round. Its handles are hidden: a way out is drawn along the line of the layout, not from a handle.
  */
 export function StateNodeView({ data }: NodeProps<StateNode>) {
@@ -36,7 +37,7 @@ export function StateNodeView({ data }: NodeProps<StateNode>) {
         <span className="text-xs text-muted-foreground">{m.workflows_state_end()}</span>
       ) : (
         <span className="truncate text-xs text-muted-foreground">
-          {m.workflows_state_task({ task: state.task })} · {m.workflows_state_agent({ agent: state.agent ?? "" })}
+          {m.workflows_state_task({ task: state.task })} · {doneBy(state.agent)}
         </span>
       )}
       <Handle type="source" position={Position.Right} className="invisible" />

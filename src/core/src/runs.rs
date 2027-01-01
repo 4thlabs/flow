@@ -18,6 +18,7 @@ use uuid::Uuid;
 
 use crate::changes::{self, ChangesError};
 use crate::conversation::{Following, Reading, Voices};
+use crate::forge::{Forge, Forges};
 use crate::journal::{self, Journal};
 use crate::news::News;
 use crate::run::{
@@ -25,17 +26,21 @@ use crate::run::{
     in_file, lock, new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
+use crate::source_control::{Git, SourceControl};
 use crate::tickets::{TicketEdit, Tickets};
 use crate::turns::{Turn, Turns};
 use crate::workflow;
 
 /// The runs of a folder, by name. A run is named after its folder.
 #[derive(Debug)]
-pub struct Runs<R: Runner> {
+pub struct Runs<R: Runner, S = Git, F = Forges> {
     runner: R,
+    /// What does the tasks with no agent, with `forge`.
+    source: S,
+    forge: F,
     workflows: PathBuf,
     folder: PathBuf,
-    runs: Mutex<BTreeMap<String, Shared<R>>>,
+    runs: Mutex<BTreeMap<String, Shared<R, S, F>>>,
     /// One run is put in the queue at a time, so that two never have one worktree. Who writes the `tickets` holds it
     /// too, so that they are written one at a time.
     queuing: AsyncMutex<()>,
@@ -58,10 +63,10 @@ pub struct Runs<R: Runner> {
     changes: broadcast::Sender<Change>,
 }
 
-type Shared<R> = Arc<AsyncMutex<Run<R>>>;
+type Shared<R, S, F> = Arc<AsyncMutex<Run<R, S, F>>>;
 
 /// A run that one caller has alone, until it drops it.
-pub type Held<R> = OwnedMutexGuard<Run<R>>;
+pub type Held<R, S = Git, F = Forges> = OwnedMutexGuard<Run<R, S, F>>;
 
 /// The hold of `queuing`, which who writes the tickets shows.
 type Queuing<'a> = tokio::sync::MutexGuard<'a, ()>;
@@ -85,7 +90,10 @@ struct Apart {
 }
 
 impl Apart {
-    fn of<R: Runner>(run: &Run<R>, (view, talks): (Arc<Mutex<Shown>>, Arc<Mutex<Talks>>)) -> Self {
+    fn of<R: Runner, S: SourceControl, F: Forge>(
+        run: &Run<R, S, F>,
+        (view, talks): (Arc<Mutex<Shown>>, Arc<Mutex<Talks>>),
+    ) -> Self {
         Self {
             turns: run.turns(),
             journal: run.shared_journal(),
@@ -132,16 +140,38 @@ const CHANGES: usize = 256;
 const AGAIN: Duration = Duration::from_secs(60);
 
 impl<R: Runner> Runs<R> {
+    /// [`Runs::open_with`], with git and the forges that flow knows, and the token of none.
+    ///
+    /// # Errors
+    ///
+    /// As [`Runs::open_with`].
+    pub async fn open(
+        runner: R,
+        workflows: &Path,
+        folder: &Path,
+        news: UnboundedSender<News>,
+        parallel: u32,
+    ) -> Result<(Self, Vec<Failure>), RunError> {
+        let forges = Forges::default();
+
+        Self::open_with(runner, Git, forges, workflows, folder, news, parallel).await
+    }
+}
+
+impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     /// Opens each run of `folder`, which is created when it is not there, with the workflows of the folder `workflows`.
     /// Each one then goes on alone, and tells its news to `news`. `parallel` runs work at once, unless the maintainer wanted
-    /// another number. One that is over and cannot be opened is left out, and given with the reason.
+    /// another number. `source` and `forge` do the tasks with no agent. One that is over and cannot be opened is left
+    /// out, and given with the reason.
     ///
     /// # Errors
     ///
     /// When `folder` cannot be created or read, or a run that is not over cannot be opened: its agent may still be at
     /// work, and flow would not know it. Or when the file of the tickets is wrong: one to sort would start.
-    pub async fn open(
+    pub async fn open_with(
         runner: R,
+        source: S,
+        forge: F,
         workflows: &Path,
         folder: &Path,
         news: UnboundedSender<News>,
@@ -155,7 +185,15 @@ impl<R: Runner> Runs<R> {
         for name in names(&folder).await.map_err(in_file(&folder))? {
             let folder = folder.join(&name);
 
-            match Run::open(runner.clone(), &workflows, folder.clone()).await {
+            let run = Run::open_with(
+                runner.clone(),
+                source.clone(),
+                forge.clone(),
+                &workflows,
+                folder.clone(),
+            );
+
+            match run.await {
                 Ok(run) => opened.push((name, run)),
                 Err(error) if was_over(&folder).await => left_out.push((name, error)),
                 Err(error) => broken.push((name, error)),
@@ -177,6 +215,8 @@ impl<R: Runner> Runs<R> {
 
         let runs = Self {
             runner,
+            source,
+            forge,
             workflows,
             folder,
             runs: Mutex::default(),
@@ -214,7 +254,7 @@ impl<R: Runner> Runs<R> {
     /// # Errors
     ///
     /// When another run works in the same worktree, or the run cannot be made.
-    pub async fn queue(&self, opening: Opening) -> Result<(String, Held<R>), RunError> {
+    pub async fn queue(&self, opening: Opening) -> Result<(String, Held<R, S, F>), RunError> {
         let queuing = self.queuing.lock().await;
 
         self.make(&queuing, opening, None).await
@@ -367,7 +407,7 @@ impl<R: Runner> Runs<R> {
         queuing: &Queuing<'_>,
         mut opening: Opening,
         after: Option<&[String]>,
-    ) -> Result<(String, Held<R>), RunError> {
+    ) -> Result<(String, Held<R, S, F>), RunError> {
         if let Some(worktree) = &mut opening.worktree {
             *worktree = absolute(worktree)?;
             self.refuse_taken(worktree, None).await?;
@@ -383,8 +423,10 @@ impl<R: Runner> Runs<R> {
             self.change_tickets(queuing, |tickets| tickets.add(&name, after))
                 .await?;
 
-            Run::create(
+            Run::create_with(
                 self.runner.clone(),
+                self.source.clone(),
+                self.forge.clone(),
                 &self.workflows,
                 folder.clone(),
                 opening,
@@ -555,7 +597,7 @@ impl<R: Runner> Runs<R> {
         name: &str,
         state: Option<&str>,
         words: Option<&str>,
-    ) -> Option<Result<Held<R>, RunError>> {
+    ) -> Option<Result<Held<R, S, F>, RunError>> {
         // Before the run, as a run put in the queue takes it first, then looks at the others.
         let queuing = self.queuing.lock().await;
         let mut run = self.run(name).await?;
@@ -601,7 +643,7 @@ impl<R: Runner> Runs<R> {
     async fn send_on(
         &self,
         name: &str,
-        run: &mut Run<R>,
+        run: &mut Run<R, S, F>,
         state: Option<&str>,
         words: Option<&str>,
     ) -> Result<(), RunError> {
@@ -641,7 +683,7 @@ impl<R: Runner> Runs<R> {
 
         while let Some((name, run, writes)) = self.next().await {
             let mut run = run.lock().await;
-            // One that goes back to the queue after its end keeps those that it had.
+            // One that goes back to the queue keeps those that it had.
             let earlier = match run.is_ticket() {
                 true => Some(self.earlier(run.opening(), &name).await),
                 false => None,
@@ -675,7 +717,7 @@ impl<R: Runner> Runs<R> {
 
     /// The first run of the queue in its order, when there is a place for it, and how many times the tickets were written
     /// before the pick. A ticket may not be in the queue yet, as `is_in_queue` says.
-    async fn next(&self) -> Option<(String, Shared<R>, u64)> {
+    async fn next(&self) -> Option<(String, Shared<R, S, F>, u64)> {
         let writes = self.kept_tickets().writes();
         let mut taken = 0;
         let mut queue = Vec::new();
@@ -853,9 +895,9 @@ impl<R: Runner> Runs<R> {
     }
 
     /// Keeps that the work of the run `name` is merged, and wakes the queue for the tickets that waited for it alone,
-    /// whose names it gives. The one place that says so: the user does by [`Runs::merged`], and the merge that flow will
-    /// see by itself (#135) says it here too. Its caller has seen that the run is over since it holds `queuing`: one that
-    /// went on meanwhile would count as merged.
+    /// whose names it gives. The one place that says so, for the user alone, by [`Runs::merged`]: the merge that flow sees
+    /// by itself ends the task of a run, and frees no ticket. Its caller has seen that the run is over since it holds
+    /// `queuing`: one that went on meanwhile would count as merged.
     async fn mark_merged(
         &self,
         queuing: &Queuing<'_>,
@@ -892,7 +934,7 @@ impl<R: Runner> Runs<R> {
     }
 
     /// The run `name`, for the caller alone until it drops it. It waits for who has it.
-    pub async fn run(&self, name: &str) -> Option<Held<R>> {
+    pub async fn run(&self, name: &str) -> Option<Held<R, S, F>> {
         let run = Arc::clone(self.map().get(name)?);
 
         Some(run.lock_owned().await)
@@ -1095,8 +1137,8 @@ impl<R: Runner> Runs<R> {
     ///
     /// # Errors
     ///
-    /// When the run is at work, asks or is paused, or is in the queue after it ended, its worktree stays, or its folder
-    /// cannot be put away: it stays a run of flow.
+    /// When the run is not over, and is no ticket, its worktree stays, or its folder cannot be put away: it stays a run
+    /// of flow.
     pub async fn clean(&self, name: &str) -> Option<Result<PathBuf, RunError>> {
         // First, as `queue` and `restart`: no run takes its name, nor goes on in it, while it goes.
         let queuing = self.queuing.lock().await;
@@ -1145,12 +1187,12 @@ impl<R: Runner> Runs<R> {
     }
 
     /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, asks an agent
-    /// that stopped meanwhile for its report, sees each agent that ends, and tells its news, after what the maintainer knows
-    /// from `told`.
+    /// that stopped meanwhile for its report, sees each agent that ends, looks where its pull request is, and tells its
+    /// news, after what the user knows from `told`.
     fn watch(
         &self,
         name: &str,
-        run: &Shared<R>,
+        run: &Shared<R, S, F>,
         mut at_work: watch::Receiver<Option<R::Session>>,
         mut told: Mark,
     ) {
@@ -1159,11 +1201,13 @@ impl<R: Runner> Runs<R> {
 
         tokio::spawn(async move {
             let mut has_looked = act(&name, &run, true).await;
+            let mut ready = None;
 
             loop {
                 let session = at_work.borrow_and_update().clone();
 
-                tell(&name, &run, &mut told, &news).await;
+                let next_look = tell(&name, &run, &mut told, &mut ready, &news).await;
+
                 moved.notify_one();
 
                 let ended = async {
@@ -1192,6 +1236,9 @@ impl<R: Runner> Runs<R> {
                     () = tokio::time::sleep(AGAIN), if !has_looked => {
                         has_looked = act(&name, &run, false).await;
                     }
+                    () = until(next_look) => {
+                        has_looked = act(&name, &run, false).await;
+                    }
                 }
             }
         });
@@ -1210,7 +1257,7 @@ impl<R: Runner> Runs<R> {
         }
     }
 
-    fn all(&self) -> Vec<(String, Shared<R>)> {
+    fn all(&self) -> Vec<(String, Shared<R, S, F>)> {
         let runs = self.map();
 
         runs.iter()
@@ -1231,7 +1278,7 @@ impl<R: Runner> Runs<R> {
         self.apart.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn map(&self) -> MutexGuard<'_, BTreeMap<String, Shared<R>>> {
+    fn map(&self) -> MutexGuard<'_, BTreeMap<String, Shared<R, S, F>>> {
         // The map is whole at each step, whatever panicked.
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1279,7 +1326,11 @@ async fn wanted(file: &Path) -> Result<Option<u32>, RunError> {
 
 /// Has the run `name` look at its agent, when it is still there, and act before on its last report when it `is_new` to flow.
 /// What goes wrong is logged, as nobody asked for it. Says whether there is no need to look again.
-async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Run<R>>>, is_new: bool) -> bool {
+async fn act<R: Runner, S: SourceControl, F: Forge>(
+    name: &str,
+    run: &Weak<AsyncMutex<Run<R, S, F>>>,
+    is_new: bool,
+) -> bool {
     let Some(run) = run.upgrade() else {
         return true;
     };
@@ -1303,32 +1354,52 @@ async fn act<R: Runner>(name: &str, run: &Weak<AsyncMutex<Run<R>>>, is_new: bool
 /// Where a run is: its status, and the length of its journal, as it may ask twice.
 type Mark = (Status, usize);
 
-fn mark<R: Runner>(run: &Run<R>) -> Mark {
+fn mark<R: Runner, S: SourceControl, F: Forge>(run: &Run<R, S, F>) -> Mark {
     (run.status().clone(), run.entries().len())
 }
 
-/// Tells the news of the run `name` when it went on since `told`.
-async fn tell<R: Runner>(
+/// Tells the news of the run `name` when it went on since `told`. That it is ready is told once in a stay at its state,
+/// and again after a pause: `ready` is the length of its journal the last time, which grows only when the run leaves
+/// the state. Gives when to look at its pull request, `None` when there is nothing to look at.
+async fn tell<R: Runner, S: SourceControl, F: Forge>(
     name: &str,
-    run: &Weak<AsyncMutex<Run<R>>>,
+    run: &Weak<AsyncMutex<Run<R, S, F>>>,
     told: &mut Mark,
+    ready: &mut Option<usize>,
     news: &UnboundedSender<News>,
-) {
-    let Some(run) = run.upgrade() else {
-        return;
-    };
+) -> Option<tokio::time::Instant> {
+    let run = run.upgrade()?;
     // Free only between two steps of the run: it is not seen halfway.
     let run = run.lock().await;
+    let (now, next_look) = (mark(&run), run.next_look());
 
-    if mark(&run) == *told {
-        return;
+    if now == *told {
+        return next_look;
     }
 
-    *told = mark(&run);
+    // The last that they heard is then that it is paused.
+    if matches!(now.0, Status::Paused { .. }) {
+        *ready = None;
+    }
 
-    if let Some(last) = run.news(name) {
+    let is_ready = matches!(now.0, Status::Ready { .. });
+    let is_again = is_ready && ready.replace(now.1) == Some(now.1);
+
+    *told = now;
+
+    if let Some(last) = run.news(name).filter(|_| !is_again) {
         // With nobody to read it, flow stops.
         let _ = news.send(last);
+    }
+
+    next_look
+}
+
+/// Waits until `at`, for ever when it is `None`.
+async fn until(at: Option<tokio::time::Instant>) {
+    match at {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
     }
 }
 

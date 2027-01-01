@@ -1,5 +1,6 @@
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import { cn } from "cn";
+import { doneBy } from "#modules/workflows/helpers/done-by.ts";
 import { askedSize, type PlacedTask } from "#modules/workflows/helpers/workflow-layout.ts";
 import { m } from "#paraglide/messages.js";
 
@@ -28,7 +29,7 @@ export function AskedTaskView({ data }: NodeProps<AskedTaskNode>) {
           {m.workflows_asked_tag()}
         </span>
       </div>
-      <span className="truncate text-xs text-muted-foreground">{m.workflows_state_agent({ agent: task.agent })}</span>
+      <span className="truncate text-xs text-muted-foreground">{doneBy(task.agent)}</span>
     </div>
   );
 }

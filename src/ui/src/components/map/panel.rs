@@ -7,7 +7,8 @@ use nsh_core::prelude::*;
 
 use crate::theme::colour;
 
-/// The state `state` of `workflow`: its name; its task and its agent, with how the agent runs, or that it ends the run;
+/// The state `state` of `workflow`: its name; its task and its agent, with how the agent runs, or that flow
+/// does it, or that it ends the run;
 /// its ways out, in the order they are tried, each with its guard whole, or `otherwise`; and the tasks that its task
 /// may ask, with how many times and what each is for.
 pub(super) fn panel(workflow: &WorkflowDetail, state: &WorkflowState) -> View {
@@ -21,7 +22,8 @@ pub(super) fn panel(workflow: &WorkflowDetail, state: &WorkflowState) -> View {
         .find(|agent| Some(&agent.name) == state.agent.as_ref());
     let does = match (&state.task, &state.agent) {
         (Some(task), Some(agent)) => format!("Task {task}, agent {agent}"),
-        _ => "A run ends here.".to_owned(),
+        (Some(task), None) => format!("Task {task}, done by flow"),
+        (None, _) => "A run ends here.".to_owned(),
     };
 
     let ways = state.next.iter().map(|way| {

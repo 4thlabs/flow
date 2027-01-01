@@ -7,7 +7,7 @@ use flow_api::{Report, Status};
 
 use crate::workflow::QUESTION;
 
-/// A run that asks, is paused, or has ended.
+/// A run that asks, is paused, is ready to be merged, or has ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct News {
     /// The name of the run.
@@ -29,6 +29,9 @@ impl News {
             Status::Asking => "Give their answer with `runs_say`, in their own words.",
             Status::Paused { .. } => {
                 "`runs_say` gives their words to its agent, when it is still there, `runs_restart` starts its task again, or sends the run to another state with their words, and `runs_stop` stops the run. It keeps its place until then, and the queue waits for it."
+            }
+            Status::Ready { .. } => {
+                "The merge is theirs: flow sees it on its own, and the run goes on. `runs_restart` with a state of its workflow sends the run back instead, with their words, and `runs_stop` stops it."
             }
             Status::Ended => {
                 "Once they looked at its work, `runs_restart` with a state of its workflow sends it on, with their words, in its worktree, so in its pull request. Once they are done with it, `runs_clean` removes the worktree that flow made, and the run: it waits for them until then."
@@ -67,7 +70,13 @@ impl fmt::Display for News {
                     "is"
                 };
 
-                writeln!(f, "{run} ({subject}) {verb} {status}.\n")?;
+                // A link ends at a blank: a period would be a part of it.
+                let end = match status {
+                    Status::Ready { .. } => "",
+                    _ => ".",
+                };
+
+                writeln!(f, "{run} ({subject}) {verb} {status}{end}\n")?;
 
                 if let Some(report) = report {
                     writeln!(f, "Its last report: {}\n", report.summary)?;

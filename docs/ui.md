@@ -86,9 +86,10 @@ which fills the height and scrolls on its own.
     on `panel`;
   - at its bottom, over a line, in `quiet`: `Places`, then a box for each place, filled in `working` for each run that
     takes one, and `N of M`. Past 4 places, the boxes would not hold beside `Places`: `N of M` alone shows. A run at
-    work or paused takes a place, and a run that asks takes none: `Status::takes_place` says it, the same rule that the
-    engine follows. Nothing shows there until the UI knows the places. Then `Connection`, and a dot with `Live`, in
-    `working`, `Connecting…` before the stream answers, or `Not live`, in `attention`, with why below it, in full.
+    work or paused takes a place, and a run that asks or waits for its pull request takes none: `Status::takes_place`
+    says it, the same rule that the engine follows. Nothing shows there until the UI knows the places. Then
+    `Connection`, and a dot with `Live`, in `working`, `Connecting…` before the stream answers, or `Not live`, in
+    `attention`, with why below it, in full.
 - **The runs**: the search, then the runs of the repository checked. The search, `Find a run`, keeps the runs whose
   name, subject, title, repository or workflow holds its text, case ignored. The runs are in three groups, in this
   order. A group with no run is left out, and within a group the runs keep the order they come in. Once the stream is
@@ -97,8 +98,8 @@ which fills the height and scrolls on its own.
 
   | Group | Status |
   | --- | --- |
-  | Waits for you | `asking`, `paused` |
-  | Under way | `queued`, `working` |
+  | Waits for you | `asking`, `paused`, `ready` |
+  | Under way | `queued`, `working`, `waiting` |
   | Arrived | `ended`, `stopped` |
 
   Each run is a light row, nsh's `button`, in `pages/list/row.rs`, on no ground of its own, with no edge. First the
@@ -107,16 +108,16 @@ which fills the height and scrolls on its own.
 
   | Status | Mark |
   | --- | --- |
-  | `asking`, `paused` | a ring in `attention` |
+  | `asking`, `paused`, `ready` | a ring in `attention` |
   | `working` | a dot in `working` |
-  | `queued`, `ended`, `stopped` | a ring in `quiet` |
+  | `queued`, `waiting`, `ended`, `stopped` | a ring in `quiet` |
 
   Then what it is called, its title, else its subject, in bold. Below, in `quiet`, its name, and at the right for how
   long it is in its status, or, while it works, since it began the task of its state, from `since`: `now` under a
   minute, then `N min`, `N h` or `N d`, in whole units, counted again each minute. Then what it does, such as
-  `Asks you a question` or `Paused: <why>`, in `attention` for a run that waits, else in `quiet`. A screen reader
-  hears its name and what it does. A press opens the run: its row takes the ground `selected`, rounded, as the others
-  do under the pointer.
+  `Asks you a question`, `Paused: <why>` or `Ready to be merged: <link>`, in `attention` for a run that waits for the
+  user, else in `quiet`. A screen reader hears its name and what it does. A press opens the run: its row takes the
+  ground `selected`, rounded, as the others do under the pointer.
 - **The open run**: its heading, in `pages/run.rs`. First a small line in `quiet`, its repository and its subject, then
   its workflow, such as `4thlabs/flow #12, workflow review`. Then what the run is called, its title, else its subject,
   big and bold. Then what it does and for how long, as its row counts it, such as `Asks you a question, for 6 min`, in
@@ -253,10 +254,11 @@ it, and reads at once when the run is seen again.
 The tab `Story` shows the entries of the journal of the run, the newest first, each on a line of the story, a dot in
 `working` on a line in `line`.
 
-- **An entry**: who it is from, `You` for the user's words, else the agent as flow names it, and when, in `quiet`: its
-  hour, with its day when it is not today, and its year when it is not this year, in UTC, which it says, as nsh gives
-  the UI no local time. Under them, what it is: the task of a report and how it ended, or the agent that the user's
-  words went to, the state that a restart sent the run to, or a conversation lost.
+- **An entry**: who it is from, `You` for the user's words, `flow` for the report of a task that no agent does, else
+  the agent as flow names it, and when, in `quiet`: its hour, with its day when it is not today, and its year when it
+  is not this year, in UTC, which it says, as nsh gives the UI no local time. Under them, what it is: the task of a
+  report and how it ended, or the agent that the user's words went to, the state that a restart sent the run to, or a
+  conversation lost.
 - **Its text**: the summary of a report is Markdown, nsh-base's `text_view` in the look of `look.rs`, which loads
   nothing: an image is its alt text, and HTML shows as text. A press on a link of the web or of a mail, `http`, `https`
   or `mailto`, opens it outside the UI, and on any other does nothing. A `$` is a `$`, as an agent writes `$HOME` for a
@@ -426,9 +428,9 @@ map out again once the font is registered.
   long workflow, it scrolls sideways, from its left edge.
 - **The train is the run on the map**: a halo around the station of its state, 8 px beyond it on each side, in the
   tone of what the run does at 0.32 opacity. The tone is `working` while the run works, `attention` while it waits for
-  the user, asking or paused, and `quiet` otherwise. The station of the run takes the tone as its ground, its name in
-  `ground`. While the run works, the train rings: a ring in `working` at 0.5 opacity, whose sides grow 18 px beyond
-  the halo as it fades, in 1.8 s, over and over. When the state changes, it slides to the next station in 800 ms.
+  the user, asking, paused or ready, and `quiet` otherwise. The station of the run takes the tone as its ground, its
+  name in `ground`. While the run works, the train rings: a ring in `working` at 0.5 opacity, whose sides grow 18 px
+  beyond the halo as it fades, in 1.8 s, over and over. When the state changes, it slides to the next station in 800 ms.
 - **The stop of the task asked is lit** while the run works: a run says in `asked` the task that the agent of its state
   asked, until the answer. The stop of that task at the station of the run takes `working` as its ground and its
   edge, its name in `ground`, and its tie is a wire over the dotted line, in `working`, 4 px wide, dashed, whose dashes

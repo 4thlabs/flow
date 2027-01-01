@@ -219,18 +219,18 @@ async fn read(worktree: &Path, args: &[&str], limit: usize) -> Result<Read, GitE
 
 /// What a call of git gave.
 #[derive(Debug)]
-struct Ran {
+pub(crate) struct Ran {
     /// What it printed, up to the bytes that its caller reads.
-    read: Read,
+    pub(crate) read: Read,
     /// How it ended.
-    status: ExitStatus,
+    pub(crate) status: ExitStatus,
     /// Why it failed, when it did: what it said on its errors, or how it ended when it said nothing.
-    why: String,
+    pub(crate) why: String,
 }
 
 /// What git gives, whether it succeeds or not: what it prints, up to `limit` bytes, how it ended, and what it said on
 /// its errors. Past `limit`, it is stopped. It fails only when git cannot run, or does not end in time.
-async fn run(worktree: &Path, args: &[&str], limit: usize) -> Result<Ran, GitError> {
+pub(crate) async fn run(worktree: &Path, args: &[&str], limit: usize) -> Result<Ran, GitError> {
     let mut git = Command::new("git");
 
     // No call takes a lock that git may skip, such as the one of the index that `status` takes to refresh it: an agent
@@ -239,6 +239,8 @@ async fn run(worktree: &Path, args: &[&str], limit: usize) -> Result<Ran, GitErr
         .arg("-C")
         .arg(worktree)
         .args(args)
+        // Nobody is there to give a password: git fails at once, rather than wait for one.
+        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -310,7 +312,8 @@ async fn first(mut pipe: impl AsyncRead + Unpin, limit: usize) -> io::Result<Vec
     Ok(bytes)
 }
 
-fn failed(worktree: &Path, args: &[&str], why: &str) -> GitError {
+/// The error of a call of git in `worktree`, with what was asked of it.
+pub(crate) fn failed(worktree: &Path, args: &[&str], why: &str) -> GitError {
     let args = args.join(" ");
 
     GitError(format!("git {args} in {}: {why}", worktree.display()))

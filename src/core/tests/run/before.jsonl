@@ -1,0 +1,2 @@
+{"n":1,"from":"writer","at":"2027-01-01T15:01:18Z","report":{"task":"write","outcome":"done","head":"9ff311130a93ba73f08354000ead2c8fb55905c8","summary":"It is so.","points":[]}}
+{"n":2,"from":"reader","at":"2027-01-01T15:01:19Z","report":{"task":"read","outcome":"done","head":"9ff311130a93ba73f08354000ead2c8fb55905c8","summary":"It is so.","points":[{"kind":"finding","id":"F1","text":"x"}]}}
