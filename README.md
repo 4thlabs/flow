@@ -152,7 +152,9 @@ It is:
 | `queued` | it waits for a place |
 | `working` | an agent is at work |
 | `asking` | it waits for your answer, and leaves its place to another run |
-| `paused` | its agent stopped, or something failed. It keeps its place, and waits for you to write to its agent, restart it or stop it |
+| `waiting` | flow waits for the checks of its pull request, or for the review of a bot, with no agent and no place |
+| `ready` | flow has nothing left to do on its pull request, and says what the forge still asks: it waits for your merge, with no agent and no place |
+| `paused` | its agent stopped, or something failed. It keeps its place, except at a task that flow does on the forge, where no agent is, and waits for you to write to its agent, restart it or stop it |
 | `ended` | it went through its workflow, and waits for you, with no agent and no place, until you clean it. `runs_restart` with a state takes it again, in its worktree: its pull request goes on |
 | `stopped` | you stopped it |
 
