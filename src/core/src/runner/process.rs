@@ -138,7 +138,8 @@ struct State {
     at_rest: bool,
     /// What last went wrong, as its program says.
     failed: Option<String>,
-    /// What its program said when it had no conversation of the id that it was told to go on with.
+    /// What its program said, on its output or its errors, when it had no conversation of the id that it was told to go
+    /// on with.
     no_conversation: Option<String>,
     /// The end of what it wrote on its errors.
     stderr: Stderr,
@@ -485,12 +486,7 @@ impl Runner for Process {
 
         // On a resume, a start error says that the conversation is lost, and a new one takes its place: only when the
         // program says so. A timeout, or a server that did not start, costs no conversation.
-        let has_it = start.resume && {
-            let state = live.state();
-            let errors = state.stderr.tail();
-
-            state.no_conversation.is_none() && !dialect::of(live.cli).has_no_conversation(&errors)
-        };
+        let has_it = start.resume && live.state().no_conversation.is_none();
 
         match has_it {
             true => Err(RunnerError::NoAnswer(format!(
@@ -827,8 +823,21 @@ async fn lines(mut reader: impl AsyncBufRead + Unpin, mut each: impl FnMut(&[u8]
 async fn read_err(mut stderr: ChildStderr, live: Arc<Live>) {
     let mut read = vec![0; 8192];
 
+    let dialect = dialect::of(live.cli);
+
     while let Ok(count @ 1..) = stderr.read(&mut read).await {
-        live.state().stderr.push(&read[..count]);
+        let mut state = live.state();
+
+        state.stderr.push(&read[..count]);
+
+        // Kept now: the end of the agent takes its errors for why it ended, before its start may look at them.
+        if state.no_conversation.is_none() {
+            let tail = state.stderr.tail();
+
+            if dialect.has_no_conversation(&tail) {
+                state.no_conversation = Some(tail);
+            }
+        }
     }
 }
 

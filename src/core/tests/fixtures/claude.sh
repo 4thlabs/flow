@@ -6,6 +6,7 @@
 #
 # What it does else is in the modes of its model, such as `--model loud,child`:
 # - `gone`: a `--resume` ends at once, as Claude does for a conversation that it does not have;
+# - `lost`: as `gone`, but it says it on its errors alone, as Claude did before it wrote it in its `result`;
 # - `broken`: a `--resume` ends at once, with another error;
 # - `loud`: it writes much more than a pipe holds, on its output in a line too long to be read, and on its errors;
 # - `child`: it starts a `sleep` in the background, whose pid is in the file `child.pid`;
@@ -43,6 +44,11 @@ init() {
 
 if [ -n "$resume" ] && has gone; then
   printf '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["No conversation found with session ID: %s"],"startup_failure_reason":"resume_target_not_found"}\n' "$resume"
+  echo "No conversation found with session ID: $resume" >&2
+  exit 1
+fi
+
+if [ -n "$resume" ] && has lost; then
   echo "No conversation found with session ID: $resume" >&2
   exit 1
 fi

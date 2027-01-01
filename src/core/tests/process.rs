@@ -357,6 +357,17 @@ async fn a_start_that_fails_says_why() {
         "{error}"
     );
 
+    // Said on its errors alone: the end of the agent takes them for why it ended, and the sign stays.
+    let error = place
+        .start_again(&process, "4-write", "lost", "Write.", true)
+        .await
+        .expect_err("it has no such conversation");
+
+    assert!(
+        matches!(&error, RunnerError::Start(why) if why.contains("it exited with 1; it wrote: No conversation found")),
+        "{error}"
+    );
+
     let error = place
         .start(&process, "2-write", "mcp", "Write.")
         .await
