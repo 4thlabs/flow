@@ -8,15 +8,15 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use flow_api::{
-    By, Change, ConversationEntry, ConversationEvent, ConversationPart, Edited, EditedFile,
-    Outcome, Piece, Point, Report, Said,
+    By, Change, Changes, ConversationEntry, ConversationEvent, ConversationPart, Edited,
+    EditedFile, FileChange, Outcome, Piece, Point, Report, Said,
 };
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
 use flow_core::turns::Turn;
 use flow_core::workflow::{Loaded, list};
-use flow_core::{Journal, News, Reading, Run, Runner, Runs};
+use flow_core::{ChangesError, Journal, News, Reading, Run, Runner, Runs};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::sync::broadcast::Receiver;
@@ -5337,4 +5337,704 @@ async fn the_following_of_a_cleaned_run_ends() {
     let ended = tokio::time::timeout(Duration::from_secs(5), following.next()).await;
 
     assert!(ended.expect("it ends").is_none());
+}
+
+/// Commits every file of `worktree`, as it is.
+fn commit_all(worktree: &Path) {
+    git(worktree, &["add", "--all"]);
+    commit(worktree);
+}
+
+/// The changes of the run `name`, which reads them.
+async fn changes(runs: &Runs<Stage>, name: &str) -> Result<Changes, ChangesError> {
+    runs.changes_of(name).await.expect("it is there")
+}
+
+#[tokio::test]
+async fn the_changes_of_a_run_are_read_from_git_against_main() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+    let file = |name: &str| worktree.join(name);
+
+    fs::write(file("kept"), "a\nb\n").expect("it writes");
+    fs::write(file("gone"), "gone\n").expect("it writes");
+    fs::write(file("old"), "1\n2\n3\n4\n5\n6\n7\n8\n").expect("it writes");
+    commit_all(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let error = changes(&runs, &name).await.expect_err("it has no main");
+
+    assert!(matches!(error, ChangesError::NoMain(_)), "{error}");
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+
+    let base = git(&worktree, &["rev-parse", "HEAD"]);
+
+    fs::write(file("added"), "new\n").expect("it writes");
+    fs::remove_file(file("gone")).expect("it removes");
+    git(&worktree, &["mv", "old", "new"]);
+    fs::write(file("new"), "1\n2\n3\n4\n5\n6\n7\n8\n9\n").expect("it writes");
+    fs::write(file("binary"), b"\0\x01\x02").expect("it writes");
+    commit_all(&worktree);
+
+    let head = git(&worktree, &["rev-parse", "HEAD"]);
+
+    fs::write(file("kept"), "a\nc\n").expect("it writes");
+    fs::write(file("untracked"), "u\n").expect("it writes");
+
+    let changes = changes(&runs, &name).await.expect("it reads");
+    let files: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| {
+            let patch = file.patch.as_deref().map(|patch| patch.lines().last());
+
+            (
+                file.path.as_str(),
+                file.old_path.as_deref(),
+                file.change,
+                (file.added, file.removed),
+                file.binary,
+                patch.map(Option::unwrap_or_default),
+            )
+        })
+        .collect();
+
+    assert_eq!((changes.base, changes.head), (base, head));
+    assert_eq!(
+        files,
+        [
+            (
+                "added",
+                None,
+                FileChange::Added,
+                (1, 0),
+                false,
+                Some("+new")
+            ),
+            ("binary", None, FileChange::Added, (0, 0), true, None),
+            (
+                "gone",
+                None,
+                FileChange::Removed,
+                (0, 1),
+                false,
+                Some("-gone")
+            ),
+            (
+                "new",
+                Some("old"),
+                FileChange::Renamed,
+                (1, 0),
+                false,
+                Some("+9")
+            ),
+        ]
+    );
+    assert!(
+        changes.files[3]
+            .patch
+            .as_deref()
+            .is_some_and(|patch| patch.starts_with("diff --git a/old b/new\n")),
+        "{:?}",
+        changes.files[3].patch
+    );
+    assert_eq!(changes.uncommitted, ["kept", "untracked"]);
+    assert_eq!(changes.left_out, 0);
+}
+
+/// A remote that renamed its default branch leaves `origin/HEAD` naming a ref that is gone: `origin/main` is then the
+/// base, as when there is no `origin/HEAD`.
+#[tokio::test]
+async fn a_dangling_origin_head_falls_back_to_origin_main() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    git(
+        &worktree,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/gone",
+        ],
+    );
+
+    let base = git(&worktree, &["rev-parse", "HEAD"]);
+
+    fs::write(worktree.join("added"), "a\n").expect("it writes");
+    commit_all(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+    let paths: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| file.path.as_str())
+        .collect();
+
+    assert_eq!(changes.base, base);
+    assert_eq!(paths, ["added"]);
+}
+
+#[tokio::test]
+async fn a_large_file_is_folded_with_its_counts() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+
+    let lines: String = (0..2_001).map(|n| format!("{n}\n")).collect();
+
+    fs::write(worktree.join("large"), lines).expect("it writes");
+    fs::write(worktree.join("small"), "s\n").expect("it writes");
+    commit_all(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+    let folded: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.path.as_str(),
+                file.added,
+                file.binary,
+                file.patch.is_some(),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        folded,
+        [("large", 2_001, false, false), ("small", 1, false, true)]
+    );
+}
+
+#[tokio::test]
+async fn a_run_with_no_worktree_has_no_changes() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, opening).await.expect("it is there");
+    let error = changes(&runs, &name).await.expect_err("it has no worktree");
+
+    assert!(matches!(error, ChangesError::NoWorktree), "{error}");
+    assert!(runs.changes_of("flow-13").await.is_none());
+}
+
+#[tokio::test]
+async fn a_run_whose_worktree_is_gone_has_no_changes() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+
+    fs::remove_dir_all(place.path("worktree")).expect("it removes");
+
+    let error = changes(&runs, &name).await.expect_err("it is gone");
+
+    assert!(matches!(error, ChangesError::Gone(_)), "{error}");
+}
+
+#[tokio::test]
+async fn the_patches_of_one_answer_are_bounded() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+
+    // Each one under the bounds of a file, all of them over the 1 MiB of one answer.
+    let lines: String = (0..1_000).map(|n| format!("{n:059}\n")).collect();
+
+    for n in 0..20 {
+        fs::write(worktree.join(format!("{n:02}")), &lines).expect("it writes");
+    }
+
+    commit_all(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+    let with_patch = changes.files.iter().filter(|file| file.patch.is_some());
+    let bytes: usize = with_patch
+        .clone()
+        .filter_map(|file| file.patch.as_ref())
+        .map(String::len)
+        .sum();
+
+    assert_eq!(changes.files.len(), 20);
+    assert!(changes.files.iter().all(|file| file.added == 1_000));
+    assert_eq!(with_patch.count(), 17);
+    assert!(changes.files[17..].iter().all(|file| file.patch.is_none()));
+    assert!(bytes <= 1024 * 1024, "{bytes}");
+}
+
+/// The text of a file of too many lines to be shown, and over the 1 MiB of the patches of one answer.
+fn over_the_patches() -> String {
+    (0..3_000).map(|n| format!("{n:0399}\n")).collect()
+}
+
+/// The path of each file of `changes`, and whether it has its patch.
+fn with_patch(changes: &Changes) -> Vec<(&str, bool)> {
+    let files = changes.files.iter();
+
+    files
+        .map(|file| (file.path.as_str(), file.patch.is_some()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_file_folded_by_its_lines_spends_none_of_the_bytes_of_the_patches() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+
+    // First in the order of git.
+    fs::write(worktree.join("a lock"), over_the_patches()).expect("it writes");
+    fs::write(worktree.join("b"), "b\n").expect("it writes");
+    commit_all(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+    let patches: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.added, file.patch.is_some()))
+        .collect();
+
+    assert_eq!(patches, [("a lock", 3_000, false), ("b", 1, true)]);
+}
+
+/// The pathspec of a file that became a folder would leave out what is under it too: the file keeps its place in the
+/// read of the patch, and the large one before it still spends nothing of it.
+#[tokio::test]
+async fn a_file_that_became_a_folder_leaves_out_no_file_under_it() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+    let numbers: String = (0..3_000).map(|n| format!("{n}\n")).collect();
+
+    fs::write(worktree.join("data"), numbers).expect("it writes");
+    commit_all(&worktree);
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    fs::write(worktree.join("a lock"), over_the_patches()).expect("it writes");
+    fs::remove_file(worktree.join("data")).expect("it removes");
+    fs::create_dir(worktree.join("data")).expect("a folder");
+    fs::write(worktree.join("data/a.txt"), "a\n").expect("it writes");
+    commit_all(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+
+    assert_eq!(
+        with_patch(&changes),
+        [("a lock", false), ("data", false), ("data/a.txt", true)]
+    );
+}
+
+/// A worktree that is a folder below the top of its repository: git lists every path from the top, and each read names
+/// a file the same way, whatever the settings of git say.
+#[tokio::test]
+async fn the_changes_of_a_folder_of_a_repository_are_named_from_its_top() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    git(&worktree, &["config", "diff.relative", "true"]);
+    fs::create_dir(worktree.join("sub")).expect("a folder");
+    fs::write(worktree.join("a lock"), over_the_patches()).expect("it writes");
+    fs::write(worktree.join("sub/b"), "b\n").expect("it writes");
+    commit_all(&worktree);
+    fs::write(worktree.join("sub/b"), "changed again\n").expect("it writes");
+    fs::write(worktree.join("notes"), "notes\n").expect("it writes");
+
+    let runs = open(&place, &stage).await;
+    let opening = Opening {
+        worktree: Some(worktree.join("sub")),
+        ..place.opening()
+    };
+    let name = start(&runs, opening).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+
+    assert_eq!(with_patch(&changes), [("a lock", false), ("sub/b", true)]);
+    assert_eq!(changes.uncommitted, ["sub/b", "notes"]);
+}
+
+/// Each way to tell git to ignore the submodule `sub`: by the settings, here of its repository, and by the
+/// `.gitmodules` that the repository commits.
+const IGNORES: [&[&str]; 2] = [
+    &["config", "diff.ignoreSubmodules", "all"],
+    &[
+        "config",
+        "--file=.gitmodules",
+        "submodule.sub.ignore",
+        "all",
+    ],
+];
+
+/// Commits in `worktree` its submodule `sub` at the last commit of it.
+fn commit_submodule(worktree: &Path) {
+    let head = git(&worktree.join("sub"), &["rev-parse", "HEAD"]);
+    let entry = format!("160000,{head},sub");
+
+    git(worktree, &["update-index", "--add", "--cacheinfo", &entry]);
+    commit(worktree);
+}
+
+/// The worktree of `place`, whose main holds the submodule `sub`. `ignore`, one of [`IGNORES`], tells git to ignore it.
+fn with_submodule(place: &Place, ignore: &[&str]) -> PathBuf {
+    let worktree = place.path("worktree");
+
+    git(&worktree, &["init", "--quiet", "sub"]);
+    commit(&worktree.join("sub"));
+    fs::write(
+        worktree.join(".gitmodules"),
+        "[submodule \"sub\"]\n\tpath = sub\n\turl = ../sub\n",
+    )
+    .expect("it writes");
+    git(&worktree, ignore);
+    git(&worktree, &["add", ".gitmodules"]);
+    commit_submodule(&worktree);
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    worktree
+}
+
+#[tokio::test]
+async fn a_submodule_alone_is_a_change_whatever_is_told_to_ignore_it() {
+    for ignore in IGNORES {
+        let (place, stage) = (Place::new(), Stage::default());
+        let worktree = with_submodule(&place, ignore);
+
+        commit(&worktree.join("sub"));
+        commit_submodule(&worktree);
+
+        let runs = open(&place, &stage).await;
+        let name = start(&runs, place.opening()).await.expect("it starts");
+        let changes = changes(&runs, &name).await.expect("it reads");
+        let [file] = changes.files.as_slice() else {
+            panic!("{ignore:?}: {changes:?}");
+        };
+        let head = git(&worktree.join("sub"), &["rev-parse", "HEAD"]);
+        let patch = file.patch.as_deref().expect("a patch");
+
+        assert_eq!(
+            (file.path.as_str(), file.change, file.added, file.removed),
+            ("sub", FileChange::Changed, 1, 1)
+        );
+        assert!(
+            patch.ends_with(&format!("+Subproject commit {head}\n")),
+            "{patch}"
+        );
+        assert!(changes.uncommitted.is_empty(), "{changes:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_submodule_that_moved_in_no_commit_is_told_whatever_is_told_to_ignore_it() {
+    for ignore in IGNORES {
+        let (place, stage) = (Place::new(), Stage::default());
+        let worktree = with_submodule(&place, ignore);
+
+        commit(&worktree.join("sub"));
+
+        let runs = open(&place, &stage).await;
+        let name = start(&runs, place.opening()).await.expect("it starts");
+        let changes = changes(&runs, &name).await.expect("it reads");
+
+        assert_eq!(changes.uncommitted, ["sub"], "{ignore:?}");
+        assert!(changes.files.is_empty(), "{changes:?}");
+    }
+}
+
+/// Past the rename limit of git, the listing pairs no rename, while a read of the patch that leaves out a folded file
+/// would pair them: each file still shows its own patch.
+#[tokio::test]
+async fn a_patch_stays_with_its_file_past_the_rename_limit() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+    let write = |name: &str, text: &str| fs::write(worktree.join(name), text).expect("it writes");
+    let moved = |n: u32| -> String { (1..=20).map(|line| format!("f{n} line {line}\n")).collect() };
+
+    git(&worktree, &["config", "diff.renameLimit", "3"]);
+
+    for n in 1..=3 {
+        write(&format!("old{n}"), &moved(n));
+    }
+
+    write("z", "keep\n");
+    commit_all(&worktree);
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+
+    for n in 1..=3 {
+        fs::remove_file(worktree.join(format!("old{n}"))).expect("it removes");
+        write(&format!("new{n}"), &format!("{}f{n} line 21\n", moved(n)));
+    }
+
+    write(
+        "big",
+        &(0..2_500).map(|n| format!("{n}\n")).collect::<String>(),
+    );
+    write("z", "changed\n");
+    commit_all(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+    let files: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| {
+            let patch = file.patch.as_deref();
+
+            (
+                file.path.as_str(),
+                file.change,
+                patch.and_then(|patch| patch.lines().next()),
+                patch.and_then(|patch| patch.lines().last()),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        files,
+        [
+            ("big", FileChange::Added, None, None),
+            (
+                "new1",
+                FileChange::Added,
+                Some("diff --git a/new1 b/new1"),
+                Some("+f1 line 21")
+            ),
+            (
+                "new2",
+                FileChange::Added,
+                Some("diff --git a/new2 b/new2"),
+                Some("+f2 line 21")
+            ),
+            (
+                "new3",
+                FileChange::Added,
+                Some("diff --git a/new3 b/new3"),
+                Some("+f3 line 21")
+            ),
+            (
+                "old1",
+                FileChange::Removed,
+                Some("diff --git a/old1 b/old1"),
+                Some("-f1 line 20")
+            ),
+            (
+                "old2",
+                FileChange::Removed,
+                Some("diff --git a/old2 b/old2"),
+                Some("-f2 line 20")
+            ),
+            (
+                "old3",
+                FileChange::Removed,
+                Some("diff --git a/old3 b/old3"),
+                Some("-f3 line 20")
+            ),
+            (
+                "z",
+                FileChange::Changed,
+                Some("diff --git a/z b/z"),
+                Some("+changed")
+            ),
+        ]
+    );
+}
+
+/// Past the rename limit of git, a read of the patch that leaves out the folded files pairs a rename that the listing
+/// does not, and is cut before any file gets its patch: the patch is read again, and each file gets its own.
+#[tokio::test]
+async fn a_patch_stays_with_its_file_when_the_read_is_cut_past_the_rename_limit() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+    let write = |name: &str, text: &str| fs::write(worktree.join(name), text).expect("it writes");
+    let lines =
+        |n: usize, line: &dyn Fn(usize) -> String| -> String { (1..=n).map(line).collect() };
+    let old = lines(20, &|n| format!("line {n}\n"));
+
+    git(&worktree, &["config", "diff.renameLimit", "2"]);
+    write("old", &old);
+    write("gone", &lines(3_000, &|n| format!("{n}\n")));
+    commit_all(&worktree);
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+    fs::remove_file(worktree.join("old")).expect("it removes");
+    fs::remove_file(worktree.join("gone")).expect("it removes");
+    write("new", &format!("{old}one more\n"));
+    write("added2", &lines(3_000, &|n| format!("a{n}\n")));
+    // Over the 1 MiB of the patches of one answer, in few lines: the read is cut inside it.
+    write(
+        "zbig",
+        &lines(100, &|_| format!("{}\n", "x".repeat(12_000))),
+    );
+    commit_all(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+    let files: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| {
+            let patch = file.patch.as_deref();
+
+            (
+                file.path.as_str(),
+                patch.and_then(|patch| patch.lines().next()),
+                patch.and_then(|patch| patch.lines().last()),
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        files,
+        [
+            ("added2", None, None),
+            ("gone", None, None),
+            ("new", Some("diff --git a/new b/new"), Some("+one more")),
+            ("old", Some("diff --git a/old b/old"), Some("-line 20")),
+            ("zbig", None, None),
+        ]
+    );
+}
+
+/// Each file whose patch is unusual is followed by a file whose patch is known: each one keeps its own.
+#[tokio::test]
+async fn each_file_keeps_its_own_patch() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let worktree = place.path("worktree");
+    let write = |name: &str, text: &str| fs::write(worktree.join(name), text).expect("it writes");
+    let cases = ["1", "2", "3", "4", "5", "6"];
+
+    write("1-mode", "m\n");
+    write("6-link", "l\n");
+
+    for case in cases {
+        write(&format!("{case}-z"), "z\n");
+    }
+
+    commit_all(&worktree);
+    git(
+        &worktree,
+        &["update-ref", "refs/remotes/origin/main", "HEAD"],
+    );
+
+    let head = git(&worktree, &["rev-parse", "HEAD"]);
+
+    write("2-empty", "");
+    write("3 space", "s\n");
+    write("4\nline", "n\n");
+
+    for case in cases {
+        write(&format!("{case}-z"), &format!("z\n{case}\n"));
+    }
+
+    git(&worktree, &["add", "--all"]);
+    git(&worktree, &["update-index", "--chmod=+x", "1-mode"]);
+    git(
+        &worktree,
+        &[
+            "update-index",
+            "--add",
+            "--cacheinfo",
+            &format!("160000,{head},5-sub"),
+        ],
+    );
+
+    // A file that becomes a link: git gives it as a removal, then an addition.
+    let target = git(&worktree, &["hash-object", "-w", "--path=6-link", "6-z"]);
+
+    git(
+        &worktree,
+        &[
+            "update-index",
+            "--cacheinfo",
+            &format!("120000,{target},6-link"),
+        ],
+    );
+    commit(&worktree);
+
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let changes = changes(&runs, &name).await.expect("it reads");
+    let files: Vec<_> = changes
+        .files
+        .iter()
+        .map(|file| {
+            let patch = file.patch.as_deref().expect("a patch");
+
+            (
+                file.path.as_str(),
+                file.change,
+                (file.added, file.removed),
+                patch.matches("diff --git ").count(),
+                patch.lines().last().expect("a line"),
+            )
+        })
+        .collect();
+    let subproject = format!("+Subproject commit {head}");
+
+    assert_eq!(
+        files,
+        [
+            ("1-mode", FileChange::Changed, (0, 0), 1, "new mode 100755"),
+            ("1-z", FileChange::Changed, (1, 0), 1, "+1"),
+            (
+                "2-empty",
+                FileChange::Added,
+                (0, 0),
+                1,
+                "index 0000000..e69de29"
+            ),
+            ("2-z", FileChange::Changed, (1, 0), 1, "+2"),
+            ("3 space", FileChange::Added, (1, 0), 1, "+s"),
+            ("3-z", FileChange::Changed, (1, 0), 1, "+3"),
+            ("4\nline", FileChange::Added, (1, 0), 1, "+n"),
+            ("4-z", FileChange::Changed, (1, 0), 1, "+4"),
+            ("5-sub", FileChange::Added, (1, 0), 1, subproject.as_str()),
+            ("5-z", FileChange::Changed, (1, 0), 1, "+5"),
+            ("6-link", FileChange::Changed, (2, 1), 2, "+6"),
+            ("6-z", FileChange::Changed, (1, 0), 1, "+6"),
+        ]
+    );
 }

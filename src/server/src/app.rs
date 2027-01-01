@@ -111,6 +111,7 @@ pub(crate) fn router(app: App, origins: Vec<String>) -> anyhow::Result<Router> {
         .only(["Runs", "Workflows"])?
         .without([
             "runs_events",
+            "runs_changes",
             "runs_conversations",
             "runs_conversation",
             "runs_back",

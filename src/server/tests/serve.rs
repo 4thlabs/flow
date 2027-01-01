@@ -901,6 +901,19 @@ async fn the_runs_are_read_while_a_run_waits_for_the_turn_of_its_agent() {
     assert_eq!(shown.run.status, Status::Working, "the start is no pause");
     assert!(!calls().contains("--text=Read."), "the run still waits");
 
+    // The changes are read without the run too. A 409, not a 404: the run is in the list.
+    let changes = tokio::time::timeout(unheld, ui.runs().changes("flow-12".to_owned())).await;
+    let refused = changes
+        .expect("it does not wait for the run")
+        .expect_err("its repository has no main");
+    let unknown = ui.runs().changes("flow-13".to_owned()).await;
+
+    assert_eq!(refused.status(), Some(http::StatusCode::CONFLICT));
+    assert_eq!(
+        unknown.expect_err("no such run").status(),
+        Some(http::StatusCode::NOT_FOUND)
+    );
+
     let kept = kept(&place, "flow-12");
 
     assert_eq!(
@@ -1949,8 +1962,8 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
         }
     }
 
-    // The routes of `Runs`, with the four of the conversations, and the theme.
-    assert_eq!(runs, 17);
+    // The routes of `Runs`, with the four of the conversations, the changes, and the theme.
+    assert_eq!(runs, 18);
 
     // With no `[ui]`, flow opens one address only.
     assert_eq!(flow.listening(), 1);

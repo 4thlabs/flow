@@ -1,13 +1,13 @@
 //! What the maintainer does.
 
 use flow_api::{
-    Change, Conversation, ConversationPart, JournalPart, NewRun, Parallel, Run as RunView,
+    Change, Changes, Conversation, ConversationPart, JournalPart, NewRun, Parallel, Run as RunView,
     RunDetail, RunsServer,
 };
 use flow_core::channel::ChannelError;
 use flow_core::run::{Opening, RunError};
 use flow_core::runner::RunnerError;
-use flow_core::{Brief, Channel, OpeningError, Reading, Subject, Title};
+use flow_core::{Brief, ChangesError, Channel, OpeningError, Reading, Subject, Title};
 use futures_util::{StreamExt, stream};
 use http::StatusCode;
 use quoll::{Error, Events, Response, Result};
@@ -104,6 +104,22 @@ impl RunsServer for App {
         points: Vec<String>,
     ) -> Result<Response<JournalPart>> {
         self.journal_part(&name, true, from, to, &points).await
+    }
+
+    async fn changes(&self, _: &User, name: String) -> Result<Response<Changes>> {
+        // It says why, as `refused` does. A 409, not a 404: the UI takes a 404 for a run that left the list.
+        let refused = |error: ChangesError| {
+            let status = match error {
+                ChangesError::Git(_) => StatusCode::INTERNAL_SERVER_ERROR,
+                _ => StatusCode::CONFLICT,
+            };
+
+            Error::new(status, error.to_string())
+        };
+        let changes = self.runs.changes_of(&name).await;
+        let changes = changes.ok_or_else(|| no_run(&name))?.map_err(refused)?;
+
+        Ok(Response::new(changes))
     }
 
     async fn say(&self, _: &User, name: String, words: String) -> Result<Response<RunView>> {

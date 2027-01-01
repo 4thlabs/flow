@@ -1,5 +1,6 @@
 //! The engine of flow: the workflows, their guards and the journal, what runs the agents, and the runs.
 
+mod changes;
 pub mod channel;
 mod check;
 pub mod conversation;
@@ -16,6 +17,7 @@ pub mod theme;
 pub mod turns;
 pub mod workflow;
 
+pub use changes::ChangesError;
 pub use channel::Channel;
 pub use check::{CheckError, Checked, Refused, check};
 pub use conversation::{Following, Reading};
