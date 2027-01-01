@@ -804,6 +804,49 @@ async fn a_run_that_is_ready_is_told_once() {
     news.try_recv().expect_err("it was told once");
 }
 
+/// The last that the user heard is that it is paused.
+#[tokio::test]
+async fn a_run_that_is_ready_after_a_pause_is_told_again() {
+    let (place, stage, outside) = (place(), Stage::default(), Outside::new());
+    let (tell, mut news) = unbounded_channel();
+    let runs = runs(&place, &stage, &outside, tell, 9).await;
+    let (name, held) = runs.queue(place.opening()).await.expect("it is queued");
+
+    drop(held);
+    runs.launch().await;
+    outside.is(PullStatus::Ready);
+    act(&runs, &place, &name, "write").await;
+    outside.hears(PUBLISH).await;
+    becomes(&runs, &name, &Status::Waiting).await;
+    pass(MINUTE).await;
+    becomes(&runs, &name, &ready()).await;
+    assert_eq!(news.recv().await.expect("it is ready").status, ready());
+
+    outside.set(|world| world.status = Err(ForgeError::Refused("no token".to_owned())));
+    pass(MINUTE * 5).await;
+    becomes(&runs, &name, &paused("no token")).await;
+    assert_eq!(
+        news.recv().await.expect("a pause").status,
+        paused("no token")
+    );
+
+    outside.is(PullStatus::Ready);
+    drop(
+        runs.restart(&name, None, None)
+            .await
+            .expect("it is there")
+            .expect("it restarts"),
+    );
+    becomes(&runs, &name, &ready()).await;
+
+    let told = tokio::time::timeout(PATIENCE, news.recv()).await;
+
+    assert_eq!(
+        told.expect("it is told").expect("it is ready").status,
+        ready()
+    );
+}
+
 #[tokio::test]
 async fn a_run_that_waits_leaves_its_place_and_goes_back_to_the_queue() {
     let (place, stage, outside) = (place(), Stage::default(), Outside::new());

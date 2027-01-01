@@ -58,9 +58,11 @@ async fn share(worktree: &Path, branch: &str) -> Result<(String, bool), SourceEr
         )));
     }
 
-    git::fetch(worktree)
-        .await
-        .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+    // A forge may delete the branch once it is merged: what the clone keeps of it would have the next push refused.
+    let fetch = ["fetch", "--quiet", "--prune", "origin"];
+
+    ask(worktree, &fetch, SourceError::NoAnswer).await?;
+    refuse_merges(worktree, &base).await?;
     rebase(worktree, &base).await?;
 
     let pushed = push(worktree, branch).await?;
@@ -97,6 +99,22 @@ async fn default_branch(worktree: &Path) -> Result<String, SourceError> {
 
         SourceError::Refused(why)
     })
+}
+
+/// Refuses a branch with a merge commit that `base` does not have: a rebase drops it, with the work that it holds, such
+/// as how a conflict was resolved.
+async fn refuse_merges(worktree: &Path, base: &str) -> Result<(), SourceError> {
+    let range = format!("origin/{base}..HEAD");
+    let args = ["rev-list", "--merges", &range];
+    let merges = ask(worktree, &args, SourceError::Refused).await?;
+
+    match merges.is_empty() {
+        true => Ok(()),
+        false => Err(SourceError::Refused(format!(
+            "the branch has merge commits, which a rebase drops with the work that they hold:\n{merges}\nPut its work \
+             on `origin/{base}` with a rebase, with no merge commit."
+        ))),
+    }
 }
 
 /// Puts the work on `base`, as `origin` has it. One that fails is aborted.

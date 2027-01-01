@@ -1358,8 +1358,9 @@ fn mark<R: Runner, S: SourceControl, F: Forge>(run: &Run<R, S, F>) -> Mark {
     (run.status().clone(), run.entries().len())
 }
 
-/// Tells the news of the run `name` when it went on since `told`. That it is ready is told once in a stay at its state:
-/// `ready` is the length of its journal the last time, which grows only when the run leaves the state. Gives when to look
+/// Tells the news of the run `name` when it went on since `told`. That it is ready is told once in a stay at its state,
+/// and again after a pause: `ready` is the length of its journal the last time, which grows only when the run leaves the
+/// state. Gives when to look
 /// at its pull request, `None` when there is nothing to look at.
 async fn tell<R: Runner, S: SourceControl, F: Forge>(
     name: &str,
@@ -1375,6 +1376,11 @@ async fn tell<R: Runner, S: SourceControl, F: Forge>(
 
     if now == *told {
         return next_look;
+    }
+
+    // The last that they heard is then that it is paused.
+    if matches!(now.0, Status::Paused { .. }) {
+        *ready = None;
     }
 
     let is_ready = matches!(now.0, Status::Ready { .. });

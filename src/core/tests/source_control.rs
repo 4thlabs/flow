@@ -294,3 +294,84 @@ async fn a_worktree_on_no_branch_or_on_the_default_one_is_refused() {
         "first"
     );
 }
+
+/// A rebase drops a merge commit: the agent does it, and nothing of its work is lost.
+#[tokio::test]
+async fn a_merge_commit_is_refused() {
+    let advice = "Put its work on `origin/main` with a rebase, with no merge commit.";
+
+    // What the merge needed is in its commit alone.
+    let place = Place::new();
+    let work = place.path("work");
+
+    place.commit("work", "work.txt", "work");
+    place.move_base("other.txt", "second");
+    git(&work, &["fetch", "--quiet", "origin"]);
+    git(
+        &work,
+        &["merge", "--quiet", "--no-commit", "--no-ff", "origin/main"],
+    );
+    place.commit("work", "adapted.txt", "adapted");
+
+    let head = place.head();
+
+    assert!(place.refusal().await.contains(advice));
+    place.assert_is_as_before(&head);
+    assert!(work.join("adapted.txt").exists());
+
+    // So is how a conflict was resolved.
+    let place = Place::new();
+    let work = place.path("work");
+
+    place.commit("work", "shared.txt", "ours");
+    place.move_base("shared.txt", "theirs");
+    git(&work, &["fetch", "--quiet", "origin"]);
+    git(
+        &work,
+        &[
+            "merge",
+            "--quiet",
+            "--no-commit",
+            "--strategy=ours",
+            "origin/main",
+        ],
+    );
+    place.commit("work", "shared.txt", "both");
+
+    let head = place.head();
+
+    assert!(place.refusal().await.contains(advice));
+    place.assert_is_as_before(&head);
+
+    // A merge of the default branch is not one of the work.
+    let place = Place::new();
+    let other = place.path("other");
+
+    place.commit("work", "work.txt", "work");
+    git(&other, &["checkout", "--quiet", "-b", "side"]);
+    place.commit("other", "side.txt", "side");
+    git(&other, &["checkout", "--quiet", "main"]);
+    git(&other, &["merge", "--quiet", "--no-ff", "side"]);
+    git(&other, &["push", "--quiet", "origin", "HEAD:main"]);
+    assert_eq!(place.bring().await, Ok(place.up_to_date(true)));
+}
+
+#[tokio::test]
+async fn a_branch_that_origin_deleted_is_pushed_again() {
+    let place = Place::new();
+
+    place.commit("work", "work.txt", "work");
+    assert_eq!(place.bring().await, Ok(place.up_to_date(true)));
+
+    // As a forge does once the pull request is merged.
+    let origin = place.path("origin");
+
+    git(
+        &origin,
+        &["update-ref", "refs/heads/main", "refs/heads/work"],
+    );
+    git(&origin, &["branch", "--quiet", "-D", "work"]);
+    place.commit("work", "more.txt", "more");
+    assert_eq!(place.bring().await, Ok(place.up_to_date(true)));
+    assert_eq!(place.pushed(), place.head());
+}
