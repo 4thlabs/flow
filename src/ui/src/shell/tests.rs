@@ -1,6 +1,6 @@
 //! The shell on made-up runs, on nsh's headless engine.
 
-use flow_api::{Colour, Parallel, Run, Status, Theme};
+use flow_api::{Colour, Parallel, Run, Status, Theme, WorkflowSummary};
 use nsh_core::prelude::*;
 use nsh_testing::{Headless, WAIT};
 
@@ -698,5 +698,171 @@ fn the_places_and_the_stream_are_at_the_bottom_of_the_side_bar() -> Result<(), S
     assert!(top("text:Repositories")? < top("text:Places")?);
     assert!(top("text:Places")? < top("text:Connection")?);
     assert!(top("text:Connection")? > px(880.0));
+    Ok(())
+}
+
+/// Three made-up workflows: two with what they are for, and one that flow refuses.
+fn listed() -> Vec<WorkflowSummary> {
+    let workflow = |name: &str, description: Option<&str>, refused: Option<&str>| WorkflowSummary {
+        name: name.to_owned(),
+        description: description.map(str::to_owned),
+        refused: refused.map(str::to_owned),
+        figures: None,
+    };
+
+    vec![
+        workflow("fast", Some("One review, for a small change."), None),
+        workflow("team", Some("A lead splits the work."), None),
+        workflow("broken", None, Some("workflow.toml: no state `end`")),
+    ]
+}
+
+#[test]
+fn the_menu_opens_the_workflows_in_the_place_of_the_runs_and_the_run_open() -> Result<(), String> {
+    let theme = Theme::default();
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Workflows]")?;
+    app.press("role:tab[Workflows]")?;
+    app.wait_for("text:One review, for a small change.")?;
+
+    // The content column goes: no search, no runs, no run open.
+    assert!(app.screen().selected("role:tab[Workflows]")?);
+    assert!(!app.shows("Waits for you"));
+    assert!(!app.shows("Open a run to see it here."));
+    assert_eq!(
+        shown(&app, &["Workflows", "fast", "team", "broken"]),
+        ["Workflows", "Workflows", "fast", "team", "broken"]
+    );
+    assert_eq!(
+        app.screen()
+            .span_style("text:workflow.toml: no state `end`")?
+            .color
+            .0,
+        packed(theme.attention)
+    );
+    assert_eq!(
+        app.screen()
+            .span_style("text:A lead splits the work.")?
+            .color
+            .0,
+        packed(theme.quiet)
+    );
+
+    // And comes back with the runs.
+    app.press(RUNS)?;
+    app.wait_for("text:Waits for you")?;
+
+    assert_eq!(columns(&app), [true, true, true]);
+    Ok(())
+}
+
+#[test]
+fn the_workflows_say_when_flow_did_not_list_them() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            feed: Feed::Live,
+            listed: Some(listed()),
+            refuses_first: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Workflows]")?;
+    app.press("role:tab[Workflows]")?;
+    app.wait_until("why the workflows are not read", WAIT, |screen| {
+        screen
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("The workflows could not be read: "))
+    })?;
+
+    assert!(!app.shows("fast"));
+    Ok(())
+}
+
+#[test]
+fn the_workflows_are_read_once_the_stream_is_live() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Workflows]")?;
+    app.press("role:tab[Workflows]")?;
+    app.wait_for("text:The workflows are read once the stream is live.")?;
+
+    assert!(!app.shows("fast"));
+    Ok(())
+}
+
+#[test]
+fn on_a_narrow_window_a_section_shows_alone_and_menu_goes_back() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Menu")?;
+    app.press("text:Menu")?;
+    app.wait_for("role:tab[Workflows]")?;
+    app.press("role:tab[Workflows]")?;
+    app.wait_for("text:One review, for a small change.")?;
+
+    assert!(!app.shows("flow"));
+    assert!(!app.shows("Find a run"));
+
+    app.press("role:button[Menu]")?;
+    app.wait_for("role:tab[Workflows]")?;
+
+    assert!(app.shows("flow"));
+    assert!(!app.shows("One review, for a small change."));
+
+    app.press(RUNS)?;
+    app.wait_for("text:Waits for you")?;
+
+    assert_eq!(columns(&app), [false, true, false]);
+    Ok(())
+}
+
+#[test]
+fn on_a_narrow_window_an_arrow_in_the_menu_opens_the_next_section() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Menu")?;
+    app.press("text:Menu")?;
+    app.wait_for(RUNS)?;
+    // Tab goes to the menu, at the entry open.
+    app.press_key("tab")?;
+    app.press_key("down")?;
+    app.wait_for("text:One review, for a small change.")?;
+
+    assert!(!app.shows("flow"));
+    assert!(app.shows("Menu"));
     Ok(())
 }

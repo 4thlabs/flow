@@ -168,7 +168,7 @@ fn is_refused(error: &quoll::Error) -> bool {
 }
 
 /// An error as the UI shows it: the status and the detail of a problem, or what went wrong.
-fn said(error: &quoll::Error) -> String {
+pub(crate) fn said(error: &quoll::Error) -> String {
     let detail = error.detail().and_then(|problem| problem.detail());
 
     match (error.status(), detail) {

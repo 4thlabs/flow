@@ -36,5 +36,10 @@ nsh-engine = { version = "0.12.0", default-features = false }
 # The headless tests: they press, type and read what is on the screen.
 nsh-testing = { version = "0.12.0", default-features = false }
 
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The made-up flow of the scene: the routes of the workflows, served in the process with no port.
+flow-api = { path = "../api", default-features = false, features = ["client", "server"] }
+quoll = { workspace = true, features = ["client", "in-process"] }
+
 [lints]
 workspace = true

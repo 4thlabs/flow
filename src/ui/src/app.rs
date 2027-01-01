@@ -4,12 +4,14 @@ use flow_api::{ApiClient, Theme};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
+use crate::act::Caller;
 use crate::shell::shell;
 use crate::{address, clock, fonts, live, pages, token};
 
 /// The UI's root: the window `main`, drawn with the fonts of flow. A page that was not launched with its client asks
 /// for the token first. Until flow answers, the shell is drawn with the theme of flow-api, and its line says why; once
-/// it has, with the theme of flow, on the runs that the stream feeds.
+/// it has, with the theme of flow, on the runs that the stream feeds, and its parts call flow with the caller of the
+/// context, `use_context::<Caller>()`: none before flow has answered.
 #[component]
 pub fn App() -> impl IntoElement {
     provide_context(Theme::default());
@@ -43,6 +45,7 @@ fn root() -> impl IntoElement {
             Some(Connected { api, theme, .. }) => untracked(move || {
                 // What the region makes, the task that follows the runs among them, ends with it.
                 provide_context(theme);
+                provide_context(Caller::here(api.clone()));
                 live::follow(api);
                 shell()
             })

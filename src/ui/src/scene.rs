@@ -1,9 +1,13 @@
 //! What the tests give the UI: made-up runs and workflows, and a scene that draws the shell on them, as the stream
 //! would give them.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use flow_api::{
-    Colour, Parallel, Run, Status, Theme, WorkflowAsk, WorkflowDetail, WorkflowState, WorkflowTask,
-    WorkflowTransition,
+    Api, ApiClient, Colour, Page, PageServices, Parallel, Run, Status, Theme, WorkflowAsk,
+    WorkflowDetail, WorkflowState, WorkflowSummary, WorkflowTask, WorkflowTransition,
+    WorkflowsServer,
 };
 use nsh_base::button;
 use nsh_core::element::{AnyValue, NoEvent, PropError, PropSpec, Props, Slot, TsTypes};
@@ -11,7 +15,9 @@ use nsh_core::platform::{Idiom, Os};
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root_with};
+use quoll::{Authenticate, Bearer, Error, Response, client, server};
 
+use crate::act::Caller;
 use crate::components::map;
 use crate::fonts;
 use crate::shell::shell;
@@ -193,6 +199,11 @@ pub(crate) struct SceneProps {
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
     pub(crate) fonts: bool,
+    /// What flow lists of its workflows, for the page of the workflows. Given, the client calls a made-up flow that
+    /// serves them alone, by the routes of `Workflows`; else an address where nothing answers.
+    pub(crate) listed: Option<Vec<WorkflowSummary>>,
+    /// Whether the made-up flow refuses the first call that lists them.
+    pub(crate) refuses_first: bool,
 }
 
 /// Props that only the test sets, from Rust: no JS sees the scene.
@@ -219,7 +230,9 @@ impl Props for SceneProps {
 }
 
 /// The shell, drawn with the theme of flow, on what the test gives the store, or the map of a workflow alone; and the
-/// buttons that change the runs and register the fonts, when the test asks for them.
+/// buttons that change the runs and register the fonts, when the test asks for them. Its client calls the made-up flow
+/// of the workflows listed, where any other route is not found, else an address where nothing answers: a call fails
+/// then as when flow cannot be reached.
 pub(crate) struct Scene;
 
 impl Component for Scene {
@@ -228,6 +241,14 @@ impl Component for Scene {
 
     fn view(props: SceneProps, _: Scope<NoEvent>) -> impl IntoElement {
         provide_context(Theme::default());
+        provide_context(Caller::here(props.listed.map_or_else(
+            || {
+                client::builder()
+                    .build::<Api>("http://127.0.0.1:9")
+                    .expect("an address")
+            },
+            |listed| listing(listed, props.refuses_first),
+        )));
 
         let content = if let Some(workflow) = props.alone {
             map(&workflow, || None).into_element()
@@ -279,6 +300,58 @@ impl Component for Scene {
             .children(register)
             .into_element()
     }
+}
+
+/// The made-up flow of a scene: it lists the workflows it is given, once it has refused to while `refusing` holds, and
+/// shows none of them.
+#[derive(Debug, Clone)]
+struct Listed {
+    workflows: Vec<WorkflowSummary>,
+    refusing: Arc<AtomicBool>,
+}
+
+/// The routes of `Workflows` take the token with no need of it: any token is the user's.
+impl Authenticate<Bearer> for Listed {
+    type Caller = ();
+
+    async fn authenticate(&self, _: String) -> quoll::Result<()> {
+        Ok(())
+    }
+}
+
+impl WorkflowsServer for Listed {
+    async fn list(&self, _: Option<&()>) -> quoll::Result<Response<Vec<WorkflowSummary>>> {
+        if self.refusing.swap(false, Ordering::SeqCst) {
+            return Err(Error::internal("the workflows cannot be read yet"));
+        }
+
+        Ok(Response::new(self.workflows.clone()))
+    }
+
+    async fn show(
+        &self,
+        _: Option<&()>,
+        workflow: String,
+    ) -> quoll::Result<Response<WorkflowDetail>> {
+        Err(Error::not_found(format!("no workflow {workflow:?} here")))
+    }
+}
+
+/// The client of a made-up flow that lists `workflows`, after it refuses the first call when it `refuses_first`, by the
+/// routes of `Page`, served in the process with no port: the client keeps it.
+fn listing(workflows: Vec<WorkflowSummary>, refuses_first: bool) -> ApiClient {
+    let served = server::builder()
+        .in_process(Page::router(PageServices {
+            workflows: Listed {
+                workflows,
+                refusing: Arc::new(AtomicBool::new(refuses_first)),
+            },
+        }))
+        .expect("a runtime for the made-up flow");
+
+    client::builder()
+        .build::<Api>(&served)
+        .expect("a client of the made-up flow")
 }
 
 /// The engine's settings for the scene with `props`, in a window `width` wide and as high as the mock-up: 1440 is the

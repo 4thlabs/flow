@@ -1,5 +1,6 @@
 //! The shell of the UI, with no logic of a page: nsh's split view, whose three columns are the side bar, the runs and
-//! the open run. On a compact window it shows one column at a time, and a button goes from one to the next.
+//! the open run, or two, the side bar and the page of another section. On a compact window it shows one column at a
+//! time, and a button goes from one to the next.
 
 use nsh_base::{ColumnVisibility, nav_page, nav_stack, split_view};
 use nsh_core::element::NavStack;
@@ -8,7 +9,7 @@ use nsh_core::prelude::*;
 
 use crate::components::search;
 use crate::look;
-use crate::pages::{Section, list, run, side};
+use crate::pages::{Section, list, run, side, workflows};
 use crate::runs::holds;
 use crate::store;
 use crate::theme::colour;
@@ -45,6 +46,20 @@ pub(crate) fn shell() -> impl IntoElement {
     // A column of the split view is given once: a section with no column of its own between the side bar and the
     // detail leaves it out, so the view is made again as the section changes.
     dynamic(move || {
+        let shown = section.get();
+        // On a compact window, the way back from the detail: to the runs from the run open, else to the side bar.
+        let back = move || match shown {
+            Section::Runs => {
+                look::way("Runs").on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn))
+            }
+            Section::Workflows => {
+                look::way("Menu").on_press(move |_: &()| column.set(ColumnVisibility::All))
+            }
+        };
+        let detail = match shown {
+            Section::Runs => run().into_element(),
+            Section::Workflows => workflows().into_element(),
+        };
         let columns = split_view()
             .flex_1()
             .sidebar_width(px(SIDEBAR))
@@ -71,14 +86,11 @@ pub(crate) fn shell() -> impl IntoElement {
                     .pt(px(20.0))
                     .pb(px(28.0))
                     .gap(px(12.0))
-                    .child(when(compact, move || {
-                        look::way("Runs")
-                            .on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn))
-                    }))
-                    .child(run()),
+                    .child(when(compact, back))
+                    .child(detail),
             ));
 
-        match section.get() {
+        match shown {
             Section::Runs => columns.content(page(
                 "runs",
                 colour(|theme| theme.ground),
@@ -96,6 +108,7 @@ pub(crate) fn shell() -> impl IntoElement {
                     .child(search(typed))
                     .child(list(typed, repo, column)),
             )),
+            Section::Workflows => columns,
         }
     })
 }

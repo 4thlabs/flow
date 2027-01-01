@@ -46,15 +46,16 @@ tried, and why it does not fit.
 ## The frame
 
 The frame is nsh's `split_view`, in three columns: the side bar, about 224 points wide, the runs, about 300, and the
-open run, which takes the rest. Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height
-and scrolls on its own.
+open run, which takes the rest. While another section than `Runs` is open, it has two: the side bar, and the page of
+the section as its detail, with no column between them. Each column is a `nav_stack` of one `nav_page`, with no header,
+which fills the height and scrolls on its own.
 
 - **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
   - the mark `flow`;
-  - the menu, nsh's `tabs`, upright: an entry for each section of the page, which opens it. The section open is the
-    shell's own, and the column of the runs shows while it is `Runs`. `Runs` is the only one for now, with a badge in
-    `attention`: how many runs wait for the user, whatever the repository chosen, while there are. An entry says its
-    name in `quiet`, and once open, in `text`, on `selected`;
+  - the menu, nsh's `tabs`, upright: an entry for each section of the page, which opens it, `Runs`, then
+    `Workflows`. The section open is the shell's own, and the column of the runs shows while it is `Runs`. `Runs` has
+    a badge in `attention`: how many runs wait for the user, whatever the repository chosen, while there are. An entry
+    says its name in `quiet`, and once open, in `text`, on `selected`;
   - `Repositories`, nsh's `radio_group`, upright: `All`, then each repository of the runs with its number of runs, in
     the order of what shows of them. A repository shows by the last part of its name, such as `flow` for `4thlabs/flow`,
     unless another one of the runs ends with the same, and then both by their whole names. The one checked is the
@@ -103,18 +104,24 @@ and scrolls on its own.
 - **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow. It is
   made again only when the workflow of the open run changes or another run opens. The map of a workflow alone, with no
   run, is the same component, with no train.
+- **The workflows**, `pages/workflows.rs`: the title `Workflows`, then each workflow that flow lists, in rows over a
+  line: its name in bold, then what it is for, in `quiet`, then why flow refuses it, in full, in `attention`, when it
+  does. The page reads `GET /workflows` through the client as it opens, while the stream is live, and again each time
+  the stream is live again. Before flow answers, it says so in `quiet`, and when the read fails, why, in `attention`.
+  Starting a run of a workflow is not here yet.
 - **On a compact window**, narrower than 600 points, as nsh's `horizontal_size_class` says, the split view shows one
   column at a time, and the menu does not push the runs down. The shell keeps which one, and tells it to the split view
   by its `column_visibility`: the runs first. A press on a run shows the open run alone, and a button `Runs`, at its
-  top, goes back to the runs. A button `Menu`, at the top of the runs, shows the side bar, where a press on an entry of
-  the menu opens its section and shows it. nsh's tab sends its press for the entry already open too, which is the way
-  back to the runs, and for the entry that an arrow key moves the focus to, with nothing to tell the two apart: an
-  arrow key in the menu opens the next section, as a tab opens its panel, and the button `Menu` is the way back. A
-  radio has no press of its own, and checks as an arrow key moves the focus: checking a repository keeps the side bar.
-  nsh shows the way back on iOS alone: elsewhere it is the app's.
+  top, goes back to the runs. A button `Menu`, at the top of the runs, and at the top of the page of another section,
+  which shows alone, shows the side bar, where a press on an entry of the menu opens its section and shows it. nsh's tab
+  sends its press for the entry already open too, which is the way back to the runs, and for the entry that an arrow key
+  moves the focus to, with nothing to tell the two apart: an arrow key in the menu opens the next section, as a tab
+  opens its panel, and the button `Menu` is the way back. A radio has no press of its own, and checks as an arrow key
+  moves the focus: checking a repository keeps the side bar. nsh shows the way back on iOS alone: elsewhere it is the
+  app's.
 - **On a regular window**, the shell gives the split view `automatic`: off iOS it shows every column, and on iOS it
   follows what the user shows. iOS was not tried. A column of the split view is given once, so the shell makes it
-  again as the section changes: a section with no column between the side bar and the detail will leave it out.
+  again as the section changes: a section with no column between the side bar and the detail leaves it out.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
 
 ## The token and the stream
@@ -234,7 +241,8 @@ src/ui/
   fonts/              Overpass and Overpass Mono, and their licence
   src/lib.rs          the crate: its modules, and the components that nsh describes
   src/app.rs          the root: the theme, the fonts, the clock, and the window `main`, which shows the page of the
-                      token, or the shell once flow has answered
+                      token, or the shell once flow has answered, with the caller of its parts
+  src/act.rs          what the parts call flow with, beside the stream: the client
   src/address.rs      where the UI calls flow: the client a window was launched with, `FLOW_URL`, or its page
   src/token.rs        the token, in nsh's storage, and why it was refused
   src/live.rs         what feeds the store: the call that waits for flow, then the stream of the runs, and the
@@ -244,7 +252,7 @@ src/ui/
                       a compact window
   src/pages/          the panes, one file each: `side.rs`, the side bar, with its places and its state of the stream
                       in `side/`; `list.rs`, the runs in their groups, with the row of a run in `list/`;
-                      `run.rs`, the open run;
+                      `run.rs`, the open run; `workflows.rs`, the workflows;
                       `token.rs`, the page that asks for the token
   src/components/     what two places share: the search, and the map of a workflow
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
@@ -260,7 +268,8 @@ src/ui/
                       through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name
   src/fonts.rs        the fonts, registered as the UI starts
-  src/scene.rs        what the tests mount: made-up runs and workflows, and the shell on them, or a map alone
+  src/scene.rs        what the tests mount: made-up runs and workflows, a made-up flow, and the shell on them, or a
+                      map alone
 ```
 
 Where a new part goes:
@@ -289,9 +298,11 @@ cargo test -p flow-ui
 shell. Given changes of the runs, it draws a button `Change the runs` too, which gives them to the store as the stream
 would, the next one at each press. Given a workflow `alone`, it draws its map in place of the shell. Given `fonts`, it
 draws a button `Register the fonts`, which registers the fonts of the UI as the app does at its start. The made-up
-workflows are `scene::workflow`, which the made-up runs follow, and `scene::row`, states in a row. `scene::start`
-mounts it in a page of a browser, as high as the mock-up, 960, and as wide as the test says: 1440 for the mock-up, 480
-for a phone. The test presses, types and reads what is on the screen. Every made-up run comes from the one function
+workflows are `scene::workflow`, which the made-up runs follow, and `scene::row`, states in a row. Its client calls a
+made-up flow of the workflows that the test gives it to list, served in the process with no port, which can refuse the
+first call, else an address where nothing answers. `scene::start` mounts it in a page of a browser, as high as the
+mock-up, 960, and as wide as the test says: 1440 for the mock-up, 480 for a phone. The test presses, types and reads
+what is on the screen. Every made-up run comes from the one function
 `scene::run`. `tests/app.rs` mounts the root itself, with no flow to call.
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and

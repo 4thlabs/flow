@@ -4,13 +4,12 @@
 mod map;
 
 use flow_api::{Run, Theme};
-use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
-use crate::clock;
 use crate::runs::{Group, age, called, doing};
 use crate::store;
 use crate::theme::colour;
+use crate::{clock, look};
 
 /// The open run, or what to do while none is open.
 pub(crate) fn run() -> impl IntoElement {
@@ -52,13 +51,7 @@ fn heading(run: &Run) -> impl IntoElement {
                 .text_size(px(14.0))
                 .text_color(colour(|theme| theme.quiet)),
         )
-        .child(
-            text(called(run).to_owned())
-                .mt(px(4.0))
-                .text_size(px(27.0))
-                .line_height(LineHeight::Multiple(1.2))
-                .font_weight(FontWeight::EXTRA_BOLD),
-        )
+        .child(look::title(called(run).to_owned()).mt(px(4.0)))
         .child(
             text(now)
                 .mt(px(6.0))

@@ -1,7 +1,8 @@
 //! The look of nsh-base's components in flow, each written once from the theme: nsh gives them none. A part takes its
-//! buttons, its rows, its entries of a menu, its options and its dots from here, and only lays them out.
+//! titles, its buttons, its rows, its entries of a menu, its options and its dots from here, and only lays them out.
 
 use nsh_base::{ButtonElement, RadioElement, TabElement, button, radio, tab};
+use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use crate::theme::colour;
@@ -11,6 +12,14 @@ const CORNER: f32 = 10.0;
 
 /// The height of what takes a press, which a finger reaches.
 const PRESS: f32 = 44.0;
+
+/// The title of a page, or of the run open: `words`, big and bold.
+pub(crate) fn title(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(27.0))
+        .line_height(LineHeight::Multiple(1.2))
+        .font_weight(FontWeight::EXTRA_BOLD)
+}
 
 /// The button that goes to another column of a compact window: `label`, in `working`, on no ground of its own, at the
 /// start of its line.

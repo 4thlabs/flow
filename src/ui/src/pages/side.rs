@@ -22,16 +22,19 @@ use stream::stream;
 pub(crate) enum Section {
     /// The runs, and the open one.
     Runs,
+    /// The workflows that flow lists.
+    Workflows,
 }
 
 impl Section {
     /// The sections, in the order of the menu.
-    const ALL: [Self; 1] = [Self::Runs];
+    const ALL: [Self; 2] = [Self::Runs, Self::Workflows];
 
     /// The name of its entry.
     fn name(self) -> &'static str {
         match self {
             Self::Runs => "Runs",
+            Self::Workflows => "Workflows",
         }
     }
 
@@ -39,12 +42,21 @@ impl Section {
     fn waits(self) -> usize {
         match self {
             Self::Runs => waiting(&store::runs()),
+            Self::Workflows => 0,
+        }
+    }
+
+    /// The column that shows it alone on a compact window: the runs, or its page, as the detail.
+    fn column(self) -> ColumnVisibility {
+        match self {
+            Self::Runs => ColumnVisibility::DoubleColumn,
+            Self::Workflows => ColumnVisibility::DetailOnly,
         }
     }
 }
 
 /// The side bar, which opens a section in `section` and checks the repository that filters the runs in `repo`. On a
-/// compact window, where it shows alone in `column`, a press on an entry of the menu shows the runs.
+/// compact window, where it shows alone in `column`, a press on an entry of the menu shows its section.
 pub(crate) fn side(
     section: Signal<Section>,
     repo: Signal<Option<String>>,
@@ -104,7 +116,7 @@ fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl Into
                 })
                 .on_press(move |_: &()| {
                     section.set(shown);
-                    column.set(ColumnVisibility::DoubleColumn);
+                    column.set(shown.column());
                 })
                 .child(when(move || waits() > 0, move || look::badge(waits))),
         )
