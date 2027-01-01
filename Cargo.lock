@@ -976,10 +976,12 @@ dependencies = [
 name = "flow-core"
 version = "0.1.0"
 dependencies = [
+ "axum",
  "cel",
  "flow-api",
  "flow-test",
  "jiff",
+ "quoll",
  "serde",
  "serde_json",
  "tempfile",

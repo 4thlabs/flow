@@ -1,0 +1,167 @@
+//! [`Git`], the source control that flow knows.
+
+use std::path::Path;
+
+use super::{SourceControl, SourceError, UpToDate};
+use crate::git::{self, GitError, Ran, failed, run};
+use crate::tail::tail;
+
+/// git, whose remote is `origin`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Git;
+
+/// The most that flow reads of what a call of git prints here. Past it, git is stopped, and a rebase or a push would be
+/// cut halfway: none prints as much, even for many files.
+const PRINTED: usize = 8 * 1024 * 1024;
+
+impl SourceControl for Git {
+    async fn bring_up_to_date(&self, worktree: &Path) -> Result<UpToDate, SourceError> {
+        // An agent may have left the worktree in the middle of a rebase, which is then on no branch.
+        let branch = git::branch(worktree)
+            .await
+            .map_err(|GitError(why)| SourceError::Refused(why))?;
+        let remote = ask(
+            worktree,
+            &["remote", "get-url", "origin"],
+            SourceError::Refused,
+        )
+        .await?;
+        let base = default_branch(worktree).await?;
+
+        if branch == base {
+            return Err(SourceError::Refused(format!(
+                "{} is on `{base}`, the default branch of origin, which flow never pushes: the work needs a branch of \
+                 its own",
+                worktree.display()
+            )));
+        }
+
+        git::fetch(worktree)
+            .await
+            .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+        rebase(worktree, &base).await?;
+
+        let pushed = push(worktree, &branch).await?;
+
+        Ok(UpToDate {
+            remote: remote.trim().to_owned(),
+            branch,
+            base,
+            pushed,
+        })
+    }
+}
+
+/// The default branch of `origin`, which origin says: what a clone keeps of it may be old.
+async fn default_branch(worktree: &Path) -> Result<String, SourceError> {
+    let args = ["ls-remote", "--symref", "origin", "HEAD"];
+    let said = ask(worktree, &args, SourceError::NoAnswer).await?;
+    let base = said.lines().find_map(|line| {
+        line.strip_prefix("ref: refs/heads/")?
+            .strip_suffix("\tHEAD")
+    });
+
+    base.map(str::to_owned).ok_or_else(|| {
+        let GitError(why) = failed(worktree, &args, "origin has no default branch");
+
+        SourceError::Refused(why)
+    })
+}
+
+/// Puts the work on `base`, as `origin` has it. One that fails is aborted.
+async fn rebase(worktree: &Path, base: &str) -> Result<(), SourceError> {
+    let onto = format!("origin/{base}");
+    let args = ["rebase", &onto];
+    let GitError(why) = match call(worktree, &args).await {
+        Ok(output) if output.status.success() => return Ok(()),
+        Ok(output) => failed(worktree, &args, &message(&output)),
+        Err(error) => error,
+    };
+
+    // It fails when no rebase began, as with changes in no commit: what counts is that the worktree is on its branch.
+    let _ = call(worktree, &["rebase", "--abort"]).await;
+
+    let left = match git::branch(worktree).await {
+        Ok(_) => "No rebase is under way: the branch is as it was before this one.".to_owned(),
+        Err(GitError(why)) => format!("The rebase could not be aborted: {why}"),
+    };
+
+    Err(SourceError::Refused(format!("{why}\n\n{left}")))
+}
+
+/// Pushes `branch`, unless `origin` has it as it is. Work that someone else pushed on it is never lost: git refuses.
+async fn push(worktree: &Path, branch: &str) -> Result<bool, SourceError> {
+    let tracking = format!("refs/remotes/origin/{branch}");
+    let theirs = call(worktree, &["rev-parse", "--verify", "--quiet", &tracking])
+        .await
+        .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+    let ours = ask(worktree, &["rev-parse", "HEAD"], SourceError::Refused).await?;
+
+    if theirs.read.bytes == ours.as_bytes() {
+        return Ok(false);
+    }
+
+    let args = [
+        "push",
+        "--force-with-lease",
+        "--force-if-includes",
+        "origin",
+        branch,
+    ];
+    let output = call(worktree, &args)
+        .await
+        .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+
+    if output.status.success() {
+        return Ok(true);
+    }
+
+    let GitError(why) = failed(worktree, &args, &message(&output));
+
+    // 1 is a push that was rejected, and 128 a remote that git cannot reach.
+    Err(match output.status.code() {
+        Some(1) => SourceError::Refused(why),
+        _ => SourceError::NoAnswer(why),
+    })
+}
+
+/// What git prints, as it is, or what `error` makes of its message when it fails.
+async fn ask(
+    worktree: &Path,
+    args: &[&str],
+    error: fn(String) -> SourceError,
+) -> Result<String, SourceError> {
+    let output = call(worktree, args)
+        .await
+        .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+
+    if !output.status.success() {
+        let GitError(why) = failed(worktree, args, &message(&output));
+
+        return Err(error(why));
+    }
+
+    Ok(String::from_utf8_lossy(&output.read.bytes).into_owned())
+}
+
+/// What a call of git gives, whether it succeeds or not. One that printed more than flow reads was stopped: it is an
+/// error, whatever it did.
+async fn call(worktree: &Path, args: &[&str]) -> Result<Ran, GitError> {
+    let ran = run(worktree, args, PRINTED).await?;
+
+    match ran.read.cut {
+        true => Err(failed(
+            worktree,
+            args,
+            &format!("it printed more than {PRINTED} bytes"),
+        )),
+        false => Ok(ran),
+    }
+}
+
+/// The end of all that git printed, its errors last: it tells the conflicts of a rebase on its standard output.
+fn message(ran: &Ran) -> String {
+    let printed = String::from_utf8_lossy(&ran.read.bytes);
+
+    tail(format!("{}\n{}", printed.trim(), ran.why).trim()).to_owned()
+}
