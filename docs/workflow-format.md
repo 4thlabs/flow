@@ -21,8 +21,11 @@ state, task or guard.
    and the agent mends it. Beyond its form, flow checks what only it knows, such as `head`, the worktree's `HEAD`, and
    its points against the kinds that the workflow declares: see "The kinds of points". The rest is the workflow's, in
    the rules of its kinds: see "The rules of a point".
-6. **flow knows no forge.** A push, a pull request, the wait for its CI and a merge are tasks of a workflow, or the
-   maintainer's: an agent does them, and its report says what it found.
+6. **flow manages the pull request itself, behind the trait `Forge`**, as it reaches the agents through `Runner`: it
+   pushes, opens or updates the pull request, waits for its CI and for the review of a bot, answers the threads, and
+   waits for the merge, which stays the user's: flow never merges. The engine, the contract, the workflows, the prompts
+   and the UI name no forge: only an implementation of the trait knows one. A workflow may still give its pull request
+   to an agent, as a task like another. See "The forge".
 7. **Only an agent asks a question**, with a `needs_decision` report to the maintainer, or a `needs_answer` report to
    another task of its workflow. flow writes none: it passes the question, and the answer to the agent. See "The
    maintainer" and "A question to another task".
@@ -326,9 +329,10 @@ What the maintainer said: {{all.maintainer}}
 ```
 
 - Between `{{` and `}}` is a CEL expression, with the same names and `let` as the guards. A new value is a new `let`, with no Rust.
-- `run` holds what only flow knows: `repo`, `subject` (the short name of the run), `brief` (what the maintainer asks),
-  `worktree`, `branch`, `head`, `scratch` (a new folder), `language` (the maintainer's), `stateless` and `earlier`.
-  Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
+- `run` holds what only flow knows: `repo` (the repository, as "The run" writes it), `subject` (the short name of the
+  run), `brief` (what the maintainer asks), `worktree`, `branch`, `head`, `scratch` (a new folder), `language` (the
+  maintainer's), `stateless` and `earlier`. Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a
+  guard and in a `let`.
 - **`run.earlier` names the earlier runs of the same repository and subject**, oldest first, the cleaned ones too, as
   `task_journal` and `runs_journal` take them: a run of the list by its name, a cleaned one by its folder in
   `cleaned/`. It is `[]` for the first run of a subject. flow finds them when it puts the run in the queue, and keeps
@@ -371,10 +375,12 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
-- **The title of a terminal ends with the name of its conversation**, such as `4thlabs/flow #12 write (3-write)`: by it,
-  with `orca terminal list`, flow finds the agent that a cut start left, among the terminals whose process runs. The
-  title given when the terminal is made stays when the agent sets its own. A tab that the maintainer renamed is not
-  found.
+- **The title of a terminal is `<repo> <subject> <task> (<conversation>)`**, such as `4thlabs/flow #12 write (3-write)`,
+  on any forge, and ends with the name of its conversation: by it, with `orca terminal list`, flow finds the agent that
+  a cut start left, among the terminals whose process runs. The title given when the terminal is made stays when the
+  agent sets its own. A tab that the maintainer renamed is not found.
+- **A repository is found among the projects of Orca by its id**: `github:<owner>/<name>` on GitHub, and
+  `git:<host>/<path>` on another forge. On Azure DevOps, flow drops the `_git/` that the id holds: still to try in Orca.
 - **An agent is known by its process**, the `incarnationId` of Orca. When an agent crashed, Orca may open a shell at its
   place, with the same tab and the same `ptyId`: flow sees that its agent has ended, and types nothing there. A handle
   that Orca no longer knows is looked for again by this process. When the machine of Orca restarts, the agents
@@ -405,6 +411,63 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
 - **The maintainer opens each repository once in Claude Code**, to trust it: its worktrees are then trusted too. Else the
   agent does not start, and flow says what its terminal asks.
 
+## The forge
+
+flow reaches a forge only through the trait `Forge`, in `src/core/src/forge.rs`, as it reaches the agents through
+`Runner`. Its three implementations are `forge/github.rs`, `forge/forgejo.rs` and `forge/azure.rs`, for GitHub, Forgejo
+and Azure DevOps, as `runner/orca.rs` is the one of `Runner`. A forge is `Clone + Send + Sync + 'static`, and its
+functions are native async. Only an implementation knows its forge: the engine, the contract, the workflows, the
+prompts and the UI name none. A workflow has flow do the work of its pull request in a forge task, a task with no agent.
+
+- **`repo(remote)` gives `Repo { host, path }`**, from the URL of the remote `origin` of the worktree. `path` is what
+  the API of the forge names: `owner/name` on GitHub and Forgejo, `organization/project/name` on Azure DevOps, whose
+  remote holds `_git/`, or `ssh.dev.azure.com:v3/` over SSH. Only the implementation knows the shape.
+- **`publish(repo, branch, base, title, description)` gives `PullRequest { number, url }`**: it finds the open pull
+  request of the branch and updates its title and its description, or opens one.
+- **`look(repo, pull request)` gives a `Look`**: `state`, open, merged or closed; `head`, the commit that the forge
+  sees; `strict`, whether the forge wants the branch up to date with its base before the merge; `checks`, each with its
+  name, pending, passed or failed, whether it is required, its link, and its job when the forge runs it itself;
+  `threads`, each with its id, whether it is resolved, and its comments, each with its author and its body; and
+  `pending`, the reviews asked of a bot and not given on the head.
+- **`log_tail(repo, job, lines)` gives the end of the log of a job that the forge runs.** A status of an outside CI has
+  only its link.
+- **`answer(repo, pull request, thread, text)` posts the text in the thread, and resolves it** where the forge can.
+  Where it cannot, it only posts: the engine never knows which.
+
+**Push, behind and conflict are not the forge's: they are git's**, the same for the three, in `src/core/src/git.rs`.
+flow fetches, finds a conflict with `git merge-tree --write-tree`, finds a branch behind its base with
+`git merge-base --is-ancestor`, rebases, and pushes with `git push --force-with-lease`. git pushes with the credentials
+that it has already, the user's helper or SSH key, as an agent pushes: flow gives git no token.
+
+- **The forge of a repository is the host of its remote.** `github.com` is GitHub, and `dev.azure.com`, with the
+  `ssh.dev.azure.com` of its SSH remotes, is Azure DevOps. Any other host needs `[forges."<host>"]` in the settings,
+  with `kind`, `github`, `forgejo` or `azure`, and `api` when its API is not at the usual place of that kind, as on a
+  server of GitHub Enterprise. So one flow runs the repositories of several forges, such as GitHub and a Forgejo of the
+  user's own: see the settings in "The tools".
+- **Each host names its token with `token_env`**, the variable of the environment that holds it, never the token: the
+  settings hold no secret, as they hold only the hash of flow's own token. flow reads it when a forge task starts. An
+  unknown host, or a variable that the environment lacks, pauses the run then, with a reason that names the host.
+- **The token stays out of the journal, the logs and the prompts.** The client sends it in a header marked sensitive,
+  which no log shows. An error of the forge says its status and its message, never the request, and no value of `run`
+  holds the token. It is against a mistake only: an agent can run any command, and could read the environment of the
+  user, as decision 11 says of flow's token.
+- **Each client is a quoll contract with `#[server(none)]`**, with only the routes that flow needs: flow reaches each
+  forge by its HTTP API, and runs no program of it, such as `gh` or `az`.
+
+A call to a forge fails in four ways:
+
+| Error | When | What the run does |
+| --- | --- | --- |
+| `Refused` | a 401 or a 403 | pauses, with a reason that names the token of its host |
+| `Limited { until }` | a rate limit | waits until then, with no pause |
+| `Unreachable` | no answer, or a 5xx after the retries of quoll | tries again at the next look, and never pauses |
+| `Other` | any other failure | pauses, with the message of the forge |
+
+A thing that is not found is an answer where it may be absent, as a pull request not opened yet, and else `Other`.
+
+The tests of the engine have a made-up forge, in `src/core/tests/fixtures/`, as they have a made-up runner. `flow test`
+and the simulation call no forge: they draw the reports of a forge task, as they draw those of an agent.
+
 ## The run
 
 A run takes one piece of work through a workflow, in a worktree for it alone. Who starts the run gives it two texts,
@@ -420,6 +483,12 @@ and a third one if they want:
   It is left out when there is none, and the lists then show the subject. Who starts the run gives it: flow asks no
   forge for it. `run.json` keeps it, and a run written before titles has none, and still opens. No prompt and no guard
   reads it.
+
+Its repository is written as Orca knows it: `owner/name`, or `organization/project/name` on Azure DevOps, with its host
+first, as `forge.example.com/owner/name`, when two forges have a repository of that path. The name of the run takes
+its last segment, as `flow-12` for the subject `#12` of `owner/flow`. An issue is `#12`, or `owner/name#12` in another
+repository. On Azure DevOps, a work item is `#12` alone: its number is unique in the organization, so it needs no
+repository.
 
 It has a folder of its own:
 
@@ -487,6 +556,13 @@ origins   = []           # the pages of other origins that may call the routes o
 [ui]                     # a second address, for the UI alone: left out, flow opens none
 listen = "0.0.0.0:4171"
 hosts  = ["flow.example.com"]
+
+[forges."github.com"]    # a forge that its host names: only its token
+token_env = "GITHUB_TOKEN" # the variable of the environment that holds the token, never the token
+
+[forges."forge.example.com"] # a host that says nothing of its forge
+kind      = "forgejo"    # github, forgejo or azure
+token_env = "FORGE_TOKEN"
 ```
 
 Each tool is a route of the contract, in `src/api/src/api.rs`. There are two paths:
@@ -635,9 +711,10 @@ a browser, and needs no route.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
 - **It is removed when the maintainer cleans the run**, with `runs_clean`, without force. Until then, a run that ended
   waits for them, with no agent and no place: its pull request may go on, and a run sent to a state after its end goes
-  on in its worktree. flow does not guess from git, nor from the forge, whether the maintainer is done with it. One with
-  changes in no commit stays, and so does the run: `runs_clean` says why, and is called again once they are in a
-  commit. Its branch goes only when it is merged. After `runs_stop`, all stays, until `runs_clean` too.
+  on in its worktree. A run whose last task is a forge task does not end there: it waits for the merge of its pull
+  request, as "The forge" says. Of any other run, flow does not guess from git, nor from the forge, whether the user is
+  done with it. One with changes in no commit stays, and so does the run: `runs_clean` says why, and is called again
+  once they are in a commit. Its branch goes only when it is merged. After `runs_stop`, all stays, until `runs_clean` too.
 - **A cleaned run leaves every list**: `runs_join`, `runs_list` and the page. Its folder, with its journal, goes to
   `cleaned/`, in the folder of the runs, where flow does not look for runs. `runs_journal` still reads it, by the name
   of its folder there. A new run of its subject never takes its name, which is the one of its branch: Orca keeps a
