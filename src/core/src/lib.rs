@@ -14,6 +14,7 @@ pub mod runner;
 mod runs;
 pub mod subject;
 pub mod theme;
+mod tickets;
 pub mod turns;
 pub mod workflow;
 

@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime};
 
 pub use flow_api::Status;
-use flow_api::{Change, Conversation, Outcome, Report, RunDetail};
+use flow_api::{Change, Conversation, NewRun, Outcome, Report, RunDetail};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
@@ -74,7 +74,7 @@ struct Holding {
 struct Told {
     changes: broadcast::Sender<Change>,
     name: String,
-    view: Arc<Mutex<RunDetail>>,
+    view: Arc<Mutex<Shown>>,
     talks: Arc<Mutex<Talks>>,
 }
 
@@ -84,6 +84,14 @@ pub(crate) struct Talks {
     /// Each conversation that it began, in order, as [`Run::conversations`] gives them, with the worktree where the
     /// program of its agent keeps it: the run may have forgotten it since, and the file is still there.
     pub(crate) conversations: Vec<(Conversation, Option<PathBuf>)>,
+}
+
+/// What [`crate::Runs`] reads of a run without its lock.
+#[derive(Debug)]
+pub(crate) struct Shown {
+    pub(crate) detail: RunDetail,
+    /// When it was put in the queue, and the run as it was given, while it is a ticket, as [`Run::is_ticket`] says.
+    pub(crate) ticket: Option<(SystemTime, NewRun)>,
 }
 
 /// What a run works on.
@@ -157,6 +165,22 @@ impl From<Stored> for Opening {
     }
 }
 
+impl From<&Opening> for NewRun {
+    fn from(opening: &Opening) -> Self {
+        Self {
+            workflow: opening.workflow.clone(),
+            repo: opening.repo.clone(),
+            subject: opening.subject.to_string(),
+            title: opening.title.as_ref().map(ToString::to_string),
+            brief: opening.brief.to_string(),
+            worktree: opening
+                .worktree
+                .as_ref()
+                .map(|path| path.display().to_string()),
+        }
+    }
+}
+
 /// Why a run did not do what it was asked.
 #[derive(Debug)]
 pub enum RunError {
@@ -206,6 +230,10 @@ struct Kept<S> {
     since: Option<SystemTime>,
     /// When it was put in the queue.
     queued: SystemTime,
+    /// Whether it was launched, were it in the queue again since. A run kept before flow kept it has none, until
+    /// [`Run::open`] tells it from its status and its journal.
+    #[serde(default)]
+    started: Option<bool>,
     /// Whether the agent of the task has got it.
     given: bool,
     /// The agent at work, and those that keep their conversation, by name.
@@ -325,6 +353,7 @@ impl<R: Runner> Run<R> {
             status: Status::Queued,
             since: Some(queued),
             queued,
+            started: Some(false),
             given: false,
             sessions: BTreeMap::new(),
             conversations: BTreeMap::new(),
@@ -360,7 +389,10 @@ impl<R: Runner> Run<R> {
     /// When it is not in the queue, or a file of the run cannot be written.
     pub async fn launch(&mut self) -> Result<(), RunError> {
         match self.kept.status {
-            Status::Queued => self.enter().await,
+            Status::Queued => {
+                self.kept.started = Some(true);
+                self.enter().await
+            }
             _ => Err(self.not_now("only a run of the queue is launched")),
         }
     }
@@ -399,6 +431,10 @@ impl<R: Runner> Run<R> {
                 .and_then(|entry| read_moment(entry.at.as_deref()?));
 
             kept.since = Some(at.unwrap_or(kept.queued));
+        }
+
+        if kept.started.is_none() {
+            kept.started = Some(kept.status != Status::Queued || last.is_some());
         }
 
         // flow stopped after it wrote that the maintainer sent the run to a state, and before it kept it there.
@@ -508,14 +544,20 @@ impl<R: Runner> Run<R> {
         self.kept.queued
     }
 
+    /// Whether it is a ticket: a run in the queue that was never launched. One that ended and went back to the queue is
+    /// none.
+    pub(crate) fn is_ticket(&self) -> bool {
+        self.kept.status == Status::Queued && self.kept.started == Some(false)
+    }
+
     /// Has the run tell each change to `changes`, under the name `name`, once it is written. Gives its view and its
     /// conversations, which the run keeps as they are from now on, before it tells the change.
     pub(crate) fn tell_changes(
         &mut self,
         changes: broadcast::Sender<Change>,
         name: String,
-    ) -> (Arc<Mutex<RunDetail>>, Arc<Mutex<Talks>>) {
-        let view = Arc::new(Mutex::new(self.detail(&name)));
+    ) -> (Arc<Mutex<Shown>>, Arc<Mutex<Talks>>) {
+        let view = Arc::new(Mutex::new(self.shown(&name)));
         let talks = Arc::new(Mutex::new(self.talks()));
 
         self.told = Some(Told {
@@ -525,6 +567,16 @@ impl<R: Runner> Run<R> {
             talks: Arc::clone(&talks),
         });
         (view, talks)
+    }
+
+    /// What the list reads of it without its lock, under the name `name`.
+    fn shown(&self, name: &str) -> Shown {
+        Shown {
+            detail: self.detail(name),
+            ticket: self
+                .is_ticket()
+                .then(|| (self.kept.queued, NewRun::from(&self.kept.opening))),
+        }
     }
 
     /// What the user sees of it, under the name `name`.
@@ -1843,7 +1895,7 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    fn not_now(&self, why: &str) -> RunError {
+    pub(crate) fn not_now(&self, why: &str) -> RunError {
         RunError::NotNow(format!("the run is {}: {why}", self.kept.status))
     }
 
@@ -1919,7 +1971,7 @@ impl<R: Runner> Run<R> {
         let Some(told) = &self.told else {
             return;
         };
-        let view = self.detail(&told.name);
+        let view = self.shown(&told.name);
 
         *lock(&told.view) = view;
         *lock(&told.talks) = self.talks();

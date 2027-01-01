@@ -6038,3 +6038,471 @@ async fn each_file_keeps_its_own_patch() {
         ]
     );
 }
+
+/// Runs of `place` with nothing in them, and a stage that makes the worktree of each run.
+async fn board(place: &Place) -> (Stage, Runs<Stage>) {
+    let stage = Stage::default();
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let runs = open(place, &stage).await;
+
+    (stage, runs)
+}
+
+/// What a ticket on `subject` opens, in a worktree that flow makes.
+fn ticket_on(place: &Place, subject: &str) -> Opening {
+    Opening {
+        subject: subject.parse().expect("a subject"),
+        worktree: None,
+        ..place.opening()
+    }
+}
+
+/// Adds a ticket on `subject`, which waits for the runs `after`. Gives its name.
+async fn add(
+    runs: &Runs<Stage>,
+    place: &Place,
+    subject: &str,
+    after: &[&str],
+) -> Result<String, RunError> {
+    let after = after.iter().map(|&name| name.to_owned()).collect();
+
+    runs.add_ticket(ticket_on(place, subject), after).await
+}
+
+/// The names of the runs of the list.
+fn listed(runs: &Runs<Stage>) -> Vec<String> {
+    runs.views().into_iter().map(|run| run.name).collect()
+}
+
+/// The names of the tickets, in their order.
+fn tickets(runs: &Runs<Stage>) -> Vec<String> {
+    runs.tickets()
+        .into_iter()
+        .map(|ticket| ticket.name)
+        .collect()
+}
+
+/// The user says that the work of the run `name` is merged, which is taken.
+async fn merged(runs: &Runs<Stage>, name: &str) -> Vec<String> {
+    let merged = runs.merged(name).await.expect("it is known");
+
+    merged.expect("it is over")
+}
+
+/// What `tickets.json` of `place` holds, which `change` changes. The runs must be dropped.
+fn change_tickets(place: &Place, change: impl FnOnce(&mut serde_json::Value)) {
+    let file = place.path("runs/tickets.json");
+    let text = fs::read_to_string(&file).expect("it is there");
+    let mut tickets: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+
+    change(&mut tickets);
+    fs::write(&file, tickets.to_string()).expect("it writes");
+}
+
+#[tokio::test]
+async fn a_ticket_to_sort_never_starts() {
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let opening = Opening {
+        title: Some("The board".parse().expect("a title")),
+        ..ticket_on(&place, "#1")
+    };
+    let name = runs.add_ticket(opening, vec![]).await.expect("it is added");
+
+    assert_eq!(name, "flow-1");
+    runs.launch().await;
+
+    let shown = runs.tickets();
+
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].to_sort);
+    assert!(shown[0].after.is_empty() && shown[0].waits_for.is_empty());
+    assert_eq!(shown[0].run.subject, "#1");
+    assert_eq!(shown[0].run.title.as_deref(), Some("The board"));
+    assert_eq!(shown[0].run.brief, "#12");
+    assert_eq!(shown[0].run.worktree, None);
+
+    // A client that does not know the tickets does not see it, and the tools on one run find it.
+    assert!(listed(&runs).is_empty());
+    assert_eq!(runs.detail(&name), None);
+    assert!(runs.run(&name).await.is_some());
+    assert!(runs.waiting().await.is_empty());
+
+    // Nor does it start once flow is there again.
+    leave(runs, &name).await;
+
+    let runs = open(&place, &stage).await;
+
+    runs.launch().await;
+    assert_eq!(runs.tickets(), shown);
+    assert!(listed(&runs).is_empty());
+    assert_eq!(stage.calls(), Vec::<String>::new());
+}
+
+/// A run that the user starts is a ticket until it starts, which waits for nothing.
+#[tokio::test]
+async fn a_run_put_in_the_queue_is_a_ticket_until_it_starts() {
+    let place = Place::new();
+    let (_, runs) = board(&place).await;
+
+    add(&runs, &place, "#2", &[]).await.expect("it is added");
+
+    let (name, held) = runs
+        .queue(ticket_on(&place, "#1"))
+        .await
+        .expect("it is queued");
+
+    // With no wait for who has the run.
+    assert_eq!(tickets(&runs), ["flow-2", "flow-1"], "the oldest first");
+    assert!(!runs.tickets()[1].to_sort);
+    assert_eq!(listed(&runs), ["flow-1"]);
+    drop(held);
+
+    runs.launch().await;
+    assert_eq!(tickets(&runs), ["flow-2"]);
+    assert_eq!(listed(&runs), ["flow-1"]);
+
+    // Nor is it one when it goes back to the queue after its end: it is in the list, and is not cleaned there.
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    drop(run);
+
+    let restarted = runs.restart(&name, Some("Read"), None).await;
+
+    drop(restarted.expect("it is there").expect("it goes on"));
+    assert_eq!(tickets(&runs), ["flow-2"]);
+    assert_eq!(listed(&runs), ["flow-1"]);
+
+    let cleaned = runs.clean(&name).await.expect("it is there");
+
+    assert!(cleaned.is_err(), "its work goes on");
+}
+
+#[tokio::test]
+async fn a_ticket_waits_until_the_work_of_the_others_is_merged() {
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let first = start(&runs, ticket_on(&place, "#1"))
+        .await
+        .expect("it starts");
+
+    for (subject, after) in [
+        ("#2", vec!["flow-1", "flow-1"]),
+        ("#3", vec!["flow-1", "flow-2"]),
+        ("#4", vec!["flow-1"]),
+    ] {
+        let added = add(&runs, &place, subject, &after).await;
+
+        added.expect("it is added");
+    }
+
+    let shown = runs.tickets();
+
+    assert_eq!(tickets(&runs), ["flow-2", "flow-3", "flow-4"]);
+    assert_eq!(shown[0].after, ["flow-1"]);
+    assert_eq!(shown[1].waits_for, ["flow-1", "flow-2"]);
+    assert_eq!(listed(&runs), ["flow-1"]);
+    leave(runs, &first).await;
+
+    // The user let two of them start.
+    change_tickets(&place, |tickets| {
+        tickets["to_sort"] = serde_json::json!(["flow-4"]);
+    });
+
+    let runs = open(&place, &stage).await;
+
+    stage.calls();
+    runs.launch().await;
+    assert_eq!(listed(&runs), ["flow-1"]);
+
+    // The run stops, and its work is not merged: nothing starts.
+    let mut run = runs.run(&first).await.expect("it is there");
+
+    run.stop().await.expect("it stops");
+    drop(run);
+    runs.launch().await;
+    assert_eq!(listed(&runs), ["flow-1"]);
+
+    // Nor once it is cleaned.
+    let cleaned = runs.clean(&first).await.expect("it is there");
+
+    cleaned.expect("it is cleaned");
+    runs.launch().await;
+    assert!(listed(&runs).is_empty());
+    assert_eq!(runs.tickets()[0].waits_for, ["flow-1"]);
+    assert_eq!(stage.calls(), ["stop 1", "remove"]);
+
+    // Once it is merged, the one that waited for it alone is in the queue, and starts.
+    let mut changes = runs.changes();
+
+    assert_eq!(merged(&runs, &first).await, ["flow-2"]);
+    assert_eq!(
+        told(&mut changes),
+        ["flow-1", "flow-2"].map(|name| Change::Run {
+            name: name.to_owned()
+        })
+    );
+    assert_eq!(listed(&runs), ["flow-2"]);
+    assert_eq!(merged(&runs, &first).await, Vec::<String>::new());
+    runs.launch().await;
+    assert_eq!(tickets(&runs), ["flow-3", "flow-4"]);
+    assert_eq!(runs.tickets()[0].after, ["flow-1", "flow-2"]);
+    assert_eq!(runs.tickets()[0].waits_for, ["flow-2"]);
+    assert!(runs.tickets()[1].waits_for.is_empty(), "it is to sort");
+}
+
+#[tokio::test]
+async fn the_work_of_a_run_is_merged_once_it_is_over() {
+    let place = Place::new();
+    let (_, runs) = board(&place).await;
+    let name = start(&runs, ticket_on(&place, "#1"))
+        .await
+        .expect("it starts");
+    let refusal = async |name: &str| {
+        let said = runs.merged(name).await.expect("it is known");
+
+        said.expect_err("it is not over").to_string()
+    };
+
+    add(&runs, &place, "#2", &[&name])
+        .await
+        .expect("it is added");
+
+    // Not one at work, nor a ticket.
+    assert!(refusal(&name).await.starts_with("the run is at work: "));
+    assert!(
+        refusal("flow-2")
+            .await
+            .starts_with("the run is not started: ")
+    );
+    assert_eq!(runs.tickets()[0].waits_for, ["flow-1"]);
+
+    for unknown in ["flow-9", "..", "cleaned", ""] {
+        assert!(runs.merged(unknown).await.is_none(), "{unknown:?}");
+    }
+
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    assert_eq!(*run.status(), Status::Ended);
+    drop(run);
+
+    // The ticket is still to sort, so it is not in the queue by it.
+    assert_eq!(merged(&runs, &name).await, Vec::<String>::new());
+    assert!(runs.tickets()[0].waits_for.is_empty());
+    runs.launch().await;
+    assert_eq!(listed(&runs), ["flow-1"]);
+
+    // What comes after a run merged already waits for nothing.
+    let cleaned = runs.clean(&name).await.expect("it is there");
+
+    cleaned.expect("it is cleaned");
+    add(&runs, &place, "#3", &[&name])
+        .await
+        .expect("it is added");
+    assert_eq!(runs.tickets()[1].after, ["flow-1"]);
+    assert!(runs.tickets()[1].waits_for.is_empty());
+}
+
+#[tokio::test]
+async fn a_ticket_names_only_runs_that_flow_knows() {
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let name = start(&runs, ticket_on(&place, "#1"))
+        .await
+        .expect("it starts");
+
+    for unknown in ["flow-9", "flow-2", "../runs", "cleaned", ""] {
+        let error = add(&runs, &place, "#2", &[&name, unknown])
+            .await
+            .expect_err("no run has the name");
+
+        assert_eq!(error.to_string(), format!("flow has no run {unknown:?}"));
+    }
+
+    assert!(runs.tickets().is_empty());
+    assert!(!place.path("runs/flow-2").exists());
+    assert!(!place.path("runs/tickets.json").exists(), "nothing changed");
+
+    // One that cannot be made leaves nothing of it.
+    let opening = Opening {
+        workflow: "none".to_owned(),
+        ..ticket_on(&place, "#2")
+    };
+    let error = runs.add_ticket(opening, vec![name]).await;
+
+    assert!(
+        error
+            .expect_err("it has no workflow")
+            .to_string()
+            .contains("names no workflow")
+    );
+    assert!(!place.path("runs/flow-2").exists());
+
+    // The run of its name that the user starts is in the queue.
+    stage.calls();
+
+    let name = start(&runs, ticket_on(&place, "#2"))
+        .await
+        .expect("it starts");
+
+    assert_eq!(name, "flow-2");
+    assert!(runs.tickets().is_empty());
+    assert_eq!(stage.calls().len(), 2, "its worktree, then its agent");
+}
+
+#[tokio::test]
+async fn a_ticket_is_taken_away_by_a_clean() {
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let name = add(&runs, &place, "#1", &[]).await.expect("it is added");
+
+    add(&runs, &place, "#2", &[&name])
+        .await
+        .expect("it is added");
+
+    let cleaned = runs.clean(&name).await.expect("it is there");
+
+    assert_eq!(
+        cleaned.expect("it is cleaned"),
+        place.path("runs/cleaned/flow-1")
+    );
+    assert_eq!(tickets(&runs), ["flow-2"]);
+
+    // What waited for it still does, and its name is not given again.
+    assert_eq!(runs.tickets()[0].waits_for, ["flow-1"]);
+
+    let again = add(&runs, &place, "#1", &[]).await.expect("it is added");
+
+    assert_eq!(again, "flow-1-2");
+
+    // A run of the queue that did not start is a ticket too, and a launch that picked it finds it stopped.
+    let (name, held) = runs
+        .queue(ticket_on(&place, "#3"))
+        .await
+        .expect("it is queued");
+    let (cleaned, ()) = tokio::join!(biased; runs.clean(&name), async {
+        drop(held);
+        runs.launch().await;
+    });
+
+    cleaned.expect("it is there").expect("it is cleaned");
+    assert_eq!(stage.calls(), Vec::<String>::new());
+
+    // One that is stopped is in the list until it is cleaned, and is no ticket any more.
+    let mut run = runs.run("flow-2").await.expect("it is there");
+
+    run.stop().await.expect("it stops");
+    drop(run);
+    assert_eq!(listed(&runs), ["flow-2"]);
+    assert_eq!(tickets(&runs), ["flow-1-2"]);
+
+    let cleaned = runs.clean("flow-2").await.expect("it is there");
+
+    cleaned.expect("it is cleaned");
+    change_tickets(&place, |tickets| {
+        assert_eq!(tickets["to_sort"], serde_json::json!(["flow-1-2"]));
+        assert_eq!(tickets["after"], serde_json::json!({}));
+    });
+}
+
+/// A run written before the tickets does not say whether it started: its status and its journal tell it.
+#[tokio::test]
+async fn a_run_written_before_the_tickets_opens() {
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let ended = start(&runs, ticket_on(&place, "#1"))
+        .await
+        .expect("it starts");
+    let mut run = runs.run(&ended).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    drop(run);
+
+    let (queued, held) = runs
+        .queue(ticket_on(&place, "#2"))
+        .await
+        .expect("it is queued");
+
+    drop(held);
+
+    let mut ends = Vec::new();
+
+    for name in [&ended, &queued] {
+        ends.push(runs.run(name).await.expect("it is there").at_work());
+    }
+
+    drop(runs);
+
+    for mut end in ends {
+        while end.changed().await.is_ok() {}
+    }
+
+    for name in [&ended, &queued] {
+        let file = place.path(&format!("runs/{name}/run.json"));
+        let text = fs::read_to_string(&file).expect("it is there");
+        let mut kept: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        let started = kept.as_object_mut().expect("an object").remove("started");
+
+        assert_eq!(started, Some(serde_json::json!(name == &ended)));
+        fs::write(&file, kept.to_string()).expect("it writes");
+    }
+
+    assert!(!place.path("runs/tickets.json").exists());
+
+    let runs = open(&place, &stage).await;
+
+    assert_eq!(listed(&runs), ["flow-1", "flow-2"]);
+    assert_eq!(tickets(&runs), ["flow-2"]);
+
+    let restarted = runs.restart(&ended, Some("Read"), None).await;
+
+    drop(restarted.expect("it is there").expect("it goes on"));
+    assert_eq!(tickets(&runs), ["flow-2"], "the other one started");
+    stage.calls();
+    runs.launch().await;
+    assert!(tickets(&runs).is_empty());
+    assert!(stage.calls()[0].starts_with("start 3 [4thlabs/flow #1 read]"));
+}
+
+/// The words of a restart are in the journal of a ticket: it is one all the same, once flow is there again.
+#[tokio::test]
+async fn a_ticket_sent_to_a_state_is_still_to_sort() {
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let name = add(&runs, &place, "#1", &[]).await.expect("it is added");
+    let restarted = runs.restart(&name, Some("Read"), None).await;
+
+    drop(restarted.expect("it is there").expect("it stays there"));
+    leave(runs, &name).await;
+
+    let runs = open(&place, &stage).await;
+
+    runs.launch().await;
+    assert_eq!(tickets(&runs), ["flow-1"]);
+    assert!(listed(&runs).is_empty());
+    assert_eq!(stage.calls(), Vec::<String>::new());
+}
+
+/// What is to sort would else start.
+#[tokio::test]
+async fn flow_does_not_start_when_the_file_of_the_tickets_is_wrong() {
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let name = add(&runs, &place, "#1", &[]).await.expect("it is added");
+
+    leave(runs, &name).await;
+    fs::write(place.path("runs/tickets.json"), "{").expect("it writes");
+
+    let folder = place.path("runs");
+    let opened = Runs::open(stage, place.0.path(), &folder, nobody(), 9).await;
+    let error = opened.expect_err("it is wrong").to_string();
+
+    assert!(error.contains("tickets.json"), "{error}");
+}
