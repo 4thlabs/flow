@@ -60,7 +60,7 @@ The paths of `prompt` and of `system` start from the folder of the workflow.
 | `description` | what the workflow is for, in a sentence: the maintainer's session chooses by it |
 | `first` | the state where a run starts |
 | `[agents]` | for each one, `cli` (`claude`, the only one), `model` and `effort` (`low`, `medium`, `high`, `xhigh` or `max`). `stateless`, a new conversation for each task, is true when left out. `system`, the files added to its system prompt, can be left out |
-| `[tasks]` | for each one, `prompt`, its file, and `agent`. `asks`, the tasks that its agent may ask and how many times in one of its turns, as `{ check = 2 }`, and `about`, what the task is for, to a task that may ask it, can be left out: see "A question to another task" |
+| `[tasks]` | for each one, `prompt`, its file, and `agent`; or `forge`, the file of its text, for a forge task, which flow does with no agent: see "The forge task". `asks`, the tasks that its agent may ask and how many times in one of its turns, as `{ check = 2 }`, and `about`, what the task is for, to a task that may ask it, can be left out: see "A question to another task" |
 | `[let]` | a name for each expression. It can be left out |
 | `[points.X]` | a kind of point of its reports: `about`, what it is, `keys`, and `check`, its rules. See "The kinds of points". It can be left out, for a workflow whose reports have none but `question` |
 | `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run |
@@ -73,6 +73,8 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - a last line of `next` with an `if`, and another line without one;
 - a `let` that uses itself, or has the name of something else, such as `report`;
 - a task called `maintainer`: `last.maintainer` is theirs;
+- a task with `forge` and `agent`, `prompt`, `asks` or `about`, a task whose `asks` names a forge task, and an agent
+  called `flow`, whose `from` would be flow's;
 - in `asks`, a task that does not exist, one that has `asks` itself, one of the same agent, and 0 times;
 - an `about` on a task that no task asks, and an empty one;
 - a name, a function or a key that does not exist, in a guard, a `let`, a rule or a prompt, such as `last.x` for a task
@@ -82,7 +84,8 @@ flow reads the whole workflow when a run is put in the queue, and again when flo
 - `since` of what is neither a report nor a message, `latest` of what is neither that nor a list of them, and `points`
   of what is no report, nor a list of them. CEL selects no key in a list: flow refuses `xs.points` there, and its
   points are `xs.points()`;
-- a key of `[points]` whose form is wrong, and a kind `question` or a key `kind`, which are flow's own;
+- a key of `[points]` whose form is wrong, and a kind `question`, `blocker` or `reply`, or a key `kind`, which are
+  flow's own;
 - a guard or a rule that cannot give true or false.
 
 - **An agent is added only when its model, its effort, its system prompt or its `stateless` must differ.** What
@@ -108,15 +111,16 @@ numbered by `n`. An agent never writes it: flow does.
 {"n": 6, "from": "writer", "at": "2026-12-23T10:21:37Z", "report": {"task": "write", "outcome": "needs_answer", "head": "3e03...", "points": [{"kind": "question", "to": "check", "text": "..."}]}}
 {"n": 7, "from": "reader", "at": "2026-12-23T10:24:18Z", "answers": "writer", "report": {"task": "check", "outcome": "done", "head": "3e03...", "points": []}}
 {"n": 8, "from": "writer", "at": "2026-12-23T11:02:51Z", "why": "the agent did not start: it ended at once: ..."}
+{"n": 9, "from": "flow", "at": "2026-12-23T11:40:10Z", "report": {"task": "publish", "outcome": "done", "head": "5b1d...", "summary": "https://forge.example.com/owner/name/pulls/7: the check test is red.", "points": [{"kind": "blocker", "id": "B1", "on": "check", "name": "test", "text": "The check test failed.", "detail": "..."}]}}
 ```
 
-An entry has `n`, `from`, the name of an agent or `maintainer`, `at`, then a `report`, `words` or `why`. `at` is the time flow
-wrote the entry, in UTC, to the second. An older journal has none. It is only shown: it is not in the memory, and no
-guard reads it. A message has `to` when the maintainer speaks first, `answers` when it answers the question of an agent,
-or `state` when it sends the run to that state. Its `words` are then empty when the maintainer said none. A report has
-`answers` too when it answers the question of an agent: see "A question to another task". An entry `why` says that the
-conversation of the agent `from` was lost, and a new one began: `why` is what the runner said, see "The run". The memory
-does not have it.
+An entry has `n`, `from`, the name of an agent, `maintainer`, or `flow` for the report of a forge task, `at`, then a
+`report`, `words` or `why`. `at` is the time flow wrote the entry, in UTC, to the second. An older journal has none. It
+is only shown: it is not in the memory, and no guard reads it. A message has `to` when the maintainer speaks first,
+`answers` when it answers the question of an agent, or `state` when it sends the run to that state. Its `words` are then
+empty when the maintainer said none. A report has `answers` too when it answers the question of an agent: see "A
+question to another task". An entry `why` says that the conversation of the agent `from` was lost, and a new one began:
+`why` is what the runner said, see "The run". The memory does not have it.
 
 No expression reads it: flow rebuilds from it the memory of the run, which they read.
 
@@ -147,7 +151,7 @@ workflow, a stop or a case of `cases.toml` reads it the same. Expressions read i
 | `all.<task>` | every report of a task, in order |
 | `last.maintainer`, `all.maintainer` | the last message of the maintainer and all of them, each with `n`, `words`, and `to`, `answers` or `state`; the last is `n` 0 when there is none |
 | `r.points('a', 'b')` | the points of one kind or more of the report `r`, in its order, as `report.points('finding')`: `r.points` and `r.points()` give them all |
-| `xs.points('a', 'b')` | the points of one kind or more of every report of the list `xs`, in the order of the journal: report by report, and in each its own order, not kind by kind, as `all.check.points('finding', 'reply')`. `xs.points()` gives them all |
+| `xs.points('a', 'b')` | the points of one kind or more of every report of the list `xs`, in the order of the journal: report by report, and in each its own order, not kind by kind, as `all.check.points('finding', 'response')`. `xs.points()` gives them all |
 | `xs.since(r)` | those of `xs`, a list of reports or of messages, that came after `r`, a report or a message: their `n` is greater |
 | `latest(a, b)` | the one of these reports or messages that came last: the greatest `n`. A list gives each of its entries, as `latest(all.maintainer.filter(m, has(m.state)))` |
 
@@ -228,7 +232,7 @@ What flow refuses, beyond a wrong form:
 - an `id` that is not that of a point of its kind in the memory, in a report `done` or `nothing_to_do`: the refusal says
   to leave it out for a new point;
 - in such a report, a value of a `ref <kind>` or a `refs <kind>` that names no point of that kind in the memory before
-  it, as `point 3, a reply: "answers" names no finding "F01", as their ids are F1, F2`;
+  it, as `point 3, a response: "answers" names no finding "F01", as their ids are F1, F2`;
 - a point that breaks a rule of its kind.
 
 It does not check that a task answers each point that it was sent. A workflow that wants it has a kind of point for the
@@ -256,7 +260,7 @@ keys.id       = "id: Its name, kept when the same one is found again."
 keys.severity = "high | low: How much it weighs."
 keys.detail   = "text?: What shows it, and how to fix it."
 
-[points.reply]
+[points.response]
 about = "What was done for a finding."
 keys.answers  = "ref finding: The finding that it answers."
 keys.also     = "refs finding?: The other findings that it answers."
@@ -287,9 +291,20 @@ keys.also     = "refs finding?: The other findings that it answers."
 - **`question` is flow's own**: it asks the maintainer with it, or another task. Its keys are `text`; `options`, a list
   of texts, the recommended first; `detail`, which can be left out; and `to`, the task that answers, in a report
   `needs_answer` only. A workflow does not declare it.
+- **`blocker` and `reply` are flow's own too**, in a workflow that has a forge task: it declares neither. With no forge
+  task, they are not its kinds, as they would change the prefixes of its ids. A `blocker` is what keeps a pull request
+  from its merge, in a report of a forge task only: `id`; `on`, `conflict | check | thread`; `name`, the check, the id
+  of the thread, or the branch of a conflict, the base or the remote one; `text`; and `detail?`, the files in conflict,
+  the end of the log of a red job, 100 lines at most, the link of a check with no log, or the comments of a thread. A
+  `reply` answers a blocker, and any agent writes it: `to`, `ref blocker`, and `text`, which flow posts in the thread of
+  that blocker, then resolves it where the forge can. flow refuses, as a rule of its own, a `reply` whose blocker is not
+  `on = thread`.
 - **A workflow declares which key names which kind**, and flow checks only that the name exists. It never decides
   that two points are the same thing, such as a finding found again: that takes a model, so a task. The rules of a
   kind hold what the guards count on.
+- **A blocker keeps its id** when the last report of its task has one of the same `on` and `name`. That it is the same
+  one is a fact of the forge, not the choice of a model: flow still decides no sameness that takes a model, and the
+  memory still comes from the journal alone, as decision 3 says.
 
 ### The rules of a point
 
@@ -420,7 +435,8 @@ flow reaches a forge only through the trait `Forge`, in `src/core/src/forge.rs`,
 `Runner`. Its three implementations are `forge/github.rs`, `forge/forgejo.rs` and `forge/azure.rs`, for GitHub, Forgejo
 and Azure DevOps, as `runner/orca.rs` is the one of `Runner`. A forge is `Clone + Send + Sync + 'static`, and its
 functions are native async. Only an implementation knows its forge: the engine, the contract, the workflows, the
-prompts and the UI name none. A workflow has flow do the work of its pull request in a forge task, a task with no agent.
+prompts and the UI name none. A workflow has flow do the work of its pull request in a forge task, a task with no
+agent: see "The forge task".
 
 - **`repo(remote)` gives `Repo { host, path }`**, from the URL of the remote `origin` of the worktree. `path` is what
   the API of the forge names: `owner/name` on GitHub and Forgejo, `organization/project/name` on Azure DevOps, whose
@@ -449,7 +465,7 @@ no token. In order:
 4. It pushes with `--force-with-lease=<branch>:<the commit of origin/<branch> that it fetched>` and
    `--force-if-includes`. A push refused as the branch moved meanwhile starts the task again from the fetch.
 
-A conflict, with the base or with the remote branch, is a blocker `conflict`, and nothing is pushed.
+A conflict, with the base or with the remote branch, is a blocker `on = conflict`, and nothing is pushed.
 
 - **The forge of a repository is the host of its remote**, as its URL has it, `https://host[:port]/path`,
   `ssh://git@host[:port]/path` or `git@host:path`, with no port and no `.git`. `github.com` is GitHub, and
@@ -524,7 +540,7 @@ Where a forge lacks something:
   so of the thread. A thread whose last comment is the answer of flow, with its marker, is open no more.
 - **Azure DevOps asks no bot for a review, and has no `strict`**: `pending` stays empty, and `strict` false. A build of
   a policy that expires when the base moves is pending again, and flow waits for it as for any check.
-- **A status of an outside CI has no log**, on any forge: its finding gives its link.
+- **A status of an outside CI has no log**, on any forge: its blocker gives its link.
 - **A description longer than the forge takes is cut**, with a last line that says so: the journal keeps it whole.
 - **GitHub gives the log of a job at another origin**, which quoll follows with no credential.
 
@@ -550,6 +566,82 @@ Still to try, as the docs leave it open:
 - **Forgejo**: whether a comment may be added to a review already given, and whether the page shows an answer in the
   conversation of its thread; which protection is the one of the
   base, as `rule_name` is a pattern; which job of `actions/runs` is which status; and who may read `branch_protections`.
+
+### The forge task
+
+A task with `forge`, the file of its text, in place of `prompt` and `agent`, is a forge task: flow does it, with no
+agent.
+
+```toml
+[tasks]
+publish = { forge = "prompts/publish.md" }
+
+[state.Publish]
+do   = "publish"
+next = [
+  { id = "P1", if = "size(report.points('blocker')) == 0", to = "End" },
+  { id = "P2", to = "Write" },
+]
+```
+
+- **Its text is filled as a prompt**, with the same names, `run` too, and no `report`. Its first line is the title of
+  the pull request, and the rest its description. An empty title pauses the run.
+- **It does, in order**: the fetch and the push of "The forge"; `publish`; then it posts each `reply` of the reports
+  `done` or `nothing_to_do` since its last report; then it looks, again and again, until it has something to report.
+- **It reports its blockers once the required checks have ended** and no review asked of a bot is pending, which holds
+  it 30 minutes after the push at most, and at once for a conflict. Once the run is `ready`, it reports any blocker at
+  once: a check turned red, a conflict, a new thread. It reports no blocker once the pull request is merged. A pull
+  request closed with no merge stops the run, as `runs_stop` does, and the user is told why.
+- **It reports the required checks only** when the forge says which, and every check otherwise: a red check that is
+  not required would else send the run round for ever.
+- **flow writes its report**, `from: "flow"` in the journal, `done`. Its `head` is the commit pushed, the worktree's
+  `HEAD`, and its summary the link of the pull request first, then what it found, in a sentence. It goes through the
+  same code as the report of an agent, which gives and checks the ids, and the memory has it as any report:
+  `last.<task>`, `all.<task>`, `report` and `previous`.
+- **Each comment that flow posts ends with `<!-- flow -->`**, which the pages of GitHub and Forgejo do not show: on
+  Azure DevOps, still to try. A thread whose last comment has it is no blocker. After a restart, a reply whose thread
+  already ends with the marker is not posted again. The marker tells flow's comments, not their author, as the token
+  may be the user's own.
+
+### The wait for the merge
+
+While its forge task is under way, a run has no agent and no place. It has one of two statuses of its own:
+
+| Status | What it means |
+| --- | --- |
+| `waiting` | its forge task waits for the checks, or for the review of a bot |
+| `ready` | nothing keeps its pull request from the merge, which is the user's |
+
+- **The user is told once that the run is `ready`**, with the link of its pull request. A message of the user is
+  refused, as no agent is there. `runs_restart` with a state and `runs_stop` work as for any run.
+- **When the task reports and the next task has an agent**, the run goes to the queue, at the place of its order, as
+  a run sent to a state does.
+- **flow looks every minute while `waiting`, and every 10 minutes while `ready`**, with one `git fetch` for each
+  repository at each round.
+- **A restart of flow keeps the wait**: `run.json` has the status, and the number and the link of the pull request.
+  The forge task runs again from its top, as each of its steps can be done twice.
+
+| What happens | What flow does |
+| --- | --- |
+| the base moves, with no conflict | on a forge that is `strict`, with the branch behind: only the oldest `ready` run of the repository is rebased and pushed, and is `waiting` again, while the others wait for it. On one that is not: nothing is pushed, and git looks for a conflict at each round |
+| a check turns red, a conflict, a new thread | the task reports its blockers, and the guards send the run to who fixes |
+| someone pushes commits to the branch | the task takes them, and waits for the checks again |
+| the user merges the pull request | the task reports no blocker, the guards take the run to its end, and it is cleaned on its own, with no force |
+| the user closes it with no merge | the run stops, and says so |
+
+A look costs one GraphQL query on GitHub; about 4 calls on Forgejo, the pull request, its status, its reviews and
+their comments, with its protection once a round for each repository; and about 3 on Azure DevOps, the pull request,
+its threads and its policy evaluations. A log is read only for a red job. So 10 pull requests `ready` on GitHub take
+about 60 calls an hour, of the 5000 of a token.
+
+- **flow asks the forge, at each look**, as it needs no address that the forge can reach: flow listens on this
+  machine only.
+- **Only the oldest `ready` run of a repository is brought up to date**, as each merge makes the CI of the others run
+  again: git still finds their conflicts.
+- **A merged run is cleaned on its own**, as nothing is left to do: a change in no commit keeps its worktree, as
+  `runs_clean` does. A closed one waits for `runs_clean`.
+- **A red check after a rebase counts as any step** in the rounds of a workflow, as flow cannot tell a red job that
+  the base caused from one of the fix: when the rounds run out, the task that asks the user only asks.
 
 ## The run
 
@@ -793,12 +885,13 @@ a browser, and needs no route.
 - **flow makes the worktree of a run**, through Orca, on a branch with the name of the run, such as `flow-12`. The
   maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
-- **It is removed when the maintainer cleans the run**, with `runs_clean`, without force. Until then, a run that ended
-  waits for them, with no agent and no place: its pull request may go on, and a run sent to a state after its end goes
-  on in its worktree. A run whose last task is a forge task does not end there: it waits for the merge of its pull
-  request, as "The forge" says. Of any other run, flow does not guess from git, nor from the forge, whether the user is
-  done with it. One with changes in no commit stays, and so does the run: `runs_clean` says why, and is called again
-  once they are in a commit. Its branch goes only when it is merged. After `runs_stop`, all stays, until `runs_clean` too.
+- **It is removed when the maintainer cleans the run**, with `runs_clean`, without force, or when the pull request of
+  its forge task is merged. Until then, a run that ended waits for them, with no agent and no place: its pull request
+  may go on, and a run sent to a state after its end goes on in its worktree. A run whose last task is a forge task does
+  not end there: it waits for the merge of its pull request, as "The wait for the merge" says. Of any other run, flow
+  does not guess from git, nor from the forge, whether the user is done with it. One with changes in no commit stays,
+  and so does the run: `runs_clean` says why, and is called again once they are in a commit. Its branch goes only when
+  it is merged. After `runs_stop`, all stays, until `runs_clean` too.
 - **A cleaned run leaves every list**: `runs_join`, `runs_list` and the page. Its folder, with its journal, goes to
   `cleaned/`, in the folder of the runs, where flow does not look for runs. `runs_journal` still reads it, by the name
   of its folder there. A new run of its subject never takes its name, which is the one of its branch: Orca keeps a
@@ -915,6 +1008,12 @@ their own, when a commit changes `workflows/`, `src/core/`, `src/api/`, `src/tes
 workflow of one folder, with `--runs` and `--seed` in place of `FLOW_RUNS` and `FLOW_SEED`: who has the binary needs
 neither the sources nor Rust.
 
+A report of a forge task is written in `cases.toml` as any, as
+`{ task = "publish", points = [{ kind = "blocker", on = "check", name = "test" }] }`. The simulation draws the reports
+of a forge task too: blockers of drawn `on` and `name`, with the ids that flow gives, and none now and then, as at the
+merge. It fills the text of the task as a prompt, with the same check of two reports. A made-up report of an agent may
+carry a `reply` to an open blocker `on = thread`, and never a blocker.
+
 ## The maintainer
 
 | The run | A message of the maintainer |
@@ -924,6 +1023,7 @@ neither the sources nor Rust.
 | is paused, and the agent of its task is still there | goes to that agent, and the run goes on |
 | is paused, and that agent has ended, never got its task or has reported it | is refused: restart the task or stop the run |
 | is in the queue | is refused: no agent is there |
+| waits for its pull request, `waiting` or `ready` | is refused: no agent is there |
 | has ended | is refused, and flow says so |
 
 The maintainer can also stop a run at any time, or send it to a state: see "A run sent to a state".
