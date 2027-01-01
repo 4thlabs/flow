@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 use quoll::client::{self, Followed};
 
 use crate::store::{self, Feed};
-use crate::{address, token};
+use crate::{address, runs, token};
 
 /// The wait before flow is called again, when it did not answer.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -106,15 +106,21 @@ async fn read_all(api: &ApiClient) {
     }
 }
 
-/// Reads the run `name` again, which has left the list when flow does not find it, then its workflow, whose file may
-/// have changed since. A read of the run that fails reads everything again, so that no change is missed.
+/// Reads the run `name` again, which has left the list when flow does not find it, then its workflow when the store
+/// lacks it or has one that cannot show the run, older than its file. A read of the run that fails reads everything
+/// again, so that no change is missed.
 async fn read_run(api: &ApiClient, name: String) {
     match api.runs().show(name.clone()).await {
         Ok(detail) => {
             let workflow = detail.run.workflow.clone();
+            let stale =
+                !store::workflow(&workflow).is_some_and(|known| runs::shows(&known, &detail.run));
 
             store::set_run(&name, Some(detail.run));
-            read_workflows(api, vec![workflow]).await;
+
+            if stale {
+                read_workflows(api, vec![workflow]).await;
+            }
         }
         Err(error) if error.status().is_some_and(|status| status.as_u16() == 404) => {
             store::set_run(&name, None);

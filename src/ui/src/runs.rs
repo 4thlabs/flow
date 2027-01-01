@@ -1,7 +1,8 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, the places they take,
-//! what a card says a run does, and for how long, its tone, and the task asked that the map lights.
+//! what a card says a run does, and for how long, its tone, the task asked that the map lights, and whether a workflow
+//! can show a run.
 
-use flow_api::{Colour, Run, Status, Theme};
+use flow_api::{Colour, Run, Status, Theme, WorkflowDetail};
 use jiff::Timestamp;
 
 /// The three groups of runs, in the order they show.
@@ -116,10 +117,27 @@ pub(crate) fn lit(run: &Run) -> Option<&str> {
         .filter(|_| run.status == Status::Working)
 }
 
+/// Whether the map of `workflow` can show `run`: the state of the run is one of its states, and the task that it
+/// asked, if any, is one that the task of that state may ask. Else the workflow is older than its file.
+pub(crate) fn shows(workflow: &WorkflowDetail, run: &Run) -> bool {
+    let Some(state) = workflow.states.iter().find(|state| state.name == run.state) else {
+        return false;
+    };
+    let Some(asked) = &run.asked else {
+        return true;
+    };
+
+    workflow
+        .tasks
+        .iter()
+        .find(|task| Some(&task.name) == state.task.as_ref())
+        .is_some_and(|task| task.asks.iter().any(|ask| ask.task == *asked))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{run, runs};
+    use crate::scene::{run, runs, workflow};
 
     #[test]
     fn a_run_is_in_the_group_of_its_status() {
@@ -258,5 +276,27 @@ mod tests {
         assert_eq!(lit(&asked(Status::Working)), Some("advise"));
         assert_eq!(lit(&asked(Status::Asking)), None);
         assert_eq!(lit(&run("flow-2", "#2", Status::Working)), None);
+    }
+
+    /// The made-up run `flow-2` at `state`, having asked `asked`.
+    fn at(state: &str, asked: Option<&str>) -> Run {
+        Run {
+            state: state.to_owned(),
+            asked: asked.map(str::to_owned),
+            ..run("flow-2", "#2", Status::Working)
+        }
+    }
+
+    #[test]
+    fn a_workflow_shows_a_run_at_one_of_its_states() {
+        assert!(shows(&workflow(), &at("check", None)));
+        assert!(!shows(&workflow(), &at("gone", None)));
+    }
+
+    #[test]
+    fn a_workflow_shows_a_run_that_asked_a_task_that_its_state_may_ask() {
+        assert!(shows(&workflow(), &at("write", Some("search"))));
+        assert!(!shows(&workflow(), &at("write", Some("gone"))));
+        assert!(!shows(&workflow(), &at("check", Some("search"))));
     }
 }

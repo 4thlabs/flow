@@ -66,10 +66,11 @@ each second. Once it has, the UI follows the stream of the runs, `/api/events`. 
 and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer has
 it. A change of the places reads them. A read that fails reads everything again.
 
-The map of a run needs its workflow, `GET /api/workflows/{workflow}`. The workflow of a run is read again whenever the
-run is, as its files may have changed: each time the UI reads all the runs, each workflow that they follow, and each
-time it reads a run alone, the workflow of that run. A workflow that cannot be read is left as it was: a run whose workflow the UI never read has no map, and
-neither the line of the stream nor the runs change.
+The map of a run needs its workflow, `GET /api/workflows/{workflow}`, as its files may have changed. Each time the UI
+reads all the runs, it reads again each workflow that they follow. A run read alone has its workflow read when the UI
+lacks it, or has one that cannot show the run: the state of the run is none of its states, or the task that the run
+asked is none that the task of that state may ask. A workflow that cannot be read is left as it was: a run whose
+workflow the UI never read has no map, and neither the line of the stream nor the runs change.
 
 ## The window
 
@@ -185,7 +186,8 @@ src/ui/
                       station shows
   src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says,
-                      its age, the tone of a run and the task asked that the map lights
+                      its age, the tone of a run, the task asked that the map lights, and whether a workflow can
+                      show a run
   src/store.rs        what the stream feeds, the runs and their workflows, and the run open, read and changed
                       through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name
