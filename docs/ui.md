@@ -129,17 +129,19 @@ which fills the height and scrolls on its own.
   does. The page reads `GET /api/workflows` through the client as it opens, once the stream is live, and again only when
   the stream comes back live: a change of a run reads nothing. Before flow answers, it says so in `quiet`, and when the
   read fails, why, in `attention`. Starting a run of a workflow is not here yet.
-- **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name in
-  bold and what it is in `quiet`, then what changes it. `Runs at once`, nsh's `number_input`, from 0 to 16 by 1, shows
-  the count of the places, `store::parallel().count`, and stays while the store changes: only the button that follows
-  comes and goes. The count is sent with `set_parallel` once it is given, a whole number: on Return, as the field is
-  left, or at once on a step of its buttons `−` and `+`, which never take the focus; never on each key. A step while
-  the field has the focus is sent as it is left. While the count is not the one of the settings, a button
-  `Back to <default>` calls `set_parallel` with none. Both
-  take nothing while the stream is not live; before flow answers, the count says it is known once the stream is live.
-  The answer of a call changes nothing that is shown: the stream does, as it reads the places again. `The token` says
-  that the page keeps it, and a button `Forget the token` forgets it from nsh's storage, so that the page asks for it
-  again. A window launched with its client has no token of its own, and shows no `The token`.
+- **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name in bold
+  and what it is in `quiet`, then what changes it. `Runs at once`, nsh's `number_input`, from 0 to 16 by 1, shows the
+  count being chosen, a signal of the view, and stays while the store changes: only the button that follows comes and
+  goes. The field is controlled, so a key or a step of its buttons `−` and `+` reports a count that the view writes, and
+  the field shows it. While the field does not have the focus, the count chosen follows the count of the places,
+  `store::parallel().count`, that the stream brings; a field left with no count in it shows that one again. The count
+  chosen is sent with `set_parallel` once it is given, a whole number: on Return, as the field is left, or at once on a
+  step made without the focus, as the buttons never take it; never on each key. While flow's count is not the one of the
+  settings, a button `Back to <default>` calls `set_parallel` with none. Both take nothing while the stream is not live;
+  before flow answers, the count says it is known once the stream is live. The answer of a call changes nothing that is
+  shown: the stream does, as it reads the places again. `The token` says that the page keeps it, and a button
+  `Forget the token` forgets it from nsh's storage, so that the page asks for it again. A window launched with its
+  client has no token of its own, and shows no `The token`.
 - **A refusal of flow**, when a call of the user fails, shows in nsh's `toast_stack`, at the bottom right, as flow says
   it, in a panel in an edge of `attention`, until its button `Dismiss`, a swipe or Escape takes it away. A refused token
   asks for another one instead. `components/refusals.rs` shows them, and `act.rs` calls flow, under the owner of the

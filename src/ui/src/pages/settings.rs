@@ -44,10 +44,11 @@ fn setting(name: &'static str, about: &'static str, control: impl IntoElement) -
 /// The most runs at once that the field takes.
 const MOST: u32 = 16;
 
-/// `Runs at once`: the count of flow, which the field shows as the store has it, and a button back to the one of the
-/// settings while it is another. The field stays, and only the button comes and goes. A count is sent once it is
-/// given: on Return, as the field is left, or at once on a step of its buttons, which never take the focus. They take
-/// nothing while the stream is not live, or before flow has answered. The stream brings the count that flow took.
+/// `Runs at once`: the count being chosen, which the field shows, and a button back to the one of the settings while
+/// flow's is another. The field stays, and only the button comes and goes. A key or a step of its buttons changes the
+/// count chosen, which is sent once it is given: on Return, as the field is left, or at once on a step made without the
+/// focus, as the buttons never take it. While the field does not have the focus, the count chosen follows the one that
+/// the stream brings. They take nothing while the stream is not live, or before flow has answered.
 fn parallel() -> View {
     let caller = use_context::<Caller>();
     let closed = {
@@ -60,44 +61,65 @@ fn parallel() -> View {
             caller.call(move |api| async move { api.runs().set_parallel(count).await });
         }
     };
-    // The count typed, not sent yet, and whether the field has the focus: a change without it is a step of a button.
-    let typed = stored(None::<u32>);
+    // The count chosen, whether it is not sent yet, and whether the field has the focus: a change without it is a step
+    // of a button.
+    let chosen = signal(None::<f64>);
+    let changed = stored(false);
     let focused = stored(false);
     let send = {
         let set = set.clone();
 
         move || {
-            if let Some(count) = typed.replace(None) {
+            if !changed.replace(false) {
+                return;
+            }
+
+            if let Some(count) = chosen.get_untracked().and_then(whole) {
                 set(Some(count));
             }
         }
     };
+
+    effect(move || {
+        let count = store::parallel().map(|parallel| f64::from(parallel.count));
+
+        if !focused.get() {
+            chosen.set(count);
+        }
+    });
+
     let field = move || {
-        let (changed, left, given) = (send.clone(), send.clone(), send.clone());
+        let (stepped, left, given) = (send.clone(), send.clone(), send.clone());
 
         look::count()
             .min(Some(0.0))
             .max(Some(f64::from(MOST)))
-            .value(move || store::parallel().map(|parallel| f64::from(parallel.count)))
+            .value(move || chosen.get())
             .disabled(closed)
             .accessibility_label("Runs at once")
             .on_focus(move |_: &()| {
                 focused.replace(true);
             })
             .on_change(move |value: &Option<f64>| {
-                // A count as it is typed: nothing until it is a whole number of runs.
-                typed.replace(value.and_then(whole));
+                chosen.set(*value);
+                changed.replace(true);
 
                 if !focused.get() {
-                    changed();
+                    stepped();
                 }
             })
             .on_blur(move |_: &()| {
                 focused.replace(false);
                 left();
+
+                // A field left with no count in it shows flow's again.
+                if chosen.get_untracked().and_then(whole).is_none() {
+                    chosen.set(store::parallel().map(|parallel| f64::from(parallel.count)));
+                }
             })
             .on_submit(move |value: &Option<f64>| {
-                typed.replace(value.and_then(whole));
+                chosen.set(*value);
+                changed.replace(true);
                 given();
             })
     };

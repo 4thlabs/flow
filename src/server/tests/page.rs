@@ -330,6 +330,33 @@ fn a_count_typed_while_the_runs_change_is_sent_whole_once_it_is_given() -> Resul
     Ok(())
 }
 
+#[test]
+fn a_step_made_while_the_field_has_the_focus_is_sent_on_return() -> Result<(), String> {
+    let served = Served::start();
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("role:tab[Settings]")?;
+    page.wait_for("text:Back to 1")?;
+    // Typing nothing gives the field the focus.
+    page.type_text("role:spinbutton[Runs at once]", "")?;
+    // The buttons never take the focus: the field keeps it, and shows the step before it is sent.
+    page.press("text:+")?;
+    page.wait_until("the count stepped", WAIT, |screen| {
+        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
+    })?;
+
+    assert_eq!(count(&served)?, 0);
+
+    page.submit("role:spinbutton[Runs at once]")?;
+    // flow takes 1, its default: the way back goes.
+    page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
+
+    assert_eq!(count(&served)?, 1);
+    Ok(())
+}
+
 /// The count of runs at once of `served`, as flow says it.
 fn count(served: &Served) -> Result<u32, String> {
     served
