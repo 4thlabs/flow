@@ -9,6 +9,8 @@ use nsh_core::prelude::*;
 use crate::components::search;
 use crate::look;
 use crate::pages::{Section, list, run, side};
+use crate::runs::holds;
+use crate::store;
 use crate::theme::colour;
 
 /// The width of the side bar, and the one of the runs, those of the mock-up. The open run takes the rest.
@@ -26,6 +28,18 @@ pub(crate) fn shell() -> impl IntoElement {
     // The column the user is at on a compact window, where one shows: the runs first. A wide window shows them all.
     let column = signal(ColumnVisibility::DoubleColumn);
     let compact = move || horizontal_size_class() == SizeClass::Compact;
+
+    // A repository that no run has any more is chosen no more, so that it does not come back with a run of it.
+    effect(move || {
+        let gone = repo.with(|repo| {
+            repo.as_deref()
+                .is_some_and(|repo| !holds(&store::runs(), repo))
+        });
+
+        if gone {
+            repo.set(None);
+        }
+    });
 
     // A column of the split view is given once: a section with no column of its own between the side bar and the
     // detail leaves it out, so the view is made again as the section changes.

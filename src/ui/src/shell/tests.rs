@@ -117,7 +117,7 @@ fn a_run_that_leaves_the_list_closes() -> Result<(), String> {
         SceneProps {
             runs: runs(),
             feed: Feed::Live,
-            then: Some(then),
+            then: vec![then],
             ..SceneProps::default()
         },
     );
@@ -321,11 +321,102 @@ fn a_narrow_window_shows_one_column_at_a_time() -> Result<(), String> {
     app.press("text:Menu")?;
     app.wait_for("text:flow")?;
 
+    // The run stays open, in its column, which does not show.
     assert_eq!(columns(&app), [true, false, false]);
+    assert!(!app.shows(ASKING));
+    // The entry of the runs is open already: a press on it shows them all the same.
+    assert!(app.screen().selected(RUNS)?);
     app.press(RUNS)?;
     app.wait_for("text:Waits for you")?;
 
     assert_eq!(columns(&app), [false, true, false]);
+    Ok(())
+}
+
+#[test]
+fn on_a_narrow_window_an_arrow_in_the_repositories_keeps_the_side_bar() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Menu")?;
+    app.press("text:Menu")?;
+    app.wait_for("role:radio[All]")?;
+    // Tab goes to the menu, then to the repositories, at the one checked.
+    app.press_key("tab")?;
+    app.press_key("tab")?;
+    app.press_key("down")?;
+    app.wait_until("api is checked", WAIT, |screen| {
+        screen.selected("role:radio[api]") == Ok(true)
+    })?;
+
+    assert_eq!(columns(&app), [true, false, false]);
+    Ok(())
+}
+
+#[test]
+fn a_window_that_changes_width_keeps_the_run_open() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("label:flow-3, Asks you a question")?;
+    app.press("label:flow-3, Asks you a question")?;
+    app.wait_for(&format!("text:{ASKING}"))?;
+    app.set_viewport(size(px(WIDE), px(960.0)))?;
+    app.wait_for("text:Waits for you")?;
+
+    assert!(app.shows("flow"));
+    assert!(app.shows(ASKING));
+    assert_eq!(app.screen().count(BACK)?, 0);
+    app.set_viewport(size(px(NARROW), px(960.0)))?;
+    app.wait_for_gone("text:Waits for you", WAIT)?;
+
+    assert!(app.shows(ASKING));
+    assert!(!app.shows("flow"));
+    assert_eq!(app.screen().count(BACK)?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_repository_that_no_run_has_any_more_is_chosen_no_more() -> Result<(), String> {
+    let without: Vec<Run> = runs()
+        .into_iter()
+        .filter(|run| run.name != "api-6")
+        .collect();
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            then: vec![without, runs()],
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:radio[api]")?;
+    app.press("role:radio[api]")?;
+    app.wait_for_gone("label:flow-1, Ended", WAIT)?;
+    app.press("label:Change the runs")?;
+    app.wait_for_gone("role:radio[api]", WAIT)?;
+    app.wait_for("label:flow-1, Ended")?;
+    // A run of it comes back: the list keeps every run.
+    app.press("label:Change the runs")?;
+    app.wait_for("role:radio[api]")?;
+
+    assert!(app.screen().selected("role:radio[All]")?);
+    assert!(app.shows("flow-1"));
+    assert!(app.shows("api-6"));
     Ok(())
 }
 

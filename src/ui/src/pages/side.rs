@@ -10,7 +10,7 @@ use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use crate::look;
-use crate::runs::{chosen, repositories, waiting};
+use crate::runs::{repositories, waiting};
 use crate::store;
 use crate::theme::colour;
 
@@ -44,14 +44,12 @@ impl Section {
 }
 
 /// The side bar, which opens a section in `section` and checks the repository that filters the runs in `repo`. On a
-/// compact window, where it shows alone in `column`, a press on an entry or a repository shows the runs.
+/// compact window, where it shows alone in `column`, a press on an entry of the menu shows the runs.
 pub(crate) fn side(
     section: Signal<Section>,
     repo: Signal<Option<String>>,
     column: Signal<ColumnVisibility>,
 ) -> View {
-    let runs_shown = move || column.set(ColumnVisibility::DoubleColumn);
-
     view()
         .flex_grow(1.0)
         .gap(px(20.0))
@@ -67,8 +65,8 @@ pub(crate) fn side(
                 .line_height(LineHeight::Multiple(1.0))
                 .font_weight(FontWeight::EXTRA_BOLD),
         )
-        .child(menu(section, runs_shown))
-        .child(filters(repo, runs_shown))
+        .child(menu(section, column))
+        .child(filters(repo))
         .child(
             view()
                 .mt(auto())
@@ -84,8 +82,10 @@ pub(crate) fn side(
         )
 }
 
-/// The menu, nsh-base's tabs: an entry for each section, which opens it, then calls `then`.
-fn menu(section: Signal<Section>, then: impl Fn() + Copy + 'static) -> impl IntoElement {
+/// The menu, nsh-base's tabs: an entry for each section. A press on it opens its section, and shows the runs in
+/// `column`, on a compact window: nsh sends it for the entry already open too, and a radio has no press of its own, so
+/// this is the way back from the side bar.
+fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl IntoElement {
     let list = tabs()
         .orientation(Axis::Vertical)
         .accessibility_label("Menu")
@@ -103,19 +103,16 @@ fn menu(section: Signal<Section>, then: impl Fn() + Copy + 'static) -> impl Into
                 })
                 .on_press(move |_: &()| {
                     section.set(shown);
-                    then();
+                    column.set(ColumnVisibility::DoubleColumn);
                 })
                 .child(when(move || waits() > 0, move || look::badge(waits))),
         )
     })
 }
 
-/// The repositories of the runs, nsh-base's radios: `All`, then each with its number of runs. A press checks one in
-/// `repo`, then calls `then`.
-fn filters(repo: Signal<Option<String>>, then: impl Fn() + Copy + 'static) -> impl IntoElement {
-    let checked =
-        move || repo.with(|repo| chosen(&store::runs(), repo.as_deref()).map(str::to_owned));
-
+/// The repositories of the runs, nsh-base's radios: `All`, then each with its number of runs. A press, or an arrow key,
+/// checks one in `repo`.
+fn filters(repo: Signal<Option<String>>) -> impl IntoElement {
     view()
         .gap(px(2.0))
         .child(
@@ -135,12 +132,9 @@ fn filters(repo: Signal<Option<String>>, then: impl Fn() + Copy + 'static) -> im
                     look::filter(
                         || "All".to_owned(),
                         || store::runs().len().to_string(),
-                        move || checked().is_none(),
+                        move || repo.with(Option::is_none),
                     )
-                    .on_change(move |_: &bool| {
-                        repo.set(None);
-                        then();
-                    }),
+                    .on_change(move |_: &bool| repo.set(None)),
                 )
                 .child(each(
                     || repositories(&store::runs()),
@@ -150,7 +144,7 @@ fn filters(repo: Signal<Option<String>>, then: impl Fn() + Copy + 'static) -> im
                         let is_checked = {
                             let name = name.clone();
 
-                            move || checked().is_some_and(|checked| checked == name)
+                            move || repo.with(|repo| repo.as_deref() == Some(name.as_str()))
                         };
 
                         look::filter(
@@ -158,10 +152,7 @@ fn filters(repo: Signal<Option<String>>, then: impl Fn() + Copy + 'static) -> im
                             move || shown.with(|shown| shown.runs.to_string()),
                             is_checked,
                         )
-                        .on_change(move |_: &bool| {
-                            repo.set(Some(name.clone()));
-                            then();
-                        })
+                        .on_change(move |_: &bool| repo.set(Some(name.clone())))
                     },
                 )),
         )

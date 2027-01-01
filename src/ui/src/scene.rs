@@ -175,9 +175,9 @@ pub(crate) struct SceneProps {
     pub(crate) runs: Vec<Run>,
     pub(crate) parallel: Option<Parallel>,
     pub(crate) feed: Feed,
-    /// The runs that the button `Change the runs` gives the store, as the stream would: no button without them. The
-    /// test thread cannot reach the engine's signals, so a press is its way in.
-    pub(crate) then: Option<Vec<Run>>,
+    /// The runs that the button `Change the runs` gives the store, as the stream would, one after the other at each
+    /// press: no button without them. The test thread cannot reach the engine's signals, so a press is its way in.
+    pub(crate) then: Vec<Vec<Run>>,
     /// The workflows of the runs, as flow gives them.
     pub(crate) workflows: Vec<WorkflowDetail>,
     /// A workflow whose map is drawn alone in place of the shell, with no run.
@@ -237,10 +237,20 @@ impl Component for Scene {
             store::set_feed(props.feed);
             shell().into_element()
         };
-        let change = props.then.map(|then| {
+        // How many changes were given.
+        let given = signal(0);
+        let then = props.then;
+        let change = (!then.is_empty()).then(|| {
             button()
                 .accessibility_label("Change the runs")
-                .on_press(move |_: &()| store::set_runs(then.clone()))
+                .on_press(move |_: &()| {
+                    let next = given.get_untracked();
+
+                    if let Some(runs) = then.get(next) {
+                        store::set_runs(runs.clone());
+                        given.set(next + 1);
+                    }
+                })
                 .child(text("Change the runs"))
         });
         let register = props.fonts.then(|| {

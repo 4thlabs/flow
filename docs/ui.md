@@ -45,30 +45,31 @@ tried, and why it does not fit.
 
 ## The frame
 
-The frame is nsh's `split_view`, in three columns: the side bar, about 224 points wide, the runs, about 300, and the open
-run, which takes the rest. Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height and
-scrolls on its own.
+The frame is nsh's `split_view`, in three columns: the side bar, about 224 points wide, the runs, about 300, and the
+open run, which takes the rest. Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height
+and scrolls on its own.
 
 - **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
   - the mark `flow`;
   - the menu, nsh's `tabs`, upright: an entry for each section of the page, which opens it. The section open is the
     shell's own, and the column of the runs shows while it is `Runs`. `Runs` is the only one for now, with a badge in
-    `attention`: how many runs wait for the user, whatever the repository chosen, while there are. An entry says its name
-    in `quiet`, and once open, in `text`, on `selected`;
+    `attention`: how many runs wait for the user, whatever the repository chosen, while there are. An entry says its
+    name in `quiet`, and once open, in `text`, on `selected`;
   - `Repositories`, nsh's `radio_group`, upright: `All`, then each repository of the runs with its number of runs, in
-    the order of what shows of them. A repository shows by the last part of its name, such as `flow` for
-    `4thlabs/flow`, unless another one of the runs ends with the same, and then both by their whole names. The one
-    checked is the shell's own, and keeps its runs only, with the search: `All` gives them all back, and so does a
-    repository that no run has any more. An option says its name in `quiet`, and once checked, in `text`, on `panel`;
+    the order of what shows of them. A repository shows by the last part of its name, such as `flow` for `4thlabs/flow`,
+    unless another one of the runs ends with the same, and then both by their whole names. The one checked is the
+    shell's own, and keeps its runs only, with the search: `All` gives them all back. A repository that no run has any
+    more is checked no more, and `All` is: a run of it that comes back does not bring it back. An option says its name
+    in `quiet`, and once checked, in `text`, on `panel`;
   - at its bottom, over a line, in `quiet`: `Places`, then a box for each place, filled in `working` for each run that
     takes one, and `N of M`. A run at work or paused takes a place, and a run that asks takes none:
     `Status::takes_place` says it, the same rule that the engine follows. Nothing shows there until the UI knows the
     places. Then `Connection`, and a dot with `Live`, in `working`, `Connecting…` before the stream answers, or
     `Not live`, in `attention`, with why below it, in full.
 - **The runs**: the search, then the runs of the repository checked. The search, `Find a run`, keeps the runs whose
-  name, subject, repository or workflow holds its text, case ignored. The runs are in three groups, in this order. A group with no run is left out,
-  and within a group the runs keep the order they come in. Once the stream is live and flow has no run, it says
-  `No run yet.`
+  name, subject, repository or workflow holds its text, case ignored. The runs are in three groups, in this order. A
+  group with no run is left out, and within a group the runs keep the order they come in. Once the stream is live and
+  flow has no run, it says `No run yet.`
 
   | Group | Status |
   | --- | --- |
@@ -89,10 +90,12 @@ scrolls on its own.
 - **On a compact window**, narrower than 600 points, as nsh's `horizontal_size_class` says, the split view shows one
   column at a time, and the menu does not push the runs down. The shell keeps which one, and tells it to the split view
   by its `column_visibility`: the runs first. A press on a run shows the open run alone, and a button `Runs`, at its
-  top, goes back to the runs. A button `Menu`, at the top of the runs, shows the side bar, where a press on an entry or
-  a repository shows the runs again. nsh shows the way back on iOS alone: elsewhere it is the app's. On a wide window,
-  every column shows. A column of the split view is given once, so the shell makes it again as the section changes: a
-  section with no column between the side bar and the detail will leave it out.
+  top, goes back to the runs. A button `Menu`, at the top of the runs, shows the side bar, where a press on an entry of
+  the menu shows the runs again, the one already open too, as nsh's tab sends its press for it. A radio has no press of
+  its own, and checks as an arrow key moves the focus: checking a repository keeps the side bar. nsh shows the way back
+  on iOS alone: elsewhere it is the app's. On a wide window, every column shows. A column of the split view is given
+  once, so the shell makes it again as the section changes: a section with no column between the side bar and the detail
+  will leave it out.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
 
 ## The token and the stream
@@ -105,10 +108,10 @@ would not send it. When flow answers 401, the UI forgets the token and asks agai
 `attention`. A window that `flow window` launches has its client, and its token, and never asks.
 
 Then the UI calls flow, at the address it was built with, `FLOW_URL`, else at the origin of its page. It reads the
-theme first: until flow answers, the frame is drawn with `Theme::default()`, and its side bar says why, as it calls again
-each second. Once it has, the UI follows the stream of the runs, `/api/events`. At each connection it reads the places
-and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer has
-it. A change of the places reads them. A read that fails reads everything again.
+theme first: until flow answers, the frame is drawn with `Theme::default()`, and its side bar says why, as it calls
+again each second. Once it has, the UI follows the stream of the runs, `/api/events`. At each connection it reads the
+places and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer
+has it. A change of the places reads them. A read that fails reads everything again.
 
 The map of a run needs its workflow, `GET /api/workflows/{workflow}`, as its files may have changed. Each time the UI
 reads all the runs, it reads again each workflow that they follow. A run read alone has its workflow read when the UI
@@ -263,14 +266,13 @@ cargo test -p flow-ui
 ```
 
 `scene::Scene` provides flow's theme, gives the store made-up runs, the places and where the stream is, then draws the
-shell. Given other runs, it draws a button `Change the runs` too, which gives them to the store as the stream would.
-Given a workflow `alone`, it draws its map in place of the shell. Given `fonts`, it draws a button `Register the fonts`,
-which registers the fonts of the UI as the app does at its start. The made-up workflows are `scene::workflow`, which
-the made-up runs follow, and `scene::row`, states in a row.
-`scene::start` mounts it in a page of a browser, as high as the mock-up, 960, and as wide as the test says: 1440 for
-the mock-up, 480 for a phone. The test presses, types and reads what is on the screen. Every made-up run comes from
-the one function `scene::run`. `tests/app.rs` mounts the root itself, with no flow
-to call.
+shell. Given changes of the runs, it draws a button `Change the runs` too, which gives them to the store as the stream
+would, the next one at each press. Given a workflow `alone`, it draws its map in place of the shell. Given `fonts`, it
+draws a button `Register the fonts`, which registers the fonts of the UI as the app does at its start. The made-up
+workflows are `scene::workflow`, which the made-up runs follow, and `scene::row`, states in a row. `scene::start`
+mounts it in a page of a browser, as high as the mock-up, 960, and as wide as the test says: 1440 for the mock-up, 480
+for a phone. The test presses, types and reads what is on the screen. Every made-up run comes from the one function
+`scene::run`. `tests/app.rs` mounts the root itself, with no flow to call.
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
 runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440

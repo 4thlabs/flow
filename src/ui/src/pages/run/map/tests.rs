@@ -314,7 +314,7 @@ fn about_to_go_on(reduce_motion: bool) -> Result<(Headless, Frames), String> {
     let mut app = opened_with(
         SceneProps {
             runs: vec![at("write", Status::Working)],
-            then: Some(vec![at("check", Status::Working)]),
+            then: vec![vec![at("check", Status::Working)]],
             feed: Feed::Live,
             workflows: vec![workflow()],
             ..SceneProps::default()

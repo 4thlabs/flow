@@ -42,9 +42,8 @@ impl Group {
 }
 
 /// The runs of `repo` that `search` finds, in their groups, in the order of the groups, then in the order given. A
-/// group with no run is left out. With no repository, or one that no run has, they are those of every repository.
+/// group with no run is left out. With no repository, they are those of every repository.
 pub(crate) fn grouped(runs: &[Run], search: &str, repo: Option<&str>) -> Vec<(Group, Vec<Run>)> {
-    let repo = chosen(runs, repo);
     let found: Vec<&Run> = runs
         .iter()
         .filter(|run| repo.is_none_or(|repo| run.repo == repo) && finds(search, run))
@@ -117,9 +116,9 @@ pub(crate) fn repositories(runs: &[Run]) -> Vec<Repository> {
     found
 }
 
-/// The repository that filters `runs`: `repo`, while a run has it, else none.
-pub(crate) fn chosen<'a>(runs: &[Run], repo: Option<&'a str>) -> Option<&'a str> {
-    repo.filter(|repo| runs.iter().any(|run| run.repo == *repo))
+/// Whether a run of `runs` is of the repository `repo`.
+pub(crate) fn holds(runs: &[Run], repo: &str) -> bool {
+    runs.iter().any(|run| run.repo == repo)
 }
 
 /// How many of `runs` take a place.
@@ -266,10 +265,9 @@ mod tests {
             names(&grouped(&runs, "#3", Some("4thlabs/flow"))),
             ["flow-3"]
         );
-        // A repository that no run has keeps them all.
-        assert_eq!(names(&grouped(&runs, "", Some("4thlabs/gone"))).len(), 6);
-        assert_eq!(chosen(&runs, Some("4thlabs/gone")), None);
-        assert_eq!(chosen(&runs, Some("4thlabs/api")), Some("4thlabs/api"));
+        assert_eq!(names(&grouped(&runs, "", None)).len(), 6);
+        assert!(!holds(&runs, "4thlabs/gone"));
+        assert!(holds(&runs, "4thlabs/api"));
     }
 
     #[test]
