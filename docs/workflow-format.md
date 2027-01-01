@@ -1020,7 +1020,7 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   that no step of it led there, and what is above is what the run holds so far, then their words, or that they said
   none. flow adds it to each prompt of the task until it is over, as when its agent is started again. When flow stops
   between that entry and the run at its state, it puts the run there at its next start: paused, as its agent may have
-  been stopped, in the queue after its end, or ended at a state that ends the run.
+  been stopped, in the queue when it ended or was there already, or ended at a state that ends the run.
 - **A run at work, asking or paused has its agent stopped first**, as `runs_stop` does: when one cannot be stopped, the
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
   state, unless it was on the task with no report: its process is then stopped, and a new one goes on with its

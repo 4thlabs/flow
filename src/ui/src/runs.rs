@@ -363,7 +363,8 @@ pub(crate) fn said(what: &What) -> (String, &str) {
 }
 
 /// Whether the text of an entry is Markdown: the summary of a report is, of an agent or of flow. The user's words and
-/// why a conversation was lost are shown as they were written, each line on its own, as an answer puts each question on a line of its own.
+/// why a conversation was lost are shown as they were written, each line on its own, as an answer puts each question on
+/// a line of its own.
 pub(crate) fn in_markdown(what: &What) -> bool {
     matches!(what, What::Report { .. })
 }

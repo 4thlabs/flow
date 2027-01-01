@@ -683,7 +683,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
 
         while let Some((name, run, writes)) = self.next().await {
             let mut run = run.lock().await;
-            // One that goes back to the queue after its end keeps those that it had.
+            // One that goes back to the queue keeps those that it had.
             let earlier = match run.is_ticket() {
                 true => Some(self.earlier(run.opening(), &name).await),
                 false => None,
@@ -1137,8 +1137,8 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     ///
     /// # Errors
     ///
-    /// When the run is at work, asks or is paused, or is in the queue after it ended, its worktree stays, or its folder
-    /// cannot be put away: it stays a run of flow.
+    /// When the run is not over, and is no ticket, its worktree stays, or its folder cannot be put away: it stays a run
+    /// of flow.
     pub async fn clean(&self, name: &str) -> Option<Result<PathBuf, RunError>> {
         // First, as `queue` and `restart`: no run takes its name, nor goes on in it, while it goes.
         let queuing = self.queuing.lock().await;
