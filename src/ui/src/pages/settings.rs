@@ -41,15 +41,16 @@ fn setting(name: &'static str, about: &'static str, control: impl IntoElement) -
         .child(control)
 }
 
-/// The most runs at once that the field takes.
+/// The most runs at once that the field takes, unless flow runs more, or its settings say more.
 const MOST: u32 = 16;
 
 /// `Runs at once`: the count being chosen, which the field shows, and a button back to the one of the settings while
 /// flow's is another. The field stays, and only the button comes and goes. A key or a step of its buttons changes the
-/// count chosen, which is sent once it is given: on Return, as the field is left, or at once on a step made without the
-/// focus, as the buttons never take it. While the field does not have the focus, the count chosen follows the one that
-/// the stream brings, and takes it again when flow refuses a call; a field left with nothing to send takes it too.
-/// They take nothing while the stream is not live, or before flow has answered.
+/// count chosen, which is given to flow once the user gives it: on Return, as the field is left, or at once on a step
+/// made without the focus, as the buttons never take it. A count given while a call is on its way waits for its end,
+/// and one that is flow's already is not sent. While the field does not have the focus, the count chosen follows the
+/// one that the stream brings, and takes it again when flow refuses a call; a field left with nothing to send takes it
+/// too. They take nothing while the stream is not live, or before flow has answered: a count typed then is dropped.
 fn parallel() -> View {
     let caller = use_context::<Caller>();
     let closed = {
@@ -66,27 +67,50 @@ fn parallel() -> View {
             });
         }
     };
-    // The count chosen, whether it is not sent yet, whether the field has the focus, as a change without it is a step of
-    // a button, and whether a count was sent while it had it.
+    // The count chosen, whether the user changed it since it was given, the count given while a call was on its way,
+    // whether the field has the focus, as a change without it is a step of a button, and whether a count was sent
+    // while it had it.
     let chosen = signal(None::<f64>);
     let changed = stored(false);
+    let pending = stored(None::<u32>);
     let focused = stored(false);
     let sent = stored(false);
     let flows = move || store::parallel().map(|parallel| f64::from(parallel.count));
-    // Sends the count chosen, when it changed and is a whole count: whether it did.
-    let send = {
+    // Gives flow `count`: whether it is sent, or waits for the call on its way. Nothing while the stream is not live,
+    // and the field shows flow's count again, nor when it is flow's count already.
+    let give = {
         let set = set.clone();
+
+        move |count: u32| {
+            untracked(|| {
+                if closed() {
+                    chosen.set(flows());
+                    return false;
+                }
+
+                if flows() == Some(f64::from(count)) {
+                    return false;
+                }
+
+                if sending.get() == Sending::Going {
+                    pending.replace(Some(count));
+                } else {
+                    set(Some(count));
+                }
+
+                sent.replace(true);
+                true
+            })
+        }
+    };
+    // Gives the count chosen, when the user changed it and it is a whole count: whether it is given.
+    let send = {
+        let give = give.clone();
 
         move || {
             let count = chosen.get_untracked().and_then(whole);
 
-            if !changed.replace(false) || count.is_none() {
-                return false;
-            }
-
-            set(count);
-            sent.replace(true);
-            true
+            changed.replace(false) && count.is_some_and(give.clone())
         }
     };
 
@@ -97,9 +121,17 @@ fn parallel() -> View {
             chosen.set(count);
         }
     });
-    // A refused call: the field shows flow's count again.
+    // The end of a call: the count given meanwhile goes, or after a refusal, the field shows flow's count again.
     effect(move || {
-        if sending.get() == Sending::Not && !focused.get() {
+        let now = sending.get();
+
+        if now == Sending::Going {
+            return;
+        }
+
+        if let Some(count) = pending.replace(None) {
+            give(count);
+        } else if now == Sending::Not && !focused.get() {
             chosen.set(untracked(flows));
         }
     });
@@ -109,7 +141,14 @@ fn parallel() -> View {
 
         look::count()
             .min(Some(0.0))
-            .max(Some(f64::from(MOST)))
+            // nsh holds a count to the maximum as the field is left: never below one of flow.
+            .max(move || {
+                let most = store::parallel().map_or(MOST, |parallel| {
+                    MOST.max(parallel.count).max(parallel.default)
+                });
+
+                Some(f64::from(most))
+            })
             .value(move || chosen.get())
             .disabled(closed)
             .accessibility_label("Runs at once")
@@ -129,7 +168,7 @@ fn parallel() -> View {
                 focused.replace(false);
 
                 // With nothing to send, the field shows flow's count, which may have changed while it had the focus:
-                // unless it shows a count sent with it, which the stream brings, or the refusal takes back.
+                // unless it shows a count given with it, which the stream brings, or the refusal takes back.
                 let kept = left() || (sent.get() && sending.get_untracked() != Sending::Not);
 
                 if !kept {
@@ -179,14 +218,14 @@ fn parallel() -> View {
     )
 }
 
-/// `value` as a count of runs, when it is a whole number from 0 to the most the field takes.
+/// `value` as a count of runs, when it is a whole number that flow can take.
 fn whole(value: f64) -> Option<u32> {
-    let whole = value.fract() == 0.0 && (0.0..=f64::from(MOST)).contains(&value);
+    let whole = value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value);
 
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "a whole number from 0 to the most runs at once"
+        reason = "a whole number from 0 to the most that a u32 holds"
     )]
     whole.then_some(value as u32)
 }

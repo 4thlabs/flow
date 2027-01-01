@@ -200,10 +200,16 @@ pub(crate) struct SceneProps {
     /// start: until it is pressed, the text is in the platform's font.
     pub(crate) fonts: bool,
     /// What flow lists of its workflows, for the page of the workflows. Given, the client calls a made-up flow that
-    /// serves them alone, by the routes of `Workflows`; else an address where nothing answers.
+    /// serves them alone, by the routes of `Workflows`; else `address`.
     pub(crate) listed: Option<Vec<WorkflowSummary>>,
+    /// The address of the flow that the client calls when no workflows are listed: by default one where nothing
+    /// answers, so that a call fails as when flow cannot be reached.
+    pub(crate) address: Option<String>,
     /// Whether the made-up flow refuses the first call that lists them.
     pub(crate) refuses_first: bool,
+    /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the focus,
+    /// as a cut does not.
+    pub(crate) cuts: bool,
 }
 
 /// Props that only the test sets, from Rust: no JS sees the scene.
@@ -230,9 +236,8 @@ impl Props for SceneProps {
 }
 
 /// The shell, drawn with the theme of flow, on what the test gives the store, or the map of a workflow alone; and the
-/// buttons that change the runs and register the fonts, when the test asks for them. Its client calls the made-up flow
-/// of the workflows listed, where any other route is not found, else an address where nothing answers: a call fails
-/// then as when flow cannot be reached.
+/// buttons that change it and register the fonts, when the test asks for them. Its client calls the made-up flow of the
+/// workflows listed, where any other route is not found, else the address given.
 pub(crate) struct Scene;
 
 impl Component for Scene {
@@ -240,11 +245,13 @@ impl Component for Scene {
     type Event = NoEvent;
 
     fn view(props: SceneProps, _: Scope<NoEvent>) -> impl IntoElement {
+        let address = props.address;
+
         provide_context(Theme::default());
         provide_context(Caller::here(props.listed.map_or_else(
-            || {
+            move || {
                 client::builder()
-                    .build::<Api>("http://127.0.0.1:9")
+                    .build::<Api>(address.as_deref().unwrap_or("http://127.0.0.1:9"))
                     .expect("an address")
             },
             |listed| listing(listed, props.refuses_first),
@@ -269,7 +276,7 @@ impl Component for Scene {
         // How many changes were given.
         let given = signal(0);
         let then = props.then;
-        let change = (!then.is_empty()).then(|| {
+        let changes = (!then.is_empty()).then(|| {
             button()
                 .accessibility_label("Change the runs")
                 .on_press(move |_: &()| {
@@ -282,6 +289,18 @@ impl Component for Scene {
                 })
                 .child(text("Change the runs"))
         });
+        let cuts = props.cuts.then(|| {
+            button()
+                .accessibility_label("Change the stream")
+                .focusable(false)
+                .on_press(|_: &()| {
+                    store::set_feed(match store::feed() {
+                        Feed::Live => Feed::Lost("the test cut it".to_owned()),
+                        _ => Feed::Live,
+                    });
+                })
+                .child(text("Change the stream"))
+        });
         let register = props.fonts.then(|| {
             button()
                 .accessibility_label("Register the fonts")
@@ -289,14 +308,11 @@ impl Component for Scene {
                 .child(text("Register the fonts"))
         });
 
-        if change.is_none() && register.is_none() {
-            return content;
-        }
-
         view()
             .flex_1()
             .child(content)
-            .children(change)
+            .children(changes)
+            .children(cuts)
             .children(register)
             .into_element()
     }

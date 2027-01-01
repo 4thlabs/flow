@@ -388,6 +388,40 @@ fn a_field_left_with_nothing_to_send_shows_the_count_that_flow_took_meanwhile() 
     })
 }
 
+#[test]
+fn a_count_of_flow_past_the_most_of_the_field_stays_as_the_field_is_left() -> Result<(), String> {
+    let served = Served::start();
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("role:tab[Settings]")?;
+    page.wait_for("text:Back to 1")?;
+    set(&served, 20)?;
+    page.wait_until("the count of flow", WAIT, |screen| {
+        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("20"))
+    })?;
+    // Typing nothing gives the field the focus, and Tab leaves it with no edit.
+    page.type_text("role:spinbutton[Runs at once]", "")?;
+    page.press_key("tab")?;
+
+    assert_eq!(
+        page.screen().input_text("role:spinbutton[Runs at once]")?,
+        Some("20")
+    );
+    assert_eq!(count(&served)?, 20);
+    Ok(())
+}
+
+/// Sets the count of runs at once of `served` to `count`, from outside the page.
+fn set(served: &Served, count: u32) -> Result<(), String> {
+    served
+        .runtime
+        .block_on(async { served.ui.runs().set_parallel(Some(count)).await })
+        .map(|_| ())
+        .map_err(|error| error.to_string())
+}
+
 /// The count of runs at once of `served`, as flow says it.
 fn count(served: &Served) -> Result<u32, String> {
     served

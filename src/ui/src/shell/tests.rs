@@ -1152,3 +1152,147 @@ fn a_count_that_flow_refuses_gives_way_to_the_count_of_flow() -> Result<(), Stri
     // The toast says why.
     app.wait_for("text:the call `runs_set_parallel` got no response")
 }
+
+#[test]
+fn a_count_typed_when_the_stream_is_lost_is_dropped() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            parallel: Some(Parallel {
+                count: 3,
+                default: 2,
+            }),
+            feed: Feed::Live,
+            cuts: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Settings]")?;
+    app.press("role:tab[Settings]")?;
+    app.wait_for("role:spinbutton[Runs at once]")?;
+    app.clear("role:spinbutton[Runs at once]")?;
+    app.type_text("role:spinbutton[Runs at once]", "5")?;
+    // nsh takes the focus off the field that the cut disables.
+    app.press("label:Change the stream")?;
+    app.wait_until("the count of flow", WAIT, |screen| {
+        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("3"))
+    })?;
+
+    // A call would fail, as nothing answers the client of the scene.
+    assert!(!app.shows("Dismiss"));
+    Ok(())
+}
+
+/// A made-up flow over HTTP, on a free port: it answers each `PUT /api/parallel` with the count asked, and keeps the
+/// counts asked, in order. It holds its first answer until `release` is sent, so that what comes meanwhile finds the
+/// call on its way.
+struct Held {
+    address: String,
+    asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    release: std::sync::mpsc::Sender<()>,
+}
+
+impl Held {
+    fn start() -> Self {
+        use std::io::{BufRead, BufReader, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a free port");
+        let address = format!("http://{}", listener.local_addr().expect("its address"));
+        let asked = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (release, released) = std::sync::mpsc::channel::<()>();
+        let kept = asked.clone();
+
+        std::thread::spawn(move || {
+            let mut first = true;
+
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().expect("the connection"));
+
+                // One connection may carry several requests.
+                loop {
+                    let mut line = String::new();
+
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+
+                    let count = line
+                        .split_whitespace()
+                        .nth(1)
+                        .and_then(|target| target.split("count=").nth(1))
+                        .unwrap_or_default()
+                        .to_owned();
+
+                    // The headers, up to the blank line: the request has no body.
+                    loop {
+                        let mut header = String::new();
+
+                        if reader.read_line(&mut header).unwrap_or(0) == 0 || header == "\r\n" {
+                            break;
+                        }
+                    }
+
+                    kept.lock()
+                        .expect("no panic with the counts")
+                        .push(count.clone());
+
+                    if first {
+                        first = false;
+                        let _ = released.recv();
+                    }
+
+                    let body = format!(r#"{{"count":{count},"default":2}}"#);
+                    let answer = format!(
+                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
+
+                    if (&stream).write_all(answer.as_bytes()).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+
+        Self {
+            address,
+            asked,
+            release,
+        }
+    }
+
+    /// The counts asked so far, in order.
+    fn asked(&self) -> Vec<String> {
+        self.asked.lock().expect("no panic with the counts").clone()
+    }
+}
+
+#[test]
+fn a_step_made_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
+    let flow = Held::start();
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            parallel: Some(Parallel {
+                count: 4,
+                default: 2,
+            }),
+            feed: Feed::Live,
+            address: Some(flow.address.clone()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Settings]")?;
+    app.press("role:tab[Settings]")?;
+    app.wait_for("role:spinbutton[Runs at once]")?;
+    app.press("text:+")?;
+    app.wait_until("the first call", WAIT, |_| flow.asked() == ["5"])?;
+    // The first call is held: the second step finds it on its way.
+    app.press("text:+")?;
+    flow.release.send(()).map_err(|error| error.to_string())?;
+    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "6"])
+}
