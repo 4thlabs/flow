@@ -7,13 +7,16 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use flow_api::{Change, Outcome, Point, Report, Said};
+use flow_api::{
+    By, Change, ConversationEntry, ConversationEvent, ConversationPart, Edited, EditedFile,
+    Outcome, Piece, Point, Report, Said,
+};
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
 use flow_core::turns::Turn;
 use flow_core::workflow::{Loaded, list};
-use flow_core::{Journal, News, Run, Runner, Runs};
+use flow_core::{Journal, News, Reading, Run, Runner, Runs};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::sync::broadcast::Receiver;
@@ -65,6 +68,9 @@ about = "Something seen outside the task."
 keys = { text = "text: What was seen." }
 "#;
 
+/// The most entries that a part of a conversation of the [`Stage`] holds.
+const PART: usize = 3;
+
 /// A runner whose agents do nothing. An agent is its number, from 1.
 #[derive(Debug, Clone, Default)]
 struct Stage {
@@ -99,6 +105,8 @@ struct Scene {
     running_fails: bool,
     /// The agents that cannot be stopped.
     stubborn: BTreeSet<u32>,
+    /// Why the next message fails, once its agent has it.
+    send_fails: Option<RunnerError>,
     /// Whether each start, each look at an agent at rest, and the end of each message waits for `goes_on`.
     is_slow: bool,
     /// Why the next starts fail, the first one first.
@@ -114,6 +122,12 @@ struct Scene {
     worktree: Option<PathBuf>,
     /// Whether the worktree holds changes.
     is_dirty: bool,
+    /// The conversation kept under each id, as its program keeps it: a process that goes on with one adds to it.
+    conversations: BTreeMap<Uuid, Vec<ConversationEvent>>,
+    /// The id of the conversation of each process.
+    kept: BTreeMap<u32, Uuid>,
+    /// The worktree of each read of a conversation.
+    reads: Vec<PathBuf>,
 }
 
 impl Scene {
@@ -126,6 +140,11 @@ impl Scene {
 
         self.there.insert(session);
         self.names.insert(start.conversation.to_owned(), session);
+        self.kept.insert(session, start.id);
+        self.conversations
+            .entry(start.id)
+            .or_default()
+            .push(words(prompt));
 
         // A process that goes on with a conversation is told from one that begins it.
         let starts = match start.resume {
@@ -188,6 +207,24 @@ impl Stage {
     /// The id of the conversation of each start, and whether it went on with it.
     fn ids(&self) -> Vec<(Uuid, bool)> {
         self.scene.lock().expect("the scene").ids.clone()
+    }
+
+    /// The agent of the conversation `id` adds `events` to it.
+    fn say(&self, id: Uuid, events: impl IntoIterator<Item = ConversationEvent>) {
+        let mut scene = self.scene.lock().expect("the scene");
+
+        scene.conversations.entry(id).or_default().extend(events);
+    }
+}
+
+/// Words that an agent got from flow, as its program keeps them.
+fn words(text: &str) -> ConversationEvent {
+    ConversationEvent::Words {
+        text: Piece {
+            text: text.to_owned(),
+            left_out: 0,
+        },
+        by: By::Flow,
     }
 }
 
@@ -294,6 +331,16 @@ impl Runner for Stage {
 
             scene.at_rest.remove(session);
             scene.calls.push(format!("send {session} {text}"));
+
+            // As the program of the agent keeps what it gets.
+            let id = scene.kept[session];
+
+            scene.conversations.entry(id).or_default().push(words(text));
+
+            if let Some(error) = scene.send_fails.take() {
+                return Err(error);
+            }
+
             scene.is_slow
         };
 
@@ -363,6 +410,51 @@ impl Runner for Stage {
         self.ends.notify_waiters();
         scene.calls.push(format!("stop {session}"));
         Ok(())
+    }
+
+    async fn read(
+        &self,
+        worktree: &Path,
+        id: Uuid,
+        reading: Reading,
+    ) -> Result<ConversationPart, RunnerError> {
+        let mut scene = self.scene.lock().expect("the scene");
+
+        scene.reads.push(worktree.to_owned());
+
+        let said = scene.conversations.get(&id).map_or(&[][..], Vec::as_slice);
+        let len = said.len();
+        let place = |place| usize::try_from(place).ok().filter(|&place| place <= len);
+        let range = match reading {
+            Reading::From(from) => place(from).map(|start| start..len.min(start + PART)),
+            Reading::Before(before) => place(before).map(|end| end.saturating_sub(PART)..end),
+            Reading::Last => Some(len.saturating_sub(PART)..len),
+        };
+
+        assert!(worktree.is_absolute(), "{}", worktree.display());
+
+        let Some(range) = range else {
+            return Err(RunnerError::Refused {
+                code: "no_such_place".to_owned(),
+                message: format!("{reading:?} is no place of {id}"),
+            });
+        };
+
+        let (first, next) = (range.start as u64, range.end as u64);
+        let entries = (first..).zip(&said[range]);
+
+        Ok(ConversationPart {
+            entries: entries
+                .map(|(place, what)| ConversationEntry {
+                    place,
+                    at: None,
+                    what: what.clone(),
+                })
+                .collect(),
+            first,
+            next,
+            more: next < len as u64,
+        })
     }
 }
 
@@ -549,6 +641,48 @@ async fn a_run_goes_to_its_end() {
     run.say("x").await.expect_err("it has ended");
     run.restart().await.expect_err("it has ended");
     run.stop().await.expect_err("it has ended");
+}
+
+// The made-up runner keeps a conversation as Claude does, for the tests that follow one.
+#[tokio::test]
+async fn the_stage_keeps_the_conversation_of_an_agent() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let _run = place.start(&stage).await.expect("it starts");
+    let (id, worktree) = (stage.ids()[0].0, place.path("worktree"));
+    let text = |text: &str| ConversationEvent::Text {
+        text: Piece {
+            text: text.to_owned(),
+            left_out: 0,
+        },
+    };
+
+    stage.say(id, [text("a"), text("b"), ConversationEvent::End]);
+    stage.send(&1, "Go on.").await.expect("it is sent");
+
+    let first = stage
+        .read(&worktree, id, Reading::From(0))
+        .await
+        .expect("a part");
+    let places: Vec<u64> = first.entries.iter().map(|entry| entry.place).collect();
+
+    assert_eq!((places, first.next, first.more), (vec![0, 1, 2], 3, true));
+    assert_eq!(first.entries[0].what, words("Write #12 on issue-12."));
+
+    let rest = stage
+        .read(&worktree, id, Reading::From(first.next))
+        .await
+        .expect("a part");
+    let what: Vec<_> = rest.entries.into_iter().map(|entry| entry.what).collect();
+
+    assert_eq!(what, [ConversationEvent::End, words("Go on.")]);
+    assert_eq!((rest.next, rest.more), (5, false));
+
+    let error = stage
+        .read(&worktree, id, Reading::From(6))
+        .await
+        .expect_err("no place");
+
+    assert!(matches!(error, RunnerError::Refused { code, .. } if code == "no_such_place"));
 }
 
 // Its prompt gives only what is new, as the agent knows the rest.
@@ -4667,4 +4801,540 @@ async fn a_run_paused_with_an_answer_to_give_stays_paused_after_a_stop() {
     run.restart().await.expect("it restarts");
     assert_eq!(stage.calls().last().expect("a send"), ADVICE);
     assert_eq!(run.status(), &Status::Working);
+}
+
+fn piece(text: &str) -> Piece {
+    Piece {
+        text: text.to_owned(),
+        left_out: 0,
+    }
+}
+
+/// A conversation with a text, a tool, its result and the change of a file, then the end of the turn.
+fn work() -> Vec<ConversationEvent> {
+    let file = EditedFile {
+        path: "src/a.rs".to_owned(),
+        change: Edited::Changed,
+        added: 1,
+        removed: 1,
+        patch: Some("diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n".to_owned()),
+    };
+
+    vec![
+        ConversationEvent::Text {
+            text: piece("I *look*."),
+        },
+        ConversationEvent::Tool {
+            id: "t-1".to_owned(),
+            name: "Edit".to_owned(),
+            input: piece(r#"{"file_path":"src/a.rs"}"#),
+        },
+        ConversationEvent::Result {
+            tool: "t-1".to_owned(),
+            text: piece("done"),
+            error: false,
+        },
+        ConversationEvent::Edit {
+            tool: "t-1".to_owned(),
+            file,
+        },
+        ConversationEvent::End,
+    ]
+}
+
+/// The entries of `parts`, as `(place, what)`.
+fn entries_of(parts: &[ConversationPart]) -> Vec<(u64, ConversationEvent)> {
+    let entries = parts.iter().flat_map(|part| &part.entries);
+
+    entries
+        .map(|entry| (entry.place, entry.what.clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_conversation_is_followed_again_from_where_it_was_cut() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0;
+    let list = runs.conversations(&name).expect("the run");
+
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        (list[0].id.clone(), list[0].agent.as_str(), list[0].live),
+        (id.to_string(), "writer", true)
+    );
+    assert!(list[0].began.is_some());
+
+    // From now on the reads every 250 ms pass with no wait.
+    tokio::time::pause();
+    stage.say(id, work());
+
+    let follow = |from| {
+        let following = runs.follow(&name, &id.to_string(), from).expect("the run");
+
+        following.expect("its conversation")
+    };
+    let mut following = follow(0);
+    let first = following.next().await.expect("a part").expect("it reads");
+
+    // The stream is cut, and followed again from the last place it gave.
+    drop(following);
+
+    let mut following = follow(first.next);
+    let second = following.next().await.expect("a part").expect("it reads");
+    let mut whole = vec![(0, words("Write #12 on issue-12."))];
+
+    whole.extend((1..).zip(work()));
+    assert!(first.more);
+    assert_eq!(entries_of(&[first, second.clone()]), whole);
+
+    // Nothing more is there: the following waits.
+    let waited = tokio::time::timeout(Duration::from_secs(2), following.next()).await;
+
+    assert!(waited.is_err(), "{waited:?}");
+
+    stage.say(id, [ConversationEvent::End]);
+
+    let third = following.next().await.expect("a part").expect("it reads");
+
+    assert_eq!(entries_of(&[third]), [(6, ConversationEvent::End)]);
+}
+
+/// A UI opens a conversation at its end, follows what comes, and goes back to its start meanwhile.
+#[tokio::test]
+async fn a_conversation_opened_at_its_end_is_read_whole_with_nothing_twice() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0;
+    let back = async |reading| {
+        let part = runs.conversation(&name, &id.to_string(), reading).await;
+
+        part.expect("the run").expect("it reads")
+    };
+
+    // From now on the reads every 250 ms pass with no wait.
+    tokio::time::pause();
+    stage.say(id, work());
+    stage.say(id, work());
+
+    let mut parts = vec![back(Reading::Last).await];
+    let following = runs.follow(&name, &id.to_string(), parts[0].next);
+    let mut following = following.expect("the run").expect("its conversation");
+
+    assert!(!parts[0].more);
+
+    // Each part back is read after an entry came, and the stream gives that entry.
+    while parts[0].first > 0 {
+        stage.say(id, [ConversationEvent::End]);
+
+        let before = back(Reading::Before(parts[0].first)).await;
+        let next = following.next().await.expect("a part").expect("it reads");
+
+        assert_eq!(before.next, parts[0].first);
+        assert_eq!(next.first, parts.last().expect("a part").next);
+        parts.insert(0, before);
+        parts.push(next);
+    }
+
+    let whole = stage.scene.lock().expect("the scene").conversations[&id].clone();
+
+    assert!(whole.len() > 11, "{}", whole.len());
+    assert_eq!(entries_of(&parts), (0..).zip(whole).collect::<Vec<_>>());
+
+    let id = id.to_string();
+    let refused = runs.conversation(&name, &id, Reading::Before(99)).await;
+
+    assert!(matches!(
+        refused.expect("the run"),
+        Err(RunError::Runner(RunnerError::Refused { code, .. })) if code == "no_such_place"
+    ));
+}
+
+#[tokio::test]
+async fn the_words_of_the_user_are_in_the_conversation_once_as_theirs() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+
+    runs.run(&name)
+        .await
+        .expect("it is there")
+        .say("  Look at x.  ")
+        .await
+        .expect("it is said");
+
+    let part = runs
+        .conversation(&name, &id, Reading::From(0))
+        .await
+        .expect("the run");
+    let by_user = ConversationEvent::Words {
+        text: piece("  Look at x.  "),
+        by: By::User,
+    };
+
+    assert_eq!(
+        entries_of(&[part.expect("it reads")]),
+        [(0, words("Write #12 on issue-12.")), (1, by_user)]
+    );
+}
+
+#[tokio::test]
+async fn words_of_the_user_on_several_lines_are_theirs_once() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let said = "Look at x.\n\n- Then at y.\n- Then at z.\n";
+    let run = runs.run(&name).await.expect("it is there");
+
+    { run }.say(said).await.expect("it is said");
+
+    let part = runs.conversation(&name, &id, Reading::From(1)).await;
+    let by_user = ConversationEvent::Words {
+        text: piece(said),
+        by: By::User,
+    };
+
+    assert_eq!(
+        entries_of(&[part.expect("the run").expect("it reads")]),
+        [(1, by_user)]
+    );
+}
+
+/// A conversation is not a log: names that the scrubber of the logs masks are code here, which the user reads.
+#[tokio::test]
+async fn code_that_names_secrets_is_served_as_it_is() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0;
+    let code = "let token = read_token(path)?;\n    password: String,\nAuthorization: Bearer abc\n\
+                https://ana:pw@host.example/\n";
+    let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n\
+                 -let token = read_token(path)?;\n+    password: String,\n Authorization: Bearer abc\n\
+                 +https://ana:pw@host.example/\n";
+    let said = [
+        ConversationEvent::Text { text: piece(code) },
+        ConversationEvent::Tool {
+            id: "t-1".to_owned(),
+            name: "Edit".to_owned(),
+            input: piece(&serde_json::json!({ "new_string": code, "password": "p" }).to_string()),
+        },
+        ConversationEvent::Result {
+            tool: "t-1".to_owned(),
+            text: piece(code),
+            error: false,
+        },
+        ConversationEvent::Edit {
+            tool: "t-1".to_owned(),
+            file: EditedFile {
+                path: "src/a.rs".to_owned(),
+                change: Edited::Changed,
+                added: 2,
+                removed: 1,
+                patch: Some(patch.to_owned()),
+            },
+        },
+    ];
+
+    stage.say(id, said.clone());
+
+    let mut served = Vec::new();
+
+    for from in [1, 4] {
+        let part = runs
+            .conversation(&name, &id.to_string(), Reading::From(from))
+            .await;
+
+        served.extend(part.expect("the run").expect("it reads").entries);
+    }
+
+    let served: Vec<_> = served.into_iter().map(|entry| entry.what).collect();
+
+    assert_eq!(served, said);
+}
+
+#[tokio::test]
+async fn a_long_text_is_cut_at_a_character() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0;
+
+    // A character of two bytes lies across the bound.
+    stage.say(
+        id,
+        [ConversationEvent::Text {
+            text: piece(&format!("a{}", "é".repeat(10_000))),
+        }],
+    );
+
+    let part = runs
+        .conversation(&name, &id.to_string(), Reading::From(1))
+        .await;
+    let part = part.expect("the run").expect("it reads");
+    let ConversationEvent::Text { text } = &part.entries[0].what else {
+        panic!("{:?}", part.entries[0]);
+    };
+
+    assert_eq!(
+        (text.text.len(), text.left_out),
+        (16 * 1024 - 1, 20_001 - (16 * 1024 - 1))
+    );
+}
+
+#[tokio::test]
+async fn each_task_of_a_stateless_agent_has_its_conversation() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+
+    {
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+        give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
+        give(&mut run, &place, "mend", Outcome::Done, vec![]).await;
+    }
+
+    let ids: Vec<String> = stage.ids().iter().map(|(id, _)| id.to_string()).collect();
+    let list = runs.conversations(&name).expect("the run");
+    let list: Vec<(&str, &str, bool)> = list
+        .iter()
+        .map(|talk| (talk.id.as_str(), talk.agent.as_str(), talk.live))
+        .collect();
+
+    assert_eq!(
+        list,
+        [
+            (ids[0].as_str(), "writer", true),
+            (ids[1].as_str(), "reader", false),
+            (ids[2].as_str(), "reader", true),
+        ]
+    );
+
+    // The conversation of a task that ended can still be read.
+    let ended = runs
+        .conversation(&name, &ids[1], Reading::From(0))
+        .await
+        .expect("the run");
+
+    assert_eq!(
+        entries_of(&[ended.expect("it reads")]),
+        [(0, words("Read."))]
+    );
+
+    let unknown = runs
+        .conversation(&name, &Uuid::new_v4().to_string(), Reading::From(0))
+        .await;
+
+    assert!(
+        matches!(unknown, Some(Err(RunError::NoConversation(_)))),
+        "{unknown:?}"
+    );
+    assert!(
+        runs.conversation("nothing", &ids[0], Reading::From(0))
+            .await
+            .is_none()
+    );
+    assert!(matches!(
+        runs.follow(&name, "x", 0),
+        Some(Err(RunError::NoConversation(_)))
+    ));
+}
+
+// A run kept before flow kept each conversation that it began gives those that its kept agents go on with.
+#[tokio::test]
+async fn a_run_kept_before_the_list_gives_its_kept_conversations() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let run = place.start(&stage).await.expect("it starts");
+    let file = place.path("run").join("run.json");
+
+    drop(run);
+
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).expect("it is there")).expect("JSON");
+
+    kept.as_object_mut().expect("an object").remove("began");
+    fs::write(&file, kept.to_string()).expect("it writes");
+
+    let run = place.reopen(&stage).await;
+    let list = run.conversations();
+
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, stage.ids()[0].0.to_string());
+    assert_eq!(
+        (list[0].agent.as_str(), &list[0].began, list[0].live),
+        ("writer", &None, true)
+    );
+}
+
+// Claude's file stays where the agent worked, when the run forgets a worktree that was removed.
+#[tokio::test]
+async fn a_conversation_is_read_once_its_worktree_is_forgotten() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let name = start(&runs, opening).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+
+    {
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+        give(&mut run, &place, "read", Outcome::NothingToDo, vec![]).await;
+        assert_eq!(run.status(), &Status::Ended);
+        fs::remove_dir_all(place.path("worktree")).expect("it is removed");
+        run.restart_at("Write", "")
+            .await
+            .expect_err("it has no worktree");
+        assert_eq!(run.worktree(), None);
+    }
+
+    let part = runs
+        .conversation(&name, &id, Reading::From(0))
+        .await
+        .expect("the run");
+
+    assert_eq!(
+        entries_of(&[part.expect("it reads")]),
+        [(0, words("Write #12 on issue-12."))]
+    );
+}
+
+#[tokio::test]
+async fn words_being_sent_are_the_users_already() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let by_user = ConversationEvent::Words {
+        text: piece("Look at x."),
+        by: By::User,
+    };
+    let read = async || {
+        let part = runs
+            .conversation(&name, &id, Reading::From(1))
+            .await
+            .expect("the run");
+
+        entries_of(&[part.expect("it reads")])
+    };
+
+    stage.scene.lock().expect("the scene").is_slow = true;
+
+    let mut run = runs.run(&name).await.expect("it is there");
+    let said = tokio::spawn(async move { run.say("Look at x.").await });
+
+    // The agent has them, and the journal does not yet.
+    stage.sends.notified().await;
+    assert_eq!(read().await, [(1, by_user.clone())]);
+
+    stage.goes_on.notify_one();
+    said.await.expect("it ends").expect("it is said");
+    assert_eq!(read().await, [(1, by_user)]);
+}
+
+// With no answer, they may have reached the agent. Refused, they did not: the same ones are then another's.
+#[tokio::test]
+async fn words_sent_with_no_answer_are_the_users() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let refused = RunnerError::Refused {
+        code: "no".to_owned(),
+        message: "no".to_owned(),
+    };
+
+    for (said, error) in [
+        ("Look at x.", RunnerError::NoAnswer("late".to_owned())),
+        ("Look at y.", refused),
+    ] {
+        stage.scene.lock().expect("the scene").send_fails = Some(error.clone());
+
+        let mut run = runs.run(&name).await.expect("it is there");
+        let failed = run.say(said).await.expect_err("it fails");
+
+        assert!(matches!(failed, RunError::Runner(failed) if failed == error));
+    }
+
+    let part = runs.conversation(&name, &id, Reading::From(1)).await;
+    let by = |text, by| ConversationEvent::Words {
+        text: piece(text),
+        by,
+    };
+
+    assert_eq!(
+        entries_of(&[part.expect("the run").expect("it reads")]),
+        [
+            (1, by("Look at x.", By::User)),
+            (2, by("Look at y.", By::Flow))
+        ]
+    );
+}
+
+// The program of the agent names its files after the real path of its worktree, which a link may no longer reach.
+#[tokio::test]
+async fn a_conversation_is_read_in_the_real_path_of_its_worktree() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let link = place.path("link");
+
+    std::os::unix::fs::symlink(place.path("worktree"), &link).expect("a link");
+
+    let opening = Opening {
+        worktree: Some(link),
+        ..place.opening()
+    };
+    let name = start(&runs, opening).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let part = runs
+        .conversation(&name, &id, Reading::From(0))
+        .await
+        .expect("the run");
+
+    part.expect("it reads");
+
+    let real = fs::canonicalize(place.path("worktree")).expect("its real path");
+
+    assert_eq!(stage.scene.lock().expect("the scene").reads, [real]);
+}
+
+// A cleaned run leaves every list, and its conversations are no longer served, to a stream opened before too.
+#[tokio::test]
+async fn the_following_of_a_cleaned_run_ends() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let following = runs.follow(&name, &id, 0).expect("the run");
+    let mut following = following.expect("its conversation");
+
+    following.next().await.expect("a part").expect("it reads");
+    runs.run(&name)
+        .await
+        .expect("it is there")
+        .stop()
+        .await
+        .expect("it stops");
+    runs.clean(&name)
+        .await
+        .expect("the run")
+        .expect("it is cleaned");
+
+    // From now on the reads every 250 ms pass with no wait.
+    tokio::time::pause();
+    let ended = tokio::time::timeout(Duration::from_secs(5), following.next()).await;
+
+    assert!(ended.expect("it ends").is_none());
 }

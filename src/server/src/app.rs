@@ -109,7 +109,13 @@ pub(crate) fn router(app: App, origins: Vec<String>) -> anyhow::Result<Router> {
     let browsers = Vec::<&str>::new;
     let user = Tools::new(Api::openapi(), api.clone())
         .only(["Runs", "Workflows"])?
-        .without(["runs_events"])?
+        .without([
+            "runs_events",
+            "runs_conversations",
+            "runs_conversation",
+            "runs_back",
+            "runs_follow",
+        ])?
         .allowed_origins(browsers())?
         .mcp(MAINTAINER)?;
     let agents = Tools::new(Agents::openapi(), agents)

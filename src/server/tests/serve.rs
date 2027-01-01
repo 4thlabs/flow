@@ -1943,8 +1943,8 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
         }
     }
 
-    // The routes of `Runs`, and the theme.
-    assert_eq!(runs, 13);
+    // The routes of `Runs`, with the four of the conversations, and the theme.
+    assert_eq!(runs, 17);
 
     // With no `[ui]`, flow opens one address only.
     assert_eq!(flow.listening(), 1);
@@ -2358,4 +2358,247 @@ async fn an_address_that_flow_cannot_take_is_named() {
     }
 
     drop(taken);
+}
+
+/// The folder where Claude Code keeps the conversations of an agent in `worktree`, in the folder of Claude of the place.
+fn claude_folder(place: &Place, worktree: &Path) -> PathBuf {
+    let name: String = worktree
+        .to_string_lossy()
+        .chars()
+        .map(|character| match character.is_ascii_alphanumeric() {
+            true => character,
+            false => '-',
+        })
+        .collect();
+
+    place.path("claude/projects").join(name)
+}
+
+/// A line of Claude's file, made up in its form.
+fn claude_line(kind: &str, content: Value, stop: Option<&str>) -> Value {
+    json!({
+        "type": kind,
+        "isSidechain": false,
+        "timestamp": "2026-12-23T10:04:05.123Z",
+        "message": { "role": kind, "content": content, "stop_reason": stop },
+    })
+}
+
+/// Adds `lines` to Claude's file `file`.
+fn add_lines(file: &Path, lines: &[Value]) {
+    let text: String = lines.iter().map(|line| format!("{line}\n")).collect();
+    let mut claude = fs::OpenOptions::new().create(true).append(true).open(file);
+
+    std::io::Write::write_all(claude.as_mut().expect("the file"), text.as_bytes())
+        .expect("it writes");
+}
+
+/// Code whose names the scrubber of the logs masks: a conversation gives it byte for byte.
+const CODE: &str = "let token = read_token(path)?;\n    password: String,\nAuthorization: Bearer abc\n\
+                    https://ana:pw@host.example/\n";
+
+#[tokio::test]
+async fn the_ui_follows_a_conversation_and_finds_it_again_after_a_cut() {
+    let place = Place::new();
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let runs = ui.runs();
+    let run = || "flow-12".to_owned();
+
+    runs.start(place.new_run(12)).await.expect("it is taken");
+
+    while flow.show().await["run"]["status"] == "queued" {}
+
+    let listed = runs.conversations(run()).await.expect("the list");
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].agent.as_str(), listed[0].live), ("writer", true));
+
+    let id = listed[0].id.clone();
+    let worktree = place.path("worktree");
+    let folder = claude_folder(&place, &worktree);
+    let file = folder.join(format!("{id}.jsonl"));
+    let add = |lines: &[Value]| add_lines(&file, lines);
+    let mut result = claude_line(
+        "user",
+        json!([{ "type": "tool_result", "tool_use_id": "t-1", "content": CODE }]),
+        None,
+    );
+
+    result["toolUseResult"] = json!({
+        "filePath": worktree.join("src/a.rs"),
+        "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-let token = read_token(path)?;", "+    password: String,"] }],
+    });
+    fs::create_dir_all(&folder).expect("a folder");
+    add(&[
+        claude_line("user", json!("Write."), None),
+        claude_line(
+            "assistant",
+            json!([{ "type": "text", "text": CODE }]),
+            Some("tool_use"),
+        ),
+        claude_line(
+            "assistant",
+            json!([{ "type": "tool_use", "id": "t-1", "name": "Edit", "input": { "new_string": CODE } }]),
+            Some("tool_use"),
+        ),
+        result,
+    ]);
+
+    let follow = async |from| {
+        let stream = runs.follow(run(), id.clone(), Some(from)).await;
+
+        Box::pin(stream.expect("the stream"))
+    };
+    let mut stream = follow(0).await;
+    let first = stream.next().await.expect("a part").expect("it reads");
+
+    // The stream is cut, and the conversation goes on meanwhile.
+    drop(stream);
+    add(&[claude_line(
+        "assistant",
+        json!([{ "type": "text", "text": "Done." }]),
+        Some("end_turn"),
+    )]);
+
+    let mut stream = follow(first.next).await;
+    let second = stream.next().await.expect("a part").expect("it reads");
+
+    // A line comes, and the stream gives it.
+    add(&[claude_line("user", json!("Go on."), None)]);
+
+    let third = stream.next().await.expect("a part").expect("it reads");
+    let followed: Vec<_> = [first, second, third]
+        .into_iter()
+        .flat_map(|part| part.entries)
+        .collect();
+    let whole = runs.conversation(run(), id.clone(), None).await;
+    let whole = whole.expect("the conversation");
+    let kinds: Vec<Value> = followed
+        .iter()
+        .map(|entry| serde_json::to_value(entry).expect("JSON")["kind"].take())
+        .collect();
+
+    assert!(!whole.more);
+    assert_eq!(followed, whole.entries);
+    assert_eq!(
+        kinds,
+        [
+            "words", "text", "tool", "result", "edit", "text", "end", "words"
+        ]
+    );
+
+    // From the file to the answer, nothing is masked.
+    let served = |n: usize| serde_json::to_value(&followed[n]).expect("JSON");
+
+    assert_eq!(served(1)["text"]["text"], CODE);
+    assert_eq!(
+        served(2)["input"]["text"],
+        json!({ "new_string": CODE }).to_string()
+    );
+    assert_eq!(served(3)["text"]["text"], CODE);
+    assert_eq!(served(4)["file"]["path"], "src/a.rs");
+    assert_eq!(
+        served(4)["file"]["patch"],
+        "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n\
+         -let token = read_token(path)?;\n+    password: String,\n"
+    );
+
+    // A place that is none, an id that the run did not begin, and a run that is not there.
+    let status = |error: quoll::Error| error.status().map(|status| status.as_u16());
+    let refused = runs.conversation(run(), id.clone(), Some(1)).await;
+
+    assert_eq!(refused.map_err(status).expect_err("no place"), Some(422));
+
+    let refused = runs.follow(run(), id.clone(), Some(1)).await;
+
+    assert_eq!(refused.err().map(status), Some(Some(422)));
+
+    let unknown = "00000000-0000-4000-8000-000000000000".to_owned();
+    let refused = runs.conversation(run(), unknown, None).await;
+
+    assert_eq!(refused.map_err(status).expect_err("no such id"), Some(404));
+
+    let refused = runs.conversations("flow-13".to_owned()).await;
+
+    assert_eq!(refused.map_err(status).expect_err("no such run"), Some(404));
+
+    // No token, no conversation.
+    let path = format!("/api/runs/flow-12/conversations/{id}");
+
+    for path in ["/api/runs/flow-12/conversations", &path] {
+        assert_eq!(get(&flow.url, path, &[]).await.0, 401, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_ui_opens_a_conversation_at_its_end_and_goes_back() {
+    let place = Place::new();
+    let flow = place.serve().await;
+    let ui = flow.ui(&flow.token);
+    let runs = ui.runs();
+    let run = || "flow-12".to_owned();
+
+    runs.start(place.new_run(12)).await.expect("it is taken");
+
+    while flow.show().await["run"]["status"] == "queued" {}
+
+    let id = runs.conversations(run()).await.expect("the list")[0]
+        .id
+        .clone();
+    let folder = claude_folder(&place, &place.path("worktree"));
+    let file = folder.join(format!("{id}.jsonl"));
+    let said = |n: usize| {
+        let text = format!("{n} {}", "x".repeat(10_000));
+
+        claude_line(
+            "assistant",
+            json!([{ "type": "text", "text": text }]),
+            Some("tool_use"),
+        )
+    };
+    let back = async |before| runs.back(run(), id.clone(), before).await;
+
+    fs::create_dir_all(&folder).expect("a folder");
+    add_lines(&file, &(0..80).map(said).collect::<Vec<_>>());
+
+    let mut parts = vec![back(None).await.expect("the last part")];
+    let stream = runs.follow(run(), id.clone(), Some(parts[0].next)).await;
+    let mut stream = Box::pin(stream.expect("the stream"));
+    let mut n = 80;
+
+    // As the user scrolls up, the conversation goes on.
+    while parts[0].first > 0 {
+        add_lines(&file, &[said(n)]);
+        n += 1;
+
+        let before = back(Some(parts[0].first)).await.expect("a part");
+
+        parts.insert(0, before);
+        parts.push(stream.next().await.expect("a part").expect("it reads"));
+    }
+
+    assert!(n > 82, "{n}");
+
+    let entries = parts.into_iter().flat_map(|part| part.entries);
+    let numbers: Vec<String> = entries
+        .map(|entry| {
+            let entry = serde_json::to_value(entry).expect("JSON");
+            let text = entry["text"]["text"].as_str().expect("a text");
+
+            text.split(' ').next().expect("its number").to_owned()
+        })
+        .collect();
+
+    assert_eq!(numbers, (0..n).map(|n| n.to_string()).collect::<Vec<_>>());
+
+    // A place that is none, and an id that the run did not begin.
+    let status = |error: quoll::Error| error.status().map(|status| status.as_u16());
+
+    assert_eq!(back(Some(1)).await.map_err(status), Err(Some(422)));
+
+    let unknown = "00000000-0000-4000-8000-000000000000".to_owned();
+    let refused = runs.back(run(), unknown, None).await;
+
+    assert_eq!(refused.map_err(status), Err(Some(404)));
 }

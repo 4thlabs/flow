@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime};
 
 pub use flow_api::Status;
-use flow_api::{Change, Outcome, Report, RunDetail};
+use flow_api::{Change, Conversation, Outcome, Report, RunDetail};
 use serde::{Deserialize, Serialize};
 use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
@@ -53,6 +53,10 @@ pub struct Run<R: Runner> {
     told: Option<Told>,
     /// How its file holds it while a start or an answer is under way, as [`Run::hold_in_file`] says.
     holding: Option<Holding>,
+    /// The words of the user that it sends to an agent, trimmed, from before the send until its journal holds them, as
+    /// [`crate::Runs`] reads them to tell the user's words in a conversation. Words that the journal could not take stay:
+    /// they reached the agent.
+    saying: Arc<Mutex<Vec<String>>>,
 }
 
 /// How the file of a run holds it while a start or an answer is under way.
@@ -64,13 +68,22 @@ struct Holding {
     given: bool,
 }
 
-/// Where a run of [`crate::Runs`] tells that it changed, under its name there, and its view, which the list reads
-/// without the lock of the run.
+/// Where a run of [`crate::Runs`] tells that it changed, under its name there, and its view and its conversations,
+/// which the list reads without the lock of the run.
 #[derive(Debug)]
 struct Told {
     changes: broadcast::Sender<Change>,
     name: String,
     view: Arc<Mutex<RunDetail>>,
+    talks: Arc<Mutex<Talks>>,
+}
+
+/// What a run shows of the conversations of its agents, which [`crate::Runs`] reads without the lock of the run.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Talks {
+    /// Each conversation that it began, in order, as [`Run::conversations`] gives them, with the worktree where the
+    /// program of its agent keeps it: the run may have forgotten it since, and the file is still there.
+    pub(crate) conversations: Vec<(Conversation, Option<PathBuf>)>,
 }
 
 /// What a run works on.
@@ -165,6 +178,8 @@ pub enum RunError {
     Git(String),
     /// A file of the run cannot be read or written.
     File(PathBuf, io::Error),
+    /// The run began no conversation under this id.
+    NoConversation(String),
 }
 
 /// How many times flow asks an agent for the report of one task. More than once, as a message may reach it just after it
@@ -200,6 +215,10 @@ struct Kept<S> {
     /// none.
     #[serde(default)]
     conversations: BTreeMap<String, Uuid>,
+    /// Each conversation that the run began, in order, of every agent, stateless or not: `conversations` holds the
+    /// kept agents only, and a new conversation replaces a lost one there. A run kept before flow kept them has none.
+    #[serde(default)]
+    began: Vec<Began>,
     /// The start under way, until the runner says how it went. One that a stop of flow cut, or that gave no answer, may
     /// have left an agent that flow does not know: it is found and stopped before any other start or stop.
     #[serde(default)]
@@ -218,6 +237,19 @@ impl<S> Kept<S> {
             self.since = Some(SystemTime::now());
         }
     }
+}
+
+/// A conversation that a run began.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Began {
+    agent: String,
+    /// The id under which the program of the agent keeps it.
+    id: Uuid,
+    /// When its agent started.
+    at: SystemTime,
+    /// The real path of the worktree of its agent, by which its program finds it, or its path as flow had it when it
+    /// had none.
+    worktree: PathBuf,
 }
 
 /// A start of an agent, under way.
@@ -296,6 +328,7 @@ impl<R: Runner> Run<R> {
             given: false,
             sessions: BTreeMap::new(),
             conversations: BTreeMap::new(),
+            began: Vec::new(),
             starting: None,
             earlier,
         };
@@ -313,6 +346,7 @@ impl<R: Runner> Run<R> {
             turns: Turns::default(),
             told: None,
             holding: None,
+            saying: Arc::default(),
         };
 
         run.save().await?;
@@ -433,6 +467,7 @@ impl<R: Runner> Run<R> {
             turns: Turns::default(),
             told: None,
             holding: None,
+            saying: Arc::default(),
         };
 
         // The report of an agent of a paused run starts it again, and flow stopped before it kept that.
@@ -473,21 +508,23 @@ impl<R: Runner> Run<R> {
         self.kept.queued
     }
 
-    /// Has the run tell each change to `changes`, under the name `name`, once it is written. Gives its view, which the run
-    /// keeps as it is from now on, before it tells the change.
+    /// Has the run tell each change to `changes`, under the name `name`, once it is written. Gives its view and its
+    /// conversations, which the run keeps as they are from now on, before it tells the change.
     pub(crate) fn tell_changes(
         &mut self,
         changes: broadcast::Sender<Change>,
         name: String,
-    ) -> Arc<Mutex<RunDetail>> {
+    ) -> (Arc<Mutex<RunDetail>>, Arc<Mutex<Talks>>) {
         let view = Arc::new(Mutex::new(self.detail(&name)));
+        let talks = Arc::new(Mutex::new(self.talks()));
 
         self.told = Some(Told {
             changes,
             name,
             view: Arc::clone(&view),
+            talks: Arc::clone(&talks),
         });
-        view
+        (view, talks)
     }
 
     /// What the user sees of it, under the name `name`.
@@ -541,6 +578,54 @@ impl<R: Runner> Run<R> {
     /// The turns of its agents.
     pub fn turns(&self) -> Turns {
         self.turns.clone()
+    }
+
+    /// Each conversation that the run began, in order, with no call to the runner. One is live while the process of its
+    /// agent runs: it is the last one of its agent, whose agent is at work or keeps its conversation. A run kept before
+    /// flow kept them gives first the conversations that its kept agents go on with, with no time.
+    pub fn conversations(&self) -> Vec<Conversation> {
+        let talks = self.talks().conversations;
+
+        talks.into_iter().map(|(talk, _)| talk).collect()
+    }
+
+    /// What it shows of the conversations of its agents: each one, with the worktree of its agent, where the program of
+    /// the agent keeps it. A conversation that the run began before flow kept its worktree is in the one of the run.
+    fn talks(&self) -> Talks {
+        let began = &self.kept.began;
+        let older = self.kept.conversations.iter();
+        let older = older.filter(|(_, id)| !began.iter().any(|began| began.id == **id));
+        let older =
+            older.map(|(agent, id)| (agent.as_str(), *id, None, self.kept.worktree.as_deref()));
+        let began = began.iter().map(|began| {
+            let worktree = Some(began.worktree.as_path());
+
+            (began.agent.as_str(), began.id, Some(began.at), worktree)
+        });
+        let all: Vec<_> = older.chain(began).collect();
+        let conversations = all
+            .iter()
+            .enumerate()
+            .map(|(i, &(agent, id, at, worktree))| {
+                let is_last = !all[i + 1..].iter().any(|later| later.0 == agent);
+                let talk = Conversation {
+                    id: id.to_string(),
+                    agent: agent.to_owned(),
+                    began: at.map(moment),
+                    live: is_last && self.kept.sessions.contains_key(agent),
+                };
+
+                (talk, worktree.map(Path::to_owned))
+            });
+
+        Talks {
+            conversations: conversations.collect(),
+        }
+    }
+
+    /// The words of the user that it sends, which [`crate::Runs`] reads without the lock of the run.
+    pub(crate) fn saying(&self) -> Arc<Mutex<Vec<String>>> {
+        Arc::clone(&self.saying)
     }
 
     /// Its journal, which [`crate::Runs`] reads without the lock of the run.
@@ -911,17 +996,39 @@ impl<R: Runner> Run<R> {
         let is_answer = self.kept.status == Status::Asking;
 
         let is_there = self.is_there(&agent).await?;
+        let said = words.trim().to_owned();
 
-        if is_there {
-            self.reach(&task, &agent, true, Some(words)).await?;
-        } else if self.resumable(&agent).is_some() {
-            let why = format!(
-                "flow stopped while the agent of {task} started again: it may be there, unknown to flow: restart its task"
+        // The agent may write the words in its conversation before the journal holds them.
+        lock(&self.saying).push(said.clone());
+
+        let reached = async {
+            if is_there {
+                self.reach(&task, &agent, true, Some(words)).await
+            } else if self.resumable(&agent).is_some() {
+                let why = format!(
+                    "flow stopped while the agent of {task} started again: it may be there, unknown to flow: restart its task"
+                );
+
+                self.start_again(&task, &agent, words, why).await?
+            } else {
+                Err(self.not_now("its agent has ended, restart its task or stop the run"))
+            }
+        };
+
+        if let Err(error) = reached.await {
+            // After another error, they may have reached the agent, which then writes them in its conversation: they are
+            // still the user's.
+            let is_lost = matches!(
+                error,
+                RunError::NotNow(_)
+                    | RunError::Runner(RunnerError::Refused { .. } | RunnerError::Start(_))
             );
 
-            self.start_again(&task, &agent, words, why).await??;
-        } else {
-            return Err(self.not_now("its agent has ended, restart its task or stop the run"));
+            if is_lost {
+                self.unsay(&said);
+            }
+
+            return Err(error);
         }
 
         self.reminders = 0;
@@ -938,7 +1045,17 @@ impl<R: Runner> Run<R> {
 
         self.push(crate::journal::MAINTAINER.to_owned(), what)
             .await?;
+        self.unsay(&said);
         self.set(Status::Working).await
+    }
+
+    /// Takes `said` out of the words being sent, once.
+    fn unsay(&self, said: &str) {
+        let mut saying = lock(&self.saying);
+
+        if let Some(at) = saying.iter().position(|words| words == said) {
+            saying.remove(at);
+        }
     }
 
     /// Sees whether the agent is still there, and pauses the run when it is not. The first times after [`Run::open`], asks an
@@ -1374,6 +1491,9 @@ impl<R: Runner> Run<R> {
             prompt: &prompt,
         };
         let is_kept = !settings.stateless;
+        // Its real path, as the program of the agent names its files after it: a link may be gone when they are read.
+        let worktree = tokio::fs::canonicalize(start.worktree).await;
+        let worktree = worktree.unwrap_or_else(|_| start.worktree.to_owned());
         let started = self.runner.start(start).await;
 
         // After another error, the agent may run.
@@ -1386,6 +1506,15 @@ impl<R: Runner> Run<R> {
         // Only once it has started: one that a stop of flow cuts leaves no conversation to go on with.
         if is_kept {
             self.kept.conversations.insert(agent.to_owned(), id);
+        }
+
+        if !self.kept.began.iter().any(|began| began.id == id) {
+            self.kept.began.push(Began {
+                agent: agent.to_owned(),
+                id,
+                at: SystemTime::now(),
+                worktree,
+            });
         }
 
         self.kept
@@ -1793,6 +1922,7 @@ impl<R: Runner> Run<R> {
         let view = self.detail(&told.name);
 
         *lock(&told.view) = view;
+        *lock(&told.talks) = self.talks();
 
         let _ = told.changes.send(Change::Run {
             name: told.name.clone(),
@@ -2010,6 +2140,7 @@ impl fmt::Display for RunError {
             }
             Self::Value(error) => error.fmt(f),
             Self::File(file, error) => write!(f, "{}: {error}", file.display()),
+            Self::NoConversation(id) => write!(f, "the run began no conversation {id}"),
         }
     }
 }
@@ -2023,7 +2154,7 @@ impl From<GitError> for RunError {
 impl Error for RunError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
-            Self::NotNow(_) | Self::Git(_) => None,
+            Self::NotNow(_) | Self::Git(_) | Self::NoConversation(_) => None,
             Self::Report(refused) => Some(refused),
             Self::Workflow(error) => Some(error),
             Self::Broken(runs) => runs.first().map(|(_, error)| error as _),

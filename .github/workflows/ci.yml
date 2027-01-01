@@ -141,6 +141,21 @@ jobs:
           echo "$NSH_SHA256  nsh-linux-x86_64.tar.gz" | sha256sum -c
           tar -xzf nsh-linux-x86_64.tar.gz
           echo "$PWD/nsh/bin" >> "$GITHUB_PATH"
+      # zstd-sys, in C, which tower-http's compression takes, is built for wasm32 with cc-rs, whose archiver for that
+      # target is `llvm-ar`: nsh names it in `AR_wasm32_unknown_unknown`. The image has LLVM, but no `llvm-ar` on its
+      # PATH, so the newest one is put there. A cache of src/ui/target that holds zstd-sys built hides its lack, until
+      # Cargo.lock changes.
+      - run: |
+          ar="$(ls /usr/lib/llvm-*/bin/llvm-ar 2> /dev/null | sort -V | tail -n 1)"
+
+          if [ -z "$ar" ]; then
+            echo "no llvm-ar in /usr/lib/llvm-*/bin: the image has no LLVM, install it"
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/llvm"
+          ln -s "$ar" "$RUNNER_TEMP/llvm/llvm-ar"
+          echo "$RUNNER_TEMP/llvm" >> "$GITHUB_PATH"
       # flow-map too, which the UI draws, so that the layout is linted for the web. Without `--all-targets`: nsh's
       # headless engine, which the tests run on, is not built for the web.
       - run: cargo clippy -p flow-ui -p flow-map --target wasm32-unknown-unknown --locked -- -D warnings

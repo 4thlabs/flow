@@ -15,7 +15,7 @@ jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 # The form of a workflow file, and of the journal.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 # The lines of the journal.
-serde_json = { version = "1", default-features = false, features = ["std"] }
+serde_json = { version = "1", default-features = false, features = ["raw_value", "std"] }
 # The calls of `orca` and of git, with their time limit, and the files of a run.
 tokio = { version = "1", default-features = false, features = ["fs", "macros", "process", "rt", "sync", "time"] }
 # What goes wrong in a run with nobody to tell it to.
