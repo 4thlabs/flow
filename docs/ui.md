@@ -44,7 +44,7 @@ tried, and why it does not fit.
 | the repositories | `radio_group` | `radio_group` and `radio`, dressed by `look::filter` |
 | a run, a way to a column, an action | `button` | `button`, dressed by `look::row`, `look::way`, `look::action`, `look::quiet` |
 | a file in the list of the changes | `button` | `button`, dressed by `look::file`, on `look::row` |
-| the search, the token, the words of an answer | `input` | `input`, dressed by `look::field` |
+| the search, the token, the words of an answer | `input` | `input`, dressed by `look::field` and `look::lines` |
 | the runs at once | `number_input` | `number_input`, dressed by `look::count`, its field framed as `look::field` |
 | a refusal of flow | `toast_stack` | `toast_stack` and `toast`, in `components/refusals.rs` |
 | a station of the map, the state it shows | `button`, `popover` | `button` and `popover`, in `components/map.rs` |
@@ -52,7 +52,7 @@ tried, and why it does not fit.
 | the options of a question | `radio_group` | `radio_group` and `radio`, dressed by `look::option` |
 | the workflow of a new run | `radio_group` or `toggle_group` | not here yet |
 | the repository of a new run | `select` | not here yet |
-| to stop or clean a run | `alert_dialog` | not here yet |
+| to stop or clean a run | `alert_dialog` | `alert_dialog`, which the platform draws, in `pages/run/end.rs` |
 | a text in Markdown | `text_view` | not here yet |
 | the changes of a file | `diff_view` | `diff_view`, dressed by `look::diff`, `look::diff_inset` and `look::diff_head`, in `pages/run/changes/patch.rs` |
 | a long patch, a long text | `collapsible` | `collapsible`, in `components/folded.rs`, its button dressed by `look::fold` |
@@ -200,8 +200,17 @@ which fills the height and scrolls on its own.
 ## The open run
 
 Below its heading, the parts of the open run come in this order, each in a file of its own in `pages/run/`: its
-questions, its map, then its tabs, which have [a section of their own](#the-tabs-of-a-run).
+questions or why it is paused, its map, then its tabs, which have [a section of their own](#the-tabs-of-a-run). At the
+right of the heading, and below it when the two do not hold side by side, is what ends the run.
 
+- **What ends it**, `end.rs`: `Stop` for a run that goes on, `Clean` for one that is over, an arrival, as the list
+  groups it. Each is a quiet button that asks once more, in nsh-base's `alert_dialog`, which the platform draws, then
+  calls flow. `Stop` says that the run and its agents stop for good, and that its branch, its worktree and its pull
+  request stay, then calls the route `stop`. `Clean` says first what it removes, as the route `clean` does it: the
+  worktree of the run, by its path, if flow made it, without force, so that one with changes in no commit stays, and the
+  run with it; the run leaves every list, and its journal is kept. Then it calls the route `clean`. Nothing shows while
+  flow has not shown the run. It shows afresh only for another run, or when the run goes from `Stop` to `Clean`, so that
+  an action on its way stays so while the run changes.
 - **Its questions**, `question.rs`, above everything else, while the run asks: the points `question` of its last report,
   in their order, each in full, never cut. A question shows what it asks, its `detail` in `quiet`, then its `options`,
   nsh's `radio_group`: an option chosen is checked, on `selected` with an edge in `attention`, and fills nothing in.
@@ -213,11 +222,25 @@ questions, its map, then its tabs, which have [a section of their own](#the-tabs
   two. The button sends them by the route `say`, then says `The answer is sent`; after a refusal, the answer stays to
   send again. The panel is `look::waits`, and the button is filled with `attention`. Each time the run asks, even the
   same questions again, they show afresh, with nothing given yet. What the user replies stays while another section or
-  another run is open, and so does what the button says.
+  another run is open, and so does what the button says. An answer that flow did not take goes to the words for the
+  agent too, as flow may pause the run for it.
+- **Why it is paused**, `paused.rs`, at the same rank, while the run is paused: `why`, in full, never cut, in the same
+  panel as a question. A button filled with `working`, `Restart its task`, calls the route `restart` with no state and
+  no words: the task starts again, or the run goes on from its report when the task was done. When it does not start,
+  the run is still paused, and the button takes a press again. A field, `Words for its agent`, and its quiet button
+  `Send to its agent`, send the words typed to the agent by the route `say`, while it is there: when it is not, flow
+  refuses, and the refusal is the toast. The words are those of the run: they stay while another section or another run
+  is open, and a new pause shows those that were not sent. When an answer fails, it is put there, unless the user typed
+  other words: a run that flow pauses for an answer that it cannot deliver shows it, though flow takes it only once its
+  task has restarted. They go once flow takes them, as the user empties the field, or, for an answer that failed, once
+  flow takes another one. What the user typed and never sent stays, whatever else flow takes. The field is
+  `look::lines`, which grows, as an answer to several questions has several lines; Return sends it. What the buttons say
+  is of the pause: another one shows them afresh.
 
 Each button of an action takes a press only while the UI has its caller and the stream is live. Then it says that it is
 sent, until the stream moves the run: its answer changes nothing that is shown. A refusal is a toast, as flow says it,
-and the button takes a press again; a refused token asks for another one.
+and the button takes a press again; a refused token asks for another one. When the stream is lost while the user chooses
+in the dialog, nothing is sent, and a toast says so.
 
 The UI reads the run open by the route `show` as it opens, again at each change of it, and again each time it reads
 everything. Only a change that the stream tells counts for its tabs: the reads of the run open make them read nothing
@@ -445,15 +468,17 @@ src/ui/
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
                       station shows
-  src/pages/run/      the parts of the open run under its heading: `question.rs`, its questions; `map.rs`, the map of
-                      its workflow; `tabs.rs`, its tabs and the one open; `read.rs`, what a tab reads of the run, and
-                      how it follows it; `changes.rs`, the tab of the changes, with the patch of a file in `changes/`;
-                      `findings.rs`, the tab of the findings
+  src/pages/run/      the parts of the open run under its heading: `end.rs`, what ends it; `question.rs`, its
+                      questions; `paused.rs`, why it is paused; `map.rs`, the map of its workflow; `tabs.rs`, its tabs
+                      and the one open; `read.rs`, what a tab reads of the run, and how it follows it; `changes.rs`,
+                      the tab of the changes, with the patch of a file in `changes/`; `findings.rs`, the tab of the
+                      findings
   src/look.rs         the look of nsh's components, each written once from the theme
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
                       them, the runs that wait, the places taken, what a run is called, what its row says, its age,
                       the tone of a run, the task asked that the map lights, whether a workflow can show a run, what
-                      the changes of a file count, and the questions of a run and their answer
+                      the changes of a file count, the questions of a run and their answer, and what cleaning it
+                      removes
   src/points.rs       the rule on the points of a run, with no view: what the tab of the findings shows of each kind
   src/store.rs        what the stream feeds, the runs, how many changes of each one it told, their workflows, the run
                       open, and what flow shows of it, read and changed through its functions
@@ -478,10 +503,11 @@ Where a new part goes:
   `kept::Kept` there, one for each thing, such as a question by its run and by when it was asked: it stays while another
   run is open too.
 - **An action** calls flow through `act::Caller`, which the root provides once flow has answered, none before: a part
-  takes it with `use_context::<Caller>()`. `Caller::call` runs the call under the owner of the shell, so that it
-  outlives the part that made it, and a `Sending` of the part follows it. Its answer changes nothing that is shown of
-  the runs, which the stream alone changes, and `act::closed` says when an action of the open run takes no press: with
-  no caller, while the stream is not live, and once it is sent.
+  takes it with `use_context::<Caller>()`. `Caller::call` runs the call, and the dialog that asks first, if any, under
+  the owner of the shell, so that it outlives the part that made it, and a `Sending` of the part follows it. The call
+  says where the action is once flow has answered: sent, or to do again when the answer shows that it did nothing. Its
+  answer changes nothing that is shown of the runs, which the stream alone changes, and `act::closed` says when an
+  action of the open run takes no press: with no caller, while the stream is not live, and once it is sent.
 - **What a part reads of flow on its own**, such as the changes of a run, stays with its view, in an nsh `resource`: it
   takes the client with `use_context::<Caller>()`, and reads nothing while nobody can see it. A tab of the open run does
   it by `pages/run/read.rs`, and draws what follows the value, not one drawing for each answer.
@@ -524,7 +550,8 @@ wide, where every column shows, and waits for `Live` in its side bar. It types t
 runs, a change that flow makes, the theme of the settings, the count of runs at once that the settings change, a count
 typed while the runs change, the changes of a run, on a worktree with commits and on a run with none, a commit made
 while a long patch is open and scrolled, and the points of a report. A run asks, the page answers it, and the run goes
-on; two pages on the same run show the same, whichever answers:
+on; two pages on the same run show the same, whichever answers. A run is paused, restarts from the page, then stops from
+it; a stopped run is cleaned from the page, and leaves the list:
 
 ```bash
 cargo test -p flow-server --test page

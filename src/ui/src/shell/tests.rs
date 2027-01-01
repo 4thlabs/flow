@@ -2,13 +2,16 @@
 
 use std::time::{Duration, SystemTime};
 
-use flow_api::{Colour, FileChange, Parallel, Run, Status, Theme, WorkflowSummary};
+use flow_api::{Colour, FileChange, Parallel, Run, RunDetail, Status, Theme, WorkflowSummary};
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use nsh_core::time::Clock;
 use nsh_testing::{Headless, WAIT};
 
-use crate::scene::{Calls, SceneProps, adding, changes, config, file, packed, run, runs, start};
+use crate::look;
+use crate::scene::{
+    Calls, SceneProps, adding, changes, config, file, packed, run, runs, shown as detail_of, start,
+};
 use crate::store::Feed;
 
 /// The texts on the screen that are one of `among`, in the order they show.
@@ -184,6 +187,51 @@ fn the_heading_of_the_open_run_says_where_it_is_what_it_is_called_and_what_it_do
     app.press("label:flow-2, write, at work")?;
     app.wait_for("text:4thlabs/flow #2, workflow review")?;
     app.wait_for("text:The runs as light rows")?;
+    Ok(())
+}
+
+/// The heading gets narrower than what it takes beside `Stop`, on a phone and on a window of three narrow columns.
+#[test]
+fn the_heading_of_the_open_run_stays_in_its_column() -> Result<(), String> {
+    for width in [390.0, 700.0] {
+        let detail = detail_of(Status::Working, Vec::new());
+        let title =
+            "A title long enough to take the whole width of its column, and more than a line";
+        let run = Run {
+            title: Some(title.to_owned()),
+            ..detail.run.clone()
+        };
+        let mut app = start(
+            width,
+            SceneProps {
+                detail: Some(RunDetail { run, ..detail }),
+                feed: Feed::Live,
+                ..SceneProps::default()
+            },
+        );
+
+        if width < 600.0 {
+            app.wait_for("label:flow-3, write, at work")?;
+            app.press("label:flow-3, write, at work")?;
+        }
+
+        app.wait_for("role:button[Stop]")?;
+
+        let column = app.screen().layout("id:open")?.ok_or("no column")?.bounds;
+
+        for part in ["text:4thlabs/flow #3, workflow review", "role:button[Stop]"] {
+            let at = app.screen().layout(part)?.ok_or(part)?.bounds;
+            let (left, right) = (at.origin.x.0, at.origin.x.0 + at.size.width.0);
+            let end = column.origin.x.0 + column.size.width.0 - look::MARGIN;
+
+            assert!(left >= column.origin.x.0, "{part} in {width}: {at:?}");
+            assert!(
+                right <= end + 0.5,
+                "{part} in {width}: {at:?}, of {column:?}"
+            );
+        }
+    }
+
     Ok(())
 }
 

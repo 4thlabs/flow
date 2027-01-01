@@ -1,6 +1,7 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, their repositories, the
 //! places they take, what a row says a run does, and for how long, its tone, the task asked that the map lights,
-//! whether a workflow can show a run, what the changes of a file count, and the questions of a run and their answer.
+//! whether a workflow can show a run, what the changes of a file count, the questions of a run and their answer, and what
+//! cleaning it removes.
 
 use std::collections::BTreeMap;
 
@@ -243,6 +244,19 @@ pub(crate) fn questions(detail: &RunDetail) -> Vec<Point> {
         .filter(|point| point.kind == QUESTION)
         .cloned()
         .collect()
+}
+
+/// What cleaning `detail` removes, as the route `clean` does it, said before it is done.
+pub(crate) fn cleaning(detail: &RunDetail) -> String {
+    let worktree = match &detail.worktree {
+        Some(worktree) => format!(
+            "The worktree of the run, {worktree}, is removed if flow made it, without force: one with changes in no \
+             commit stays, and the run with it."
+        ),
+        None => "The run has no worktree left.".to_owned(),
+    };
+
+    format!("{worktree} The run leaves every list, and its journal is kept.")
 }
 
 /// What the user gives to one question: the option chosen, and the words typed.
@@ -549,6 +563,23 @@ mod tests {
 
         detail.run.status = Status::Working;
         assert_eq!(questions(&detail), []);
+    }
+
+    #[test]
+    fn cleaning_says_what_it_removes() {
+        let mut detail = shown(Status::Stopped, Vec::new());
+
+        assert_eq!(
+            cleaning(&detail),
+            "The run has no worktree left. The run leaves every list, and its journal is kept."
+        );
+
+        detail.worktree = Some("/work/flow-3".to_owned());
+        assert_eq!(
+            cleaning(&detail),
+            "The worktree of the run, /work/flow-3, is removed if flow made it, without force: one with changes in no \
+             commit stays, and the run with it. The run leaves every list, and its journal is kept."
+        );
     }
 
     #[test]

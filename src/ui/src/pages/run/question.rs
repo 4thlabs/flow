@@ -1,12 +1,13 @@
 //! The questions of the open run, above everything else in it, and the answer that the user sends them.
 
-use flow_api::{Point, Runs as _};
+use flow_api::Point;
 use nsh_base::radio_group;
 use nsh_core::prelude::*;
 
 use crate::act::{self, Caller, Sending};
 use crate::kept::Kept;
 use crate::look;
+use crate::pages::run::paused::Unsent;
 use crate::runs::{self, Reply};
 use crate::store;
 use crate::theme::colour;
@@ -22,12 +23,14 @@ pub(crate) struct Asking {
     questions: Vec<Point>,
     replies: Signal<Vec<Reply>>,
     sending: Signal<Sending>,
+    unsent: Unsent,
 }
 
 /// What the open run asks, none while it asks nothing. The shell makes it, and keeps what the user does with each
 /// question, by its run and by when it was asked, while another section or another run is open. Each time the run asks,
-/// even the same questions again, there is nothing replied yet.
-pub(crate) fn asking() -> Memo<Option<Asking>> {
+/// even the same questions again, there is nothing replied yet. An answer that flow did not take goes to `words`, those
+/// for the agent of each run.
+pub(crate) fn asking(words: Kept<String, Unsent>) -> Memo<Option<Asking>> {
     let kept = Kept::here();
 
     computed(move || {
@@ -40,12 +43,14 @@ pub(crate) fn asking() -> Memo<Option<Asking>> {
 
         let name = detail.run.name;
         let asked = (name.clone(), detail.run.since, questions.clone());
+        let unsent = words.of(name.clone(), Unsent::new);
 
         Some(kept.of(asked, || Asking {
             name,
             replies: signal(vec![Reply::default(); questions.len()]),
             questions,
             sending: signal(Sending::Not),
+            unsent,
         }))
     })
 }
@@ -65,6 +70,7 @@ fn asks(asking: Asking) -> impl IntoElement {
         questions,
         replies,
         sending,
+        unsent,
     } = asking;
     let caller = use_context::<Caller>();
     let words = {
@@ -91,9 +97,7 @@ fn asks(asking: Asking) -> impl IntoElement {
 
             let name = name.clone();
 
-            caller.call(sending, move |api| async move {
-                api.runs().say(name, words).await
-            });
+            caller.call(sending, None, move |api| unsent.say(api, name, words));
         }
     };
     let last = questions.len() - 1;

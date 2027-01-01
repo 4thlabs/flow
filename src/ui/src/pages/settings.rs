@@ -63,8 +63,8 @@ fn parallel() -> View {
     let sending = signal(Sending::Not);
     let set = move |count: Option<u32>| {
         if let Some(caller) = &caller {
-            caller.call(sending, move |api| async move {
-                api.runs().set_parallel(count).await
+            caller.call(sending, None, move |api| async move {
+                api.runs().set_parallel(count).await.map(|_| Sending::Sent)
             });
         }
     };

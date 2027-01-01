@@ -114,6 +114,11 @@ pub(crate) fn field() -> Input {
     framed(input()).placeholder_color(colour(|theme| theme.quiet).dark)
 }
 
+/// A field of several lines, which grows with them: with one, it is as high as any field.
+pub(crate) fn lines() -> Input {
+    field().multiline(true).py(px(12.0))
+}
+
 /// The frame of a field, a text or a number: on `ground`, in an edge, as high as a press, its text in `text`.
 fn framed<S: Styled>(style: S) -> S {
     style
