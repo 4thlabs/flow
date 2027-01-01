@@ -1,16 +1,16 @@
 //! The row of a run in the list.
 
-use flow_api::{Colour, Run, Status, Theme};
+use flow_api::{Run, Status};
 use nsh_base::ColumnVisibility;
 use nsh_core::prelude::*;
 
 use crate::clock;
 use crate::look;
-use crate::runs::{Group, age, called, doing};
+use crate::runs::{Group, age, called, doing, tone};
 use crate::store;
 use crate::theme::colour;
 
-/// A run, which a press opens: the mark of its status, then what it is called, its name and for how long it is in its
+/// A run, which a press opens: the mark of its status, in its tone, a dot while it works and a ring otherwise, then what it is called, its name and for how long it is in its
 /// status, or, while it works, at the task of its state, then what it does, in `attention` while it waits. A press
 /// shows the open run alone in `column`, on a compact window.
 pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> impl IntoElement {
@@ -37,7 +37,7 @@ pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> imp
         .items_start()
         .gap(px(10.0))
         .child(dynamic(move || {
-            let (ink, filled) = run.with(|run| mark(&run.status));
+            let (ink, filled) = run.with(|run| (tone(&run.status), run.status == Status::Working));
 
             look::dot(colour(ink), filled).test_id("mark").mt(px(5.0))
         }))
@@ -73,16 +73,4 @@ pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> imp
                         .text_color(move || if waits() { attention } else { quiet }),
                 ),
         )
-}
-
-/// The mark of a run that does `status`: the colour of the theme it is drawn in, and whether it is filled. A run that
-/// waits is a ring in `attention`, one at work a dot in `working`, one in the queue a ring in `working`, and one that
-/// arrived a ring in `quiet`.
-fn mark(status: &Status) -> (fn(&Theme) -> Colour, bool) {
-    match status {
-        Status::Working => (|theme| theme.working, true),
-        Status::Queued => (|theme| theme.working, false),
-        Status::Asking | Status::Paused { .. } => (|theme| theme.attention, false),
-        Status::Ended | Status::Stopped => (|theme| theme.quiet, false),
-    }
 }

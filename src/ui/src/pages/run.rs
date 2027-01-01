@@ -3,10 +3,10 @@
 
 mod map;
 
-use flow_api::{Run, Theme};
+use flow_api::Run;
 use nsh_core::prelude::*;
 
-use crate::runs::{Group, age, called, doing};
+use crate::runs::{age, called, doing, tone};
 use crate::store;
 use crate::theme::colour;
 use crate::{clock, look};
@@ -27,15 +27,10 @@ pub(crate) fn run() -> impl IntoElement {
 }
 
 /// The heading of the run: in `quiet`, its repository and its subject, then its workflow; what it is called, big; then
-/// what it does and for how long, in the colour of its group: `attention` while it waits, `working` while it is under
-/// way, and `quiet` once it arrived.
+/// what it does and for how long, in its tone.
 fn heading(run: &Run) -> impl IntoElement {
     let place = format!("{} {}, workflow {}", run.repo, run.subject, run.workflow);
-    let ink = colour(match Group::of(&run.status) {
-        Group::Waits => |theme: &Theme| theme.attention,
-        Group::UnderWay => |theme: &Theme| theme.working,
-        Group::Arrived => |theme: &Theme| theme.quiet,
-    });
+    let ink = colour(tone(&run.status));
     let now = {
         let run = run.clone();
 

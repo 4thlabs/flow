@@ -103,14 +103,14 @@ which fills the height and scrolls on its own.
   | Arrived | `ended`, `stopped` |
 
   Each run is a light row, nsh's `button`, in `pages/list/row.rs`, on no ground of its own, with no edge. First the
-  mark of its status, drawn from the theme, with the dot of `look.rs` that marks the connection too:
+  mark of its status, with the dot of `look.rs` that marks the connection too, in the tone of the status, `runs::tone`,
+  the one rule of its colour, which the heading of the open run and the map take too:
 
   | Status | Mark |
   | --- | --- |
   | `asking`, `paused` | a ring in `attention` |
   | `working` | a dot in `working` |
-  | `queued` | a ring in `working` |
-  | `ended`, `stopped` | a ring in `quiet` |
+  | `queued`, `ended`, `stopped` | a ring in `quiet` |
 
   Then what it is called, its title, else its subject, in bold. Below, in `quiet`, its name, and at the right for how
   long it is in its status, or, while it works, since it began the task of its state, from `since`: `now` under a
@@ -121,8 +121,8 @@ which fills the height and scrolls on its own.
 - **The open run**: its heading, in `pages/run.rs`. First a small line in `quiet`, its repository and its subject,
   then its workflow, such as `4thlabs/flow #12, workflow review`. Then what the run is called, its title, else its
   subject, big and bold. Then what it does and for how long, as its row counts it, such as `Asks you a question, for
-  6 min`, in bold, in the colour of its group: `attention` while it waits, `working` while it is under way, and `quiet`
-  once it arrived. On a compact window, the button `Runs` is above it. With no run open, it says
+  6 min`, in bold, in the tone of its status, as its mark: `attention` while it waits, `working` while it works, and
+  `quiet` otherwise. On a compact window, the button `Runs` is above it. With no run open, it says
   `Open a run to see it here.` A run that leaves the list closes.
 - **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
   `pages/run/map.rs`, as in the mock-up. The open run is its heading, then its map. The map is made again only when

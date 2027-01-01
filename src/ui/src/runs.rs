@@ -163,7 +163,8 @@ pub(crate) fn age(since: &str, now_ms: f64) -> Option<String> {
 }
 
 /// The colour of the theme that tells what a run that does `status` is at: `working` while it works, `attention` while
-/// it waits for the user, and `quiet` otherwise.
+/// it waits for the user, and `quiet` otherwise, in the queue too. The one rule of the colour of a status: the mark of
+/// a row, the heading of the open run and the train of the map take it.
 pub(crate) fn tone(status: &Status) -> fn(&Theme) -> Colour {
     match (status, Group::of(status)) {
         (Status::Working, _) => |theme| theme.working,

@@ -433,9 +433,9 @@ fn count(served: &Served) -> Result<u32, String> {
 
 #[test]
 fn the_page_is_drawn_with_the_theme_of_flow() -> Result<(), String> {
-    let working: Colour = "#2a2b30".parse().map_err(|_| "a colour")?;
+    let quiet: Colour = "#2a2b30".parse().map_err(|_| "a colour")?;
     let served = Served::start_with(|place| {
-        fs::write(place.path("theme.toml"), "working = \"#2A2B30\"\n").expect("it writes");
+        fs::write(place.path("theme.toml"), "quiet = \"#2A2B30\"\n").expect("it writes");
         place.add_settings("theme = 'theme.toml'\n");
     });
 
@@ -446,11 +446,11 @@ fn the_page_is_drawn_with_the_theme_of_flow() -> Result<(), String> {
     give(&mut page, &served.flow.token)?;
     page.wait_for("label:flow-12, In the queue")?;
 
-    // A run in the queue is a ring in `working`.
+    // A run in the queue is a ring in `quiet`.
     let mark = page
         .screen()
         .view_style("label:flow-12, In the queue >> id:mark")?;
-    let [red, green, blue] = working.rgb();
+    let [red, green, blue] = quiet.rgb();
 
     assert_eq!(
         mark.map(|mark| mark.border_colors[0]),

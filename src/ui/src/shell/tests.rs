@@ -129,6 +129,7 @@ fn the_heading_of_the_open_run_says_where_it_is_what_it_is_called_and_what_it_do
             "write, at work, for ",
             theme.working,
         ),
+        ("flow-4, In the queue", "In the queue, for ", theme.quiet),
         ("api-6, Stopped", "Stopped, for ", theme.quiet),
     ];
 
@@ -244,7 +245,7 @@ fn a_row_is_on_no_ground_but_the_open_one_and_its_mark_says_its_status() -> Resu
         ring(theme.attention)
     );
     assert_eq!(mark("flow-2, write, at work")?, dot(theme.working));
-    assert_eq!(mark("flow-4, In the queue")?, ring(theme.working));
+    assert_eq!(mark("flow-4, In the queue")?, ring(theme.quiet));
     assert_eq!(mark("flow-1, Ended")?, ring(theme.quiet));
     assert_eq!(mark("api-6, Stopped")?, ring(theme.quiet));
     Ok(())
