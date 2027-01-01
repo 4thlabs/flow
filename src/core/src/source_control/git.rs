@@ -26,18 +26,10 @@ impl SourceControl for Git {
             SourceError::Refused,
         )
         .await?;
-        let remote = remote.trim();
-
-        // git names the remote by its URL when it does not reach it, or is refused.
-        let (base, pushed) = share(worktree, &branch)
-            .await
-            .map_err(|error| match error {
-                SourceError::Refused(why) => SourceError::Refused(without_url(&why, remote)),
-                SourceError::NoAnswer(why) => SourceError::NoAnswer(without_url(&why, remote)),
-            })?;
+        let (base, pushed) = share(worktree, &branch).await?;
 
         Ok(UpToDate {
-            remote: remote.to_owned(),
+            remote: remote.trim().to_owned(),
             branch,
             base,
             pushed,
@@ -68,27 +60,6 @@ async fn share(worktree: &Path, branch: &str) -> Result<(String, bool), SourceEr
     let pushed = push(worktree, branch).await?;
 
     Ok((base, pushed))
-}
-
-/// `text` with `origin` in place of `remote`, when it is a URL: as it is, with no user and no password, or with no path,
-/// as git writes it. The path of a folder stays: it says nothing that a worktree does not.
-fn without_url(text: &str, remote: &str) -> String {
-    let (scheme, rest) = match remote.split_once("://") {
-        Some((scheme, rest)) => (format!("{scheme}://"), rest),
-        None if remote.contains('@') => (String::new(), remote),
-        None => return text.to_owned(),
-    };
-    let end = rest.find('/').unwrap_or(rest.len());
-    let host = rest[..end].rfind('@').map_or(0, |at| at + 1);
-    let bare = format!("{scheme}{}", &rest[host..]);
-
-    let text = text.replace(remote, "origin").replace(&bare, "origin");
-
-    // git asks for the password of a user with no path, and the user may be a token.
-    match !scheme.is_empty() && host > 0 {
-        true => text.replace(&format!("{scheme}{}", &rest[..end]), "origin"),
-        false => text,
-    }
 }
 
 /// The default branch of `origin`, which origin says: what a clone keeps of it may be old.
@@ -234,50 +205,86 @@ async fn call(worktree: &Path, args: &[&str]) -> Result<Ran, GitError> {
 }
 
 /// The end of what git printed, then of what [`run`] kept of its errors, the first ones: it tells the conflicts of a
-/// rebase on its standard output.
+/// rebase on its standard output. All that git says in an error of this module comes from here.
 fn message(ran: &Ran) -> String {
     let printed = String::from_utf8_lossy(&ran.read.bytes);
+    // Before the cut, which may fall between a scheme and the password after it.
+    let said = without_passwords(&format!("{}\n{}", printed.trim(), ran.why));
 
-    tail(format!("{}\n{}", printed.trim(), ran.why).trim()).to_owned()
+    tail(said.trim()).to_owned()
+}
+
+/// `text` with no user and no password in its URLs: git repeats the URL of a remote, and the user may be a token.
+fn without_passwords(text: &str) -> String {
+    let mut parts = text.split("://");
+    let mut kept = parts.next().unwrap_or_default().to_owned();
+
+    for part in parts {
+        let is_end = |found: char| found.is_whitespace() || matches!(found, '/' | '\'' | '"' | '`');
+        let end = part.find(is_end).unwrap_or(part.len());
+        let host = part[..end].rfind('@').map_or(0, |at| at + 1);
+
+        kept.push_str("://");
+        kept.push_str(&part[host..]);
+    }
+
+    kept
 }
 
 #[cfg(test)]
 mod tests {
+    use std::process::ExitStatus;
+
     use super::*;
 
     #[test]
-    fn a_message_has_no_url_of_the_remote() {
-        for (remote, said) in [
+    fn a_url_has_no_user_and_no_password() {
+        for (said, expected) in [
             (
-                "https://x:secret@example.com/o/r.git",
-                "fatal: unable to access 'https://x:secret@example.com/o/r.git/': no route",
+                "could not read Password for 'https://secret@example.com': terminal prompts disabled",
+                "could not read Password for 'https://example.com': terminal prompts disabled",
             ),
             (
-                "https://x:secret@example.com/o/r.git",
-                "fatal: unable to access 'https://example.com/o/r.git/': no route",
+                "unable to access 'https://x:secret@example.com/o/r.git/': no route",
+                "unable to access 'https://example.com/o/r.git/': no route",
+            ),
+            // The last `@` ends the password.
+            (
+                "To https://x:sec@ret@example.com/o/r",
+                "To https://example.com/o/r",
             ),
             (
-                "git@example.com:o/r.git",
-                "fatal: unable to access 'example.com:o/r.git/': no route",
+                "ssh://git@example.com/o/r.git then https://secret@example.com",
+                "ssh://example.com/o/r.git then https://example.com",
+            ),
+            (
+                "https://example.com/o/r@v1 and https://example.com me@example.com",
+                "https://example.com/o/r@v1 and https://example.com me@example.com",
+            ),
+            (
+                "git@example.com:o/r.git: by me <me@example.com>",
+                "git@example.com:o/r.git: by me <me@example.com>",
             ),
         ] {
-            assert_eq!(
-                without_url(said, remote),
-                "fatal: unable to access 'origin/': no route",
-                "{remote}"
-            );
+            assert_eq!(without_passwords(said), expected);
         }
+    }
 
+    /// The end of a text that is too long may begin in the middle of a URL.
+    #[test]
+    fn a_message_that_is_cut_in_a_url_has_no_password() {
+        let secret = "secret".repeat(2000);
+        let ran = Ran {
+            read: git::Read::default(),
+            status: ExitStatus::default(),
+            why: format!("unable to access 'https://{secret}@example.com/o/r.git/': no route"),
+        };
+
+        // The cut, alone, leaves the end of the password.
+        assert!(tail(&ran.why).contains("secret@") && !tail(&ran.why).contains("://"));
         assert_eq!(
-            without_url(
-                "fatal: could not read Password for 'https://secret@example.com': terminal prompts disabled",
-                "https://secret@example.com/o/r.git"
-            ),
-            "fatal: could not read Password for 'origin': terminal prompts disabled"
-        );
-        assert_eq!(
-            without_url("To /tmp/o: rejected", "/tmp/o"),
-            "To /tmp/o: rejected"
+            message(&ran),
+            "unable to access 'https://example.com/o/r.git/': no route"
         );
     }
 }

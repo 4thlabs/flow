@@ -7,6 +7,8 @@ use std::process::Command;
 
 use flow_core::source_control::{Git, SourceControl as _, SourceError, UpToDate};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpListener;
 
 /// A bare `origin`, its clone `repo`, the worktree `work` of the clone on the branch `work`, and the clone `other` of
 /// someone else.
@@ -420,4 +422,37 @@ async fn a_clone_that_fetches_one_branch_only_is_refused_until_it_fetches_them_a
     );
     assert_eq!(place.bring().await, Ok(place.up_to_date(true)));
     assert_eq!(place.pushed(), place.head());
+}
+
+/// git repeats the user of a URL when it has no password for it, also of a URL to push that is not the one to fetch.
+#[tokio::test]
+async fn a_token_in_a_url_is_in_no_message() {
+    const ANSWER: &[u8] = b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"x\"\r\n\
+        Content-Length: 0\r\nConnection: close\r\n\r\n";
+
+    let place = Place::new();
+    let server = TcpListener::bind("127.0.0.1:0").await.expect("a port");
+    let address = server.local_addr().expect("an address");
+
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = server.accept().await {
+            let _ = stream.read(&mut [0; 8192]).await;
+            let _ = stream.write_all(ANSWER).await;
+        }
+    });
+
+    let url = format!("http://a-made-up-token@{address}/o/r.git");
+
+    git(
+        &place.path("repo"),
+        &["remote", "set-url", "--push", "origin", &url],
+    );
+    place.commit("work", "work.txt", "work");
+
+    let Err(SourceError::NoAnswer(why)) = place.bring().await else {
+        panic!("the server takes nothing");
+    };
+
+    assert!(!why.contains("a-made-up-token"), "{why}");
+    assert!(why.contains(&format!("'http://{address}'")), "{why}");
 }

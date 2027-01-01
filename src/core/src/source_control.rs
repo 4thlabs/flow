@@ -36,7 +36,7 @@ pub struct UpToDate {
     pub pushed: bool,
 }
 
-/// Why a branch was not brought up to date.
+/// Why a branch was not brought up to date. What the source control said holds no password of a URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceError {
     /// It was refused, with what the source control said, for the agent.
