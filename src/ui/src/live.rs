@@ -1,10 +1,11 @@
-//! What feeds the store from flow: the client, once flow answers it, then the runs, their places and their changes, from
-//! the stream of the runs, the run open, and the workflows that the runs follow.
+//! What feeds the store from flow: the client, once flow answers it, then the runs, their places and their changes,
+//! from the stream of the runs, the run open and its story, from its journal, and the workflows that the runs follow.
 
+use std::collections::BTreeSet;
 use std::pin::pin;
 use std::time::Duration;
 
-use flow_api::{ApiClient, Change, Look as _, Run, Runs as _, Theme, Workflows as _};
+use flow_api::{ApiClient, Change, JournalPart, Look as _, Run, Runs as _, Theme, Workflows as _};
 use futures_channel::mpsc;
 use futures_util::StreamExt;
 use futures_util::future::{Either, select};
@@ -17,6 +18,37 @@ use crate::{address, runs, token};
 
 /// The wait before flow is called again, when it did not answer.
 const AGAIN: Duration = Duration::from_secs(1);
+
+/// How many entries of its journal the story of a run reads at a time.
+const STORY: i64 = 20;
+
+/// What the task of the stream is asked to read, beside the changes of the stream.
+#[derive(Debug)]
+pub(crate) enum Ask {
+    /// The run open, or none.
+    Open(Option<String>),
+    /// The entries of the journal of the run open before the first one read.
+    Older,
+}
+
+/// What the story asks the task of the stream to read: the root provides it with that task, none before flow has
+/// answered. A part takes it with `use_context::<Reader>()`.
+#[derive(Debug, Clone)]
+pub(crate) struct Reader(mpsc::UnboundedSender<Ask>);
+
+impl Reader {
+    /// A reader whose reads go nowhere, for the scene of the tests, which has no flow to read.
+    #[cfg(test)]
+    pub(crate) fn idle() -> Self {
+        Self(mpsc::unbounded().0)
+    }
+
+    /// Asks for the entries of the journal of the run open before the first one read: they come before it.
+    pub(crate) fn older(&self) {
+        // Refused once the task has ended, and the view with it: nothing is left to read.
+        let _ = self.0.unbounded_send(Ask::Older);
+    }
+}
 
 /// The client of flow, which sends `token`, and the theme of flow, once flow has answered it. Until then, the store says
 /// why it did not, and flow is called again after a wait.
@@ -54,15 +86,18 @@ pub(crate) async fn connect(token: String) -> Result<(ApiClient, Theme), String>
 
 /// Follows the runs into the store, from the stream of their changes, for as long as the view that calls it is there:
 /// its task ends with it, and the stream it reads with it. The task alone reads what the store holds and sets where the
-/// stream is, one read at a time, so that no answer overtakes a newer one. It reads the run open as it opens, and again
-/// each time it reads everything.
+/// stream is, one read at a time, so that no answer overtakes a newer one. It reads the run open, and its story, as it
+/// opens, and again each time it reads everything. It provides the `Reader` that asks it for older entries of that
+/// story.
 pub(crate) fn follow(api: ApiClient) {
-    let (opened, mut openings) = mpsc::unbounded();
+    let (reads, mut asked) = mpsc::unbounded();
     let open = computed(|| store::open_run().map(|run| run.name));
+    let opened = reads.clone();
 
+    provide_context(Reader(reads));
     effect(move || {
         // Refused once the task has ended, and the view with it: nothing is left to read.
-        let _ = opened.unbounded_send(open.get());
+        let _ = opened.unbounded_send(Ask::Open(open.get()));
     });
 
     spawn(async move {
@@ -71,13 +106,19 @@ pub(crate) fn follow(api: ApiClient) {
             let mut changes = pin!(client::follow(async move || events.runs().events().await));
 
             loop {
-                let followed = match select(changes.next(), openings.next()).await {
+                let followed = match select(changes.next(), asked.next()).await {
                     Either::Left((Some(followed), _)) => followed,
                     Either::Left((None, _)) => break,
-                    // Read now only while live: reading everything reads it too.
-                    Either::Right((Some(Some(name)), _)) if store::feed() == Feed::Live => {
-                        if let Err(error) = show(&api, name).await {
-                            failed(&api, &error).await;
+                    // Read now only while live: reading everything reads the run open too.
+                    Either::Right((Some(ask), _)) if store::feed() == Feed::Live => {
+                        match ask {
+                            Ask::Open(Some(name)) => {
+                                if let Err(error) = show(&api, name).await {
+                                    failed(&api, &error).await;
+                                }
+                            }
+                            Ask::Open(None) => {}
+                            Ask::Older => read_older(&api).await,
                         }
 
                         continue;
@@ -171,9 +212,10 @@ async fn failed(api: &ApiClient, error: &quoll::Error) {
     }
 }
 
-/// Reads the run `name`, and keeps what flow shows of it when it is the one open: gives it, or none when flow does not
-/// find it, and it leaves the list. The run itself stays as it is among the runs: a read is no change of it, which would
-/// make its tabs read flow again, and the stream tells each change.
+/// Reads the run `name`, and keeps what flow shows of it, and its story, when it is the one open: gives it, or none
+/// when flow does not find it, and it leaves the list. A story that does not read keeps nothing else from being live.
+/// The run itself stays as it is among the runs: a read is no change of it, which would make its tabs read flow again,
+/// and the stream tells each change.
 ///
 /// # Errors
 ///
@@ -184,6 +226,11 @@ async fn show(api: &ApiClient, name: String) -> Result<Option<Run>, quoll::Error
             let run = detail.run.clone();
 
             store::set_detail(detail);
+
+            if store::open_run().is_some_and(|run| run.name == name) {
+                tell(&name, read_story(api, &name).await);
+            }
+
             Ok(Some(run))
         }
         Err(error) if error.status().is_some_and(|status| status.as_u16() == 404) => {
@@ -191,6 +238,103 @@ async fn show(api: &ApiClient, name: String) -> Result<Option<Run>, quoll::Error
             Ok(None)
         }
         Err(error) => Err(error),
+    }
+}
+
+/// The runs whose story did not read, which the user was told.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Unread(BTreeSet<String>);
+
+/// Tells the user of `read`, a read of the story of the run `name`, when it failed: once for a run, until its story
+/// reads again, as it is read at each change of the run. A refused token is always said, as it asks for another one.
+fn tell(name: &str, read: Result<(), quoll::Error>) {
+    let unread = global::<Unread>();
+
+    match read {
+        Ok(()) => unread.update(|unread| {
+            unread.0.remove(name);
+        }),
+        Err(error) => {
+            if is_refused(&error) || unread.with_untracked(|unread| !unread.0.contains(name)) {
+                refusal(&error);
+            }
+
+            unread.update(|unread| {
+                unread.0.insert(name.to_owned());
+            });
+        }
+    }
+}
+
+/// Reads the entries of the journal of the run `name` that are not read yet: those after the last one read, or the last
+/// `STORY` of them when none is.
+///
+/// # Errors
+///
+/// When flow does not answer, or refuses.
+async fn read_story(api: &ApiClient, name: &str) -> Result<(), quoll::Error> {
+    let (from, to) = match store::story_ends(name) {
+        Some((_, last)) => (last + 1, i64::MAX),
+        None => {
+            let index = journal(api, name, None, None).await?.index;
+            let last = index.last().map_or(0, |line| line.n);
+
+            ((last - STORY + 1).max(1), last)
+        }
+    };
+    let entries = match from <= to {
+        true => journal(api, name, Some(from), Some(to)).await?.entries,
+        false => Vec::new(),
+    };
+
+    store::keep_story(name, entries);
+    Ok(())
+}
+
+/// Reads the `STORY` entries of the journal of the run open before the first one read, which come before it, when
+/// there are. A failure is a toast, as a refusal of flow.
+async fn read_older(api: &ApiClient) {
+    let Some(name) = store::open_run().map(|run| run.name) else {
+        return;
+    };
+    let Some((first, _)) = store::story_ends(&name).filter(|(first, _)| *first > 1) else {
+        return;
+    };
+
+    match journal(api, &name, Some((first - STORY).max(1)), Some(first - 1)).await {
+        Ok(part) => store::keep_story(&name, part.entries),
+        Err(error) => refusal(&error),
+    }
+}
+
+/// The journal of the run `name`, as the route `journal` gives it with `from` and `to`, all its parts in one: flow
+/// gives 32 KiB at a time.
+///
+/// # Errors
+///
+/// When flow does not answer, or refuses.
+async fn journal(
+    api: &ApiClient,
+    name: &str,
+    mut from: Option<i64>,
+    to: Option<i64>,
+) -> Result<JournalPart, quoll::Error> {
+    let mut whole = JournalPart::default();
+
+    loop {
+        let part = api
+            .runs()
+            .journal(name.to_owned(), from, to, Vec::new())
+            .await?;
+
+        whole.index.extend(part.index);
+        whole.entries.extend(part.entries);
+
+        let Some(next) = part.next else {
+            return Ok(whole);
+        };
+
+        from = Some(next);
     }
 }
 
@@ -249,3 +393,6 @@ pub(crate) fn said(error: &quoll::Error) -> String {
         _ => error.to_string(),
     }
 }
+
+#[cfg(test)]
+mod tests;

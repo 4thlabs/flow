@@ -113,7 +113,7 @@ fn a_press_opens_a_run() -> Result<(), String> {
 
     // Its tabs, the first one open.
     app.wait_for("text:Changes")?;
-    assert!(app.screen().selected("label:Changes")?);
+    assert!(app.screen().selected("role:tab[Story]")?);
     Ok(())
 }
 
@@ -1472,6 +1472,7 @@ fn on_the_changes(width: f32, calls: &Calls) -> Result<Headless, String> {
     app.pause_clock()?;
     app.wait_for(WORKING)?;
     app.press(WORKING)?;
+    app.press("role:tab[Changes]")?;
     app.wait_for("label:read-1.rs")?;
     app.press("label:new.rs")?;
     app.wait_for("text:fn new() {}")?;

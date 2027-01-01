@@ -11,7 +11,8 @@ use crate::{address, clock, fonts, live, pages, token};
 /// The UI's root: the window `main`, drawn with the fonts of flow. A page that was not launched with its client asks
 /// for the token first. Until flow answers, the shell is drawn with the theme of flow-api, and its line says why; once
 /// it has, with the theme of flow, on the runs that the stream feeds, and its parts call flow with the caller of the
-/// context, `use_context::<Caller>()`: none before flow has answered.
+/// context, `use_context::<Caller>()`, and ask the stream for older entries of a story with its `live::Reader`: none
+/// before flow has answered.
 #[component]
 pub fn App() -> impl IntoElement {
     provide_context(Theme::default());

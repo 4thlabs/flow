@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use flow_api::{Parallel, Run, RunDetail, WorkflowDetail};
+use flow_api::{Entry, Parallel, Run, RunDetail, WorkflowDetail};
 use nsh_core::prelude::*;
 
 /// Where the stream of the runs is. The UI's own: flow does not send it.
@@ -51,6 +51,10 @@ struct Opened {
 /// left the runs.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Detail(Option<RunDetail>);
+
+/// The entries read of the journal of a run, in order, with its name: none until some are read.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Story(Option<(String, Vec<Entry>)>);
 
 /// Writes the part `value`, when it is another one than the part holds: an equal one notifies no one.
 fn write<G: PartialEq + Default + 'static>(value: G) {
@@ -103,6 +107,30 @@ pub(crate) fn open_detail() -> Option<RunDetail> {
     global::<Detail>().with(|detail| detail.0.clone())
 }
 
+/// The entries of the journal of the run open that are read, in order: none while nothing is read for it, nor once it
+/// has left the runs.
+pub(crate) fn open_story() -> Option<Vec<Entry>> {
+    let open = open_run()?;
+
+    global::<Story>().with(|story| {
+        let (of, entries) = story.0.as_ref()?;
+
+        (*of == open.name).then(|| entries.clone())
+    })
+}
+
+/// The first and the last `n` of the entries read of the journal of the run `name`, `(1, 0)` when it has none: none
+/// while nothing is read for it.
+pub(crate) fn story_ends(name: &str) -> Option<(i64, i64)> {
+    global::<Story>().with_untracked(|story| {
+        let (_, entries) = story.0.as_ref().filter(|(of, _)| of == name)?;
+        let first = entries.first().map_or(1, |entry| entry.n);
+        let last = entries.last().map_or(0, |entry| entry.n);
+
+        Some((first, last))
+    })
+}
+
 /// Opens the run named `name`. Opening only reads, so it works while the stream is lost.
 pub(crate) fn open(name: String) {
     opened(Some(name));
@@ -138,8 +166,19 @@ pub(crate) fn set_runs(runs: Vec<Run>) {
     hold(runs);
 }
 
-/// Holds `runs`, and the run open as it is among them.
+/// Holds `runs`, and the run open as it is among them. The story of a run that has left them goes, so that a later run
+/// of the same name reads its own from the beginning.
 fn hold(runs: Vec<Run>) {
+    let gone = global::<Story>().with_untracked(|story| {
+        let of = story.0.as_ref().map(|(of, _)| of);
+
+        of.is_some_and(|of| !runs.iter().any(|run| run.name == *of))
+    });
+
+    if gone {
+        write(Story::default());
+    }
+
     write(Runs(runs));
     opened(global::<Opened>().with_untracked(|opened| opened.name.clone()));
 }
@@ -171,17 +210,38 @@ pub(crate) fn set_run(name: &str, run: Option<Run>) {
     hold(runs);
 }
 
-/// Keeps `detail`, as flow shows it, when its run is the one open: a late answer for another run shows nothing.
-pub(crate) fn set_detail(detail: RunDetail) {
-    let is_open = global::<Opened>().with_untracked(|opened| {
+/// Whether the run `name` is the one open, in the runs.
+fn is_open(name: &str) -> bool {
+    global::<Opened>().with_untracked(|opened| {
         let run = opened.run.as_ref();
 
-        run.is_some_and(|run| run.name == detail.run.name)
-    });
+        run.is_some_and(|run| run.name == name)
+    })
+}
 
-    if is_open {
+/// Keeps `detail`, as flow shows it, when its run is the one open: a late answer for another run shows nothing.
+pub(crate) fn set_detail(detail: RunDetail) {
+    if is_open(&detail.run.name) {
         write(Detail(Some(detail)));
     }
+}
+
+/// Keeps `entries` of the journal of the run `name` among those read, in order and each once, when it is the run open:
+/// those of another run go.
+pub(crate) fn keep_story(name: &str, entries: Vec<Entry>) {
+    if !is_open(name) {
+        return;
+    }
+
+    let kept = global::<Story>().with_untracked(|story| story.0.clone());
+    let mut story = kept
+        .filter(|(of, _)| of == name)
+        .map_or_else(Vec::new, |(_, story)| story);
+
+    story.extend(entries);
+    story.sort_by_key(|entry| entry.n);
+    story.dedup_by_key(|entry| entry.n);
+    write(Story(Some((name.to_owned(), story))));
 }
 
 /// Sets a workflow as flow gives it: it replaces the one of its name, or is added.

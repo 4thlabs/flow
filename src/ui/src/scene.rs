@@ -24,6 +24,7 @@ use quoll::{Authenticate, Bearer, Error, Response, client, server};
 use crate::act::Caller;
 use crate::components::map;
 use crate::fonts;
+use crate::live::Reader;
 use crate::pages;
 use crate::points::fold;
 use crate::shell::shell;
@@ -402,6 +403,30 @@ pub(crate) fn question(text: &str, options: &[&str]) -> Point {
     )
 }
 
+/// The entry `n` of a made-up journal that says `text`, at a minute of its own: the user's words when it is from
+/// `maintainer`, else the report of the task `from`, done, whose summary is `text`.
+pub(crate) fn says(n: i64, from: &str, text: &str) -> Entry {
+    let mut entry = entry(n, Outcome::Done, Vec::new());
+
+    entry.from = from.to_owned();
+    entry.at = Some(format!("2026-12-23T10:{:02}:05Z", n % 60));
+
+    match &mut entry.what {
+        What::Report { report, .. } if from != "maintainer" => {
+            report.task = from.to_owned();
+            report.summary = text.to_owned();
+        }
+        what => {
+            *what = What::Message {
+                to: "write".to_owned(),
+                words: text.to_owned(),
+            }
+        }
+    }
+
+    entry
+}
+
 /// What the store is given, as the stream would give it: by default, no run, no place, and a stream not answered.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SceneProps {
@@ -410,6 +435,8 @@ pub(crate) struct SceneProps {
     pub(crate) feed: Feed,
     /// The run open, as flow shows it: it joins the runs.
     pub(crate) detail: Option<RunDetail>,
+    /// The entries of its journal read, in order.
+    pub(crate) story: Option<Vec<Entry>>,
     /// The runs that the button `Change the runs` gives the store, as the stream would, one after the other at each
     /// press, and the run open among them as flow would show it again: no button without them. The test thread cannot
     /// reach the engine's signals, so a press is its way in.
@@ -516,6 +543,8 @@ impl Component for Scene {
             },
         ));
 
+        provide_context(Reader::idle());
+
         let content = if let Some(workflow) = props.alone {
             map(&workflow, || None).into_element()
         } else if !props.changes.is_empty() {
@@ -534,6 +563,10 @@ impl Component for Scene {
                 store::set_run(&detail.run.name, Some(detail.run.clone()));
                 store::open(detail.run.name.clone());
                 store::set_detail(detail);
+            }
+
+            if let (Some(run), Some(story)) = (untracked(store::open_run), props.story) {
+                store::keep_story(&run.name, story);
             }
 
             for workflow in props.workflows {

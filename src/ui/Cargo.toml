@@ -18,8 +18,9 @@ futures-util = { version = "0.3", default-features = false }
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 # What a font that the platform refuses says: the text falls back to the platform's font.
 log = { version = "0.4", default-features = false }
-# The components of the UI, which have no look of their own: the split view, the tabs, the radios, the buttons and
-# the fields, and `DiffView`, in `editor`, which draws the changes of a file.
+# The components of the UI, which have no look of their own: the split view, the tabs, the radios, the buttons, the
+# fields, the dialogs, the toasts, the Markdown of a story, and `DiffView`, in `editor`, which draws the changes of a
+# file.
 nsh-base = { version = "0.12.0", default-features = false, features = ["editor"] }
 # The views, their styles, the signals and the window.
 nsh-core = { version = "0.12.0", default-features = false }

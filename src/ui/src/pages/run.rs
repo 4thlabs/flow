@@ -9,6 +9,7 @@ mod map;
 mod paused;
 mod question;
 mod read;
+mod story;
 mod tabs;
 
 #[cfg(test)]

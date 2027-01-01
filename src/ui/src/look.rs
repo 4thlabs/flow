@@ -1,14 +1,15 @@
 //! The look of nsh-base's components in flow, each written once from the theme: nsh gives them none. A part takes its
-//! titles, its buttons, its rows, its entries of a menu, its tabs, its options and its dots from here, and only lays
-//! them out.
+//! titles, its buttons, its Markdown and its words, its rows, its entries of a menu, its tabs, its options and its dots
+//! from here, and only lays them out.
 
 use flow_api::{Colour, Theme};
 use nsh_base::text_view::PartStyle;
 use nsh_base::{
-    ButtonElement, DiffViewStyles, Input, NumberInputElement, RadioElement, TabElement,
-    TabsElement, button, input, number_input, radio, tab, tabs,
+    ButtonElement, DiffViewStyles, Input, MarkdownOptions, NumberInputElement, RadioElement,
+    TabElement, TabsElement, TextViewElement, TextViewLinkPressEvent, TextViewPart, TextViewParts,
+    button, input, number_input, radio, tab, tabs, text_view,
 };
-use nsh_core::element::{ImageSrc, StyleRefinement};
+use nsh_core::element::{ImageSrc, StyleRefinement, open_url};
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 use nsh_core::{EdgeInsets, LineHeight};
@@ -26,6 +27,15 @@ pub(crate) const MARGIN: f32 = 28.0;
 
 /// The size of the texts of a tab of the open run that are beside its titles: its rows, and what it says in `quiet`.
 pub(crate) const TAB_TEXT: f32 = 14.0;
+
+/// The size of a paragraph of a text, Markdown or not, and its line, as a multiple of it: those of nsh-base's
+/// `text_view`, so that the words shown as they were written align with the Markdown beside them.
+const BODY: f32 = 15.0;
+const BODY_LINE: f32 = 1.7;
+
+/// The schemes of the links that a press opens. nsh has no list of its own to choose from: its `text_view` opens any
+/// scheme that another app registered, but those that run code or name a file.
+const LINKS: [&str; 3] = ["http", "https", "mailto"];
 
 /// The title of a page, or of the run open: `words`, big and bold.
 pub(crate) fn title(words: impl IntoReactive<SharedString>) -> Text {
@@ -109,6 +119,71 @@ pub(crate) fn waits() -> View {
         .border_color(colour(|theme| theme.attention))
 }
 
+/// A text in Markdown, nsh-base's `text_view`, in `text`, its code on `well`. The look of its parts goes to the text
+/// views of the part that calls it. What agents write loads nothing: an image shows its alt text, and HTML shows as
+/// text, so that no text opened calls a host. A press on a link of the web or of a mail opens it outside the UI: no
+/// other scheme, as it would have another app do what an agent wrote. A `$` is a `$`: no text is a formula.
+pub(crate) fn markdown(source: String) -> TextViewElement {
+    let well = colour(|theme| theme.well);
+
+    provide_context(
+        TextViewParts::new()
+            .part(TextViewPart::Paragraph, |style| {
+                style.text_size(px(BODY)).line_height(px(BODY * BODY_LINE))
+            })
+            .part(TextViewPart::Code, move |style| {
+                style.bg(well).rounded(px(4.0)).px(px(4.0))
+            })
+            .part(TextViewPart::CodeBlock, move |style| {
+                style.bg(well).rounded(px(CORNER)).p(px(12.0))
+            }),
+    );
+
+    text_view()
+        .markdown(Some(SharedString::from(source)))
+        .options(MarkdownOptions {
+            images: false,
+            html: false,
+            // An agent writes `$HOME` for a shell, and no formula.
+            math: false,
+            ..MarkdownOptions::default()
+        })
+        .on_link_press(|pressed: &TextViewLinkPressEvent| {
+            let scheme = pressed.url.split(':').next().unwrap_or_default();
+
+            if LINKS.iter().any(|link| link.eq_ignore_ascii_case(scheme)) {
+                // Whether it opened is the platform's to show.
+                drop(open_url(pressed.url.to_string()));
+            }
+        })
+        .gap(px(8.0))
+        .text_color(colour(|theme| theme.text))
+}
+
+/// What a tab of the open run says aside, `words`, such as what an entry of its story is: smaller than the text beside
+/// it, in `quiet`.
+pub(crate) fn aside(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(TAB_TEXT))
+        .text_color(colour(|theme| theme.quiet))
+}
+
+/// What is smaller still, `words`, in `quiet`, such as when an entry of a story was.
+pub(crate) fn note(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(13.0))
+        .text_color(colour(|theme| theme.quiet))
+}
+
+/// Words shown as they were written, each line on its own, in `text`, at the size and the line of a paragraph of
+/// Markdown.
+pub(crate) fn words(source: String) -> Text {
+    text(source)
+        .text_size(px(BODY))
+        .line_height(px(BODY * BODY_LINE))
+        .text_color(colour(|theme| theme.text))
+}
+
 /// A field, nsh-base's `input`, framed as every field is. Its placeholder is in `quiet`.
 pub(crate) fn field() -> Input {
     framed(input()).placeholder_color(colour(|theme| theme.quiet).dark)
@@ -181,11 +256,11 @@ pub(crate) fn row(selected: impl Fn() -> bool + 'static) -> ButtonElement {
 }
 
 /// The row of a file in a list, a [`row`] named by its `path`, which it says, then its `counts` in `quiet` at its end,
-/// and under them, in `quiet` too, a `note` when it has one.
+/// and under them a [`note`], `note_of`, when it has one.
 pub(crate) fn file(
     path: String,
     counts: impl Fn() -> String + 'static,
-    note: impl Fn() -> Option<&'static str> + 'static,
+    note_of: impl Fn() -> Option<&'static str> + 'static,
     selected: impl Fn() -> bool + 'static,
 ) -> ButtonElement {
     let quiet = colour(|theme| theme.quiet);
@@ -207,9 +282,7 @@ pub(crate) fn file(
                         .text_color(quiet),
                 ),
         )
-        .child(dynamic(move || {
-            note().map(|note| text(note).text_size(px(13.0)).text_color(quiet))
-        }))
+        .child(dynamic(move || note_of().map(note)))
 }
 
 /// An entry of a menu, nsh-base's `tab`, which says `label` after its icon, a line along `icon`, an SVG path in a box
@@ -305,18 +378,13 @@ pub(crate) enum Fold {
 /// The button that shows a folded region, and folds it again: `label`, in the look of `fold`.
 pub(crate) fn fold(label: impl IntoReactive<SharedString>, fold: Fold) -> ButtonElement {
     let button = button().active(|style| style.opacity(0.85));
-    let label = text(label);
 
     match fold {
         Fold::Pane => button
             .px(px(20.0))
             .py(px(14.0))
-            .child(label.font_weight(FontWeight::BOLD)),
-        Fold::Line => button.child(
-            label
-                .text_size(px(TAB_TEXT))
-                .text_color(colour(|theme| theme.quiet)),
-        ),
+            .child(text(label).font_weight(FontWeight::BOLD)),
+        Fold::Line => button.child(aside(label)),
     }
 }
 
