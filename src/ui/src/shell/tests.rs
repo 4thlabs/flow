@@ -99,10 +99,82 @@ fn a_press_opens_a_run() -> Result<(), String> {
     app.wait_for("text:Open a run to see it here.")?;
     app.press("label:api-6, Stopped")?;
     app.wait_for("text:fix-login")?;
-    app.wait_for("text:4thlabs/api, workflow review. write, stopped")?;
+    app.wait_for("text:4thlabs/api fix-login, workflow review")?;
 
     assert!(!app.shows("Open a run to see it here."));
     assert!(app.screen().selected("label:api-6, Stopped")?);
+    Ok(())
+}
+
+#[test]
+fn the_heading_of_the_open_run_says_where_it_is_what_it_is_called_and_what_it_does()
+-> Result<(), String> {
+    let theme = Theme::default();
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+    let opened = [
+        (
+            "flow-3, Asks you a question",
+            "Asks you a question, for ",
+            theme.attention,
+        ),
+        (
+            "flow-2, write, at work",
+            "write, at work, for ",
+            theme.working,
+        ),
+        ("api-6, Stopped", "Stopped, for ", theme.quiet),
+    ];
+
+    for (row, doing, ink) in opened {
+        app.wait_for(&format!("label:{row}"))?;
+        app.press(&format!("label:{row}"))?;
+
+        // What it does and for how long, which the clock moves.
+        app.wait_until("what the open run does", WAIT, |screen| {
+            screen.texts().iter().any(|text| text.starts_with(doing))
+        })?;
+
+        let screen = app.screen();
+        let now = screen
+            .texts()
+            .into_iter()
+            .find(|text| text.starts_with(doing))
+            .ok_or("what the open run does")?;
+
+        assert_eq!(
+            app.screen().span_style(&format!("text:{now}"))?.color.0,
+            packed(ink),
+            "{now}"
+        );
+    }
+
+    let heading = app.screen().match_texts("id:open")?;
+
+    assert!(
+        heading
+            .concat()
+            .starts_with("4thlabs/api fix-login, workflow reviewfix-loginStopped, for "),
+        "{heading:?}"
+    );
+    assert_eq!(
+        app.screen()
+            .span_style("text:4thlabs/api fix-login, workflow review")?
+            .color
+            .0,
+        packed(theme.quiet)
+    );
+    assert!(!app.shows("4thlabs/api, workflow review. write, stopped"));
+
+    app.press("label:flow-2, write, at work")?;
+    app.wait_for("text:4thlabs/flow #2, workflow review")?;
+    app.wait_for("text:The runs as light rows")?;
     Ok(())
 }
 
@@ -146,7 +218,7 @@ fn a_row_is_on_no_ground_but_the_open_one_and_its_mark_says_its_status() -> Resu
 
     app.wait_for("label:api-6, Stopped")?;
     app.press("label:api-6, Stopped")?;
-    app.wait_for("text:4thlabs/api, workflow review. write, stopped")?;
+    app.wait_for("text:4thlabs/api fix-login, workflow review")?;
 
     let style = |selector: &str| {
         let style = app.screen().view_style(selector)?;
@@ -235,7 +307,7 @@ fn a_lost_stream_says_so_and_keeps_the_runs_open() -> Result<(), String> {
     app.wait_for("text:Not live")?;
     app.wait_for("text:the server does not answer")?;
     app.press("label:flow-3, Asks you a question")?;
-    app.wait_for("text:4thlabs/flow, workflow review. write, waiting for an answer")
+    app.wait_for("text:4thlabs/flow #3, workflow review")
 }
 
 #[test]
@@ -311,7 +383,7 @@ const BACK: &str = "role:button[Runs]";
 const RUNS: &str = "role:tab[Runs]";
 
 /// What the open run `flow-3` says of itself.
-const ASKING: &str = "4thlabs/flow, workflow review. write, waiting for an answer";
+const ASKING: &str = "4thlabs/flow #3, workflow review";
 
 /// Which of the three columns show: the side bar, the runs and the open run.
 fn columns(app: &Headless) -> [bool; 3] {

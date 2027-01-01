@@ -94,8 +94,12 @@ and scrolls on its own.
   `Asks you a question` or `Paused: <why>`, in `attention` for a run that waits, else in `quiet`. A screen reader
   hears its name and what it does. A press opens the run: its row takes the ground `selected`, rounded, as the others
   do under the pointer.
-- **The open run**: what the run is called, its title, else its subject, then its repository, its workflow, its state
-  and what it does there. With no run open, it says `Open a run to see it here.` A run that leaves the list closes.
+- **The open run**: its heading, in `pages/run.rs`. First a small line in `quiet`, its repository and its subject,
+  then its workflow, such as `4thlabs/flow #12, workflow review`. Then what the run is called, its title, else its
+  subject, big and bold. Then what it does and for how long, as its row counts it, such as `Asks you a question, for
+  6 min`, in bold, in the colour of its group: `attention` while it waits, `working` while it is under way, and `quiet`
+  once it arrived. On a compact window, the button `Runs` is above it. With no run open, it says
+  `Open a run to see it here.` A run that leaves the list closes.
 - **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow. It is
   made again only when the workflow of the open run changes or another run opens. The map of a workflow alone, with no
   run, is the same component, with no train.
