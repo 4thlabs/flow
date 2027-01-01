@@ -464,14 +464,19 @@ and its events, is in the dialect of the `cli` of the agent: for Claude, `claude
   with Orca, so the engine reads it the same way. The output tells the rest: that the agent has begun, that its MCP
   server of flow started, that its turn ended, and what went wrong.
 - **An agent has begun once its program says so**, after its first prompt: one that ends first, or does not say it
-  within 90 s, did not start. So does one whose MCP server of flow did not start, as it could not report.
-- **Each agent is a process group of its own.** A stop asks the whole group to end, then kills what is left 5 s later:
-  a build or a server that the agent started ends with it. When the agent ends on its own, what is left of its group
-  ends too. A process that left the group on purpose, as a daemon does, is out of reach.
+  within 90 s, did not start. So does one whose MCP server of flow did not start, as it could not report. An agent that
+  goes on with its conversation loses it only when its program says that it no longer has it: after any other failure,
+  the run is paused with its reason, and a restart goes on with the same conversation.
+- **Each agent is a process group of its own, and each of its processes carries `FLOW_AGENT=<id>`**, the id of its
+  conversation, in its environment, which what it starts inherits: Claude runs each command in a new session, out of
+  the group. A stop asks the group and every process with the mark to end, then kills what is left 5 s later: a build
+  or a server that the agent started ends with it. When the agent ends on its own, what is left of its group, and every
+  process with its mark, ends too. Only a process that clears its environment on purpose escapes.
 - **Each agent has a file in the folder of the runner** while its group runs: its process, the moment that process
   started, its worktree and its conversation. At its next start, flow stops each group that a file names, when its
-  process started at that moment, before it opens any run: after a crash of flow, no agent runs twice. A pid alone is
-  not enough, as the system gives it again. The folder has a lock: two flows never share it.
+  process started at that moment, or what is left of the group when its leader has ended, and every process with the
+  mark of its conversation, before it opens any run: after a crash of flow, no agent runs twice. A pid alone is not
+  enough, as the system gives it again. The folder has a lock: two flows never share it.
 - **Nothing blocks**: flow reads the output and the errors of each agent until it ends, whatever it writes, and leaves
   out a line over 8 MiB. A message that the agent does not read within 30 s stops it, as its input may hold half of it.
 - **The end of what an agent writes on its errors is kept**, 64 KiB, for when it fails: the user reads its last lines,
