@@ -44,9 +44,13 @@ fn setting(name: &'static str, about: &'static str, control: impl IntoElement) -
         .child(control)
 }
 
-/// `Runs at once`: the count of flow, which a change sets, and a button back to the one of the settings while it is
-/// another. They take nothing while the stream is not live, or before flow has answered. The stream brings the count
-/// that flow took.
+/// The most runs at once that the field takes.
+const MOST: u32 = 16;
+
+/// `Runs at once`: the count of flow, which the field shows as the store has it, and a button back to the one of the
+/// settings while it is another. The field stays, and only the button comes and goes. A count is sent once it is
+/// given: on Return, as the field is left, or at once on a step of its buttons, which never take the focus. They take
+/// nothing while the stream is not live, or before flow has answered. The stream brings the count that flow took.
 fn parallel() -> View {
     let caller = use_context::<Caller>();
     let closed = {
@@ -59,61 +63,92 @@ fn parallel() -> View {
             caller.call(move |api| async move { api.runs().set_parallel(count).await });
         }
     };
-    let changed = {
+    // The count typed, not sent yet, and whether the field has the focus: a change without it is a step of a button.
+    let typed = stored(None::<u32>);
+    let focused = stored(false);
+    let send = {
         let set = set.clone();
 
-        move |value: &Option<f64>| {
-            // A count as it is typed: nothing until it is a whole number of runs.
-            if let Some(count) = value.and_then(whole) {
+        move || {
+            if let Some(count) = typed.replace(None) {
                 set(Some(count));
             }
         }
     };
-    let control = dynamic(move || {
-        let Some(parallel) = store::parallel() else {
-            return text("Known once the stream is live.")
-                .text_color(colour(|theme| theme.quiet))
-                .into_element();
-        };
-        let back = (parallel.count != parallel.default).then(|| {
+    let field = move || {
+        let (changed, left, given) = (send.clone(), send.clone(), send.clone());
+
+        look::count()
+            .min(Some(0.0))
+            .max(Some(f64::from(MOST)))
+            .value(move || store::parallel().map(|parallel| f64::from(parallel.count)))
+            .disabled(closed)
+            .accessibility_label("Runs at once")
+            .on_focus(move |_: &()| {
+                focused.replace(true);
+            })
+            .on_change(move |value: &Option<f64>| {
+                // A count as it is typed: nothing until it is a whole number of runs.
+                typed.replace(value.and_then(whole));
+
+                if !focused.get() {
+                    changed();
+                }
+            })
+            .on_blur(move |_: &()| {
+                focused.replace(false);
+                left();
+            })
+            .on_submit(move |value: &Option<f64>| {
+                typed.replace(value.and_then(whole));
+                given();
+            })
+    };
+    let back = move || {
+        let set = set.clone();
+
+        dynamic(move || {
+            let parallel =
+                store::parallel().filter(|parallel| parallel.count != parallel.default)?;
             let set = set.clone();
 
-            look::quiet(format!("Back to {}", parallel.default))
-                .disabled(closed)
-                .on_press(move |_: &()| set(None))
-        });
-
-        view()
-            .flex_row()
-            .items_center()
-            .gap(px(12.0))
-            .child(
-                look::count()
-                    .min(Some(0.0))
-                    .value(Some(f64::from(parallel.count)))
+            Some(
+                look::quiet(format!("Back to {}", parallel.default))
                     .disabled(closed)
-                    .accessibility_label("Runs at once")
-                    .on_change(changed.clone()),
+                    .on_press(move |_: &()| set(None)),
             )
-            .children(back)
-            .into_element()
-    });
+        })
+    };
+    let control = when(
+        move || store::parallel().is_some(),
+        move || {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(px(12.0))
+                .child(field())
+                .child(back())
+        },
+    );
 
     setting(
         "Runs at once",
         "How many runs work at the same time. The others wait in the queue.",
-        control,
+        view().child(control).child(when(
+            move || store::parallel().is_none(),
+            move || text("Known once the stream is live.").text_color(colour(|theme| theme.quiet)),
+        )),
     )
 }
 
-/// `value` as a count of runs, when it is a whole number from 0.
+/// `value` as a count of runs, when it is a whole number from 0 to the most the field takes.
 fn whole(value: f64) -> Option<u32> {
-    let whole = value.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(&value);
+    let whole = value.fract() == 0.0 && (0.0..=f64::from(MOST)).contains(&value);
 
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        reason = "a whole number from 0 to the largest count"
+        reason = "a whole number from 0 to the most runs at once"
     )]
     whole.then_some(value as u32)
 }

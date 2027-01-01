@@ -6,8 +6,11 @@ use crate::runs::taken;
 use crate::store;
 use crate::theme::colour;
 
-/// `Places`, then a box for each place, filled for those taken, and how many are: nothing while flow has not said its
-/// places.
+/// The most places that are drawn a box each: more would not hold in the side bar beside `Places` and the count.
+const DRAWN: u32 = 4;
+
+/// `Places`, then a box for each place, filled for those taken, up to `DRAWN` places, and how many are taken of how
+/// many: nothing while flow has not said its places.
 pub(super) fn places() -> impl IntoElement {
     let working = colour(|theme| theme.working);
     let edge = colour(|theme| theme.edge);
@@ -15,10 +18,16 @@ pub(super) fn places() -> impl IntoElement {
     dynamic(move || {
         let parallel = store::parallel()?;
         let taken = taken(&store::runs());
-        let boxes = (0..parallel.count).map(move |place| {
+        let drawn = if parallel.count <= DRAWN {
+            parallel.count
+        } else {
+            0
+        };
+        let boxes = (0..drawn).map(move |place| {
             let filled = place < taken;
 
             view()
+                .test_id("place")
                 .w(px(16.0))
                 .h(px(10.0))
                 .rounded(px(3.0))

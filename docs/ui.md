@@ -81,10 +81,10 @@ which fills the height and scrolls on its own.
     more is checked no more, and `All` is: a run of it that comes back does not bring it back. An option says its name
     in `quiet`, and once checked, in `text`, on `panel`;
   - at its bottom, over a line, in `quiet`: `Places`, then a box for each place, filled in `working` for each run that
-    takes one, and `N of M`. A run at work or paused takes a place, and a run that asks takes none:
-    `Status::takes_place` says it, the same rule that the engine follows. Nothing shows there until the UI knows the
-    places. Then `Connection`, and a dot with `Live`, in `working`, `Connecting…` before the stream answers, or
-    `Not live`, in `attention`, with why below it, in full.
+    takes one, and `N of M`. Past 4 places, the boxes would not hold beside `Places`: `N of M` alone shows. A run at
+    work or paused takes a place, and a run that asks takes none: `Status::takes_place` says it, the same rule that the
+    engine follows. Nothing shows there until the UI knows the places. Then `Connection`, and a dot with `Live`, in
+    `working`, `Connecting…` before the stream answers, or `Not live`, in `attention`, with why below it, in full.
 - **The runs**: the search, then the runs of the repository checked. The search, `Find a run`, keeps the runs whose
   name, subject, title, repository or workflow holds its text, case ignored. The runs are in three groups, in this
   order. A group with no run is left out, and within a group the runs keep the order they come in. Once the stream is
@@ -124,13 +124,16 @@ which fills the height and scrolls on its own.
   run, is the same component, with no train.
 - **The workflows**, `pages/workflows.rs`: the title `Workflows`, then each workflow that flow lists, in rows over a
   line: its name in bold, then what it is for, in `quiet`, then why flow refuses it, in full, in `attention`, when it
-  does. The page reads `GET /workflows` through the client as it opens, while the stream is live, and again each time
-  the stream is live again. Before flow answers, it says so in `quiet`, and when the read fails, why, in `attention`.
-  Starting a run of a workflow is not here yet.
+  does. The page reads `GET /workflows` through the client as it opens, once the stream is live, and again only when the
+  stream comes back live: a change of a run reads nothing. Before flow answers, it says so in `quiet`, and when the read
+  fails, why, in `attention`. Starting a run of a workflow is not here yet.
 - **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name in
-  bold and what it is in `quiet`, then what changes it. `Runs at once`, nsh's `number_input`, from 0 by 1, shows the
-  count of the places, `store::parallel().count`, and a change calls `set_parallel` with the new count, once it is a
-  whole number. While the count is not the one of the settings, a button `Back to <default>` calls it with none. Both
+  bold and what it is in `quiet`, then what changes it. `Runs at once`, nsh's `number_input`, from 0 to 16 by 1, shows
+  the count of the places, `store::parallel().count`, and stays while the store changes: only the button that follows
+  comes and goes. The count is sent with `set_parallel` once it is given, a whole number: on Return, as the field is
+  left, or at once on a step of its buttons `−` and `+`, which never take the focus; never on each key. A step while
+  the field has the focus is sent as it is left. While the count is not the one of the settings, a button
+  `Back to <default>` calls `set_parallel` with none. Both
   take nothing while the stream is not live; before flow answers, the count says it is known once the stream is live.
   The answer of a call changes nothing that is shown: the stream does, as it reads the places again. `The token` says
   that the page keeps it, and a button `Forget the token` forgets it from nsh's storage, so that the page asks for it
@@ -310,8 +313,10 @@ Where a new part goes:
 - **A part of the open run** goes in a file of its own in `pages/run/`, with one line in `pages/run.rs` that places it.
 - **What two places share** goes in `components/`, declared in `components.rs`.
 - **A rule with no view** goes in `runs.rs`, with its tests.
-- **State that the stream feeds** goes in `store.rs`, and `live.rs` alone sets it from flow. Its signal stays
-  private: the views read and change it through its functions. What a view alone keeps, such as the text of the search, stays with the view that makes it.
+- **State that the stream feeds** goes in `store.rs`, and `live.rs` alone sets it from flow. Its signals stay
+  private: the views read and change it through its functions. Each part, the runs, their workflows, the places, the stream
+  and the run open, is a signal of its own, written only when its value changes: what reads the places does not run again at a
+  change of a run. What a view alone keeps, such as the text of the search, stays with the view that makes it.
 - **A colour** comes only through `theme::colour`, such as `.bg(colour(|theme| theme.panel))`. A component writes no
   colour, nor reads nsh's own theme.
 - **A test** goes beside what it tests: inline, or in `name/tests.rs` beside `name.rs`. A headless one mounts
@@ -339,8 +344,9 @@ what is on the screen. Every made-up run comes from the one function
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
 runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440
-wide, where every column shows. It types the token, wrong then right, sees the runs, a change that flow makes, the theme
-of the settings, and the count of runs at once that the settings change:
+wide, where every column shows, and waits for `Live` in its side bar. It types the token, wrong then right, sees the
+runs, a change that flow makes, the theme of the settings, the count of runs at once that the settings change, and a
+count typed while the runs change:
 
 ```bash
 cargo test -p flow-server --test page

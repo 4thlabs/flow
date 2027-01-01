@@ -1,5 +1,7 @@
-//! The state of the UI that flow gives, and the run open in it. Its signal stays private: the views read and change it
-//! through these functions, which track it where they are read. A global is per surface, so each test has its own.
+//! The state of the UI that flow gives, and the run open in it. Its signals stay private: the views read and change it
+//! through these functions, which track it where they are read. Each part is a signal of its own, written only when its
+//! value changes, so that what reads a part runs again only when that part does: a change of a run moves neither the
+//! places, nor the stream, nor the workflows. A global is per surface, so each test has its own.
 
 use flow_api::{Parallel, Run, WorkflowDetail};
 use nsh_core::prelude::*;
@@ -16,31 +18,48 @@ pub(crate) enum Feed {
     Lost(String),
 }
 
-/// The runs as flow gives them, the workflows they follow, its places, where their stream is, and the name of the run
-/// open.
-#[derive(Debug, Clone, Default)]
-struct Store {
-    runs: Vec<Run>,
-    workflows: Vec<WorkflowDetail>,
-    parallel: Option<Parallel>,
-    feed: Feed,
-    opened: Option<String>,
+/// The runs, in the order flow gives them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Runs(Vec<Run>);
+
+/// The workflows that the runs follow, as flow gives them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Workflows(Vec<WorkflowDetail>);
+
+/// The places of flow, none while it has not said them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Places(Option<Parallel>);
+
+/// Where the stream is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Stream(Feed);
+
+/// The name of the run open, and that run among the runs, none once it has left them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Opened {
+    name: Option<String>,
+    run: Option<Run>,
 }
 
-fn store() -> Signal<Store> {
-    global::<Store>()
+/// Writes the part `value`, when it is another one than the part holds: an equal one notifies no one.
+fn write<G: PartialEq + Default + 'static>(value: G) {
+    let part = global::<G>();
+
+    if part.with_untracked(|now| *now != value) {
+        part.set(value);
+    }
 }
 
 /// The runs, in the order flow gives them.
 pub(crate) fn runs() -> Vec<Run> {
-    store().with(|store| store.runs.clone())
+    global::<Runs>().with(|runs| runs.0.clone())
 }
 
 /// The workflow named `name`, or none while flow has not given it.
 pub(crate) fn workflow(name: &str) -> Option<WorkflowDetail> {
-    store().with(|store| {
-        store
-            .workflows
+    global::<Workflows>().with(|workflows| {
+        workflows
+            .0
             .iter()
             .find(|workflow| workflow.name == name)
             .cloned()
@@ -49,72 +68,78 @@ pub(crate) fn workflow(name: &str) -> Option<WorkflowDetail> {
 
 /// The places of flow, or none while it has not said them.
 pub(crate) fn parallel() -> Option<Parallel> {
-    store().with(|store| store.parallel)
+    global::<Places>().with(|places| places.0)
 }
 
 /// Where the stream of the runs is.
 pub(crate) fn feed() -> Feed {
-    store().with(|store| store.feed.clone())
+    global::<Stream>().with(|stream| stream.0.clone())
 }
 
 /// The run open, or none: none either once it has left the runs, so that a run that leaves the list closes.
 pub(crate) fn open_run() -> Option<Run> {
-    store().with(|store| {
-        let name = store.opened.as_deref()?;
-
-        store.runs.iter().find(|run| run.name == name).cloned()
-    })
+    global::<Opened>().with(|opened| opened.run.clone())
 }
 
 /// Opens the run named `name`. Opening only reads, so it works while the stream is lost.
 pub(crate) fn open(name: String) {
-    store().update(|store| store.opened = Some(name));
+    opened(Some(name));
+}
+
+/// Keeps the run named `name` open, as the runs now have it.
+fn opened(name: Option<String>) {
+    let run = name.as_deref().and_then(|name| {
+        global::<Runs>().with_untracked(|runs| runs.0.iter().find(|run| run.name == name).cloned())
+    });
+
+    write(Opened { name, run });
 }
 
 /// Sets the runs, as flow gives them.
 pub(crate) fn set_runs(runs: Vec<Run>) {
-    store().update(|store| store.runs = runs);
+    write(Runs(runs));
+    opened(global::<Opened>().with_untracked(|opened| opened.name.clone()));
 }
 
 /// Sets the run `name` as flow gives it, in the order of the names, as flow gives the runs: `None` takes it out of the
 /// runs.
 pub(crate) fn set_run(name: &str, run: Option<Run>) {
-    store().update(|store| {
-        let found = store
-            .runs
-            .binary_search_by(|known| known.name.as_str().cmp(name));
+    let mut runs = global::<Runs>().with_untracked(|runs| runs.0.clone());
+    let found = runs.binary_search_by(|known| known.name.as_str().cmp(name));
 
-        match (found, run) {
-            (Ok(at), Some(run)) => store.runs[at] = run,
-            (Ok(at), None) => {
-                store.runs.remove(at);
-            }
-            (Err(at), Some(run)) => store.runs.insert(at, run),
-            (Err(_), None) => {}
+    match (found, run) {
+        (Ok(at), Some(run)) => runs[at] = run,
+        (Ok(at), None) => {
+            runs.remove(at);
         }
-    });
+        (Err(at), Some(run)) => runs.insert(at, run),
+        (Err(_), None) => return,
+    }
+
+    set_runs(runs);
 }
 
 /// Sets a workflow as flow gives it: it replaces the one of its name, or is added.
 pub(crate) fn set_workflow(workflow: WorkflowDetail) {
-    store().update(|store| {
-        match store
-            .workflows
-            .iter_mut()
-            .find(|known| known.name == workflow.name)
-        {
-            Some(known) => *known = workflow,
-            None => store.workflows.push(workflow),
-        }
-    });
+    let mut workflows = global::<Workflows>().with_untracked(|workflows| workflows.0.clone());
+
+    match workflows
+        .iter_mut()
+        .find(|known| known.name == workflow.name)
+    {
+        Some(known) => *known = workflow,
+        None => workflows.push(workflow),
+    }
+
+    write(Workflows(workflows));
 }
 
 /// Sets the places of flow.
 pub(crate) fn set_parallel(parallel: Parallel) {
-    store().update(|store| store.parallel = Some(parallel));
+    write(Places(Some(parallel)));
 }
 
 /// Sets where the stream of the runs is.
 pub(crate) fn set_feed(feed: Feed) {
-    store().update(|store| store.feed = feed);
+    write(Stream(feed));
 }

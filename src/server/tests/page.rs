@@ -267,13 +267,6 @@ fn a_wrong_token_is_refused_and_another_is_given() -> Result<(), String> {
 fn the_settings_change_the_runs_at_once_of_flow_and_go_back_to_the_default() -> Result<(), String> {
     let served = Served::start();
     let mut page = served.open();
-    let count = |served: &Served| {
-        served
-            .runtime
-            .block_on(async { served.ui.runs().parallel().await })
-            .map(|parallel| parallel.count)
-            .map_err(|error| error.to_string())
-    };
 
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
@@ -295,6 +288,7 @@ fn the_settings_change_the_runs_at_once_of_flow_and_go_back_to_the_default() -> 
 
     assert_eq!(count(&served)?, 1);
 
+    // A step of the buttons is sent at once.
     page.press("text:+")?;
     page.wait_for("text:Back to 1")?;
     page.wait_until("the count of the page", WAIT, |screen| {
@@ -303,6 +297,46 @@ fn the_settings_change_the_runs_at_once_of_flow_and_go_back_to_the_default() -> 
 
     assert_eq!(count(&served)?, 2);
     Ok(())
+}
+
+#[test]
+fn a_count_typed_while_the_runs_change_is_sent_whole_once_it_is_given() -> Result<(), String> {
+    let served = Served::start();
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("role:tab[Settings]")?;
+    page.wait_for("role:spinbutton[Runs at once]")?;
+    page.clear("role:spinbutton[Runs at once]")?;
+    page.type_text("role:spinbutton[Runs at once]", "1")?;
+    // A run comes by the stream between two digits: the side bar counts it.
+    served.queue(13);
+    page.wait_until("the run in the side bar", WAIT, |screen| {
+        screen.match_texts("role:radio[All]") == Ok(vec!["All1".to_owned()])
+    })?;
+
+    // Nothing is sent while the count is typed.
+    assert_eq!(count(&served)?, 0);
+
+    page.type_text("role:spinbutton[Runs at once]", "2")?;
+    page.submit("role:spinbutton[Runs at once]")?;
+    page.wait_until("the count sent", WAIT, |screen| {
+        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("12"))
+            && screen.shows("Back to 1")
+    })?;
+
+    assert_eq!(count(&served)?, 12);
+    Ok(())
+}
+
+/// The count of runs at once of `served`, as flow says it.
+fn count(served: &Served) -> Result<u32, String> {
+    served
+        .runtime
+        .block_on(async { served.ui.runs().parallel().await })
+        .map(|parallel| parallel.count)
+        .map_err(|error| error.to_string())
 }
 
 #[test]

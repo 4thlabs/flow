@@ -1032,3 +1032,63 @@ fn the_search_is_framed_as_every_field_is() -> Result<(), String> {
     );
     Ok(())
 }
+
+#[test]
+fn a_change_of_the_runs_does_not_read_the_workflows_again() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            // The first read fails: a second one would list them.
+            refuses_first: true,
+            then: vec![runs()[1..].to_vec()],
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Workflows]")?;
+    app.press("role:tab[Workflows]")?;
+    app.wait_until("why the workflows are not read", WAIT, |screen| {
+        screen
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("The workflows could not be read: "))
+    })?;
+    app.press("label:Change the runs")?;
+    app.wait_until("the runs changed", WAIT, |screen| {
+        screen.match_texts("role:radio[All]") == Ok(vec!["All5".to_owned()])
+    })?;
+
+    assert!(!app.shows("fast"));
+    Ok(())
+}
+
+#[test]
+fn the_places_are_boxes_up_to_four_and_a_count_past_it() -> Result<(), String> {
+    let drawn = |count: u32| {
+        let mut app = start(
+            WIDE,
+            SceneProps {
+                runs: runs(),
+                parallel: Some(Parallel { count, default: 2 }),
+                feed: Feed::Live,
+                ..SceneProps::default()
+            },
+        );
+
+        app.wait_for("text:Places")?;
+
+        let boxes = app.screen().count("id:place")?;
+        let said = app
+            .screen()
+            .match_texts(&format!("label:2 of {count} places taken"))?;
+
+        Ok::<_, String>((boxes, said))
+    };
+
+    assert_eq!(drawn(4)?, (4, vec!["Places2 of 4".to_owned()]));
+    assert_eq!(drawn(5)?, (0, vec!["Places2 of 5".to_owned()]));
+    Ok(())
+}
