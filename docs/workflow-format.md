@@ -475,8 +475,10 @@ and its events, is in the dialect of the `cli` of the agent: for Claude, `claude
 - **Each agent has a file in the folder of the runner** while its group runs: its process, the moment that process
   started, its worktree and its conversation. At its next start, flow stops each group that a file names, when its
   process started at that moment, or what is left of the group when its leader has ended, and every process with the
-  mark of its conversation, before it opens any run: after a crash of flow, no agent runs twice. A pid alone is not
-  enough, as the system gives it again. The folder has a lock: two flows never share it.
+  mark of its conversation, before it opens any run: after a crash of flow, no agent runs twice. When one may still be
+  there, as when it cannot be stopped or looked for, its file stays and flow does not start: it says which agent, in
+  which worktree, for the user to stop it. A pid alone is not enough, as the system gives it again. The folder has a
+  lock: two flows never share it.
 - **Nothing blocks**: flow reads the output and the errors of each agent until it ends, whatever it writes, and leaves
   out a line over 8 MiB. A message that the agent does not read within 30 s stops it, as its input may hold half of it.
 - **The end of what an agent writes on its errors is kept**, 64 KiB, for when it fails: the user reads its last lines,

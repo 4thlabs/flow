@@ -223,7 +223,7 @@ impl Process {
             Err(TryLockError::Error(error)) => return Err(in_folder(error)),
         }
 
-        reap(&folder, options.grace).await?;
+        reap(&folder, options.grace, "ps").await?;
 
         let (tools, turns) = urls;
 
@@ -883,7 +883,14 @@ async fn wait(
 /// same pid that did not start at the same moment is another one, which is left alone. When the agent itself has ended,
 /// as when its input closed with flow, what it started is stopped: a group keeps its id while it has a process, and the
 /// system gives that id to no other process meanwhile.
-async fn reap(folder: &Path, grace: Duration) -> Result<(), RunnerError> {
+///
+/// The file of an agent stays while what it runs may still be there: flow then opens no run, as it would start the agent
+/// again beside it. `ps` is the program that lists the processes.
+///
+/// # Errors
+///
+/// When the folder cannot be read, or what an agent runs may still be there.
+async fn reap(folder: &Path, grace: Duration, ps: &str) -> Result<(), RunnerError> {
     let in_folder = |error: io::Error| no_answer(folder, &error);
     let mut entries = tokio::fs::read_dir(folder).await.map_err(in_folder)?;
 
@@ -904,20 +911,24 @@ async fn reap(folder: &Path, grace: Duration) -> Result<(), RunnerError> {
                 };
 
                 let conversation = &left.conversation;
+                let still_there = |error: RunnerError| {
+                    RunnerError::NoAnswer(format!(
+                        "the agent of {conversation} that an earlier flow left in {} may still run: {error}; stop what \
+                         runs there, then start flow again: until then, it keeps {}",
+                        left.worktree.display(),
+                        file.display()
+                    ))
+                };
 
                 if is_left {
                     tracing::info!(
                         "what the agent of {conversation} runs was left by an earlier flow: it is stopped"
                     );
-                    end_group(left.pid, grace).await?;
+                    end_group(left.pid, grace).await.map_err(still_there)?;
                 }
 
                 // Its agent may have ended long ago, and what it started still run, under another parent.
-                if let Err(error) = end_marked(left.id, grace).await {
-                    tracing::error!(
-                        "what the agent of {conversation} started may still run: {error}"
-                    );
-                }
+                end_marked(left.id, grace, ps).await.map_err(still_there)?;
             }
             Err(error) => tracing::warn!("{}: {error}", file.display()),
         }
@@ -959,21 +970,25 @@ async fn end_group(group: u32, grace: Duration) -> Result<(), RunnerError> {
 ///
 /// When a process is still there, or `kill` or `ps` does not run.
 async fn end_agent(spawned: &Spawned, grace: Duration) -> Result<(), RunnerError> {
-    let (group, marked) =
-        tokio::join!(end_group(spawned.pid, grace), end_marked(spawned.id, grace));
+    let (group, marked) = tokio::join!(
+        end_group(spawned.pid, grace),
+        end_marked(spawned.id, grace, "ps")
+    );
 
     group.and(marked)
 }
 
 /// Ends each process marked with the conversation `id`, as [`end_group`] ends a group: asks them, then kills what is
-/// left after `grace`.
+/// left after `grace`. `ps` lists the processes.
 ///
 /// # Errors
 ///
 /// When a process is still there, or `kill` or `ps` does not run.
-async fn end_marked(id: Uuid, grace: Duration) -> Result<(), RunnerError> {
+async fn end_marked(id: Uuid, grace: Duration, ps: &str) -> Result<(), RunnerError> {
+    let mut left = Vec::new();
+
     for signal in ["TERM", "KILL"] {
-        let left: Vec<String> = marked(id).await?.iter().map(u32::to_string).collect();
+        left = marked(id, ps).await?.iter().map(u32::to_string).collect();
 
         if left.is_empty() {
             return Ok(());
@@ -985,7 +1000,7 @@ async fn end_marked(id: Uuid, grace: Duration) -> Result<(), RunnerError> {
         let until = Instant::now() + grace;
 
         while Instant::now() < until {
-            if marked(id).await?.is_empty() {
+            if marked(id, ps).await?.is_empty() {
                 return Ok(());
             }
 
@@ -994,7 +1009,8 @@ async fn end_marked(id: Uuid, grace: Duration) -> Result<(), RunnerError> {
     }
 
     Err(RunnerError::NoAnswer(format!(
-        "the processes marked with {MARK}={id} have not ended"
+        "the processes {} have not ended",
+        left.join(", ")
     )))
 }
 
@@ -1003,21 +1019,21 @@ async fn end_marked(id: Uuid, grace: Duration) -> Result<(), RunnerError> {
 ///
 /// # Errors
 ///
-/// When `ps` does not run, or cannot show the environment.
-async fn marked(id: Uuid) -> Result<Vec<u32>, RunnerError> {
+/// When `ps`, the program that lists them, does not run, or cannot show the environment.
+async fn marked(id: Uuid, ps: &str) -> Result<Vec<u32>, RunnerError> {
     // `e` shows the environment after the command, of the processes of this user, with `ps` of Linux and of macOS.
-    let output = Command::new("ps")
+    let output = Command::new(ps)
         .args(["axeww", "-o", "pid=,command="])
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
         .await
-        .map_err(|error| RunnerError::NoAnswer(format!("ps did not run: {error}")))?;
+        .map_err(|error| RunnerError::NoAnswer(format!("{ps} did not run: {error}")))?;
 
     if !output.status.success() {
         return Err(RunnerError::NoAnswer(format!(
-            "ps cannot show the processes: it {}",
+            "{ps} cannot show the processes: it {}",
             output.status
         )));
     }
@@ -1167,6 +1183,40 @@ mod tests {
         );
         // No process has this group.
         assert_eq!(signal(u32::MAX >> 2, "0").await, Ok(false));
+    }
+
+    #[tokio::test]
+    async fn a_reap_that_cannot_look_keeps_the_file_and_fails() {
+        let folder = tempfile::tempdir().expect("a folder");
+        // Its process is gone, and what it started cannot be looked for.
+        let left = Spawned {
+            id: Uuid::new_v4(),
+            pid: u32::MAX >> 2,
+            started: "Thu Jan  1 00:00:00 1970".to_owned(),
+            conversation: "1-write".to_owned(),
+            worktree: PathBuf::from("/nowhere/flow-12"),
+        };
+        let file = folder.path().join(format!("{}.json", left.id));
+
+        std::fs::write(&file, serde_json::to_vec(&left).expect("JSON")).expect("it writes");
+
+        let reaped = reap(
+            folder.path(),
+            Duration::from_millis(100),
+            "no-such-ps-for-flow",
+        )
+        .await;
+
+        assert!(
+            matches!(&reaped, Err(RunnerError::NoAnswer(why)) if why.contains("the agent of 1-write that an earlier flow left in /nowhere/flow-12 may still run: no-such-ps-for-flow did not run")),
+            "{reaped:?}"
+        );
+        assert!(file.exists());
+        // Once it can look, the file goes.
+        reap(folder.path(), Duration::from_millis(100), "ps")
+            .await
+            .expect("it is reaped");
+        assert!(!file.exists());
     }
 
     #[test]
