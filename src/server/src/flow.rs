@@ -9,9 +9,9 @@ use std::sync::Arc;
 use anyhow::{Context, bail};
 use axum::Router;
 use flow_api::{Api, ApiClient};
-use flow_core::Runs;
 use flow_core::channel::OrcaMail;
 use flow_core::runner::Orca;
+use flow_core::{Forges, Git, Runs};
 use quoll::client;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
@@ -62,9 +62,16 @@ impl Flow {
             format!("{url}{}", crate::AGENTS),
             format!("{url}{}", crate::TURNS),
         );
+        let forges = settings
+            .forges
+            .into_iter()
+            .map(|(host, forge)| (host, forge.token_env))
+            .collect();
         let (tell, news) = mpsc::unbounded_channel();
-        let (runs, failures) = Runs::open(
+        let (runs, failures) = Runs::open_with(
             orca,
+            Git,
+            Forges::new(forges),
             &settings.workflows,
             &settings.runs,
             tell,

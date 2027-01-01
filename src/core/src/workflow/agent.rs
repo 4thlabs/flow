@@ -52,10 +52,12 @@ pub enum Effort {
 /// What a state asks for with its `do`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Task {
-    /// The file of its prompt, from the folder of the workflow.
+    /// The file of its prompt, from the folder of the workflow. For a task with no agent, it is the text that flow
+    /// publishes: its first line is the title, and the rest the description.
     pub prompt: String,
-    /// The name of the agent that does it.
-    pub agent: String,
+    /// The name of the agent that does it. `None` for a task that names a text for the forge in place of a prompt: flow
+    /// publishes the work, and waits until it is merged.
+    pub agent: Option<String>,
     /// What it is for, in a sentence, to a task that may ask it: flow tells it after the prompt of that task.
     pub about: Option<String>,
     /// The tasks that its agent may ask while it does it, each with the most times in one of its turns.

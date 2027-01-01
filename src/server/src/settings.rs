@@ -1,5 +1,6 @@
 //! The settings of flow, from its file.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::net::SocketAddr;
@@ -42,12 +43,25 @@ pub struct Settings {
     /// out, none. The tools still refuse every page.
     #[serde(default)]
     pub origins: Vec<String>,
+    /// The forges where flow opens the pull requests itself, by the host of their remotes, such as `github.com`. Left out,
+    /// none: only a task with `forge` needs one, and its run is paused without it.
+    #[serde(default)]
+    pub forges: BTreeMap<String, ForgeSettings>,
     /// The file of a theme, such as `theme.toml`, whose colours the window and the page take in the place of flow's.
     #[serde(default, rename = "theme")]
     theme_file: Option<PathBuf>,
     /// The theme of the file `theme`, or flow's when it is left out.
     #[serde(skip)]
     pub theme: Theme,
+}
+
+/// What flow needs to call a forge.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ForgeSettings {
+    /// The name of the environment variable that holds the token of the forge, never the token. flow reads the variable at
+    /// each task that needs it, and no sooner.
+    pub token_env: String,
 }
 
 /// Why the settings cannot be used, with their file.

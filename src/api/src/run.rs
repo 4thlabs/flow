@@ -116,6 +116,13 @@ pub enum Status {
         /// What happened.
         why: String,
     },
+    /// flow shared the work, and waits for its checks. No agent is at work.
+    Waiting,
+    /// The checks are green: the work waits for the user to merge it, and flow sees the merge on its own.
+    Ready {
+        /// Where the user reads the work, and merges it.
+        link: String,
+    },
     /// The run came to the end of its workflow.
     Ended,
     /// The maintainer stopped the run.
@@ -124,7 +131,7 @@ pub enum Status {
 
 impl Status {
     /// Whether the run takes one of the places of [`Parallel`]: it does while its agent is at work, and while it is
-    /// paused, as it keeps its own. A run that asks takes none.
+    /// paused, as it keeps its own. A run that asks, or whose work waits for its merge, takes none.
     #[must_use]
     pub fn takes_place(&self) -> bool {
         matches!(self, Self::Working | Self::Paused { .. })
@@ -138,6 +145,8 @@ impl fmt::Display for Status {
             Self::Working => f.write_str("at work"),
             Self::Asking => f.write_str("waiting for an answer"),
             Self::Paused { why } => write!(f, "paused ({why})"),
+            Self::Waiting => f.write_str("waiting for its checks"),
+            Self::Ready { link } => write!(f, "ready to be merged: {link}"),
             Self::Ended => f.write_str("ended"),
             Self::Stopped => f.write_str("stopped"),
         }
@@ -160,6 +169,10 @@ mod tests {
         for status in [
             Status::Queued,
             Status::Asking,
+            Status::Waiting,
+            Status::Ready {
+                link: "https://example.com/1".to_owned(),
+            },
             Status::Ended,
             Status::Stopped,
         ] {

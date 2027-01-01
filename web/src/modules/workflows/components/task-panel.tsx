@@ -2,6 +2,7 @@ import type { WorkflowDetail } from "#libs/api";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "#modules/common/ui/card.tsx";
 import { AgentLines } from "#modules/workflows/components/agent-lines.tsx";
 import { SelectButton } from "#modules/workflows/components/select-button.tsx";
+import { doneBy } from "#modules/workflows/helpers/done-by.ts";
 import { askersOf, isAsked, type Selection } from "#modules/workflows/helpers/selection.ts";
 import { m } from "#paraglide/messages.js";
 
@@ -38,16 +39,18 @@ export function TaskPanel({ workflow, name, onSelect }: TaskPanelProps) {
               {m.workflows_asked_tag()}
             </span>
           </CardTitle>
-          <CardDescription>{m.workflows_state_agent({ agent: task.agent })}</CardDescription>
+          <CardDescription>{doneBy(task.agent)}</CardDescription>
         </CardHeader>
         {task.about == null ? null : (
           <CardContent>
             <p>{task.about}</p>
           </CardContent>
         )}
-        <CardContent>
-          <AgentLines workflow={workflow} agent={task.agent} />
-        </CardContent>
+        {task.agent == null ? null : (
+          <CardContent>
+            <AgentLines workflow={workflow} agent={task.agent} />
+          </CardContent>
+        )}
       </Card>
       {askers.length === 0 ? null : (
         <Card size="sm">

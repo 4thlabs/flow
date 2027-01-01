@@ -19,7 +19,7 @@ pub(crate) use app::{AGENTS, MAINTAINER, TURNS, forward, remote, router, server}
 pub use app::{App, api};
 pub use cli::{Cli, Command, Serve, Test, Window};
 pub use flow::Flow;
-pub use settings::{Settings, SettingsError, UiSettings};
+pub use settings::{ForgeSettings, Settings, SettingsError, UiSettings};
 pub use test::{TestError, test};
 pub(crate) use token::token;
 pub use token::{TokenHash, User, print_token};

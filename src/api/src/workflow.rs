@@ -83,8 +83,10 @@ pub struct WorkflowTransition {
 pub struct WorkflowTask {
     /// Its name.
     pub name: String,
-    /// The agent that does it.
-    pub agent: String,
+    /// The agent that does it. Left out when it has none: flow publishes the work of the run, and waits until it is
+    /// merged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
     /// The tasks that its agent may ask while it does it, by name. Empty when it asks none.
     pub asks: Vec<WorkflowAsk>,
     /// What it is for, to a task that may ask it. Left out when it has none.

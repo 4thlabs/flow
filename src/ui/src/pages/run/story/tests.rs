@@ -1,6 +1,6 @@
 //! The story of the open run, on made-up entries, on nsh's headless engine.
 
-use flow_api::{Entry, Point, Said, Status, What};
+use flow_api::{Entry, Outcome, Point, Said, Status, What};
 use nsh_testing::{Headless, WAIT};
 
 use crate::scene::{SceneProps, says, shown, start};
@@ -44,6 +44,38 @@ fn the_newest_entry_comes_first_with_who_it_is_from() -> Result<(), String> {
     assert!(app.shows("You"));
     assert!(app.shows("To write"));
     assert!(app.shows("write, done"));
+    Ok(())
+}
+
+/// flow does the task itself, and its report has no point.
+#[test]
+fn a_report_of_flow_says_why_it_is_red_or_that_it_is_done() -> Result<(), String> {
+    let of_flow = |n, outcome, summary: &str| {
+        let mut entry = says(n, "publish", summary);
+
+        entry.from = "flow".to_owned();
+
+        if let What::Report { report, .. } = &mut entry.what {
+            report.outcome = outcome;
+        }
+
+        entry
+    };
+    let red = "These checks are red:\n- build: https://example.com/job/1\n\n~~~\nerror: one\n  error: two\n~~~";
+    let mut app = story(
+        vec![
+            of_flow(1, Outcome::Failed, red),
+            of_flow(2, Outcome::Done, "It is merged: https://example.com/1"),
+        ],
+        Feed::Live,
+    );
+
+    app.wait_for("text:publish, failed")?;
+    app.wait_for("text:These checks are red:")?;
+    // The end of a log keeps its lines.
+    app.wait_for("text:error: one\n  error: two")?;
+    assert!(app.shows("publish, done"));
+    assert!(app.shows("flow"));
     Ok(())
 }
 

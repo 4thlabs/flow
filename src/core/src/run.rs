@@ -1,5 +1,7 @@
 //! A run: a workflow that goes from its first state to its end, on one subject, with its agents.
 
+mod publish;
+
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
@@ -17,13 +19,16 @@ use tokio::sync::{broadcast, watch};
 use uuid::Uuid;
 
 use crate::check::{CheckError, Checked, Refused, check};
+use crate::forge::{Forge, Forges};
 use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What, asked, moment, read_moment};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
+use crate::source_control::{Git, SourceControl};
 use crate::subject::{Brief, Subject, Title};
 use crate::turns::{Turn, Turns};
 use crate::workflow::{self, EvalError, Facts, Given, LoadError, Loaded, State, Workflow};
+use publish::Publishing;
 
 /// The file of what flow needs to go on after it stopped. No guard sees it.
 pub(crate) const KEPT: &str = "run.json";
@@ -32,8 +37,10 @@ pub(crate) const KEPT: &str = "run.json";
 ///
 /// A method that is dropped before its end may leave an agent that flow does not know: let each one end.
 #[derive(Debug)]
-pub struct Run<R: Runner> {
+pub struct Run<R: Runner, S = Git, F = Forges> {
     runner: R,
+    /// What does the tasks with no agent.
+    publishing: Publishing<S, F>,
     /// The folder of the workflows, to read the one of the run again.
     workflows: PathBuf,
     /// Its workflow, or why there is none, as its files are gone or wrong: a run that is over and a ticket may have none.
@@ -268,6 +275,9 @@ struct Kept<S> {
     /// [`crate::Runs`] finds them when the run starts for the first time. A run kept before flow gave them has none.
     #[serde(default)]
     earlier: Vec<String>,
+    /// The link of the pull request that flow opened at the state, or found open there.
+    #[serde(default)]
+    link: Option<String>,
 }
 
 impl<S> Kept<S> {
@@ -335,14 +345,43 @@ struct Talk<S> {
 }
 
 impl<R: Runner> Run<R> {
+    /// [`Run::create_with`], with git and the forges that flow knows, and the token of none.
+    ///
+    /// # Errors
+    ///
+    /// As [`Run::create_with`].
+    pub async fn create(
+        runner: R,
+        workflows: &Path,
+        folder: PathBuf,
+        opening: Opening,
+    ) -> Result<Self, RunError> {
+        let forges = Forges::default();
+
+        Self::create_with(runner, Git, forges, workflows, folder, opening).await
+    }
+
+    /// [`Run::open_with`], with git and the forges that flow knows, and the token of none.
+    ///
+    /// # Errors
+    ///
+    /// As [`Run::open_with`].
+    pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
+        Self::open_with(runner, Git, Forges::default(), workflows, folder).await
+    }
+}
+
+impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
     /// Makes a run in `folder`, which is created, with one of the workflows of the folder `workflows`. It is in the queue
-    /// until [`Run::launch`].
+    /// until [`Run::launch`]. `source` and `forge` do its tasks with no agent.
     ///
     /// # Errors
     ///
     /// When the workflow is wrong, `folder` has a run already, the worktree has no branch, or a file cannot be written.
-    pub async fn create(
+    pub async fn create_with(
         runner: R,
+        source: S,
+        forge: F,
         workflows: &Path,
         folder: PathBuf,
         opening: Opening,
@@ -382,9 +421,11 @@ impl<R: Runner> Run<R> {
             began: Vec::new(),
             starting: None,
             earlier: Vec::new(),
+            link: None,
         };
         let run = Self {
             runner,
+            publishing: Publishing::new(source, forge),
             workflows,
             loaded: Ok(loaded),
             journal,
@@ -511,14 +552,21 @@ impl<R: Runner> Run<R> {
     }
 
     /// Opens the run kept in `folder`, after flow stopped. [`Run::advance`] then acts on a report that flow had no time
-    /// to act on, and [`Run::look`] sees whether its agent is still there, and still at work.
+    /// to act on, and [`Run::look`] sees whether its agent is still there, and still at work. `source` and `forge` do its
+    /// tasks with no agent: one under way starts again from its beginning.
     ///
     /// # Errors
     ///
     /// When a file of the run cannot be read, its workflow is wrong, or no longer has the state of a run that has not
     /// ended. A ticket opens all the same: it has no agent at work, and does not start until its workflow is read. One
     /// that the user sent to no state takes the first one of its workflow as it is now.
-    pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
+    pub async fn open_with(
+        runner: R,
+        source: S,
+        forge: F,
+        workflows: &Path,
+        folder: PathBuf,
+    ) -> Result<Self, RunError> {
         let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
         // First, as another flow may still write the rest.
         let journal = open_journal(&folder).await?;
@@ -585,6 +633,7 @@ impl<R: Runner> Run<R> {
             kept.state.clone_from(state);
             kept.seen = *n;
             kept.given = false;
+            kept.link = None;
         }
 
         // A run that is over has nothing to do at its state: the one where the maintainer sends it is checked then.
@@ -617,6 +666,7 @@ impl<R: Runner> Run<R> {
 
         let mut run = Self {
             runner,
+            publishing: Publishing::new(source, forge),
             workflows,
             loaded,
             journal,
@@ -638,6 +688,11 @@ impl<R: Runner> Run<R> {
             && run.unseen().is_some()
         {
             run.kept.put(Status::Working);
+        }
+
+        // What it knew of the checks is gone, and it looks at once.
+        if run.is_publishing() {
+            run.kept.put(Status::Waiting);
         }
 
         // The turn of a report that flow had no time to act on, or of a question, may still be under way.
@@ -839,7 +894,7 @@ impl<R: Runner> Run<R> {
     pub(crate) fn news(&self, name: &str) -> Option<News> {
         if matches!(
             self.kept.status,
-            Status::Queued | Status::Working | Status::Stopped
+            Status::Queued | Status::Working | Status::Waiting | Status::Stopped
         ) {
             return None;
         }
@@ -969,7 +1024,7 @@ impl<R: Runner> Run<R> {
             return Ok(());
         };
 
-        if !self.has_agent() {
+        if !self.has_agent() && !self.is_publishing() {
             return Ok(());
         }
 
@@ -983,12 +1038,13 @@ impl<R: Runner> Run<R> {
                 self.kept.seen = n;
                 self.enter().await
             }
-            Outcome::Failed => {
+            // With no agent, the work is red, and the workflow says what comes next.
+            Outcome::Failed if self.published().is_none() => {
                 self.kept.seen = n;
                 self.pause(summary).await
             }
             Outcome::Done | Outcome::NothingToDo if is_answer => self.answer(n).await,
-            Outcome::Done | Outcome::NothingToDo => self.leave(n).await,
+            Outcome::Done | Outcome::NothingToDo | Outcome::Failed => self.leave(n).await,
         }
     }
 
@@ -1236,7 +1292,8 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Sees whether the agent is still there, and pauses the run when it is not. The first times after [`Run::open`], asks an
+    /// Sees whether the agent is still there, and pauses the run when it is not. With no agent, sees where the pull request
+    /// of the run is, and goes on from there. The first times after [`Run::open`], asks an
     /// agent at rest for its report, as the end of its turn came while flow was not there.
     ///
     /// # Errors
@@ -1244,8 +1301,16 @@ impl<R: Runner> Run<R> {
     /// When the runner cannot say, the agent cannot be asked, or a file of the run cannot be written. The next look then
     /// does it all again.
     pub async fn look(&mut self) -> Result<(), RunError> {
+        if self.is_publishing() {
+            return self.look_at_publishing().await;
+        }
+
         if !self.is_waiting() {
             return Ok(());
+        }
+
+        if self.published().is_some() {
+            return self.pause(self.changed_hands()).await;
         }
 
         let (task, agent) = self.floor()?;
@@ -1347,15 +1412,23 @@ impl<R: Runner> Run<R> {
         }
 
         if self.unseen().is_some() {
-            self.kept.put(Status::Working);
+            self.kept.put(match self.published() {
+                Some(_) => Status::Waiting,
+                None => Status::Working,
+            });
             self.changed();
 
             return self.advance().await;
         }
 
-        let (_, agent) = self.floor()?;
+        let over = match self.floor() {
+            Ok((_, agent)) => vec![agent],
+            // No agent does the task. One that did it before the workflow changed may still be at work, and flow is about
+            // to rebase the worktree: it goes on with its conversation at its next task.
+            Err(_) => self.agents(),
+        };
 
-        self.dismiss(vec![agent]).await?;
+        self.dismiss(over).await?;
         self.enter().await
     }
 
@@ -1404,7 +1477,13 @@ impl<R: Runner> Run<R> {
         self.check_worktree().await?;
 
         let before = reread.map(|reread| mem::replace(&mut self.loaded, Ok(reread)));
-        let mut over = self.over_at(state);
+        // As in `restart`, one may still be at work on a task that no agent does any more.
+        let may_be_at_work =
+            matches!(self.kept.status, Status::Paused { .. }) && self.published().is_some();
+        let mut over = match may_be_at_work {
+            true => self.agents(),
+            false => self.over_at(state),
+        };
 
         // Its agent is at work on the task, or may be: one whose report is in has done it, unless it asked another task,
         // and waits for the answer. The agent of a task that it asked is at work on it while the journal has the question,
@@ -1420,7 +1499,7 @@ impl<R: Runner> Run<R> {
             let workflow = &self.loaded().workflow;
             let answers = question
                 .filter(|_| is_given)
-                .and_then(|to| Some(workflow.tasks.get(&to)?.agent.clone()));
+                .and_then(|to| workflow.tasks.get(&to)?.agent.clone());
             let at_work = [
                 self.task().ok().filter(|_| waits).map(|(_, agent)| agent),
                 answers,
@@ -1465,6 +1544,7 @@ impl<R: Runner> Run<R> {
         self.kept.seen = n;
         self.kept.state = state.to_owned();
         self.kept.given = false;
+        self.kept.link = None;
 
         match self.kept.status {
             // It goes before the runs put in the queue after it: the maintainer sends it on when they choose.
@@ -1497,6 +1577,7 @@ impl<R: Runner> Run<R> {
 
     /// Goes from the state whose task is over, with the report `n`, to the next one. The agents that are not kept are
     /// stopped first. While one is not, or a guard has no value, the run stays in its state, with its report to act on.
+    /// A run that took no place, as no agent did its task, goes back to the queue before an agent does the next one.
     async fn leave(&mut self, n: i64) -> Result<(), RunError> {
         // Its task is done, even when the run cannot leave the state yet.
         self.kept.given = false;
@@ -1520,9 +1601,16 @@ impl<R: Runner> Run<R> {
             return self.pause(error.to_string()).await;
         }
 
+        let had_place = self.published().is_none();
+
         self.kept.seen = n;
         self.kept.state = to;
-        self.enter().await
+        self.kept.link = None;
+
+        match had_place || self.task().is_err() {
+            true => self.enter().await,
+            false => self.set(Status::Queued).await,
+        }
     }
 
     /// The agents to stop before the run goes to the state `to`: all of them when it ends the run, else those that do not
@@ -1548,6 +1636,10 @@ impl<R: Runner> Run<R> {
         // It waits for the maintainer, in its worktree, until they clean it.
         if self.current().task.is_none() {
             return self.set(Status::Ended).await;
+        }
+
+        if self.published().is_some() {
+            return self.enter_publishing().await;
         }
 
         let why = "flow stopped while the task started: its agent may be there, unknown to flow";
@@ -1579,7 +1671,16 @@ impl<R: Runner> Run<R> {
     async fn begin(&mut self) -> Result<(), RunError> {
         self.reminders = 0;
         self.looks = 0;
+        self.settle_in().await?;
 
+        let (task, agent) = self.floor()?;
+        let is_there = self.is_there(&agent).await?;
+
+        self.reach(&task, &agent, is_there, None).await
+    }
+
+    /// Makes the worktree of a run that has none, and sees that it is there.
+    async fn settle_in(&mut self) -> Result<(), RunError> {
         if self.kept.worktree.is_none() {
             let (repo, name) = (&self.kept.opening.repo, self.name());
             let made = self.runner.make_worktree(repo, &name).await;
@@ -1588,12 +1689,7 @@ impl<R: Runner> Run<R> {
             self.save().await?;
         }
 
-        self.check_worktree().await?;
-
-        let (task, agent) = self.floor()?;
-        let is_there = self.is_there(&agent).await?;
-
-        self.reach(&task, &agent, is_there, None).await
+        self.check_worktree().await
     }
 
     /// Gives `first`, or else the prompt of `task`, to `agent`: to its process when it still runs; else to its
@@ -1974,7 +2070,7 @@ impl<R: Runner> Run<R> {
         &self.loaded().workflow.states[&self.kept.state]
     }
 
-    /// The task of the state, and the name of its agent.
+    /// The task of the state, and the name of its agent. None when no agent does it.
     fn task(&self) -> Result<(String, String), RunError> {
         // The state of a run that is over may be gone from its workflow, or its workflow with it.
         let workflow = self.loaded.as_ref().ok().map(|loaded| &loaded.workflow);
@@ -1984,7 +2080,11 @@ impl<R: Runner> Run<R> {
             return Err(self.not_now("it is over"));
         };
 
-        Ok((task.clone(), workflow.tasks[task].agent.clone()))
+        let Some(agent) = &workflow.tasks[task].agent else {
+            return Err(self.not_now("no agent does its task"));
+        };
+
+        Ok((task.clone(), agent.clone()))
     }
 
     /// The task under way, and the name of its agent: the task that the agent of the task of the state asked, until its
@@ -2004,7 +2104,8 @@ impl<R: Runner> Run<R> {
         Ok(workflow
             .tasks
             .get(to)
-            .map_or(of_state, |task| (to.to_owned(), task.agent.clone())))
+            .and_then(|task| Some((to.to_owned(), task.agent.clone()?)))
+            .unwrap_or(of_state))
     }
 
     /// Whether an agent is at work, or waits for an answer.

@@ -83,6 +83,10 @@ In `workflow.toml`:
   hold, and its key tells the agent what it broke. flow refuses the report with it, for the agent to mend it. It reads
   the memory before the report that comes, which is `report`.
 - **A `let` must have a value each time it is used**, with no key read without `has` when it can be left out.
+- **A pull request can need no agent**: `publish = { forge = "prompts/publish.md" }`, whose first line is the title. Its
+  report is `done` once merged, or `failed` when it is red: a guard on `report.outcome == 'failed'` sends the run to the
+  task that mends it, whose prompt reads `last.publish.summary`. That loop needs a limit too. flow reads no comment
+  there.
 
 In the prompts:
 

@@ -38,7 +38,14 @@ You need Orca and Claude Code. For each repository:
    page      = "page"       # the page it serves: leave it out for none
    token_hash = "…"         # the line that `flow/flow token` prints
    theme     = "theme.toml" # the colours of the UI, as docs/ui.md says: leave it out for flow's
+
+   [forges."github.com"]    # only for a workflow whose pull requests flow opens itself: leave it out for none
+   token_env = "GITHUB_TOKEN"
    ```
+
+   `token_env` names the variable that holds the token of GitHub, in the environment where you start flow: never write
+   the token itself here. Make a classic token, with the scope `repo`: the permissions of a fine-grained one have none
+   for the checks. flow pushes with the credentials of git, not with it. No workflow of `workflows/` needs this.
 
 3. Make the token of flow: `flow/flow token` prints it, with the line `token_hash = "…"` to put at the root of the
    settings, which keep only its hash.
@@ -126,7 +133,7 @@ It calls these tools:
 
 | Tool | What it does |
 | --- | --- |
-| `runs_join` | has flow write to this session when a run asks, is paused or ends. A run that ended waits for you until you clean it |
+| `runs_join` | has flow write to this session when a run asks, is paused, has a pull request ready to be merged, or ends. A run that ended waits for you until you clean it |
 | `workflows_list` | says what each workflow is for |
 | `workflows_show` | gives a workflow, with its states and their guards, its tasks with what each may ask, and its agents |
 | `runs_start` | puts a run in the queue, with its workflow, its subject, its brief, and its title if you give one |
@@ -162,13 +169,15 @@ It is:
 | `working` | an agent is at work |
 | `asking` | it waits for your answer, and leaves its place to another run |
 | `paused` | its agent stopped, or something failed. It keeps its place, and waits for you to write to its agent, restart it or stop it |
+| `waiting` | flow opened its pull request itself, and waits for its checks, with no agent and no place |
+| `ready` | its checks are green: merge its pull request, and flow sees it and goes on. Or send it back with `runs_restart`, a state and your words. No agent, no place |
 | `ended` | it went through its workflow, and waits for you, with no agent and no place, until you clean it. `runs_restart` with a state takes it again, in its worktree: its pull request goes on |
 | `stopped` | you stopped it |
 
-A **ticket** is a run that you write down before it starts. flow starts none until you say so, and you can change it until
-then: what it does, its order, and the runs that it comes after. A ticket that comes after another run starts once you
-say that the work of that run is merged: its end, a stop or a clean is not enough. If you send a merged run back to
-work, what comes after it and has not started waits again.
+A **ticket** is a run that you write down before it starts. flow starts none until you say so, and you can change it
+until then: what it does, its order, and the runs that it comes after. A ticket that comes after another run starts
+once you say that the work of that run is merged: its end, a stop or a clean is not enough, nor a merge that flow saw
+itself. If you send a merged run back to work, what comes after it and has not started waits again.
 
 When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile
 could not report it: flow then asks it for its report. When the machine restarts, the agents stop too: start flow, join it,
@@ -361,6 +370,26 @@ keys.detail = "text?: What shows it."
   reports `needs_answer`, flow starts that task with the question, and gives its report to the agent that asked, which
   goes on. No state is needed for it either, and the answer is in `last.check`. flow tells the agent after its prompt
   whom it may ask, with the `about` of each task, what it is for, and how many times are left.
+- **flow can take care of the pull request itself, with no agent**, when a task names a text with `forge`, in place of
+  `prompt` and `agent`. Its first line is the title, and the rest the description:
+
+  ```toml
+  [tasks]
+  publish = { forge = "prompts/publish.md" }
+
+  [state.Publish]
+  do   = "publish"
+  next = [
+    { id = "P1", if = "report.outcome == 'failed'", to = "Write" },
+    { id = "P2", to = "End" },
+  ]
+  ```
+
+  flow rebases the branch, pushes it, opens the pull request, and waits for its checks. Red or in conflict, it ends the
+  task as `failed`, and the prompt of `write` reads why in `last.publish.summary`. Green, it tells you, once, and waits
+  for you to merge: the run then goes on. If you close the pull request, the run stops. flow reads no comment and no
+  review. It knows GitHub, with the token of the settings.
+  [More on it](docs/workflow-format.md#the-pull-request-with-no-agent).
 - **A kind of point has its rules**, under `[points.<kind>.check]`: each is a CEL expression on `point` that must
   hold, and its key tells the agent what it broke, for it to mend its report.
 

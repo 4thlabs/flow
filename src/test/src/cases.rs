@@ -108,6 +108,24 @@ fn point(made: &Point, points: &Points) -> Point {
     point
 }
 
+/// What is wrong in the report of `task`, which has no agent, with `outcome` and `points`: flow writes it itself, with
+/// no point, when the work is merged or red.
+fn published_problems(task: &str, outcome: Outcome, points: &[Point]) -> Vec<String> {
+    let mut problems = Vec::new();
+
+    if !matches!(outcome, Outcome::Done | Outcome::Failed) {
+        problems.push(format!(
+            "{task} has no agent: its report is `done` or `failed`"
+        ));
+    }
+
+    if !points.is_empty() {
+        problems.push(format!("{task} has no agent: its report has no point"));
+    }
+
+    problems
+}
+
 impl Made {
     /// The entry, or why it mixes kinds: a case that says more than it makes would test something else. Its points
     /// are of the kinds of `workflow`, and it answers an agent that may ask its task.
@@ -129,7 +147,9 @@ impl Made {
                 if let Some(asker) = &self.answers {
                     let mut tasks = workflow.tasks.values();
 
-                    if !tasks.any(|of| of.agent == *asker && of.asks.contains_key(task)) {
+                    if !tasks
+                        .any(|of| of.agent.as_ref() == Some(asker) && of.asks.contains_key(task))
+                    {
                         problems.push(format!(
                             "`answers` names {asker:?}, which is the agent of no task that may ask {task}"
                         ));
@@ -140,6 +160,10 @@ impl Made {
                             "a report that `answers` is `done` or `nothing_to_do`".to_owned(),
                         );
                     }
+                }
+
+                if workflow.is_published(task) {
+                    problems.extend(published_problems(task, outcome, &made));
                 }
 
                 if !problems.is_empty() {

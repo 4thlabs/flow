@@ -87,7 +87,7 @@ fn detail(
             .iter()
             .map(|&(task, asks)| WorkflowTask {
                 name: task.to_owned(),
-                agent: "agent".to_owned(),
+                agent: Some("agent".to_owned()),
                 asks: asks
                     .iter()
                     .map(|&asked| WorkflowAsk {
