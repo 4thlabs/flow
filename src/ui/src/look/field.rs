@@ -157,8 +157,9 @@ pub(crate) fn stepper(less: ButtonElement, count: Text, more: ButtonElement) -> 
     let line = colour(|theme| theme.line);
 
     framed(view())
+        .test_id("stepper")
         .px(px(0.0))
-        .h(px(sizes().stepper.height))
+        .min_h(px(sizes().stepper.height))
         .flex_row()
         .items_stretch()
         .overflow_hidden()

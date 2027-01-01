@@ -4,15 +4,19 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use flow_api::{Parallel, Run, Status, Theme, WorkflowSummary};
+use nsh_core::element::NoEvent;
 use nsh_core::geometry::{Bounds, px, size};
 use nsh_core::platform::Idiom;
+use nsh_core::prelude::*;
 use nsh_core::{
-    EdgeInsets, FontFeatureSettings, MountBatch, MountItem, NodeId, Points, ViewProps, ViewStyle,
+    EdgeInsets, FontFeatureSettings, MountBatch, MountItem, NodeId, PointerEvents, Points,
+    ViewProps, ViewStyle,
 };
-use nsh_testing::Headless;
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, windowed_root_with};
 
 use super::AS_WRITTEN;
-use crate::scene::{SceneProps, changes, config, packed, run, says, shown};
+use crate::scene::{SceneProps, changes, config, packed, run, says, shown, workflow};
 use crate::store::Feed;
 
 /// A page in a browser, with a mouse or on a phone.
@@ -221,7 +225,17 @@ fn another_theme_changes_every_colour_of_a_button() -> Result<(), String> {
     Ok(())
 }
 
-/// The page that starts a run, on a flow that lists one workflow and has two runs in `repo` and one elsewhere, and what
+/// A workflow that flow lists, which it refuses for `refused`, if any.
+fn listed(name: &str, refused: Option<&str>) -> WorkflowSummary {
+    WorkflowSummary {
+        name: name.to_owned(),
+        description: None,
+        refused: refused.map(str::to_owned),
+        figures: None,
+    }
+}
+
+/// The page that starts a run, on a flow that lists two workflows, `wrong` being one that it refuses, and has two runs in `repo` and one elsewhere, and what
 /// the engine gave for it.
 fn new_run(idiom: Idiom, width: f32, repo: &str) -> Result<(Headless, Arc<Mutex<Given>>), String> {
     let in_repo = |name: &str, repo: &str| Run {
@@ -238,12 +252,10 @@ fn new_run(idiom: Idiom, width: f32, repo: &str) -> Result<(Headless, Arc<Mutex<
                 in_repo("two-1", repo),
                 in_repo("three-1", "other/zebra"),
             ],
-            listed: Some(vec![WorkflowSummary {
-                name: "review".to_owned(),
-                description: None,
-                refused: None,
-                figures: None,
-            }]),
+            listed: Some(vec![
+                listed("review", None),
+                listed("wrong", Some("a state is missing")),
+            ]),
             feed: Feed::Live,
             ..SceneProps::default()
         },
@@ -724,5 +736,215 @@ fn one_line_parts_the_runs_from_the_open_run() -> Result<(), String> {
         .count();
 
     assert_eq!(lined, 0);
+    Ok(())
+}
+
+/// A field that takes nothing, and one that does.
+struct Fields;
+
+impl Component for Fields {
+    type Props = SceneProps;
+    type Event = NoEvent;
+
+    fn view(props: SceneProps, _: Scope<NoEvent>) -> impl IntoElement {
+        super::dress(props.theme);
+
+        view()
+            .child(super::field().label("open"))
+            .child(super::field().label("closed").disabled(true))
+    }
+}
+
+#[test]
+fn a_field_an_option_and_a_step_that_take_nothing_are_dimmed() -> Result<(), String> {
+    let opacity = |app: &Headless, selector: &str| -> Result<f32, String> {
+        Ok(app.screen().view_style(selector)?.ok_or("no view")?.opacity)
+    };
+    let mut config = EngineConfig::new(windowed_root_with::<Fields>(SceneProps::default));
+
+    config.environment.idiom = Idiom::Desktop;
+
+    let mut app = Headless::start(config).map_err(|why| why.to_string())?;
+
+    app.wait_for("label:closed")?;
+    assert_eq!(opacity(&app, "label:open")?, 1.0);
+    assert_eq!(opacity(&app, "label:closed")?, 0.5);
+
+    let (app, _) = new_run(Idiom::Desktop, WIDE, "acme/web")?;
+
+    assert_eq!(opacity(&app, "role:radio[review]")?, 1.0);
+    assert_eq!(opacity(&app, "role:radio[wrong]")?, 0.5);
+
+    // No run at once: there is none to take away.
+    let (mut app, _) = counted(Idiom::Desktop, 0)?;
+
+    app.wait_for("role:button[One more run at once]")?;
+    assert_eq!(opacity(&app, "role:button[One more run at once]")?, 1.0);
+    assert_eq!(opacity(&app, "role:button[One run less at once]")?, 0.5);
+    Ok(())
+}
+
+#[test]
+fn the_edge_of_what_has_the_keys_is_in_working() -> Result<(), String> {
+    let theme = Theme::default();
+    let (mut app, _) = new_run(Idiom::Desktop, WIDE, "acme/web")?;
+    let edge = |app: &Headless, selector: &str| -> Result<[u32; 4], String> {
+        let style = app.screen().view_style(selector)?;
+
+        Ok(style.ok_or("no view")?.border_colors)
+    };
+    let (field, choice) = ("label:Issue or short name", "role:combobox[Repository]");
+
+    assert_eq!(edge(&app, field)?, [packed(theme.edge); 4]);
+    app.type_text(field, "#12")?;
+    assert_eq!(edge(&app, field)?, [packed(theme.working); 4]);
+
+    // The keys go back to the choice, which is before the field.
+    assert_eq!(edge(&app, choice)?, [packed(theme.edge); 4]);
+    app.press_key("shift+tab")?;
+    assert_eq!(edge(&app, choice)?, [packed(theme.working); 4]);
+    Ok(())
+}
+
+/// The settings of a flow that takes `count` runs at once, and has a run that waits for the user.
+fn counted(idiom: Idiom, count: u32) -> Result<(Headless, Arc<Mutex<Given>>), String> {
+    let (mut app, given) = watched(
+        idiom,
+        WIDE,
+        SceneProps {
+            runs: vec![run("flow-3", "#3", Status::Asking)],
+            parallel: Some(Parallel { count, default: 3 }),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    )?;
+
+    app.wait_for("role:tab[Settings]")?;
+    app.press("role:tab[Settings]")?;
+    app.wait_for("id:count")?;
+    Ok((app, given))
+}
+
+/// The system makes the texts larger, not their boxes.
+#[test]
+fn a_label_twice_as_large_stays_in_its_control() -> Result<(), String> {
+    for idiom in DEVICES {
+        let (mut app, _) = counted(idiom, 2)?;
+
+        app.set_environment("larger texts", |env| env.font_scale = 2.0)?;
+
+        for (label, around) in [
+            ("text:New run", "role:button[New run]"),
+            ("text:Forget the token", "role:button[Forget the token]"),
+            ("text:Back to 3", "role:button[Back to 3]"),
+            ("id:count", "id:stepper"),
+            ("id:badge", "id:badge"),
+        ] {
+            let (label, around) = (bounds(&app, label)?, bounds(&app, around)?);
+
+            assert!(
+                label.top() >= around.top() && label.bottom() <= around.bottom(),
+                "{label:?} in {around:?}"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_refusal_of_flow_stays_in_the_window() -> Result<(), String> {
+    for (width, toast) in [(WIDE, 360.0), (400.0, 360.0), (360.0, 320.0)] {
+        let status = Status::Paused {
+            why: "the tests do not pass".to_owned(),
+        };
+        let (mut app, _) = watched(
+            Idiom::Phone,
+            width,
+            SceneProps {
+                detail: Some(shown(status, Vec::new())),
+                feed: Feed::Live,
+                ..SceneProps::default()
+            },
+        )?;
+
+        if width < 600.0 {
+            app.wait_for("role:button[flow-3, Paused: the tests do not pass]")?;
+            app.press("role:button[flow-3, Paused: the tests do not pass]")?;
+        }
+
+        app.wait_for("role:button[Restart its task]")?;
+        app.press("role:button[Restart its task]")?;
+        app.wait_for("id:refusal")?;
+
+        let refusal = bounds(&app, "id:refusal")?;
+
+        assert_eq!(refusal.size.width.0, toast, "{width}");
+        assert_eq!(refusal.right().0, width - super::TOP, "{width}");
+    }
+
+    Ok(())
+}
+
+/// The ring is around the station: its box is the one that the map laid out.
+#[test]
+fn a_ring_shows_the_station_that_the_keyboard_is_on() -> Result<(), String> {
+    let (mut app, given) = watched(
+        Idiom::Desktop,
+        WIDE,
+        SceneProps {
+            alone: Some(workflow()),
+            ..SceneProps::default()
+        },
+    )?;
+    let plan = "role:button[plan]";
+    let ring = |app: &Headless| -> Result<f32, String> {
+        let views = views(app, plan)?;
+        let given = given.lock().expect("no panic with them");
+
+        Ok(views
+            .iter()
+            .filter_map(|id| Some(given.styles.get(id)?.outline.width.0))
+            .fold(0.0, f32::max))
+    };
+
+    app.wait_for(plan)?;
+
+    let before = bounds(&app, plan)?;
+
+    assert_eq!(ring(&app)?, 0.0);
+    app.press_key("tab")?;
+    assert_eq!(ring(&app)?, 2.0);
+    assert_eq!(bounds(&app, plan)?, before);
+    Ok(())
+}
+
+/// A mouse whose wheel goes one way has nothing else to see the end of a wide map. The headless engine lets no step reach
+/// a view that has faded, so this reads what the bar takes.
+#[test]
+fn a_bar_that_has_faded_still_takes_the_mouse() -> Result<(), String> {
+    let (mut app, given) = watched(
+        Idiom::Desktop,
+        400.0,
+        SceneProps {
+            alone: Some(workflow()),
+            ..SceneProps::default()
+        },
+    )?;
+
+    app.wait_for("role:button[plan]")?;
+
+    let map = bounds(&app, "id:map")?;
+    let given = given.lock().expect("no panic with them");
+    let bars: Vec<PointerEvents> = app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .filter(|node| node.bounds.size == size(map.size.width, px(8.0)))
+        .filter(|node| node.bounds.bottom() == map.bottom())
+        .filter_map(|node| Some(given.props.get(&node.id)?.pointer_events))
+        .collect();
+
+    assert_eq!(bars, [PointerEvents::Auto]);
     Ok(())
 }

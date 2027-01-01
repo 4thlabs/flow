@@ -12,18 +12,18 @@ use super::icon::drawn;
 use super::sizes::{CORNER, Control, EDGE, sizes};
 use crate::theme::colour;
 
-/// A button of `size`, its ends round, with no ground and no edge: what it shows is in its middle. Its height is its
-/// own, whatever the row it is in, so that its ends stay round.
+/// A button of `size`, its ends round, with no ground and no edge: what it shows is in its middle. It is higher when the
+/// system makes its label larger.
 fn pill(size: Control) -> ButtonElement {
     button()
         .flex_row()
         .items_center()
         .justify_center()
         .gap(px(sizes().gap))
-        .h(px(size.height))
+        .min_h(px(size.height))
         .flex_shrink(0.0)
         .px(px(size.pad))
-        .rounded(px(size.height / 2.0))
+        .rounded_full()
         .border(px(EDGE))
         .border_color(veil(0.0))
         .text_size(px(size.text))
@@ -118,8 +118,6 @@ pub(crate) fn fold(label: impl IntoReactive<SharedString>, fold: Fold) -> Button
             .child(text(label).font_weight(FontWeight::MEDIUM)),
         // What it says of a region may take several lines in a narrow column.
         Fold::Line => bare(sizes.small)
-            .h(auto())
-            .min_h(px(sizes.small.height))
             .flex_shrink(1.0)
             .self_start()
             .ml(px(-sizes.small.pad - EDGE))

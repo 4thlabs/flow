@@ -47,12 +47,18 @@ where
     let workflow = Rc::new(workflow.clone());
     let run = computed(run);
 
-    dynamic(move || {
-        let family = tokens()
+    // Of the tokens of nsh, the map follows this one alone: its colours change with no other layout.
+    let family = computed(|| {
+        tokens()
             .font(FONT_SANS)
-            .map_or_else(|| "sans-serif".to_owned(), ToString::to_string);
+            .map_or_else(|| "sans-serif".to_owned(), ToString::to_string)
+    });
 
-        match lay_out(&workflow, |text, kind| look(kind).measure(&family, text)) {
+    dynamic(move || {
+        let laid_out =
+            family.with(|family| lay_out(&workflow, |text, kind| look(kind).measure(family, text)));
+
+        match laid_out {
             Ok(map) => drawn(&map, &workflow, run).into_element(),
             Err(error) => crate::look::aside(error.to_string()).into_element(),
         }

@@ -6,6 +6,9 @@ use nsh_core::prelude::*;
 
 use crate::look;
 
+/// The width of a toast, where the window has the room.
+const WIDTH: f32 = 360.0;
+
 /// The refusals shown, oldest first, each with its number, and the number of the next one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Shown {
@@ -41,12 +44,15 @@ pub(crate) fn refusals() -> impl IntoElement {
         }
     };
 
-    // An overlay is a fixed box of the window: this one is its corner, so that it takes no press elsewhere.
+    // An overlay is a fixed box of the window: this one is its corner, so that it takes no press elsewhere. On a narrow
+    // window, it leaves the same space on its two sides.
+    let width = || px(WIDTH.min(window().width.0 - 2.0 * look::TOP));
+
     overlay()
         .absolute()
         .right(px(look::TOP))
         .bottom(px(look::TOP))
-        .w(px(360.0))
+        .w(move || Length::from(width()))
         .child(
             toast_stack()
                 .placement(Anchor::BottomRight)
@@ -62,11 +68,14 @@ pub(crate) fn refusals() -> impl IntoElement {
                             .accessibility_label(Some(SharedString::from(why.clone())))
                             .on_dismiss_request(move || dismiss(number))
                             .child(
-                                look::floating(look::waits()).child(look::plain(why)).child(
-                                    look::quiet("Dismiss")
-                                        .self_end()
-                                        .on_press(move |_: &()| dismiss(number)),
-                                ),
+                                look::floating(look::waits())
+                                    .test_id("refusal")
+                                    .child(look::plain(why))
+                                    .child(
+                                        look::quiet("Dismiss")
+                                            .self_end()
+                                            .on_press(move |_: &()| dismiss(number)),
+                                    ),
                             )
                     },
                 )),

@@ -4,6 +4,7 @@
 
 use flow_api::Status;
 use flow_map::{Size, Text};
+use nsh_base::ButtonElement;
 use nsh_core::prelude::*;
 
 use crate::runs::tone;
@@ -71,12 +72,24 @@ pub(super) fn named(name: &str, kind: Text) -> nsh_core::element::Text {
         .allow_font_scaling(false)
 }
 
-/// `station`, round, in `ground`, on the colour that `tone` gives.
-pub(super) fn station<S: Styled>(station: S, tone: impl Fn() -> AdaptiveColor + 'static) -> S {
+/// `station`, round, in `ground`, on the colour that `tone` gives. The ring of the keyboard is around it, apart from it:
+/// its ground may be of the same colour, and its box is the one that the map laid out.
+pub(super) fn station(
+    station: ButtonElement,
+    tone: impl Fn() -> AdaptiveColor + 'static,
+) -> ButtonElement {
+    let working = colour(|theme| theme.working);
+
     station
         .rounded_full()
         .bg(tone)
         .text_color(colour(|theme| theme.ground))
+        .focus_visible(move |style| {
+            style
+                .outline(px(2.0))
+                .outline_offset(px(2.0))
+                .outline_color(working)
+        })
 }
 
 /// `stop`, in `quiet`, on `panel`, in an edge, and filled with `working` while it is `lit`.

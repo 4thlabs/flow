@@ -67,17 +67,22 @@ each module of `look/` says from which files. They are under the Apache License 
   faint edge. The one of the main action is made of the colour of the action, `working` or `attention`, and the one of
   the others of `text` mixed into `ground`. Its corners are round.
 - **The states** are the same everywhere: a veil of `text` under the pointer, or a lighter glass; a deeper one, or a
-  dimmed row, while it is pressed; an edge in `working` and a halo of it around what the keyboard is on, and on a
-  button filled with a colour, an edge in `text`; and half the opacity for what takes no press, where the main action
-  takes the glass of the others. Each one comes in 150 ms. The open tab takes no veil, and the name of another one goes
-  to `text` under the pointer. The item of a list that the arrow keys are on is on `selected`, whatever opened the list.
+  dimmed row, while it is pressed; an edge in `working` and a halo of it around what the keyboard is on, and on a button
+  filled with a colour, an edge in `text`; and half the opacity for what takes no press, where the main action takes the
+  glass of the others. Each one comes in 150 ms. The open tab takes no veil, and the name of another one goes to `text`
+  under the pointer. The item of a list that the arrow keys are on is on `selected`, whatever opened the list. The
+  stations of the map alone differ: they take no veil, and the one that the keyboard is on has a ring in `working`
+  around it, 2 points apart, which leaves its size as it is.
 - **Light and dark**: what lights a control is the lightest colour of the theme, and what shades it the darkest, so that
   a button is lit from its top in a light theme too.
+- **Larger texts**, as the user asks the system: the height of a button, of a count and of a badge is the least it has,
+  and it grows with its label. The names of the map alone keep their size, as the map is laid out from it.
 - **A long name** stays in its place: the trigger of a choice cuts it with `…`, and its list and the side bar put it on
   several lines, where the number of runs of a repository keeps its place.
 - **What nsh draws by itself** takes the theme too. nsh's components, such as the quotations, the tables and the lists
   of a text, take their colours from nsh's tokens: `look::dress` gives each token a colour of the theme, at the root,
-  with the families of the fonts, as nsh takes its tokens whole. It gives the scroll bars, and has the code of a text
+  with the families of the fonts, as nsh takes its tokens whole. It gives the scroll bars, thin and in `quiet`: one
+  shows while what it is on scrolls, and while the mouse is where it is, which can drag it. It has the code of a text
   all in `text`, as the changes of a run are. nsh lets no style reach two colours: the sign in the ring of an alert of a
   text, such as `[!NOTE]`, and the ground of the web page until the UI draws. The platform draws the dialogs in its own.
 
@@ -212,9 +217,10 @@ shows.
   button `Forget the token` forgets it from nsh's storage, so that the page asks for it again. A window launched with
   its client has no token of its own, and shows no `The token`.
 - **A refusal of flow**, when a call of the user fails, shows in nsh's `toast_stack`, at the bottom right, as flow says
-  it, in a panel in an edge of `attention`, until its button `Dismiss`, a swipe or Escape takes it away. A refused token
-  asks for another one instead. `components/refusals.rs` shows them, and `act.rs` calls flow, under the owner of the
-  shell, so that a call outlives the part that made it.
+  it, in a panel in an edge of `attention`, 360 points wide, or less on a narrower window, which keeps the same space on
+  its two sides, until its button `Dismiss`, a swipe or Escape takes it away. A refused token asks for another one
+  instead. `components/refusals.rs` shows them, and `act.rs` calls flow, under the owner of the shell, so that a call
+  outlives the part that made it.
 - **On a compact window**, narrower than 600 points, as nsh's `horizontal_size_class` says, the split view shows one
   column at a time, and the menu does not push the runs down. The shell keeps which one, and tells it to the split view
   by its `column_visibility`: the runs first. A press on a run shows the open run alone, and a button `Runs`, at its

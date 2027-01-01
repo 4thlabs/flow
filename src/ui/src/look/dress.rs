@@ -5,7 +5,9 @@
 //! here, so that a theme changes them as it changes the rest.
 
 use flow_api::{Colour, Theme};
-use nsh_base::{CodeHighlighter, ScrollbarLook, ScrollbarTheme, set_scrollbar_theme};
+use nsh_base::{
+    CodeHighlighter, ScrollbarLook, ScrollbarMode, ScrollbarTheme, set_scrollbar_theme,
+};
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
@@ -68,7 +70,8 @@ pub(crate) fn dress(theme: Theme) {
     set_scrollbar_theme(Some(bars()));
 }
 
-/// The scroll bars: a thin thumb in `quiet`, seen while what it is on scrolls.
+/// The scroll bars: a thin thumb in `quiet`, seen while what it is on scrolls, and while the pointer is where it is: a
+/// mouse whose wheel goes one way finds it there, and drags it.
 fn bars() -> ScrollbarTheme {
     let thumb = StyleRefinement::default()
         .rounded_full()
@@ -82,6 +85,7 @@ fn bars() -> ScrollbarTheme {
     };
     let mut bars = ScrollbarTheme::default();
 
+    bars.mode = ScrollbarMode::Hover;
     bars.motion.idle = 1000.0;
     bars.motion.exit = 300.0;
     bars.vertical = Some(look("absolute inset-y-0 right-0 w-2 p-[2px]"));

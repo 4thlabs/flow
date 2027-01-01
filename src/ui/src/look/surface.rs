@@ -113,10 +113,11 @@ pub(crate) fn badge(count: impl Fn() -> usize + 'static) -> View {
     let attention = colour(|theme| theme.attention);
 
     view()
+        .test_id("badge")
         .min_w(px(size.height + 2.0))
-        .h(px(size.height))
+        .min_h(px(size.height))
         .px(px(size.pad))
-        .rounded(px(size.height / 2.0))
+        .rounded_full()
         .border_1()
         .border_color(attention)
         .items_center()
