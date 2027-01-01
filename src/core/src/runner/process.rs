@@ -36,6 +36,10 @@ const LONGEST_LINE: usize = 8 * 1024 * 1024;
 /// How many lines of the end of what an agent wrote on its errors say why it ended, and how many bytes at most.
 const TAIL: (usize, usize) = (5, 1000);
 
+/// How many graces the end of an agent takes at most, once its process has ended: those of the end of its group, and the
+/// one of its last lines.
+const ENDS: u32 = 4;
+
 /// The time between two looks at a group of processes that was asked to end.
 const LOOK: Duration = Duration::from_millis(50);
 
@@ -114,8 +118,8 @@ type Key = (u32, String);
 struct Live {
     spawned: Spawned,
     cli: Cli,
-    /// One message at a time: two would mix their lines.
-    stdin: AsyncMutex<ChildStdin>,
+    /// One message at a time: two would mix their lines. `None` once its process has ended.
+    stdin: AsyncMutex<Option<ChildStdin>>,
     state: Mutex<State>,
     /// What its program says once it has begun.
     init: watch::Sender<Option<Init>>,
@@ -129,8 +133,20 @@ struct State {
     at_rest: bool,
     /// What last went wrong, as its program says.
     failed: Option<String>,
-    /// The end of what it wrote on its errors, as it wrote it: it is scrubbed when it is given.
-    stderr: VecDeque<u8>,
+    /// The end of what it wrote on its errors.
+    stderr: Stderr,
+}
+
+/// The end of what an agent wrote on its errors, scrubbed as it comes, before any cut: a cut could part a secret from
+/// the name that tells it, such as `Bearer`.
+#[derive(Debug, Default)]
+struct Stderr {
+    /// Its last lines, scrubbed, without their end.
+    lines: VecDeque<Vec<u8>>,
+    /// The bytes of `lines`.
+    size: usize,
+    /// The line under way, as it came, or scrubbed once it was too long.
+    partial: Vec<u8>,
 }
 
 #[derive(Debug, Clone)]
@@ -387,9 +403,11 @@ impl Runner for Process {
         let spawned = match kept.await {
             Ok(spawned) => spawned,
             Err(why) => {
-                // Not waited for yet: its id is still its own.
-                end_group(pid, grace).await?;
-                let _ = child.wait().await;
+                // Waited for meanwhile: a leader that is not would stay in its group, as a zombie.
+                let (ended, _) =
+                    tokio::join!(end_group(pid, grace), timeout(grace * 3, child.wait()));
+
+                ended?;
 
                 return Err(RunnerError::Start(why));
             }
@@ -397,7 +415,7 @@ impl Runner for Process {
         let live = Arc::new(Live {
             spawned: spawned.clone(),
             cli: start.agent.cli,
-            stdin: AsyncMutex::new(stdin),
+            stdin: AsyncMutex::new(Some(stdin)),
             state: Mutex::default(),
             init: watch::Sender::default(),
             ended: watch::Sender::default(),
@@ -408,7 +426,14 @@ impl Runner for Process {
         ];
 
         tokio::spawn(wait(child, Arc::clone(&live), readers, file, grace));
-        self.agents().insert(key(&spawned), Arc::clone(&live));
+
+        {
+            let mut agents = self.agents();
+
+            // An earlier process of the conversation, which ended on its own, is past.
+            agents.retain(|_, earlier| earlier.is_running() || earlier.spawned.id != spawned.id);
+            agents.insert(key(&spawned), Arc::clone(&live));
+        }
 
         let Err(why) = self.begun(&live, &prompt).await else {
             return Ok(spawned);
@@ -500,8 +525,9 @@ impl Runner for Process {
             end_group(spawned.pid, grace).await?;
         }
 
-        // Its group is gone: what is left is to read its last lines, and to remove its file.
-        if timeout(grace * 2, ended.wait_for(Option::is_some))
+        // What is left is to read its last lines, and to remove its file. An agent that ended on its own may be in the
+        // middle of the end of its group.
+        if timeout(grace * ENDS, ended.wait_for(Option::is_some))
             .await
             .is_err()
         {
@@ -516,8 +542,13 @@ impl Runner for Process {
         true
     }
 
+    // Once read, nothing of it is kept.
     async fn why_ended(&self, spawned: &Spawned) -> Option<String> {
-        self.live(spawned)?.ended.borrow().clone()
+        let mut agents = self.agents();
+        let why = agents.get(&key(spawned))?.ended.borrow().clone()?;
+
+        agents.remove(&key(spawned));
+        Some(why)
     }
 
     // Claude keeps the conversation in the same file, whatever runs it.
@@ -542,6 +573,9 @@ impl Live {
 
     async fn write(&self, message: &str) -> io::Result<()> {
         let mut stdin = self.stdin.lock().await;
+        let Some(stdin) = stdin.as_mut() else {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "it has ended"));
+        };
 
         stdin.write_all(message.as_bytes()).await?;
         stdin.flush().await
@@ -563,8 +597,7 @@ impl Live {
             why = format!("{why}: {failed}");
         }
 
-        let stderr = std::mem::take(&mut state.stderr);
-        let tail = tail(stderr);
+        let tail = std::mem::take(&mut state.stderr).tail();
 
         if !tail.is_empty() {
             why = format!("{why}; it wrote: {tail}");
@@ -574,32 +607,65 @@ impl Live {
     }
 }
 
-/// The last lines of `bytes`, short.
-fn tail(mut bytes: VecDeque<u8>) -> String {
-    let text = String::from_utf8_lossy(bytes.make_contiguous()).into_owned();
-    let (lines, longest) = TAIL;
-    let last: Vec<&str> = text
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect();
-    let last = last[last.len().saturating_sub(lines)..].join(" / ");
-    let from = last.len().saturating_sub(longest);
-    let from = (from..=last.len())
-        .find(|at| last.is_char_boundary(*at))
-        .unwrap_or(last.len());
+impl Stderr {
+    /// Keeps `bytes`, which come after the others.
+    fn push(&mut self, bytes: &[u8]) {
+        self.partial.extend_from_slice(bytes);
 
-    last[from..].to_owned()
+        while let Some(end) = self.partial.iter().position(|byte| *byte == b'\n') {
+            let line: Vec<u8> = self.partial.drain(..=end).collect();
+            let line = scrub(&line[..end]);
+
+            self.size += line.len();
+            self.lines.push_back(line);
+        }
+
+        // A line that does not end is scrubbed, then loses its start: its end is read again with what comes after it.
+        if self.partial.len() > KEPT {
+            let scrubbed = scrub(&self.partial);
+
+            self.partial = scrubbed[scrubbed.len().saturating_sub(KEPT / 2)..].to_vec();
+        }
+
+        while self.size > KEPT
+            && let Some(line) = self.lines.pop_front()
+        {
+            self.size -= line.len();
+        }
+    }
+
+    /// Its last lines, short.
+    fn tail(&self) -> String {
+        let partial = scrub(&self.partial);
+        let (count, longest) = TAIL;
+        let lines: Vec<String> = self
+            .lines
+            .iter()
+            .chain([&partial])
+            .map(|line| String::from_utf8_lossy(line).trim().to_owned())
+            .filter(|line| !line.is_empty())
+            .collect();
+        let last = lines[lines.len().saturating_sub(count)..].join(" / ");
+        let from = last.len().saturating_sub(longest);
+        let from = (from..=last.len())
+            .find(|at| last.is_char_boundary(*at))
+            .unwrap_or(last.len());
+
+        last[from..].to_owned()
+    }
+}
+
+/// `bytes` with no secret that the scrub of the logs knows.
+fn scrub(bytes: &[u8]) -> Vec<u8> {
+    let mut scrubbed = Scrubbed::new(Vec::new());
+
+    scrubbed.write_all(bytes).expect("a Vec takes every write");
+    scrubbed.into_inner()
 }
 
 /// `text` with no secret that the scrub of the logs knows.
 fn scrubbed(text: &str) -> String {
-    let mut scrubbed = Scrubbed::new(Vec::new());
-
-    scrubbed
-        .write_all(text.as_bytes())
-        .expect("a Vec takes every write");
-    String::from_utf8_lossy(&scrubbed.into_inner()).into_owned()
+    String::from_utf8_lossy(&scrub(text.as_bytes())).into_owned()
 }
 
 fn key(spawned: &Spawned) -> Key {
@@ -709,13 +775,7 @@ async fn read_err(mut stderr: ChildStderr, live: Arc<Live>) {
     let mut read = vec![0; 8192];
 
     while let Ok(count @ 1..) = stderr.read(&mut read).await {
-        let mut state = live.state();
-
-        state.stderr.extend(&read[..count]);
-
-        let over = state.stderr.len().saturating_sub(KEPT);
-
-        state.stderr.drain(..over);
+        live.state().stderr.push(&read[..count]);
     }
 }
 
@@ -731,12 +791,21 @@ async fn wait(
 ) {
     let status = child.wait().await;
     let conversation = &live.spawned.conversation;
+
+    // Nothing reads it any more.
+    if let Ok(mut stdin) = timeout(grace, live.stdin.lock()).await {
+        stdin.take();
+    }
+
     let ended = end_group(live.spawned.pid, grace).await;
 
-    // A process that left the group may still hold the pipes.
-    for reader in readers {
-        let _ = timeout(grace, reader).await;
-    }
+    // A process that left the group may still hold the pipes: both get one grace, together.
+    let _ = timeout(grace, async {
+        for reader in readers {
+            let _ = reader.await;
+        }
+    })
+    .await;
 
     match ended {
         Ok(()) => match tokio::fs::remove_file(&file).await {
@@ -758,7 +827,9 @@ async fn wait(
 }
 
 /// Stops each agent that an earlier flow left in `folder`, as its file tells, and removes the file. A process with the
-/// same pid that did not start at the same moment is another one, which is left alone.
+/// same pid that did not start at the same moment is another one, which is left alone. When the agent itself has ended,
+/// as when its input closed with flow, what it started is stopped: a group keeps its id while it has a process, and the
+/// system gives that id to no other process meanwhile.
 async fn reap(folder: &Path, grace: Duration) -> Result<(), RunnerError> {
     let in_folder = |error: io::Error| no_answer(folder, &error);
     let mut entries = tokio::fs::read_dir(folder).await.map_err(in_folder)?;
@@ -773,15 +844,21 @@ async fn reap(folder: &Path, grace: Duration) -> Result<(), RunnerError> {
         let text = tokio::fs::read(&file).await.map_err(in_folder)?;
 
         match serde_json::from_slice::<Spawned>(&text) {
-            Ok(left) if start_time(left.pid).await.as_deref() == Some(&left.started) => {
-                let conversation = &left.conversation;
+            Ok(left) => {
+                let is_left = match start_time(left.pid).await {
+                    Some(started) => started == left.started,
+                    None => signal(left.pid, "0").await?,
+                };
 
-                tracing::info!(
-                    "the agent of {conversation} was left by an earlier flow: it is stopped"
-                );
-                end_group(left.pid, grace).await?;
+                if is_left {
+                    let conversation = &left.conversation;
+
+                    tracing::info!(
+                        "what the agent of {conversation} runs was left by an earlier flow: it is stopped"
+                    );
+                    end_group(left.pid, grace).await?;
+                }
             }
-            Ok(_) => {}
             Err(error) => tracing::warn!("{}: {error}", file.display()),
         }
 
@@ -796,14 +873,18 @@ async fn reap(folder: &Path, grace: Duration) -> Result<(), RunnerError> {
 ///
 /// Once the leader of the group is waited for, the system may give its id to another process: only one that leads a new
 /// group of its own, within these few seconds, would get a signal of this.
+///
+/// # Errors
+///
+/// When a process of the group is still there, or `kill` does not run.
 async fn end_group(group: u32, grace: Duration) -> Result<(), RunnerError> {
-    if !signal(group, "TERM").await || is_gone(group, grace).await {
+    if !signal(group, "TERM").await? || is_gone(group, grace).await? {
         return Ok(());
     }
 
-    signal(group, "KILL").await;
+    signal(group, "KILL").await?;
 
-    match is_gone(group, grace).await {
+    match is_gone(group, grace).await? {
         true => Ok(()),
         false => Err(RunnerError::NoAnswer(format!(
             "the processes of the group {group} have not ended"
@@ -812,16 +893,16 @@ async fn end_group(group: u32, grace: Duration) -> Result<(), RunnerError> {
 }
 
 /// Whether the group `group` has no process within `limit`.
-async fn is_gone(group: u32, limit: Duration) -> bool {
+async fn is_gone(group: u32, limit: Duration) -> Result<bool, RunnerError> {
     let until = Instant::now() + limit;
 
     loop {
-        if !signal(group, "0").await {
-            return true;
+        if !signal(group, "0").await? {
+            return Ok(true);
         }
 
         if Instant::now() >= until {
-            return false;
+            return Ok(false);
         }
 
         tokio::time::sleep(LOOK).await;
@@ -829,16 +910,28 @@ async fn is_gone(group: u32, limit: Duration) -> bool {
 }
 
 /// Sends `signal` to each process of the group `group`, and whether one got it.
-async fn signal(group: u32, signal: &str) -> bool {
-    let sent = Command::new("kill")
+///
+/// # Errors
+///
+/// When `kill` does not run: it cannot tell.
+async fn signal(group: u32, signal: &str) -> Result<bool, RunnerError> {
+    send_with("kill", group, signal).await
+}
+
+/// As [`signal`], with the program `kill`.
+async fn send_with(kill: &str, group: u32, signal: &str) -> Result<bool, RunnerError> {
+    let sent = Command::new(kill)
         .args(["-s", signal, "--", &format!("-{group}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .await;
+    let sent =
+        sent.map_err(|error| RunnerError::NoAnswer(format!("{kill} did not run: {error}")))?;
 
-    sent.is_ok_and(|status| status.success())
+    // It says so when no process has the group.
+    Ok(sent.success())
 }
 
 /// When the process `pid` started, or `None` when there is none.
@@ -877,13 +970,53 @@ mod tests {
 
     #[test]
     fn the_tail_is_short() {
-        let text: VecDeque<u8> = (1..=9)
-            .map(|n| format!("line {n}\n"))
-            .collect::<String>()
-            .into_bytes()
-            .into();
+        let mut stderr = Stderr::default();
 
-        assert_eq!(tail(text), "line 5 / line 6 / line 7 / line 8 / line 9");
-        assert_eq!(tail("é".repeat(800).into_bytes().into()).len(), 1000);
+        stderr.push(
+            (1..=9)
+                .map(|n| format!("line {n}\n"))
+                .collect::<String>()
+                .as_bytes(),
+        );
+        assert_eq!(stderr.tail(), "line 5 / line 6 / line 7 / line 8 / line 9");
+
+        let mut stderr = Stderr::default();
+
+        stderr.push("é".repeat(800).as_bytes());
+        assert_eq!(stderr.tail().len(), 1000);
+    }
+
+    #[test]
+    fn a_secret_is_scrubbed_before_any_cut() {
+        let token = "t".repeat(1200);
+        let mut stderr = Stderr::default();
+
+        // In two parts, the token alone in the second one.
+        stderr.push(b"the API said: Bearer ");
+        stderr.push(format!("{token}\n").as_bytes());
+        assert_eq!(stderr.tail(), "the API said: Bearer REDACTED");
+
+        // Over the end of what is kept, in a line that does not end.
+        let mut stderr = Stderr::default();
+
+        stderr.push(&vec![b'x'; KEPT - 10]);
+        stderr.push(format!(" Bearer {token}").as_bytes());
+        stderr.push(&vec![b'y'; KEPT]);
+
+        let tail = stderr.tail();
+
+        assert!(!tail.contains("ttt"), "{tail}");
+    }
+
+    #[tokio::test]
+    async fn a_kill_that_does_not_run_is_an_error() {
+        let sent = send_with("no-such-kill-for-flow", 1, "0").await;
+
+        assert!(
+            matches!(&sent, Err(RunnerError::NoAnswer(why)) if why.contains("did not run")),
+            "{sent:?}"
+        );
+        // No process has this group.
+        assert_eq!(signal(u32::MAX >> 2, "0").await, Ok(false));
     }
 }

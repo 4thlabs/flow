@@ -75,6 +75,21 @@ impl Place {
         prompt: &str,
         resume: bool,
     ) -> Result<Spawned, RunnerError> {
+        let id = Uuid::new_v4();
+
+        self.start_as(process, (conversation, id), modes, prompt, resume)
+            .await
+    }
+
+    /// As [`Place::start_again`], for the conversation `id`.
+    async fn start_as(
+        &self,
+        process: &Process,
+        (conversation, id): (&str, Uuid),
+        modes: &str,
+        prompt: &str,
+        resume: bool,
+    ) -> Result<Spawned, RunnerError> {
         let file = self.path(&format!("{conversation}.md"));
         let agent = Agent {
             cli: Cli::Claude,
@@ -91,7 +106,7 @@ impl Place {
                 title: "4thlabs/flow #12 write",
                 worktree: &self.path("worktree"),
                 conversation,
-                id: Uuid::new_v4(),
+                id,
                 resume,
                 agent: &agent,
                 system: None,
@@ -271,6 +286,49 @@ async fn why_an_agent_ended_holds_no_secret() {
         why,
         "it exited with 3: Limit reached; it wrote: the API said: Bearer REDACTED token=REDACTED"
     );
+    // Once read, nothing of it is kept.
+    assert_eq!(process.why_ended(&spawned).await, None);
+    assert!(!process.is_running(&spawned).await.expect("it says"));
+    process.ended(&spawned).await.expect("it has ended");
+}
+
+#[tokio::test]
+async fn a_start_whose_file_cannot_be_written_did_not_start() {
+    let place = Place::new();
+    let process = place.process().await;
+    let id = Uuid::new_v4();
+
+    // Where the file of the agent would be written first.
+    fs::create_dir_all(place.path("process").join(format!("{id}.json.new"))).expect("a folder");
+
+    let error = place
+        .start_as(&process, ("1-write", id), "", "Write.", false)
+        .await
+        .expect_err("it has no file");
+
+    assert!(matches!(&error, RunnerError::Start(_)), "{error}");
+}
+
+#[tokio::test]
+async fn a_stop_waits_no_longer_for_a_process_that_left_the_group() {
+    let place = Place::new();
+    let process = place.process().await;
+    let spawned = place
+        .start(&process, "1-write", "escape", "Write.")
+        .await
+        .expect("it starts");
+    let escaped = fs::read_to_string(place.path("worktree/escaped.pid")).expect("a pid");
+    let began = std::time::Instant::now();
+    let stopped = process.stop(&spawned).await;
+    let took = began.elapsed();
+
+    StdCommand::new("kill")
+        .arg(escaped.trim())
+        .status()
+        .expect("kill runs");
+    stopped.expect("it stops");
+    // It holds the output: its last lines get one grace, of 2 s, and not one for each pipe.
+    assert!(took < Duration::from_secs(3), "{took:?}");
 }
 
 #[tokio::test]
@@ -380,12 +438,39 @@ async fn the_agents_that_an_earlier_flow_left_are_stopped() {
     // Awaited meanwhile, as its parent would: a zombie is still in its group.
     let mut left = left;
     let stopped = tokio::spawn(async move { left.wait().await });
+    // Its leader has ended, as Claude does when its input closes with flow, and what it started still runs.
+    let mut orphan = Command::new("sh")
+        .args(["-c", "sleep 1000 & echo $! > orphan.pid"])
+        .current_dir(place.path("worktree"))
+        .process_group(0)
+        .spawn()
+        .expect("it starts");
+    let leader = orphan.id().expect("it runs");
+
+    orphan.wait().await.expect("it ends");
+
+    let child = fs::read_to_string(place.path("worktree/orphan.pid")).expect("a pid");
+    let child: u32 = child.trim().parse().expect("a pid");
+    let orphan = Spawned {
+        id: Uuid::new_v4(),
+        pid: leader,
+        started: "Thu Jan  1 00:00:00 1970".to_owned(),
+        conversation: "2-read".to_owned(),
+        worktree: place.path("worktree"),
+    };
+    let orphan_file = folder.join(format!("{}.json", orphan.id));
+
+    fs::write(&orphan_file, serde_json::to_vec(&orphan).expect("JSON")).expect("it writes");
+    assert!(is_alive(child));
+
     let process = place.process().await;
 
     stopped
         .await
         .expect("it is awaited")
         .expect("it was stopped");
+    assert!(!is_alive(child));
+    assert!(!orphan_file.exists());
     assert_eq!(other.try_wait().expect("it says"), None);
     assert!(!left_file.exists());
     assert!(!other_file.exists());

@@ -12,7 +12,8 @@
 # - `deaf`: it begins at once, and never reads its input;
 # - `failing`: its results are errors;
 # - `secret`: at its second message, it writes a secret on its errors, and exits with 3;
-# - `hush`: it does not answer a message that has the word `hush`.
+# - `hush`: it does not answer a message that has the word `hush`;
+# - `escape`: it starts a `sleep` that leaves its group and keeps its output, whose pid is in the file `escaped.pid`.
 
 modes=
 resume=
@@ -52,6 +53,11 @@ fi
 if has child; then
   sleep 1000 &
   echo $! > child.pid
+fi
+
+if has escape; then
+  setsid sleep 1000 &
+  echo $! > escaped.pid
 fi
 
 if has deaf; then
