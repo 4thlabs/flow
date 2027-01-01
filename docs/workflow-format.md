@@ -21,11 +21,12 @@ state, task or guard.
    and the agent mends it. Beyond its form, flow checks what only it knows, such as `head`, the worktree's `HEAD`, and
    its points against the kinds that the workflow declares: see "The kinds of points". The rest is the workflow's, in
    the rules of its kinds: see "The rules of a point".
-6. **flow manages the pull request itself, behind the trait `Forge`**, as it reaches the agents through `Runner`: it
-   pushes, opens or updates the pull request, waits for its CI and for the review of a bot, answers the threads, and
-   waits for the merge, which stays the user's: flow never merges. The engine, the contract, the workflows, the prompts
-   and the UI name no forge: only an implementation of the trait knows one. A workflow may still give its pull request
-   to an agent, as a task like another. See "The forge".
+6. **flow manages the pull request itself, behind the traits `Forge` and `SourceControl`**, as it reaches the agents
+   through `Runner`: it brings the branch onto its base and publishes it, opens or updates the pull request, waits for
+   its CI and for the review of a bot, answers the threads, and waits for the merge, which stays the user's: flow never
+   merges. The engine, the contract, the workflows, the prompts and the UI name no forge and no git: only an
+   implementation of a trait knows one. A workflow may still give its pull request to an agent, as a task like another.
+   See "The forge".
 7. **Only an agent asks a question**, with a `needs_decision` report to the maintainer, or a `needs_answer` report to
    another task of its workflow. flow writes none: it passes the question, and the answer to the agent. See "The
    maintainer" and "A question to another task".
@@ -293,13 +294,14 @@ keys.also     = "refs finding?: The other findings that it answers."
   `needs_answer` only. A workflow does not declare it.
 - **`blocker` and `reply` are flow's own too**, in a workflow that has a forge task: it declares neither. With no forge
   task, they are not its kinds, as they would change the prefixes of its ids. A `blocker` is what keeps a pull request
-  from its merge, in a report of a forge task only: `id`; `on`, `conflict | check | thread | review`; `name`, the branch
-  of a conflict, the base or the remote one, the check, the id of the thread, or the id of the review; `text`; and
-  `detail?`, the files in conflict, the end of the log of a red job, 100 lines at most, the link of a check with no log,
-  the comments of a thread, or the body of a review. The name of a check is unique in a look: its name, with its
-  workflow where the forge has one, and its id when two still share it. A `reply` answers a blocker, and any agent
-  writes it: `to`, `ref blocker`, and `text`, which flow posts in the thread of that blocker, then resolves it where the
-  forge can. flow refuses, as a rule of its own, a `reply` whose blocker is neither `on = thread` nor `on = review`.
+  from its merge, in a report of a forge task only: `id`; `on`, `branch | check | thread | review`; `name`, the base for
+  `branch`, the check, the id of the thread, or the id of the review; `text`; and `detail?`, the message of git for a
+  branch that could not be brought onto its base nor published, the end of the log of a red job, 100 lines at most, the
+  link of a check with no log, the comments of a thread, or the body of a review. The name of a check is unique in a
+  look: its name, with its workflow where the forge has one, and its id when two still share it. A `reply` answers a
+  blocker, and any agent writes it: `to`, `ref blocker`, and `text`, which flow posts in the thread of that blocker,
+  then resolves it where the forge can. flow refuses, as a rule of its own, a `reply` whose blocker is neither
+  `on = thread` nor `on = review`.
 - **A review that flow answered is no blocker**, as a thread whose last comment has a marker of flow: once flow has
   posted a `reply` to it after it was given. flow knows it from the journal, by the `to` of the reply and the id of the
   review that its blocker names, and from the marker `<!-- flow <n>.<place> -->` of its comment on the pull request. A
@@ -438,11 +440,11 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
 ## The forge
 
 flow reaches a forge only through the trait `Forge`, in `src/core/src/forge.rs`, as it reaches the agents through
-`Runner`. Its three implementations are `forge/github.rs`, `forge/forgejo.rs` and `forge/azure.rs`, for GitHub, Forgejo
-and Azure DevOps, as `runner/orca.rs` is the one of `Runner`. A forge is `Clone + Send + Sync + 'static`, and its
-functions are native async. Only an implementation knows its forge: the engine, the contract, the workflows, the
-prompts and the UI name none. A workflow has flow do the work of its pull request in a forge task, a task with no
-agent: see "The forge task".
+`Runner`, and git through `SourceControl`. `Forge` holds only the calls to the API of a forge, and no git. Its three
+implementations are `forge/github.rs`, `forge/forgejo.rs` and `forge/azure.rs`, for GitHub, Forgejo and Azure DevOps, as
+`runner/orca.rs` is the one of `Runner`. A forge is `Clone + Send + Sync + 'static`, and its functions are native async.
+Only an implementation knows its forge: the engine, the contract, the workflows, the prompts and the UI name none. A
+workflow has flow do the work of its pull request in a forge task, a task with no agent: see "The forge task".
 
 - **`repo(remote)` gives `Repo { host, path }`**, from the URL of the remote `origin` of the worktree. `path` is what
   the API of the forge names: `owner/name` on GitHub and Forgejo, `organization/project/name` on Azure DevOps, whose
@@ -457,52 +459,51 @@ agent: see "The forge task".
   the head, each with its id and its body; `pending`, the reviews asked of a bot and not given on the head; and `merge`,
   what the forge still asks before the merge, in its own terms, such as an approval, a review that still asks for
   changes after a fix or an answer, or a branch behind on a forge that is `strict`. A look whose `head` is not the
-  commit that flow pushed counts as pending: the forge has not seen the push yet. A new head counts as pending too until
-  a check reports on it, or 5 minutes after the push when none does: so a repository with no CI still goes on, and a run
-  does not turn `ready` before its CI has started. The comments on the pull request itself are left out, as most are the
-  notices of bots, except those that carry a marker of flow: so flow sees its answer to a review, and does not post it
-  twice.
+  worktree's `HEAD`, which `publish` of `SourceControl` gave, counts as pending at one look: the forge has not seen the
+  push yet. A new head counts as pending too until a check reports on it, or 5 minutes after the push when none does: so
+  a repository with no CI still goes on, and a run does not turn `ready` before its CI has started. The comments on the
+  pull request itself are left out, as most are the notices of bots, except those that carry a marker of flow: so flow
+  sees its answer to a review, and does not post it twice.
 - **`log_tail(repo, job, lines)` gives the end of the log of a job that the forge runs.** A status of an outside CI has
   only its link.
 - **`answer(repo, pull request, to, text)` posts the text in the thread `to`, and resolves it** where the forge can.
-  Where it cannot, it only posts: the engine never knows which. To a review, it posts a comment on the pull request:
-  flow dismisses no review: once a fix pushes a new head, the review is of an older commit, and once flow has
-  answered it, it is no blocker either.
+  `to` is typed, `Target::Thread(id)` or `Target::Review(id)`. Where the forge cannot resolve, it only posts: the engine
+  never knows which. To a review, it posts a comment on the pull request: flow dismisses no review: once a fix pushes a
+  new head, the review is of an older commit, and once flow has answered it, it is no blocker either.
 
-**Push, behind and conflict are not the forge's: they are git's**, the same for the three, in `src/core/src/git.rs`.
-git pushes with the credentials that it has already, the user's helper or SSH key, as an agent pushes: flow gives git
-no token. The base is the default branch of the remote, the one that flow makes a worktree from, read at each start
-of the task with `git ls-remote --symref origin HEAD`, not from the `origin/HEAD` of the clone, which a fetch does not
-update. flow rebases on it, gives it to `publish`, and reads its protection and its required checks. A remote that
-names none, and a forge task whose branch is the base, as in a worktree of the user's on it, pause the run, with why.
-In order:
+**The branch is not the forge's: it is the trait `SourceControl`'s**, in `src/core/src/source_control.rs`, beside
+`Runner` and `Forge`, with git as its one implementation, `source_control/git.rs`. The engine names git no more than it
+names a forge. It holds what the forge task needs, in the words of the engine:
 
-1. When `run.json` knows a pull request, flow looks at it first: merged, the task reports no blocker; closed, the run
-   stops. So it is at each start of the task: after a restart of flow, a push refused, or a `publish` or an `answer`
-   that failed. Merged while `HEAD` holds commits that are not in `pushed`, the run pauses, with why, as those commits
-   would else reach nobody. Once the run leaves its forge state after a merge, `run.json` forgets the pull request: a
-   later forge task opens a new one.
-2. It aborts a rebase left unfinished, then fetches. Changes in no commit in the worktree pause the run, with why.
-3. It takes the commits of someone else: those of `origin/<branch>` after `pushed`, the commit that flow last pushed,
-   which `run.json` keeps. It replays them on the worktree's `HEAD`, once `git merge-tree --write-tree` finds no
-   conflict. When `origin/<branch>` is still `pushed`, the branch is the worktree's own, whatever an agent rebased or
-   amended. When `origin/<branch>` does not hold `pushed`, someone rewrote it: the run pauses, with why. With no
-   `pushed`, a remote branch that `HEAD` holds is taken as pushed, and one that `HEAD` does not hold pauses the run.
-   Once flow has taken the commits of someone else, `pushed` is that `origin/<branch>`, and step 5 pushes `HEAD` when
-   it differs from it: so a look while the run waits reads the head that flow expects.
-4. It rebases on the base when the branch is behind it, as `git merge-base --is-ancestor` says, with no conflict, only
-   when the task starts from a step of the run, a line of `next` or a send to the state, as after a fix. The same task
-   started again, after a restart, a push refused or a call that failed, does not rebase a branch that it has pushed:
-   while the run waits, the rules of "The wait for the merge" alone rebase it.
-5. It pushes with `--force-with-lease=<branch>:<pushed>`, an empty value on the first push, which says that the branch
-   must not exist yet, and `--force-if-includes`, then keeps the commit in `pushed`. A push that its lease refuses, as
-   the branch moved meanwhile, starts the task again from step 1. So a stop between a rebase and its push is safe: the
-   remote branch is still `pushed`.
+- **`remote(worktree)` gives the URL of the remote**, which `Forge::repo` reads.
+- **`base(worktree)` gives the default branch of the remote**, the one that flow makes a worktree from, read at each
+  start of the task. git reads it with `git ls-remote --symref origin HEAD`, not from the `origin/HEAD` of the clone,
+  which a fetch does not update. flow gives it to both `publish`, and reads its protection and its required checks. A
+  remote that names none, and a forge task whose branch is the base, as in a worktree of the user's on it, pause the
+  run, with why.
+- **`publish(worktree, branch, base)` brings the branch onto its base and publishes it**, and gives `Done { head }`,
+  `Refused { message }`, with a message for the agent, or `Unreachable`, to try again later. git does it with three
+  commands, whatever happened before, so after a restart of flow or a push refused they simply run again:
 
-A conflict, with the base or with the remote branch, is a blocker `on = conflict`, and nothing is rebased nor pushed.
-So is a rebase that stops on a conflict that `git merge-tree` did not see: flow aborts it, and pushes nothing. A
-conflict before any pull request exists is reported at once, before `publish`: the summary then says that no pull
-request is open yet, in place of its link.
+```sh
+git fetch
+git rebase origin/<base>
+git push --force-with-lease --force-if-includes origin <branch>
+```
+
+If git refuses, flow aborts and gives the message of git to the agent, which deals with it: `Refused` is a blocker
+`on = branch`, reported at once. A conflict, a change in no commit, a hook or a protected branch is such a refusal. A
+commit of someone else on the branch stays on the remote, as `--force-if-includes` refuses the push: the agent takes it.
+flow aborts only the rebase that it began itself, never one that an agent left under way: git then refuses, and its
+message goes to the agent. A `git fetch` or a push that fails because the network or the forge does not answer is
+`Unreachable`: it is tried again later, as a call to the API is, and goes to no agent. git pushes with the credentials
+that it has already, the user's helper or SSH key, as an agent pushes: flow gives git no token.
+
+When `run.json` knows a pull request, the forge task looks at it first: merged, the task reports no blocker; closed,
+the run stops. So it is at each start of the task: after a restart of flow, a push refused, or a `publish` or an
+`answer` that failed. Once the run leaves its forge state after a merge, `run.json` forgets the pull request: a later
+forge task opens a new one. A refusal before any pull request exists is reported before `Forge::publish`: the summary
+then says that no pull request is open yet, in place of its link.
 
 - **The forge of a repository is the host of its remote**, as its URL has it, `https://host[:port]/path`,
   `ssh://git@host[:port]/path` or `git@host:path`, with no `user@` of an HTTPS remote, no port and no `.git`.
@@ -528,14 +529,13 @@ A call to a forge fails in four ways:
 | --- | --- | --- |
 | `Limited { until }` | a 429, or a 403 with `x-ratelimit-remaining: 0` or a `Retry-After`, or a 200 of GraphQL whose error is its rate limit | waits for its `Retry-After` when there is one, else until `x-ratelimit-reset`, `X-RateLimit-Reset` on Azure DevOps, with no pause |
 | `Refused` | any other 401 or 403 | pauses, with a reason that names the token of its host |
-| `Unreachable` | no answer, or a 5xx after the retries of quoll | tries again at each look; after an hour with no answer from the host, pauses, with a reason that names the host and its `api` |
+| `Unreachable` | no answer, or a 5xx after the retries of quoll | tries again at each look; an hour after the first call that failed in a row, with no answer from the host since, pauses, with a reason that names the host and its `api` |
 | `Other` | any other failure | pauses, with the message of the forge |
 
 A thing that is not found is an answer where it may be absent, as a pull request not opened yet, and else `Other`. A
 403 on a read of the protection or the rules of a branch is the forge saying nothing: every check is reported, `strict`
 is false, and the run does not pause. A `publish` or an `answer` that fails with no pause is tried again from the top
-of the forge task, whose steps can each be done twice. A failure of git other than a push that its lease refuses, such
-as a hook, a missing credential or a protected branch, pauses the run, with the message of git.
+of the forge task, whose steps can each be done twice.
 
 The tests of the engine have a made-up forge, in `src/core/tests/fixtures/`, as they have a made-up runner. `flow test`
 and the simulation call no forge: they draw the reports of a forge task, as they draw those of an agent.
@@ -552,23 +552,22 @@ the REST API 7.1 of Azure DevOps. `R` is `/repos/{owner}/{repo}` under `https://
 
 | What flow needs | GitHub | Forgejo | Azure DevOps |
 | --- | --- | --- | --- |
-| push | git, to `github.com/{owner}/{repo}` | git, to `<host>/{owner}/{repo}` | git, to `dev.azure.com/{organization}/{project}/_git/{repo}`, or `ssh.dev.azure.com:v3/{organization}/{project}/{repo}` |
+| push | `SourceControl`: git, to `github.com/{owner}/{repo}` | git, to `<host>/{owner}/{repo}` | git, to `dev.azure.com/{organization}/{project}/_git/{repo}`, or `ssh.dev.azure.com:v3/{organization}/{project}/{repo}` |
 | the open pull request of the branch | `GET R/pulls?head={owner}:{branch}&state=open` | `GET R/pulls?head={branch}&state=open` | `GET R/pullrequests?searchCriteria.sourceRefName=refs/heads/{branch}&searchCriteria.status=active` |
-| open it | `POST R/pulls`: `head`, `base`, `title`, `body` | `POST R/pulls`: `head`, `base`, `title`, `body` | `POST R/pullrequests`: `sourceRefName`, `targetRefName`, `title`, `description`, `completionOptions` |
+| open it | `POST R/pulls`: `head`, `base`, `title`, `body` | `POST R/pulls`: `head`, `base`, `title`, `body` | `POST R/pullrequests`: `sourceRefName`, `targetRefName`, `title`, `description` |
 | update its title and description | `PATCH R/pulls/{number}`: `title`, `body` | `PATCH R/pulls/{index}`: `title`, `body` | `PATCH R/pullrequests/{id}`: `title`, `description` |
 | its state and head | GraphQL `PullRequest`: `state`, `OPEN`, `MERGED` or `CLOSED`, and `headRefOid` | `GET R/pulls/{index}`: `state`, `merged`, `head.sha` | `GET R/pullrequests/{id}`: `status`, `active`, `completed` or `abandoned`, and `lastMergeSourceCommit` |
-| its conflicts | git's; `mergeable`, `CONFLICTING` or `UNKNOWN` while GitHub computes it | git's; `mergeable` | git's; `mergeStatus`, `conflicts` |
-| behind, and `strict` | git's; GraphQL `baseRef.branchProtectionRule.requiresStrictStatusChecks`, and the rules of its rulesets, `Ref.rules` or `GET R/rules/branches/{base}`; `mergeStateStatus` `BEHIND` | git's; `block_on_outdated_branch` of `GET R/branch_protections` | git's; no policy asks for it: `strict` is false |
+| its conflicts | `mergeable`, `CONFLICTING` or `UNKNOWN` while GitHub computes it | `mergeable` | `mergeStatus`, `conflicts` |
+| behind, and `strict` | GraphQL `mergeStateStatus` `BEHIND`; `baseRef.branchProtectionRule.requiresStrictStatusChecks`, and the rules of its rulesets, `Ref.rules` or `GET R/rules/branches/{base}` | `merge_base` of the pull request, not `base.sha`; `block_on_outdated_branch` of `GET R/branch_protections` | no policy asks for it: `strict` is false |
 | its checks, on the head | GraphQL `Commit.statusCheckRollup.contexts`: `CheckRun` (`name`, `status`, `conclusion`, `detailsUrl`, `databaseId`) and `StatusContext` (`context`, `state`, `targetUrl`) | `GET R/commits/{sha}/status`: `statuses` (`context`, `status`, `target_url`); the jobs: `GET R/actions/runs?head_sha={sha}`, then `GET R/actions/runs/{run_id}/jobs` | `GET policy/evaluations?artifactId=vstfs:///CodeReview/CodeReviewId/{projectId}/{id}`, `7.1-preview.1`: `status`, `context`; `GET R/pullRequests/{id}/statuses`: `state`, `context.name`, `targetUrl` |
 | the end of the log of a red job | `GET R/actions/jobs/{job_id}/logs`: a 302 to another origin, valid a minute | `GET R/actions/jobs/{job_id}/logs`: `text/plain` | `GET build/builds/{buildId}/timeline`: the record `failed` and its `log.id`; `GET build/builds/{buildId}/logs`: `lineCount`; then `GET build/builds/{buildId}/logs/{logId}?startLine=&endLine=` |
 | which checks are required | GraphQL `baseRef.branchProtectionRule.requiredStatusCheckContexts`, and the rules of its rulesets; `isRequired(pullRequestNumber:)` of `CheckRun` and of `StatusContext` | `enable_status_check` and `status_check_contexts`, patterns, of `GET R/branch_protections` | `configuration.isBlocking` of each policy evaluation |
 | the threads, and whether each is resolved | GraphQL `PullRequest.reviewThreads`: `id`, `isResolved`, `comments` (`author`, `body`) | no thread: `GET R/pulls/{index}/reviews`, then `GET R/pulls/{index}/reviews/{id}/comments`: `path`, `position`, `resolver`, `user`, `body` | `GET R/pullRequests/{id}/threads`: `id`, `status`, open while `active` or `pending`, `comments` (`author`, `content`, `commentType`) |
 | an answer in a thread | GraphQL `addPullRequestReviewThreadReply`: `pullRequestReviewThreadId`, `body` | `POST R/pulls/{index}/reviews/{id}/comments`, in the review of its first comment: `path`, `new_position`, `body` | `POST R/pullRequests/{id}/threads/{threadId}/comments`: `content`, `parentCommentId` |
 | resolve a thread | GraphQL `resolveReviewThread`: `threadId` | none | `PATCH R/pullRequests/{id}/threads/{threadId}`: `status` `fixed` |
-| a review that asks for changes | GraphQL `PullRequest.reviews`: `state` `CHANGES_REQUESTED`, `commit`, `body`; a comment on the pull request: `POST R/issues/{number}/comments` | `GET R/pulls/{index}/reviews`: `state` `REQUEST_CHANGES`, `commit_id`, `body`, `stale`; a comment: `POST R/issues/{index}/comments`, and flow's own, marked: `GET R/issues/{index}/comments` | `GET R/pullRequests/{id}/reviewers`: `vote` -5, waiting for the author, or -10, rejected, with no commit; a comment: `POST R/pullRequests/{id}/threads`, with no `threadContext` |
+| a review that asks for changes | GraphQL `PullRequest.reviews`: `state` `CHANGES_REQUESTED`, `commit`, `body`, and flow's own comments, marked, `PullRequest.comments` (`body`), in the same query; a comment on the pull request: `POST R/issues/{number}/comments` | `GET R/pulls/{index}/reviews`: `state` `REQUEST_CHANGES`, `commit_id`, `body`, `stale`; a comment: `POST R/issues/{index}/comments`, and flow's own, marked: `GET R/issues/{index}/comments` | `GET R/pullRequests/{id}/reviewers`: `vote` -5, waiting for the author, or -10, rejected, with no commit; a comment: `POST R/pullRequests/{id}/threads`, with no `threadContext` and `status` `closed` |
 | what the forge still asks before the merge | GraphQL `PullRequest.mergeStateStatus`, as `BLOCKED` or `BEHIND`, and `reviewDecision`, as `REVIEW_REQUIRED` or `CHANGES_REQUESTED` | `mergeable` of the pull request; `required_approvals` and `block_on_rejected_reviews` of `GET R/branch_protections`, against the reviews `official` | `mergeStatus` of the pull request; the policy evaluations whose `status` is not `approved` |
 | the review of a bot, not given on the head | GraphQL `PullRequest.reviewRequests`, whose `requestedReviewer` may be a `Bot`; `GET R/pulls/{number}/reviews`: `user`, `commit_id` | `requested_reviewers` of the pull request; `GET R/pulls/{index}/reviews`: `user`, `commit_id`, `stale` | none |
-| an issue, and its close | `#12`, `owner/name#12`; closed by a keyword, as `Closes #12`, at the merge into the default branch | the same, at the merge | a work item `#12`, linked when the description names it; closed at the merge by `completionOptions.transitionWorkItems`, which flow sets |
 | the token | `Authorization: Bearer <token>`, with `X-GitHub-Api-Version` and a `User-Agent` | `Authorization: token <token>` | `Authorization: Basic`, with an empty user and the token |
 | pages | `Link`, `per_page` 100 at most; GraphQL `first` 100 at most, `pageInfo.endCursor` | `Link` and `X-Total-Count`, `page` and `limit` | `$top` and `$skip`; `continuationToken` for the builds |
 | rate limit | `x-ratelimit-remaining` and `x-ratelimit-reset`, a 403 or a 429, `retry-after`; GraphQL in points, its error in a 200 | none in its docs | a 429 with `Retry-After`; a request delayed is a 200 with `Retry-After` and `X-RateLimit-Reset` |
@@ -586,7 +585,7 @@ Where a forge lacks something:
   a policy that expires when the base moves is pending again, and flow waits for it as for any check.
 - **A status of an outside CI has no log**, on any forge: its blocker gives its link.
 - **A title or a description longer than the forge takes is cut to it**, the description with a last line that says so.
-- **A vote of Azure DevOps has no commit**: its blocker is named by its reviewer and the commit that flow last pushed,
+- **A vote of Azure DevOps has no commit**: its blocker is named by its reviewer and the head that the look gives,
   so a vote of -5 or -10 after a new push is a new blocker. It is a blocker until the reviewer changes it, flow
   answers it, or a push resets it, where a policy of the branch says so.
 - **GitHub gives the log of a job at another origin**, which quoll follows with no credential.
@@ -605,9 +604,9 @@ Forgejo a scheme of flow's own.
 Still to try, as the docs leave it open:
 
 - **Azure DevOps, all of it**, as flow has no account there: the name of a repository in place of its id, which only
-  `GET git/repositories/{name}` says it takes; the two forms of `artifactId` that the docs give; the build of a
-  policy, which a policy evaluation names only in its `context`; a work item closed by `transitionWorkItems`; the
-  remotes of `<organization>.visualstudio.com` and of `https://<organization>@dev.azure.com`; the settings of
+  `GET git/repositories/{name}` says it takes; the two forms of `artifactId` that the docs give; the build of a policy,
+  which a policy evaluation names only in its `context`; a thread that flow opens to answer a review created `closed`;
+  the remotes of `<organization>.visualstudio.com` and of `https://<organization>@dev.azure.com`; the settings of
   `dev.azure.com` for `ssh.dev.azure.com`; a vote named by its reviewer and the last push; and the id that Orca gives
   its repositories.
 - **GitHub**: the `databaseId` of a check run as the id of its job; the rules of a branch, and the review that a bot
@@ -636,24 +635,28 @@ next = [
 
 - **Its text is filled as a prompt**, with the same names, `run` too, and no `report`. Its first line is the title of
   the pull request, and the rest its description. An empty title pauses the run.
-- **It does, in order**: the fetch and the push of "The forge"; `publish`; then it posts each `reply` of the reports
-  `done` or `nothing_to_do` since its last report; then it looks, again and again, until it has something to report.
-  While the run waits, the fetch of each round runs step 3 again when `origin/<branch>` moved, and the head that flow
-  waits for is then the one that it pushed.
-- **It reports its blockers once the required checks have ended** and no review asked of a bot is pending, and at
-  once for a conflict. A required check that is pending holds the report, with no limit; the wait for the review of a
-  bot ends 30 minutes after the push. A required check that has not reported an hour after the push is told to the user
-  once, with its name, and the run keeps waiting. Once the run is `ready`, it reports any blocker at once: a check
-  turned red, a conflict, a new thread, a new review that asks for changes. A report with no blocker comes at the
-  merge only. A pull request closed with no merge stops the run, as `runs_stop` does, and the user is told why.
+- **It does, in order**: the look at a pull request that `run.json` knows, and `publish` of `SourceControl`, of "The
+  forge"; `publish` of `Forge`; then it posts each `reply` of the reports `done` or `nothing_to_do` since its last
+  report; then it looks, again and again, until it has something to report. When a look still has a head that is not
+  the worktree's `HEAD` at the next round, someone pushed to the branch: flow calls `publish` of `SourceControl` again,
+  git refuses, and the agent takes the commit.
+- **It gets no notice of a send, nor the list of the tasks that it may ask**, as no agent reads them. A run sent to a
+  forge state starts its task at once, with no place.
+- **It reports its blockers once the required checks have ended** and no review asked of a bot is pending, and at once
+  for a blocker `on = branch` or a conflict. A required check that is pending holds the report, with no limit; the wait
+  for the review of a bot ends 30 minutes after the push. A required check that has not reported an hour after the push
+  is told to the user once, with its name, and the run keeps waiting. Once the run is `ready`, it reports any blocker at
+  once: a check turned red, a conflict that the forge says, a new thread, a new review that asks for changes. A report
+  with no blocker comes at the merge only. A pull request closed with no merge stops the run, as `runs_stop` does, and
+  the user is told why.
 - **It reports the required checks only** when the forge says which, and every check otherwise, as when it says that
-  none is: a red check that is not required would else send the run round for ever.
-- **flow writes its report**, `from: "flow"` in the journal, `done`. Its `head` is the commit pushed, the worktree's
-  `HEAD`, and its summary the link of the pull request first, or that none is open yet, then what it found, in a
-  sentence. It goes through the
-  same code as the report of an agent, which gives and checks the ids, and the memory has it as any report:
-  `last.<task>`, `all.<task>`, `report` and `previous`. A report that flow's own checks refuse pauses the run, with
-  why: it is a fault of flow, as no agent can mend it.
+  none is: a red check that is not required would else send the run round for ever. With no required check named,
+  every check on the head holds the report until it ends, as a required one does.
+- **flow writes its report**, `from: "flow"` in the journal, `done`. Its `head` is the worktree's `HEAD`, which
+  `publish` of `SourceControl` gave, and its summary the link of the pull request first, or that none is open yet, then
+  what it found, in a sentence. It goes through the same code as the report of an agent, which gives and checks the ids,
+  and the memory has it as any report: `last.<task>`, `all.<task>`, `report` and `previous`. A report that flow's own
+  checks refuse pauses the run, with why: it is a fault of flow, as no agent can mend it.
 - **Each comment that flow posts ends with a marker**, `<!-- flow <n>.<place> -->`, the `n` of the report of its reply
   and the place of the reply in it, which the pages of GitHub and Forgejo do not show: on Azure DevOps, still to try. A
   thread whose last comment has a marker of flow is no blocker. flow does not post a reply whose marker is already in
@@ -676,16 +679,15 @@ either, as no agent is there. It has one of two statuses of its own:
   refused, as no agent is there. `runs_restart` with a state and `runs_stop` work as for any run.
 - **When the task reports and the next task has an agent**, the run goes to the queue, at the place of its order, as
   a run sent to a state does.
-- **flow looks every minute while `waiting`, and every 10 minutes while `ready`**, with one `git fetch` for each
-  repository at each round.
+- **flow looks every minute while `waiting`, and every 10 minutes while `ready`**.
 - **A restart of flow keeps the wait**: `run.json` has the status, and the number and the link of the pull request.
   The forge task runs again from its top, as each of its steps can be done twice.
 
 | What happens | What flow does |
 | --- | --- |
-| the base moves, with no conflict | on a forge that is `strict`, with the branch behind: only the oldest `ready` run of the repository is rebased and pushed, and is `waiting` again, while the others wait for it. On one that is not: nothing is pushed, and git looks for a conflict at each round |
+| the base moves, with no conflict | on a forge that is `strict`, with the branch behind: only the oldest `ready` run of the repository has `publish` of `SourceControl` called again, and is `waiting` again, while the others wait for it. On one that is not: nothing is pushed, and the forge says a conflict at each look |
 | a check turns red, a conflict, a new thread, a new review that asks for changes | the task reports its blockers, and the guards send the run to who fixes |
-| someone pushes commits to the branch | the task takes them, and waits for the checks again |
+| someone pushes commits to the branch | git refuses the next push, and the task reports a blocker `on = branch`: the agent takes them |
 | the user merges the pull request | the task reports no blocker, the guards take the run on, and once it has ended, it is cleaned on its own, with no force |
 | the user closes it with no merge | the run stops, and says so |
 
@@ -697,7 +699,7 @@ pull requests `ready` on GitHub take about 60 calls an hour, of the 5000 of a to
 - **flow asks the forge, at each look**, as it needs no address that the forge can reach: flow listens on this
   machine only.
 - **Only the oldest `ready` run of a repository is brought up to date**, as each merge makes the CI of the others run
-  again: git still finds their conflicts.
+  again: the forge still says their conflicts.
 - **A merged run is cleaned on its own once it has ended**, not while a state after its forge task has work to do, as
   nothing is left to do then: a change in no commit keeps its worktree, as
   `runs_clean` does. A closed one waits for `runs_clean`.
@@ -722,19 +724,19 @@ and a third one if they want:
 
 Its repository is a path, `owner/name`, or `organization/project/name` on Azure DevOps, which names the one project of
 Orca that has it. When two forges have it, its host comes first, as `github.com/owner/name` or
-`forge.example.com/owner/name`: see "The agents". Each run keeps, from its start, the id of the project of
-Orca that it names, and `run.earlier` compares runs by it, so it finds those written with their host or without it: a
-run kept with none is compared by its text. The name of the run takes
-its last segment, as `flow-12` for the subject `#12` of `owner/flow`. An issue is `#12`, or `owner/name#12` in another
-repository. On Azure DevOps, a work item is `#12` alone: its number is unique in the organization, so it needs no
-repository.
+`forge.example.com/owner/name`: see "The agents". Each run keeps, from its start, the id of the project of Orca that it
+names, and `run.earlier` compares runs by it, so it finds those written with their host or without it: a run kept with
+none is compared by its text. The name of the run takes its last segment, as `flow-12` for the subject `#12` of
+`owner/flow`. The tickets come from elsewhere, not from the forge, and may be of another product, as Jira with Azure
+DevOps: a text of the workflow in the description, such as `Closes #12` or `PROJ-12`, links the pull request to its
+ticket, and flow passes it as it is.
 
 It has a folder of its own:
 
 | In the folder | What it is |
 | --- | --- |
 | `journal.jsonl` | the journal |
-| `run.json` | what flow needs to go on after a stop: the state, its agents, the last report that it acted on, since when the run is in its status, the id of the project of Orca of its repository, and, for its forge task, the number and the link of its pull request and `pushed`, the commit that flow last pushed |
+| `run.json` | what flow needs to go on after a stop: the state, its agents, the last report that it acted on, since when the run is in its status, the id of the project of Orca of its repository, and, for its forge task, the number and the link of its pull request |
 | `prompts/`, `systems/` | what each agent was given |
 | `scratch/` | a folder for each task, for what its agent writes out of the worktree |
 
@@ -1108,13 +1110,15 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   that no step of it led there, and what is above is what the run holds so far, then their words, or that they said
   none. flow adds it to each prompt of the task until it is over, as when its agent is started again. When flow stops
   between that entry and the run at its state, it puts the run there at its next start: paused, as its agent may have
-  been stopped, in the queue after its end, or ended at a state that ends the run.
+  been stopped, in the queue after its end, or ended at a state that ends the run. A forge task is told nothing, as no
+  agent reads it.
 - **A run at work, asking or paused has its agent stopped first**, as `runs_stop` does: when one cannot be stopped, the
   run is paused at its state, and nothing is written. An agent that keeps its conversation stays, as when the run leaves a
   state, unless it was on the task with no report: its process is then stopped, and a new one goes on with its
   conversation.
 - **A run that ended goes back to the queue**, at the place that it had in its order: before the runs put there after
-  it, so a run sent back in the morning does not wait for the work of the day. It works once it has a place. flow reads its
+  it, so a run sent back in the morning does not wait for the work of the day. It works once it has a place. A run sent
+  to a forge state takes none: its task starts at once. flow reads its
   workflow again, as for any run put in the queue, and the run goes on in the worktree that stayed, so in its pull
   request. A worktree of the maintainer was never removed: the run takes it back, unless another run has it now.
 - **A worktree that is gone, as removed by hand, is not made again**, as it would not have the work of the run. flow
