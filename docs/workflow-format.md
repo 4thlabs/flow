@@ -555,7 +555,10 @@ flow looks at the pull request every minute, and every 5 minutes once it is read
 
 flow reads no comment, no thread and no review, answers none, and waits for no bot. The user reads them, and sends the
 run back with their words when they want. A workflow that wants an agent on them has one. So nobody from outside gives
-work to an agent. flow knows nothing of the tickets either.
+work to an agent. flow knows nothing of the issues either.
+
+The merge that flow sees ends the task, and frees no ticket: the user says it with `runs_merged`, once the run is over,
+as for any other run. See "The tickets".
 
 The engine reaches git through the trait `SourceControl`, and the forge through the trait `Forge`, and names neither.
 `Git` is the one source control, and GitHub the one forge. The host of the remote `origin` says which forge it is, and
@@ -866,7 +869,8 @@ order in which they start, those of the queue too.
   comes after it waits again. It is also the way back from a merge said by mistake, for a run that ended. A new
   run that takes the name of an old one is not merged either.
 - **The oldest starts first until the user moves a ticket**, with `place`: before another one, or last. flow then keeps
-  the order, a new ticket goes last, and a run that goes back to the queue after its end has the place that it had.
+  the order, a new ticket goes last, and a run that goes back to the queue, after its end or after its pull request, has
+  the place that it had.
 - **A change comes before the start of the ticket, or after it**: the run starts with all of the change, or the change is
   refused, as the run is started, and nothing changes. It never starts with a part of it.
 - **The workflow of a ticket is read when it is written, when a change gives its `run`, and when the user lets it start

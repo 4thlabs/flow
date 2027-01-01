@@ -895,9 +895,9 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     }
 
     /// Keeps that the work of the run `name` is merged, and wakes the queue for the tickets that waited for it alone,
-    /// whose names it gives. The one place that says so: the user does by [`Runs::merged`], and the merge that flow will
-    /// see by itself (#135) says it here too. Its caller has seen that the run is over since it holds `queuing`: one that
-    /// went on meanwhile would count as merged.
+    /// whose names it gives. The one place that says so, for the user alone, by [`Runs::merged`]: the merge that flow sees
+    /// by itself ends the task of a run, and frees no ticket. Its caller has seen that the run is over since it holds
+    /// `queuing`: one that went on meanwhile would count as merged.
     async fn mark_merged(
         &self,
         queuing: &Queuing<'_>,

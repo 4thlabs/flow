@@ -113,10 +113,11 @@ quoll::api! {
         /// the tickets. To change one thing of `run`, send the whole `run` that `runs_tickets` gives, with that thing
         /// changed. A run that is started is refused, and nothing changes. To take a ticket away, use `runs_clean`.
         PATCH "/tickets/{ticket}" => change_ticket(ticket: String, change: TicketChange) -> Ticket;
-        /// Says that the work of a run is merged, once the user says that it is: flow does not look by itself. The run
-        /// ended or was stopped, and it is the same before or after its clean: give the name that the tickets have in
-        /// `after`, which is the one that the run had. Gives the names of the tickets that go in the queue by it. When it
-        /// was said by mistake of a run that ended, `runs_restart` with a state takes it back, as the run then goes on.
+        /// Says that the work of a run is merged, once the user says that it is: flow never says it by itself, not
+        /// even when it saw the merge of the pull request that it opened. The run ended or was stopped, and it is the
+        /// same before or after its clean: give the name that the tickets have in `after`, which is the one that the run
+        /// had. Gives the names of the tickets that go in the queue by it. When it was said by mistake of a run that
+        /// ended, `runs_restart` with a state takes it back, as the run then goes on.
         POST "/runs/{run}/merged" => merged(run: String) -> Vec<String>;
         /// What the branch of a run changes against main, read from git in its worktree, for the UI: no tool. A run
         /// with no worktree, or whose worktree is gone, and a repository with no main, are refused.

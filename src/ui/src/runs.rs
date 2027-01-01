@@ -314,7 +314,7 @@ const FOLD: usize = 600;
 const FOLD_LINES: usize = 8;
 
 /// Who an entry of a journal is from, as the story says it: `You` for the user's words, else the agent, as flow names
-/// it.
+/// it, or `flow` for the report of a task that no agent does.
 pub(crate) fn who(from: &str) -> &str {
     match from {
         USER => "You",
@@ -362,8 +362,8 @@ pub(crate) fn said(what: &What) -> (String, &str) {
     }
 }
 
-/// Whether the text of an entry is Markdown: the summary of an agent's report is. The user's words and flow's own are
-/// shown as they were written, each line on its own, as an answer puts each question on a line of its own.
+/// Whether the text of an entry is Markdown: the summary of a report is, of an agent or of flow. The user's words and
+/// why a conversation was lost are shown as they were written, each line on its own, as an answer puts each question on a line of its own.
 pub(crate) fn in_markdown(what: &What) -> bool {
     matches!(what, What::Report { .. })
 }

@@ -6,6 +6,9 @@ use flow_core::{Forge, SourceControl};
 
 use super::*;
 
+#[path = "publish/tickets.rs"]
+mod tickets;
+
 /// A workflow that writes, publishes, and mends what is red.
 const PUBLISHES: &str = r#"
 description = "Writes, then publishes."
@@ -107,19 +110,19 @@ impl Outside {
         self.asked.notify_one();
     }
 
-    /// Waits until `call` was asked, and forgets what was asked up to it.
-    async fn hears(&self, call: &str) {
+    /// Waits until `call` was asked, and forgets what was asked up to it, which it gives.
+    async fn hears(&self, call: &str) -> Vec<String> {
         let heard = async {
             loop {
                 let found = {
                     let mut world = self.world.lock().expect("the world");
                     let at = world.calls.iter().position(|heard| heard == call);
 
-                    at.map(|at| drop(world.calls.drain(..=at)))
+                    at.map(|at| world.calls.drain(..=at).collect())
                 };
 
-                if found.is_some() {
-                    return;
+                if let Some(found) = found {
+                    return found;
                 }
 
                 self.asked.notified().await;
@@ -128,7 +131,7 @@ impl Outside {
 
         tokio::time::timeout(PATIENCE, heard)
             .await
-            .unwrap_or_else(|_| panic!("nobody asked {call}"));
+            .unwrap_or_else(|_| panic!("nobody asked {call}"))
     }
 }
 

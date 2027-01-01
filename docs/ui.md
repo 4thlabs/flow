@@ -265,10 +265,11 @@ it, and reads at once when the run is seen again.
 The tab `Story` shows the entries of the journal of the run, the newest first, each on a line of the story, a dot in
 `working` on a line in `line`.
 
-- **An entry**: who it is from, `You` for the user's words, else the agent as flow names it, and when, in `quiet`: its
-  hour, with its day when it is not today, and its year when it is not this year, in UTC, which it says, as nsh gives
-  the UI no local time. Under them, what it is: the task of a report and how it ended, or the agent that the user's
-  words went to, the state that a restart sent the run to, or a conversation lost.
+- **An entry**: who it is from, `You` for the user's words, `flow` for the report of a task that no agent does, else
+  the agent as flow names it, and when, in `quiet`: its hour, with its day when it is not today, and its year when it
+  is not this year, in UTC, which it says, as nsh gives the UI no local time. Under them, what it is: the task of a
+  report and how it ended, or the agent that the user's words went to, the state that a restart sent the run to, or a
+  conversation lost.
 - **Its text**: the summary of a report is Markdown, nsh-base's `text_view` in the look of `look.rs`, which loads
   nothing: an image is its alt text, and HTML shows as text. A press on a link of the web or of a mail, `http`, `https`
   or `mailto`, opens it outside the UI, and on any other does nothing. A `$` is a `$`, as an agent writes `$HOME` for a

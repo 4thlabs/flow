@@ -69,6 +69,40 @@ fn stop_asks_once_more_then_calls_flow() -> Result<(), String> {
     app.wait_for("role:button[Stop]")
 }
 
+/// It goes on with no agent: it stops, and is cleaned only once it is over.
+#[test]
+fn a_run_whose_pull_request_waits_says_so_and_stops() -> Result<(), String> {
+    let link = "https://example.com/a-rather-long-name-of-an-owner/and-of-a-repository/pull/123";
+    let ready = Status::Ready {
+        link: link.to_owned(),
+    };
+
+    for (status, says) in [
+        (Status::Waiting, "Waiting for its checks".to_owned()),
+        (ready, format!("Ready to be merged: {link}")),
+    ] {
+        let mut app = open(status, Feed::Live);
+
+        app.wait_for("role:button[Stop]")?;
+        assert!(!app.shows("Clean"));
+        assert!(!app.shows("Restart its task"));
+
+        // Whole in its row, and in its heading, with for how long.
+        app.wait_for(&format!("text:{says}"))?;
+
+        let texts = app.screen().texts();
+
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.starts_with(&format!("{says}, for "))),
+            "{texts:?}"
+        );
+    }
+
+    Ok(())
+}
+
 #[test]
 fn an_action_chosen_once_the_stream_is_lost_says_that_nothing_was_sent() -> Result<(), String> {
     let mut app = start(

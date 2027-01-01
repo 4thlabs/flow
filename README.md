@@ -174,10 +174,10 @@ It is:
 | `ended` | it went through its workflow, and waits for you, with no agent and no place, until you clean it. `runs_restart` with a state takes it again, in its worktree: its pull request goes on |
 | `stopped` | you stopped it |
 
-A **ticket** is a run that you write down before it starts. flow starts none until you say so, and you can change it until
-then: what it does, its order, and the runs that it comes after. A ticket that comes after another run starts once you
-say that the work of that run is merged: its end, a stop or a clean is not enough. If you send a merged run back to
-work, what comes after it and has not started waits again.
+A **ticket** is a run that you write down before it starts. flow starts none until you say so, and you can change it
+until then: what it does, its order, and the runs that it comes after. A ticket that comes after another run starts
+once you say that the work of that run is merged: its end, a stop or a clean is not enough, nor a merge that flow saw
+itself. If you send a merged run back to work, what comes after it and has not started waits again.
 
 When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile
 could not report it: flow then asks it for its report. When the machine restarts, the agents stop too: start flow, join it,
