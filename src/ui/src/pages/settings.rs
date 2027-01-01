@@ -3,7 +3,7 @@
 use flow_api::Runs as _;
 use nsh_core::prelude::*;
 
-use crate::act::Caller;
+use crate::act::{Caller, Sending};
 use crate::store::{self, Feed};
 use crate::theme::colour;
 use crate::{address, look, token};
@@ -48,7 +48,8 @@ const MOST: u32 = 16;
 /// flow's is another. The field stays, and only the button comes and goes. A key or a step of its buttons changes the
 /// count chosen, which is sent once it is given: on Return, as the field is left, or at once on a step made without the
 /// focus, as the buttons never take it. While the field does not have the focus, the count chosen follows the one that
-/// the stream brings. They take nothing while the stream is not live, or before flow has answered.
+/// the stream brings, and takes it again when flow refuses a call; a field left with nothing to send takes it too.
+/// They take nothing while the stream is not live, or before flow has answered.
 fn parallel() -> View {
     let caller = use_context::<Caller>();
     let closed = {
@@ -56,35 +57,50 @@ fn parallel() -> View {
 
         move || !has_caller || store::feed() != Feed::Live
     };
+    // Where the last call of the setting is.
+    let sending = signal(Sending::Not);
     let set = move |count: Option<u32>| {
         if let Some(caller) = &caller {
-            caller.call(move |api| async move { api.runs().set_parallel(count).await });
+            caller.call(sending, move |api| async move {
+                api.runs().set_parallel(count).await
+            });
         }
     };
-    // The count chosen, whether it is not sent yet, and whether the field has the focus: a change without it is a step
-    // of a button.
+    // The count chosen, whether it is not sent yet, whether the field has the focus, as a change without it is a step of
+    // a button, and whether a count was sent while it had it.
     let chosen = signal(None::<f64>);
     let changed = stored(false);
     let focused = stored(false);
+    let sent = stored(false);
+    let flows = move || store::parallel().map(|parallel| f64::from(parallel.count));
+    // Sends the count chosen, when it changed and is a whole count: whether it did.
     let send = {
         let set = set.clone();
 
         move || {
-            if !changed.replace(false) {
-                return;
+            let count = chosen.get_untracked().and_then(whole);
+
+            if !changed.replace(false) || count.is_none() {
+                return false;
             }
 
-            if let Some(count) = chosen.get_untracked().and_then(whole) {
-                set(Some(count));
-            }
+            set(count);
+            sent.replace(true);
+            true
         }
     };
 
     effect(move || {
-        let count = store::parallel().map(|parallel| f64::from(parallel.count));
+        let count = flows();
 
         if !focused.get() {
             chosen.set(count);
+        }
+    });
+    // A refused call: the field shows flow's count again.
+    effect(move || {
+        if sending.get() == Sending::Not && !focused.get() {
+            chosen.set(untracked(flows));
         }
     });
 
@@ -99,6 +115,7 @@ fn parallel() -> View {
             .accessibility_label("Runs at once")
             .on_focus(move |_: &()| {
                 focused.replace(true);
+                sent.replace(false);
             })
             .on_change(move |value: &Option<f64>| {
                 chosen.set(*value);
@@ -110,11 +127,13 @@ fn parallel() -> View {
             })
             .on_blur(move |_: &()| {
                 focused.replace(false);
-                left();
 
-                // A field left with no count in it shows flow's again.
-                if chosen.get_untracked().and_then(whole).is_none() {
-                    chosen.set(store::parallel().map(|parallel| f64::from(parallel.count)));
+                // With nothing to send, the field shows flow's count, which may have changed while it had the focus:
+                // unless it shows a count sent with it, which the stream brings, or the refusal takes back.
+                let kept = left() || (sent.get() && sending.get_untracked() != Sending::Not);
+
+                if !kept {
+                    chosen.set(flows());
                 }
             })
             .on_submit(move |value: &Option<f64>| {

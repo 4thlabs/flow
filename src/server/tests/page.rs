@@ -357,6 +357,37 @@ fn a_step_made_while_the_field_has_the_focus_is_sent_on_return() -> Result<(), S
     Ok(())
 }
 
+#[test]
+fn a_field_left_with_nothing_to_send_shows_the_count_that_flow_took_meanwhile() -> Result<(), String>
+{
+    let served = Served::start();
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("role:tab[Settings]")?;
+    page.wait_for("text:Back to 1")?;
+    // Typing nothing gives the field the focus.
+    page.type_text("role:spinbutton[Runs at once]", "")?;
+    // flow takes its default from elsewhere while the field has the focus: the way back goes, and the field keeps 0.
+    served
+        .runtime
+        .block_on(async { served.ui.runs().set_parallel(None).await })
+        .map_err(|error| error.to_string())?;
+    page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
+
+    assert_eq!(
+        page.screen().input_text("role:spinbutton[Runs at once]")?,
+        Some("0")
+    );
+
+    // Tab leaves the field with no edit.
+    page.press_key("tab")?;
+    page.wait_until("the count of flow", WAIT, |screen| {
+        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
+    })
+}
+
 /// The count of runs at once of `served`, as flow says it.
 fn count(served: &Served) -> Result<u32, String> {
     served

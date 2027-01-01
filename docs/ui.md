@@ -134,12 +134,14 @@ which fills the height and scrolls on its own.
   count being chosen, a signal of the view, and stays while the store changes: only the button that follows comes and
   goes. The field is controlled, so a key or a step of its buttons `−` and `+` reports a count that the view writes, and
   the field shows it. While the field does not have the focus, the count chosen follows the count of the places,
-  `store::parallel().count`, that the stream brings; a field left with no count in it shows that one again. The count
-  chosen is sent with `set_parallel` once it is given, a whole number: on Return, as the field is left, or at once on a
-  step made without the focus, as the buttons never take it; never on each key. While flow's count is not the one of the
-  settings, a button `Back to <default>` calls `set_parallel` with none. Both take nothing while the stream is not live;
-  before flow answers, the count says it is known once the stream is live. The answer of a call changes nothing that is
-  shown: the stream does, as it reads the places again. `The token` says that the page keeps it, and a button
+  `store::parallel().count`, that the stream brings, and takes it again when flow refuses a call: `act.rs` gives the
+  view where its call is, `Sending`. A field left with nothing to send takes it too, as it may have changed while the
+  field had the focus, unless the field shows a count sent with it, which the stream brings. The count chosen is sent
+  with `set_parallel` once it is given, a whole number: on Return, as the field is left, or at once on a step made
+  without the focus, as the buttons never take it; never on each key. While flow's count is not the one of the settings,
+  a button `Back to <default>` calls `set_parallel` with none. Both take nothing while the stream is not live; before
+  flow answers, the count says it is known once the stream is live. A count that flow takes shows when the stream reads the
+  places again, not from the answer of the call. `The token` says that the page keeps it, and a button
   `Forget the token` forgets it from nsh's storage, so that the page asks for it again. A window launched with its
   client has no token of its own, and shows no `The token`.
 - **A refusal of flow**, when a call of the user fails, shows in nsh's `toast_stack`, at the bottom right, as flow says

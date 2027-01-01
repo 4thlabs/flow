@@ -11,6 +11,18 @@ use nsh_core::prelude::*;
 
 use crate::live;
 
+/// Where the call of an action is: the view's own, until the stream moves the run.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum Sending {
+    /// Not sent yet, or refused.
+    #[default]
+    Not,
+    /// On its way to flow.
+    Going,
+    /// flow took it.
+    Sent,
+}
+
 /// What a part calls flow with: the client, and the owner of the shell that the root shows once flow has answered,
 /// which its calls run under. The root provides it: a part takes it with `use_context::<Caller>()`, none before flow
 /// has answered.
@@ -40,19 +52,37 @@ impl Caller {
         &self.api
     }
 
-    /// Calls flow with `call`. A refusal is said; an answer changes nothing here, as the stream brings what it did.
-    pub(crate) fn call<T, F>(&self, call: impl FnOnce(ApiClient) -> F + 'static)
-    where
+    /// Calls flow with `call`: `sending` follows it, `Going` from the press, then `Sent` once flow takes it, or `Not`
+    /// again when it refuses. A refusal is said; an answer changes nothing here, as the stream brings what it did.
+    /// Nothing while a call is on its way already.
+    pub(crate) fn call<T, F>(
+        &self,
+        sending: Signal<Sending>,
+        call: impl FnOnce(ApiClient) -> F + 'static,
+    ) where
         T: 'static,
         F: Future<Output = Result<T, quoll::Error>> + 'static,
     {
+        if sending.get_untracked() == Sending::Going {
+            return;
+        }
+
         let api = self.api.clone();
 
+        // Going at once, before the task: a second press that comes first finds it on its way.
+        sending.set(Sending::Going);
         self.owner.run(move || {
             spawn(async move {
-                if let Err(error) = call(api).await {
-                    live::refusal(&error);
-                }
+                let now = match call(api).await {
+                    Ok(_) => Sending::Sent,
+                    Err(error) => {
+                        live::refusal(&error);
+                        Sending::Not
+                    }
+                };
+
+                // The part may be gone: what it shows goes with it.
+                sending.try_set(now);
             })
         });
     }

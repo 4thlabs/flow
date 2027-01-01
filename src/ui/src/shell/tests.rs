@@ -1131,3 +1131,24 @@ fn each_entry_of_the_menu_draws_its_icon() -> Result<(), String> {
     assert_eq!(app.screen().count("id:icon")?, 3);
     Ok(())
 }
+
+#[test]
+fn a_count_that_flow_refuses_gives_way_to_the_count_of_flow() -> Result<(), String> {
+    let mut app = settings(
+        WIDE,
+        Parallel {
+            count: 3,
+            default: 2,
+        },
+    )?;
+
+    // A step made without the focus is sent at once, and nothing answers the client of the scene.
+    app.press("text:+")?;
+    app.wait_for("role:button[Dismiss]")?;
+    app.wait_until("the count of flow", WAIT, |screen| {
+        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("3"))
+    })?;
+
+    // The toast says why.
+    app.wait_for("text:the call `runs_set_parallel` got no response")
+}
