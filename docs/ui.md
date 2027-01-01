@@ -358,16 +358,19 @@ The tests run the UI on nsh's headless engine, with no window and no browser:
 cargo test -p flow-ui
 ```
 
-`scene::Scene` provides flow's theme, gives the store made-up runs, the places and where the stream is, then draws the
-shell. Given changes of the runs, it draws a button `Change the runs` too, which gives them to the store as the stream
-would, the next one at each press. Given a workflow `alone`, it draws its map in place of the shell. Given `fonts`, it
-draws a button `Register the fonts`, which registers the fonts of the UI as the app does at its start. The made-up
-workflows are `scene::workflow`, which the made-up runs follow, and `scene::row`, states in a row. Its client calls a
-made-up flow of the workflows that the test gives it to list, served in the process with no port, which can refuse the
-first call, else an address where nothing answers. `scene::start` mounts it in a page of a browser, as high as the
+`scene::Scene` provides flow's theme, gives the store made-up runs, their workflows, the places and where the stream is,
+then draws the shell. Given changes of the runs, `then`, it draws a button `Change the runs` too, which gives them to
+the store as the stream would, the next one at each press. Given `cuts`, it draws a button `Change the stream`, which
+never takes the focus, and cuts the stream at one press and gives it back at the next. Given a workflow `alone`, it
+draws its map in place of the shell. Given `fonts`, it draws a button `Register the fonts`, which registers the fonts of
+the UI as the app does at its start. The made-up workflows are `scene::workflow`, which the made-up runs follow, and
+`scene::row`, states in a row. Given the workflows `listed`, its client calls a made-up flow that lists them, served in
+the process with no port, where any other route is not found, and which refuses a call whose turn in `refuses` is
+`true`, and lists them at the others and past the last. Else it calls `address`, by default one where nothing answers,
+so that a call fails as when flow cannot be reached. `scene::start` mounts it in a page of a browser, as high as the
 mock-up, 960, and as wide as the test says: 1440 for the mock-up, 480 for a phone. The test presses, types and reads
-what is on the screen. Every made-up run comes from the one function
-`scene::run`. `tests/app.rs` mounts the root itself, with no flow to call.
+what is on the screen. Every made-up run comes from the one function `scene::run`. `tests/app.rs` mounts the root
+itself, with no flow to call.
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
 runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440
