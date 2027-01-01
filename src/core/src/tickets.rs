@@ -1,13 +1,28 @@
 //! What flow knows of the tickets, the runs that are not started yet, beyond each run: which are still to sort, what
-//! each one waits for, and the runs whose work is merged.
+//! each one waits for, their order, and the runs whose work is merged.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
+use std::time::SystemTime;
 
+use flow_api::Place;
 use serde::{Deserialize, Serialize};
 
-use crate::run::{RunError, in_file, replace};
+use crate::run::{Opening, RunError, in_file, replace};
+
+/// What the user changes of a ticket. What is `None` stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TicketEdit {
+    /// What the run works on.
+    pub opening: Option<Opening>,
+    /// Whether it is to sort: `false` lets it start.
+    pub to_sort: Option<bool>,
+    /// The names of all the runs whose work must be merged before it starts.
+    pub after: Option<Vec<String>>,
+    /// Its place in the order.
+    pub place: Option<Place>,
+}
 
 /// The tickets, by the name of their run. It looks at no run: [`crate::Runs`] gives it names that it knows.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -21,6 +36,10 @@ pub(crate) struct Tickets {
     /// The runs whose work is merged. A name stays once its run is cleaned, as a ticket may still name it.
     #[serde(default)]
     merged: BTreeSet<String>,
+    /// The runs of the list in the order of the user, started or not, as one that ended may go back to the queue. Empty
+    /// until the user moves a ticket, and a run made later is not in it.
+    #[serde(default)]
+    order: Vec<String>,
     /// How many times they were written since flow started: who read them sees whether they changed since.
     #[serde(skip)]
     writes: u64,
@@ -67,6 +86,14 @@ impl Tickets {
     pub(crate) fn add(&mut self, name: &str, after: &[String]) -> Result<(), RunError> {
         self.to_sort.insert(name.to_owned());
         self.set_after(name, after)
+    }
+
+    /// Has the ticket `name` be to sort, or lets it start.
+    pub(crate) fn set_to_sort(&mut self, name: &str, to_sort: bool) {
+        match to_sort {
+            true => self.to_sort.insert(name.to_owned()),
+            false => self.to_sort.remove(name),
+        };
     }
 
     /// Has the ticket `name` wait for the runs `after`, each one named once, in place of those before.
@@ -155,6 +182,27 @@ impl Tickets {
         !self.is_to_sort(name) && self.waits_for(name).is_empty()
     }
 
+    /// What sorts the run `name`, put in the queue at `queued`, among the others: those that the user ordered go first, in
+    /// that order, then the oldest.
+    pub(crate) fn rank(&self, name: &str, queued: SystemTime) -> (usize, SystemTime) {
+        let ordered = self.order.iter().position(|ordered| ordered == name);
+
+        (ordered.unwrap_or(usize::MAX), queued)
+    }
+
+    /// Puts the ticket `name` at `place` among `runs`, every run of the list in its order of now: the others keep it.
+    pub(crate) fn put(&mut self, name: &str, place: &Place, mut runs: Vec<String>) {
+        runs.retain(|run| run != name);
+
+        let at = match place {
+            Place::Before(other) => runs.iter().position(|run| run == other),
+            Place::Last => None,
+        };
+
+        runs.insert(at.unwrap_or(runs.len()), name.to_owned());
+        self.order = runs;
+    }
+
     /// Keeps that the work of the run `name` is merged. Gives the names that become free by it.
     pub(crate) fn merge(&mut self, name: &str) -> Vec<String> {
         let held = self.after.keys().filter(|name| !self.is_free(name));
@@ -168,12 +216,14 @@ impl Tickets {
     pub(crate) fn forget(&mut self, name: &str) {
         self.to_sort.remove(name);
         self.after.remove(name);
+        self.order.retain(|ordered| ordered != name);
     }
 
     /// Forgets each ticket that `is_there` does not find.
     pub(crate) fn forget_gone(&mut self, is_there: impl Fn(&str) -> bool) {
         self.to_sort.retain(|name| is_there(name));
         self.after.retain(|name, _| is_there(name));
+        self.order.retain(|name| is_there(name));
     }
 }
 
@@ -277,6 +327,30 @@ mod tests {
         tickets.forget_gone(|name| name == "d");
         assert!(tickets.is_free("c"));
         assert_eq!(tickets.after("d"), ["a"]);
+    }
+
+    #[test]
+    fn the_order_of_the_user_goes_before_the_age() {
+        let queued = |age: u64| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(age);
+        let order = |tickets: &Tickets| {
+            let mut runs = [("a", 1), ("b", 2), ("c", 3), ("d", 4)];
+
+            runs.sort_by_key(|(name, age)| tickets.rank(name, queued(*age)));
+            runs.map(|(name, _)| name)
+        };
+        let mut tickets = Tickets::default();
+
+        assert_eq!(order(&tickets), ["a", "b", "c", "d"]);
+
+        // `d` is made after the move.
+        tickets.put("c", &Place::Before("a".to_owned()), names(&["a", "b", "c"]));
+        assert_eq!(order(&tickets), ["c", "a", "b", "d"]);
+        tickets.put("c", &Place::Last, names(&["c", "a", "b", "d"]));
+        assert_eq!(order(&tickets), ["a", "b", "d", "c"]);
+
+        tickets.forget("b");
+        tickets.forget_gone(|name| name != "a");
+        assert_eq!(tickets.order, ["d", "c"]);
     }
 
     #[tokio::test]

@@ -1,4 +1,4 @@
-//! What the user sees of a run that is not started yet.
+//! What the user sees and changes of a run that is not started yet.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -18,4 +18,35 @@ pub struct Ticket {
     pub after: Vec<String>,
     /// Those of `after` whose work is not merged yet. With none, and once it is no longer to sort, it is in the queue.
     pub waits_for: Vec<String>,
+}
+
+/// What to change of a ticket. What is left out stays as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TicketChange {
+    /// The whole run to start, in place of what it was: take the `run` of the ticket, and change what you want in it. The
+    /// ticket keeps its name, even with another subject.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run: Option<NewRun>,
+    /// `false` lets it start, as soon as it waits for nothing and has a place: only when the user says to. `true` takes
+    /// it back to sort, and flow does not start it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to_sort: Option<bool>,
+    /// The names of all the runs, started or not, whose work must be merged before it starts, in place of those before:
+    /// `[]` for none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<Vec<String>>,
+    /// Its new place in the order: the first ticket that may start does so first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+}
+
+/// A place in the order of the tickets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// Just before another ticket, of this name.
+    Before(String),
+    /// After all the others.
+    Last,
 }

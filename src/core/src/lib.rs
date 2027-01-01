@@ -29,4 +29,5 @@ pub use run::Run;
 pub use runner::Runner;
 pub use runs::{Failure, Held, Runs};
 pub use subject::{Brief, OpeningError, Subject, Title};
+pub use tickets::TicketEdit;
 pub use workflow::{Prompt, Workflow};

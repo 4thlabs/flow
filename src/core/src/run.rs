@@ -5,6 +5,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Write};
+use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Instant, SystemTime};
@@ -90,8 +91,10 @@ pub(crate) struct Talks {
 #[derive(Debug)]
 pub(crate) struct Shown {
     pub(crate) detail: RunDetail,
-    /// When it was put in the queue, and the run as it was given, while it is a ticket, as [`Run::is_ticket`] says.
-    pub(crate) ticket: Option<(SystemTime, NewRun)>,
+    /// When it was put in the queue.
+    pub(crate) queued: SystemTime,
+    /// The run as it was given, while it is a ticket, as [`Run::is_ticket`] says.
+    pub(crate) ticket: Option<NewRun>,
 }
 
 /// What a run works on.
@@ -251,8 +254,8 @@ struct Kept<S> {
     /// have left an agent that flow does not know: it is found and stopped before any other start or stop.
     #[serde(default)]
     starting: Option<Starting>,
-    /// The names of the earlier runs of its repository and subject, oldest first, as the prompts read them. A run kept
-    /// before flow gave them has none.
+    /// The names of the earlier runs of its repository and subject, oldest first, as the prompts read them:
+    /// [`crate::Runs`] finds them when the run starts for the first time. A run kept before flow gave them has none.
     #[serde(default)]
     earlier: Vec<String>,
 }
@@ -309,7 +312,7 @@ struct Talk<S> {
 
 impl<R: Runner> Run<R> {
     /// Makes a run in `folder`, which is created, with one of the workflows of the folder `workflows`. It is in the queue
-    /// until [`Run::launch`]. `earlier` names the earlier runs of its repository and subject, which its prompts read.
+    /// until [`Run::launch`].
     ///
     /// # Errors
     ///
@@ -318,16 +321,11 @@ impl<R: Runner> Run<R> {
         runner: R,
         workflows: &Path,
         folder: PathBuf,
-        mut opening: Opening,
-        earlier: Vec<String>,
+        opening: Opening,
     ) -> Result<Self, RunError> {
         let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
         let loaded = load(&workflows, &opening.workflow).await?;
-
-        if let Some(worktree) = &mut opening.worktree {
-            *worktree = absolute(worktree)?;
-            git::branch(worktree).await?;
-        }
+        let opening = on_a_branch(opening).await?;
 
         tokio::fs::create_dir_all(&folder)
             .await
@@ -359,7 +357,7 @@ impl<R: Runner> Run<R> {
             conversations: BTreeMap::new(),
             began: Vec::new(),
             starting: None,
-            earlier,
+            earlier: Vec::new(),
         };
         let run = Self {
             runner,
@@ -395,6 +393,62 @@ impl<R: Runner> Run<R> {
             }
             _ => Err(self.not_now("only a run of the queue is launched")),
         }
+    }
+
+    /// Keeps the names of the earlier runs of its repository and subject, for its prompts. [`Run::launch`] writes them.
+    pub(crate) fn set_earlier(&mut self, earlier: Vec<String>) {
+        self.kept.earlier = earlier;
+    }
+
+    /// Refuses a run that is no ticket: it was launched, or it is over.
+    pub(crate) fn refuse_unless_ticket(&self) -> Result<(), RunError> {
+        match self.is_ticket() {
+            true => Ok(()),
+            false => Err(self.not_now("only a run that was never started is changed")),
+        }
+    }
+
+    /// Has a ticket work on `opening`, or on what it did when there is none, and reads its workflow again, as the ticket
+    /// may have been written long ago. With another workflow it is at its first state. With the same one it stays where
+    /// it is, as the user may have sent it there, while the workflow has the state.
+    ///
+    /// # Errors
+    ///
+    /// When it is no ticket, its workflow is wrong, its new worktree has no branch, or its file cannot be written. It is
+    /// then as it was.
+    pub(crate) async fn change(&mut self, opening: Option<Opening>) -> Result<(), RunError> {
+        self.refuse_unless_ticket()?;
+
+        let opening = match opening {
+            Some(opening) => on_a_branch(opening).await?,
+            None => self.kept.opening.clone(),
+        };
+        let loaded = load(&self.workflows, &opening.workflow).await?;
+        let workflow = &loaded.workflow;
+        let stays = opening.workflow == self.kept.opening.workflow
+            && workflow.states.contains_key(&self.kept.state);
+        let state = match stays {
+            true => self.kept.state.clone(),
+            false => workflow.first.clone(),
+        };
+        let changed = Kept {
+            worktree: opening.worktree.clone(),
+            opening,
+            state,
+            ..self.kept.clone()
+        };
+        let before = (
+            mem::replace(&mut self.kept, changed),
+            self.loaded.replace(loaded),
+        );
+        let saved = self.save().await;
+
+        if saved.is_err() {
+            (self.kept, self.loaded) = before;
+            self.changed();
+        }
+
+        saved
     }
 
     /// Opens the run kept in `folder`, after flow stopped. [`Run::advance`] then acts on a report that flow had no time
@@ -573,9 +627,8 @@ impl<R: Runner> Run<R> {
     fn shown(&self, name: &str) -> Shown {
         Shown {
             detail: self.detail(name),
-            ticket: self
-                .is_ticket()
-                .then(|| (self.kept.queued, NewRun::from(&self.kept.opening))),
+            queued: self.kept.queued,
+            ticket: self.is_ticket().then(|| NewRun::from(&self.kept.opening)),
         }
     }
 
@@ -2039,6 +2092,20 @@ pub(crate) async fn was_over(folder: &Path) -> bool {
         .and_then(|text| serde_json::from_slice(&text).ok());
 
     last.is_some_and(|Last { status }| matches!(status, Status::Ended | Status::Stopped))
+}
+
+/// `opening`, with its worktree as a path from the root.
+///
+/// # Errors
+///
+/// When its worktree has no branch.
+async fn on_a_branch(mut opening: Opening) -> Result<Opening, RunError> {
+    if let Some(worktree) = &mut opening.worktree {
+        *worktree = absolute(worktree)?;
+        git::branch(worktree).await?;
+    }
+
+    Ok(opening)
 }
 
 /// The workflow `name`, from the folder `workflows`.

@@ -103,7 +103,7 @@ pub struct Parallel {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Status {
-    /// It waits for a place: flow starts the oldest one as soon as there is one.
+    /// It waits for a place: flow starts the first one as soon as there is one, the oldest when the user gave no order.
     Queued,
     /// An agent is at work on the task of the state.
     Working,

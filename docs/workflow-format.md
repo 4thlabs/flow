@@ -331,8 +331,8 @@ What the maintainer said: {{all.maintainer}}
   Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
 - **`run.earlier` names the earlier runs of the same repository and subject**, oldest first, the cleaned ones too, as
   `task_journal` and `runs_journal` take them: a run of the list by its name, a cleaned one by its folder in
-  `cleaned/`. It is `[]` for the first run of a subject. flow finds them when it puts the run in the queue, and keeps
-  them with it. The engine only gives the names: what an agent reads there is the prompt's to say, such as
+  `cleaned/`. It is `[]` for the first run of a subject. flow finds them when the run starts for the first time, and
+  keeps them with it. A run that never started is not named, as it did nothing to read. The engine only gives the names: what an agent reads there is the prompt's to say, such as
   `Earlier runs, to read with task_journal: {{ size(run.earlier) > 0 ? run.earlier : 'none' }}.`
 - **`run.stateless` is true when the task starts in a new conversation**, which knows nothing of the run: its agent is
   `stateless`, or flow has no id of the conversation that it kept. Else the task goes to a conversation that has done
