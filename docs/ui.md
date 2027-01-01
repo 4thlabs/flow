@@ -11,7 +11,8 @@ The side bar is on the left, then the runs, then the open run: its heading, its 
 
 The type is Inter, and Overpass Mono for what is monospaced. Both are variable fonts, in the binary, under the SIL Open
 Font License, whose text is in `src/ui/fonts/Inter-LICENSE.txt` for the first, and in `src/ui/fonts/OFL.txt` for the
-second. The UI registers them as it starts, and nsh's tokens `font-sans` and `font-mono` take their family names.
+second. The UI registers them as it starts, and `look::dress` gives their family names to nsh's tokens `font-sans` and
+`font-mono`.
 
 A font may class its spacing accents as marks, `` ` `` among them, in GDEF and in the marks of its lookups `mark` and
 `mkmk`, as Overpass does as it is released: a shaper such as a browser's gives them no width and draws them on the
@@ -45,8 +46,19 @@ each module of `look/` says from which files. They are under the Apache License 
   faint edge. The one of the main action is made of the colour of the action, `working` or `attention`, and the one of
   the others of `text` mixed into `ground`. Its corners are round.
 - **The states** are the same everywhere: a veil of `text` under the pointer, or a lighter glass; a deeper one, or a
-  dimmed row, while it is pressed; an edge in `working` and a halo of it around what the keyboard is on; and half the
-  opacity for what takes no press, where the main action takes the glass of the others. Each one comes in 150 ms.
+  dimmed row, while it is pressed; an edge in `working` and a halo of it around what the keyboard is on, and on a
+  button filled with a colour, an edge in `text`; and half the opacity for what takes no press, where the main action
+  takes the glass of the others. Each one comes in 150 ms. The open tab takes no veil, and the name of another one goes
+  to `text` under the pointer. The item of a list that the arrow keys are on is on `selected`, whatever opened the list.
+- **Light and dark**: what lights a control is the lightest colour of the theme, and what shades it the darkest, so that
+  a button is lit from its top in a light theme too.
+- **A long name** stays in its place: the trigger of a choice cuts it with `…`, and its list and the side bar put it on
+  several lines, where the number of runs of a repository keeps its place.
+- **What nsh draws by itself** takes the theme too. nsh's components, such as the quotations, the tables and the lists
+  of a text, take their colours from nsh's tokens: `look::dress` gives each token a colour of the theme, at the root,
+  with the families of the fonts, as nsh takes its tokens whole. It gives the scroll bars, and has the code of a text
+  all in `text`, as the changes of a run are. nsh lets no style reach two colours: the sign in the ring of an alert of a
+  text, such as `[!NOTE]`, and the ground of the web page until the UI draws. The platform draws the dialogs in its own.
 
 | For | nsh's component | In flow now |
 | --- | --- | --- |

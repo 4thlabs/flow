@@ -3,13 +3,14 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use flow_api::Theme;
-use nsh_core::geometry::Bounds;
+use flow_api::{Run, Status, Theme, WorkflowSummary};
+use nsh_core::geometry::{Bounds, px, size};
 use nsh_core::platform::Idiom;
 use nsh_core::{EdgeInsets, MountBatch, MountItem, NodeId, Points, ViewProps, ViewStyle};
 use nsh_testing::Headless;
 
-use crate::scene::{SceneProps, config, packed};
+use crate::scene::{SceneProps, changes, config, packed, run, says, shown};
+use crate::store::Feed;
 
 /// A page in a browser, with a mouse or on a phone.
 const DEVICES: [Idiom; 2] = [Idiom::Desktop, Idiom::Phone];
@@ -41,28 +42,43 @@ impl Given {
     }
 }
 
-/// The shell, drawn in `theme` on a page of `idiom`.
-fn shell(theme: Theme, idiom: Idiom) -> Result<Headless, String> {
-    let mut config = config(
-        1440.0,
-        SceneProps {
-            theme,
-            ..SceneProps::default()
-        },
-    );
+/// The width of a desktop.
+const WIDE: f32 = 1440.0;
+
+/// The scene of `props` on a page of `idiom`, `width` points wide, and what the engine gives for it.
+fn watched(
+    idiom: Idiom,
+    width: f32,
+    props: SceneProps,
+) -> Result<(Headless, Arc<Mutex<Given>>), String> {
+    let mut config = config(width, props);
 
     config.environment.idiom = idiom;
 
-    Headless::start(config).map_err(|why| why.to_string())
-}
-
-/// The settings of flow, drawn in `theme` on a page of `idiom`, and what the engine gave for them.
-fn settings(theme: Theme, idiom: Idiom) -> Result<(Headless, Arc<Mutex<Given>>), String> {
-    let mut app = shell(theme, idiom)?;
+    let mut app = Headless::start(config).map_err(|why| why.to_string())?;
     let given = Arc::new(Mutex::new(Given::default()));
     let kept = Arc::clone(&given);
 
     app.observe(move |_, batch| kept.lock().expect("no panic with them").keep(batch));
+    Ok((app, given))
+}
+
+/// The shell, drawn in `theme` on a page of `idiom`, and what the engine gives for it.
+fn shell(theme: Theme, idiom: Idiom) -> Result<(Headless, Arc<Mutex<Given>>), String> {
+    watched(
+        idiom,
+        WIDE,
+        SceneProps {
+            theme,
+            ..SceneProps::default()
+        },
+    )
+}
+
+/// The settings of flow, drawn in `theme` on a page of `idiom`, and what the engine gave for them.
+fn settings(theme: Theme, idiom: Idiom) -> Result<(Headless, Arc<Mutex<Given>>), String> {
+    let (mut app, given) = shell(theme, idiom)?;
+
     app.wait_for("role:tab[Settings]")?;
     app.press("role:tab[Settings]")?;
     app.wait_for("role:button[Forget the token]")?;
@@ -90,7 +106,7 @@ fn views(app: &Headless, selector: &str) -> Result<Vec<NodeId>, String> {
 #[test]
 fn a_button_and_a_field_are_higher_for_a_finger() -> Result<(), String> {
     for (idiom, button, field) in [(Idiom::Desktop, 28.0, 32.0), (Idiom::Phone, 40.0, 46.0)] {
-        let mut app = shell(Theme::default(), idiom)?;
+        let (mut app, _) = shell(Theme::default(), idiom)?;
 
         app.wait_for("label:Find a run")?;
         assert_eq!(bounds(&app, "role:button[New run]")?.size.height.0, button);
@@ -199,5 +215,359 @@ fn another_theme_changes_every_colour_of_a_button() -> Result<(), String> {
         assert_ne!(one.light, other.light);
     }
 
+    Ok(())
+}
+
+/// The page that starts a run, on a flow that lists one workflow and has two runs in `repo` and one elsewhere, and what
+/// the engine gave for it.
+fn new_run(idiom: Idiom, width: f32, repo: &str) -> Result<(Headless, Arc<Mutex<Given>>), String> {
+    let in_repo = |name: &str, repo: &str| Run {
+        repo: repo.to_owned(),
+        ..run(name, "#1", Status::Queued)
+    };
+
+    let (mut app, given) = watched(
+        idiom,
+        width,
+        SceneProps {
+            runs: vec![
+                in_repo("one-1", repo),
+                in_repo("two-1", repo),
+                in_repo("three-1", "other/zebra"),
+            ],
+            listed: Some(vec![WorkflowSummary {
+                name: "review".to_owned(),
+                description: None,
+                refused: None,
+                figures: None,
+            }]),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    )?;
+
+    if width < 600.0 {
+        app.wait_for("role:button[Menu]")?;
+        app.press("role:button[Menu]")?;
+    }
+
+    app.wait_for("role:button[New run]")?;
+    app.press("role:button[New run]")?;
+    app.wait_for("role:radio[review]")?;
+    Ok((app, given))
+}
+
+#[test]
+fn an_action_that_takes_no_press_is_dimmed_on_the_glass_of_the_others() -> Result<(), String> {
+    let theme = Theme::default();
+    let (mut app, given) = new_run(Idiom::Desktop, WIDE, "acme/web")?;
+    let off = drawn(&app, &given, "Start the run")?;
+    let style = app.screen().view_style("role:button[Start the run]")?;
+
+    assert_eq!(style.ok_or("no button")?.opacity, 0.5);
+    assert_eq!(off.label, packed(theme.quiet));
+
+    app.press("role:combobox[Repository]")?;
+    app.wait_for("role:option[acme/web]")?;
+    app.press("role:option[acme/web]")?;
+    app.type_text("label:Issue or short name", "#12")?;
+    app.press("role:radio[review]")?;
+
+    let on = drawn(&app, &given, "Start the run")?;
+    let style = app.screen().view_style("role:button[Start the run]")?;
+
+    assert_eq!(style.ok_or("no button")?.opacity, 1.0);
+    assert_eq!(on.label, packed(theme.ground));
+    assert_ne!(on.glass, off.glass);
+    Ok(())
+}
+
+#[test]
+fn a_ring_shows_where_the_keyboard_is_on_each_ground() -> Result<(), String> {
+    let theme = Theme::default();
+    let (mut app, _) = settings(theme, Idiom::Desktop)?;
+
+    // Tab goes to New run, to the menu, to the repositories, then to the page. On a ground of `working`, an edge of it
+    // would not show.
+    for (tabs, button, edge) in [
+        (1, "role:button[New run]", theme.text),
+        (3, "role:button[Forget the token]", theme.working),
+    ] {
+        for _ in 0..tabs {
+            app.press_key("tab")?;
+        }
+
+        let style = app.screen().view_style(button)?.ok_or("no button")?;
+
+        assert_eq!(style.border_colors, [packed(edge); 4], "{button}");
+    }
+
+    Ok(())
+}
+
+/// The grounds of the views within the view `selector`, itself included, that are `side` points wide and high, or of
+/// any size with none.
+fn grounds(
+    app: &Headless,
+    given: &Mutex<Given>,
+    selector: &str,
+    side: Option<f32>,
+) -> Result<Vec<u32>, String> {
+    let around = bounds(app, selector)?;
+    let given = given.lock().expect("no panic with them");
+
+    Ok(app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .filter(|node| around.contains(&node.bounds.center()))
+        .filter(|node| side.is_none_or(|side| node.bounds.size == size(px(side), px(side))))
+        .filter_map(|node| Some(given.styles.get(&node.id)?.background_color.0))
+        .collect())
+}
+
+#[test]
+fn the_ring_of_the_option_checked_is_filled() -> Result<(), String> {
+    let working = packed(Theme::default().working);
+    let option = "role:radio[review]";
+
+    for (idiom, ring) in [(Idiom::Desktop, 16.0), (Idiom::Phone, 22.0)] {
+        let (mut app, given) = new_run(idiom, WIDE, "acme/web")?;
+
+        assert!(!grounds(&app, &given, option, Some(ring))?.contains(&working));
+        app.press(option)?;
+        assert!(grounds(&app, &given, option, Some(ring))?.contains(&working));
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_long_name_of_a_repository_stays_in_its_place() -> Result<(), String> {
+    let repo = "an-organisation/a-repository-with-quite-a-long-name-of-its-own";
+    let shown = "a-repository-with-quite-a-long-name-of-its-own";
+
+    for (idiom, width) in [
+        (Idiom::Desktop, WIDE),
+        (Idiom::Desktop, 700.0),
+        (Idiom::Phone, 390.0),
+    ] {
+        let (mut app, _) = new_run(idiom, width, repo)?;
+        let within = |app: &Headless, text: &str, around: &str| -> Result<(), String> {
+            let (text, around) = (bounds(app, text)?, bounds(app, around)?);
+
+            assert!(
+                text.origin.x >= around.origin.x && text.right() <= around.right(),
+                "{width}: {text:?} in {around:?}"
+            );
+            Ok(())
+        };
+        let trigger = "role:combobox[Repository]";
+
+        app.press(trigger)?;
+
+        let item = format!("role:option[{repo}]");
+
+        app.wait_for(&item)?;
+        within(&app, &format!("text:{repo}"), &item)?;
+        assert!(bounds(&app, &item)?.right() <= px(width));
+        app.press(&item)?;
+        within(&app, &format!("text:{repo}"), "role:combobox[Repository]")?;
+
+        if width < 600.0 {
+            app.wait_for("role:button[Menu]")?;
+            app.press("role:button[Menu]")?;
+        }
+
+        let filter = format!("role:radio[{shown}]");
+
+        app.wait_for(&filter)?;
+        within(&app, &format!("text:{shown}"), &filter)?;
+
+        within(&app, "text:2", &filter)?;
+    }
+
+    Ok(())
+}
+
+#[test]
+fn the_keys_light_an_item_of_a_list_that_the_mouse_opened() -> Result<(), String> {
+    let (mut app, given) = new_run(Idiom::Desktop, WIDE, "acme/web")?;
+    let (item, lit) = ("role:option[acme/web]", packed(Theme::default().selected));
+
+    app.press("role:combobox[Repository]")?;
+    app.wait_for(item)?;
+    assert!(!grounds(&app, &given, item, None)?.contains(&lit));
+    app.press_key("down")?;
+    assert!(grounds(&app, &given, item, None)?.contains(&lit));
+    Ok(())
+}
+
+#[test]
+fn a_row_of_a_file_is_as_high_as_a_finger_reaches() -> Result<(), String> {
+    for (idiom, height) in [(Idiom::Desktop, 40.0), (Idiom::Phone, FINGER)] {
+        let (mut app, _) = watched(
+            idiom,
+            WIDE,
+            SceneProps {
+                changes: vec![changes()],
+                ..SceneProps::default()
+            },
+        )?;
+
+        app.wait_for("id:files")?;
+
+        let row = bounds(&app, "role:button[new.rs]")?;
+
+        assert!(row.size.height.0 >= height, "{row:?}");
+    }
+
+    Ok(())
+}
+
+/// nsh takes them from its tokens: left to themselves, they are for a dark ground alone.
+#[test]
+fn a_quotation_a_table_and_a_list_follow_the_theme() -> Result<(), String> {
+    let words = "> quoted\n\n| head |\n| --- |\n| cell |\n\n- item";
+    let light = Theme {
+        ground: "#ffffff".parse().expect("a colour"),
+        panel: "#eeeeee".parse().expect("a colour"),
+        text: "#111111".parse().expect("a colour"),
+        quiet: "#555555".parse().expect("a colour"),
+        ..Theme::default()
+    };
+
+    for theme in [Theme::default(), light] {
+        let (mut app, given) = watched(
+            Idiom::Desktop,
+            WIDE,
+            SceneProps {
+                theme,
+                detail: Some(shown(Status::Working, Vec::new())),
+                story: Some(vec![says(1, "write", words)]),
+                feed: Feed::Live,
+                ..SceneProps::default()
+            },
+        )?;
+
+        app.wait_for("text:item")?;
+
+        // nsh draws a quotation in the ink of the text, a little see-through.
+        let quoted = app.screen().span_style("text:quoted")?.color.0;
+
+        assert_eq!(quoted >> 8, packed(theme.text) >> 8);
+        assert_eq!(
+            app.screen().span_style("text:•")?.color.0,
+            packed(theme.quiet)
+        );
+
+        let head = bounds(&app, "text:head")?.center();
+        let screen = app.screen().layout_nodes();
+        let given = given.lock().expect("no panic with them");
+        let grounds: Vec<u32> = screen
+            .iter()
+            .filter(|node| node.bounds.contains(&head))
+            .filter_map(|node| Some(given.styles.get(&node.id)?.background_color.0))
+            .collect();
+
+        assert!(grounds.contains(&packed(theme.panel)), "{grounds:x?}");
+    }
+
+    Ok(())
+}
+
+/// How light a colour is, `0xRRGGBBAA`, by the sum of its parts.
+fn lightness(colour: u32) -> u32 {
+    let [red, green, blue, _] = colour.to_be_bytes();
+
+    [red, green, blue].into_iter().map(u32::from).sum()
+}
+
+#[test]
+fn a_button_is_lit_from_its_top_in_a_light_theme_too() -> Result<(), String> {
+    let light = Theme {
+        ground: "#ffffff".parse().expect("a colour"),
+        well: "#eef0f4".parse().expect("a colour"),
+        text: "#16181d".parse().expect("a colour"),
+        working: "#1f6feb".parse().expect("a colour"),
+        ..Theme::default()
+    };
+
+    for theme in [Theme::default(), light] {
+        let (mut app, given) = settings(theme, Idiom::Desktop)?;
+        let quiet = drawn(&app, &given, "Forget the token")?;
+
+        // Under the pointer, its style is given again.
+        app.hover("role:button[New run]")?;
+
+        for button in [quiet, drawn(&app, &given, "New run")?] {
+            let [top, .., bottom] = button.glass[..] else {
+                return Err(format!("the glass of a button: {button:?}"));
+            };
+
+            assert!(lightness(top) > lightness(bottom), "{button:x?}");
+            assert!(lightness(button.light) > lightness(bottom), "{button:x?}");
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_button_beside_a_field_keeps_its_height_at_the_middle_of_it() -> Result<(), String> {
+    let status = Status::Paused {
+        why: "the tests do not pass".to_owned(),
+    };
+    let (mut app, _) = watched(
+        Idiom::Desktop,
+        WIDE,
+        SceneProps {
+            detail: Some(shown(status, Vec::new())),
+            ..SceneProps::default()
+        },
+    )?;
+
+    app.wait_for("label:Words for its agent")?;
+
+    let button = bounds(&app, "role:button[Send to its agent]")?;
+    let field = bounds(&app, "label:Words for its agent")?;
+
+    assert_eq!(button.size.height.0, 28.0);
+    assert!(
+        (button.center().y.0 - field.center().y.0).abs() <= 0.5,
+        "{button:?} beside {field:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn the_pointer_lights_the_name_of_a_tab_and_no_ground_of_the_open_one() -> Result<(), String> {
+    let theme = Theme::default();
+    let (mut app, _) = watched(
+        Idiom::Desktop,
+        WIDE,
+        SceneProps {
+            detail: Some(shown(Status::Working, Vec::new())),
+            ..SceneProps::default()
+        },
+    )?;
+    let ink = |app: &Headless, name: &str| -> Result<u32, String> {
+        Ok(app.screen().span_style(&format!("text:{name}"))?.color.0)
+    };
+    let ground = |app: &Headless, name: &str| -> Result<u32, String> {
+        let style = app.screen().view_style(&format!("role:tab[{name}]"))?;
+
+        // The last two digits are how much of it shows.
+        Ok(style.ok_or("no tab")?.background_color.unwrap_or(0) & 0xff)
+    };
+
+    app.wait_for("role:tab[Changes]")?;
+    assert_eq!(ink(&app, "Changes")?, packed(theme.quiet));
+    app.hover("role:tab[Changes]")?;
+    assert_eq!(ink(&app, "Changes")?, packed(theme.text));
+    assert!(ground(&app, "Changes")? > 0);
+    app.hover("role:tab[Story]")?;
+    assert_eq!(ink(&app, "Story")?, packed(theme.text));
+    assert_eq!(ground(&app, "Story")?, 0);
     Ok(())
 }

@@ -1,6 +1,8 @@
 //! The type of the UI, Inter and Overpass Mono, in the binary. Both are under the SIL Open Font License, whose text is
 //! in `fonts/Inter-LICENSE.txt` for the first, and in `fonts/OFL.txt` for the second.
 
+use std::sync::Arc;
+
 use nsh_core::element::{FONT_MONO, FONT_SANS};
 use nsh_core::prelude::*;
 
@@ -11,28 +13,25 @@ const FONTS: [(&str, &[u8]); 2] = [
     (FONT_MONO, include_bytes!("../fonts/OverpassMono[wght].ttf")),
 ];
 
-/// Registers the fonts, then draws the text with them: each token takes the family name that its font gives, and
-/// the app's other tokens stay.
+/// The name of the family that each font registered gave, after the token of nsh that takes it: none before.
+pub(crate) fn families() -> Signal<Vec<(&'static str, Arc<str>)>> {
+    global::<Vec<(&'static str, Arc<str>)>>()
+}
+
+/// Registers the fonts, then draws the text with their [`families`].
 pub(crate) fn register() {
     spawn(async {
-        let mut families = Vec::new();
+        let mut registered = Vec::new();
 
         for (token, data) in FONTS {
             match register_font(data).await {
-                Ok(family) => families.push((token, family)),
+                Ok(family) => registered.push((token, Arc::from(family))),
                 // Text falls back to the platform's font, as nsh's own fonts do when they fail.
                 Err(why) => log::error!("a font of flow is refused: {why}"),
             }
         }
 
-        // Read after the fonts, with no wait before they are set: a change of the tokens meanwhile stays.
-        let mut drawn = Tokens::clone(&untracked(tokens));
-
-        for (token, family) in families {
-            drawn.set_font(token, family);
-        }
-
-        set_tokens(drawn);
+        families().set(registered);
     });
 }
 

@@ -174,6 +174,7 @@ fn one<Send: Fn() + 'static, Button: IntoElement>(
             view()
                 .flex_row()
                 .flex_wrap()
+                .items_center()
                 .gap(px(8.0))
                 .child(
                     look::field()

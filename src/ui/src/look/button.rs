@@ -7,19 +7,21 @@ use flow_api::{Colour, Theme};
 use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;
 
-use super::finish::{DIMMED, Finish, PRESSED, clear, lit, ring, veil};
+use super::finish::{DIMMED, Finish, PRESSED, clear, lit, ring, ringed, veil};
 use super::icon::drawn;
 use super::sizes::{CORNER, Control, EDGE, sizes};
 use crate::theme::colour;
 
-/// A button of `size`, its corners round, with no ground and no edge: what it shows is in its middle.
+/// A button of `size`, its ends round, with no ground and no edge: what it shows is in its middle. Its height is its
+/// own, whatever the row it is in, so that its ends stay round.
 fn pill(size: Control) -> ButtonElement {
     button()
         .flex_row()
         .items_center()
         .justify_center()
         .gap(px(sizes().gap))
-        .min_h(px(size.height))
+        .h(px(size.height))
+        .flex_shrink(0.0)
         .px(px(size.pad))
         .rounded(px(size.height / 2.0))
         .border(px(EDGE))
@@ -74,6 +76,7 @@ pub(crate) fn action(
 
     glazed(pill(sizes().button), lit(fill))
         .text_color(colour(|theme| theme.ground))
+        .focus_visible(|style| ringed(style, 0.0, |theme| theme.text))
         .disabled_style(move |style| style.text_color(off))
         .children(icon.map(|icon| drawn(icon, sizes().icon)))
         .child(text(label))
@@ -113,7 +116,11 @@ pub(crate) fn fold(label: impl IntoReactive<SharedString>, fold: Fold) -> Button
             .active(|style| style.opacity(PRESSED))
             .focus_visible(|style| ring(style, -1.0))
             .child(text(label).font_weight(FontWeight::MEDIUM)),
+        // What it says of a region may take several lines in a narrow column.
         Fold::Line => bare(sizes.small)
+            .h(auto())
+            .min_h(px(sizes.small.height))
+            .flex_shrink(1.0)
             .self_start()
             .ml(px(-sizes.small.pad - EDGE))
             .text_color(colour(|theme| theme.quiet))

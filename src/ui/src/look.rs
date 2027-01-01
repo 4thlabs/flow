@@ -8,6 +8,7 @@
 mod button;
 mod choice;
 mod diff;
+mod dress;
 mod field;
 mod finish;
 mod icon;
@@ -22,6 +23,7 @@ mod text;
 pub(crate) use button::{Fold, action, fold, quiet, way};
 pub(crate) use choice::{filter, option};
 pub(crate) use diff::{diff, diff_head, diff_inset};
+pub(crate) use dress::dress;
 pub(crate) use field::{Step, area, choice, count, field, lines, step, stepper};
 pub(crate) use row::{entry, file, row};
 pub(crate) use surface::{badge, dot, lined, waits};

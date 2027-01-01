@@ -18,7 +18,6 @@ pub(crate) fn field() -> Input {
 
     framed(input())
         .min_h(px(sizes().field.height))
-        .pb(px(sizes().lift))
         .focus(focused)
         .disabled_style(|style| style.opacity(DIMMED))
         .placeholder_color(colour(|theme| theme.quiet).dark)
@@ -44,8 +43,8 @@ pub(crate) fn area() -> Input {
 }
 
 /// A choice among items, nsh-base's `select`, whose trigger is drawn as a field that says `said`, then a mark: its list
-/// on `panel`, over a shadow, with a veil on the item under the pointer or the keys, and a mark at the end of the one
-/// chosen. With a pointer the list opens beside the trigger, and on a touch screen from the bottom of the screen.
+/// on `panel`, over a shadow, with `selected` under the item that the pointer or the keys are on, and a mark at the end
+/// of the one chosen. A long name is cut in the trigger, which is one line high, and whole in the list. With a pointer the list opens beside the trigger, and on a touch screen from the bottom of the screen.
 pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
     let sizes = sizes();
     let quiet = colour(|theme| theme.quiet);
@@ -61,14 +60,17 @@ pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
                 .items_center()
                 .justify_between()
                 .gap(px(8.0))
-                .child(text(said).pb(px(sizes.lift)))
+                .child(text(said).flex_1().min_w(px(0.0)).truncate())
                 .child(drawn(DOWN, sizes.icon).text_color(quiet)),
         )
         .offset(px(4.0))
         .margin(px(8.0))
         .backdrop_style(move |style| if is_desktop() { style } else { style.bg(scrim) })
         .popup_style(popup)
-        .item_class("group")
+        // nsh's `focus:` is the item that the keys or the pointer are on.
+        .item_class(
+            "group rounded-[7px] transition-colors duration-100 focus:bg-accent active:opacity-70",
+        )
         .render_item(move |entry: &SelectEntry| {
             view()
                 .flex_row()
@@ -77,13 +79,12 @@ pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
                 .gap(px(8.0))
                 .min_h(px(item.height))
                 .px(px(item.pad))
-                .rounded(px(7.0))
-                .group_hover(|style| style.bg(veil(0.08)))
-                .group_focus_visible(|style| style.bg(veil(0.08)))
+                .py(px(5.0))
                 .child(
                     text(entry.title.clone())
                         .text_size(px(item.text))
-                        .pb(px(sizes.lift)),
+                        .flex_1()
+                        .min_w(px(0.0)),
                 )
                 .child(drawn(CHOSEN, sizes.icon).text_color(quiet).app_class(Some(
                     SharedString::from("opacity-0 group-selected:opacity-100"),
@@ -204,6 +205,5 @@ pub(crate) fn step(step: Step) -> ButtonElement {
 pub(crate) fn count(words: impl IntoReactive<SharedString>) -> Text {
     text(words)
         .text_size(px(sizes().stepper.text))
-        .pb(px(sizes().lift))
         .tabular_nums()
 }

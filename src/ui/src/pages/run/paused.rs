@@ -185,7 +185,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
             view()
                 .flex_row()
                 .flex_wrap()
-                .items_end()
+                .items_center()
                 .gap(px(8.0))
                 .child(
                     // An answer to several questions has several lines, and Return sends them, as in any field.

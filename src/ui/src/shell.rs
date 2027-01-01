@@ -158,7 +158,11 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         }
     });
 
-    view().flex_1().child(frame).child(refusals())
+    view()
+        .flex_1()
+        .bg(colour(|theme| theme.ground))
+        .child(frame)
+        .child(refusals())
 }
 
 /// A column of the split view, named `id` for the tests: a stack of one page, on `ground`, with no header, which

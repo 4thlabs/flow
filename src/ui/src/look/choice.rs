@@ -12,7 +12,8 @@ use super::sizes::{CORNER, sizes};
 use crate::theme::colour;
 
 /// An option of a list that filters, nsh-base's `radio`, named `label`, which says it in `quiet`, then `count` at its
-/// end: once it is the `checked` one, in `text`, on `selected`. It is as high as an entry of the menu.
+/// end: once it is the `checked` one, in `text`, on `selected`. It is as high as an entry of the menu, or
+/// higher for a long name, which wraps.
 pub(crate) fn filter(
     label: impl Fn() -> String + Clone + 'static,
     count: impl Fn() -> String + 'static,
@@ -33,6 +34,7 @@ pub(crate) fn filter(
         .gap(px(8.0))
         .min_h(px(sizes.entry.height))
         .px(px(sizes.entry.pad))
+        .py(px(4.0))
         .rounded(px(CORNER))
         .border_1()
         .border_color(veil(0.0))
@@ -43,9 +45,10 @@ pub(crate) fn filter(
         .active(|style| style.opacity(PRESSED))
         .focus_visible(|style| ring(style, 0.0))
         .checked_style(move |style| style.bg(ground).text_color(text_ink))
-        .child(text(label))
+        .child(text(label).flex_1().min_w(px(0.0)))
         .child(
             text(count)
+                .flex_shrink(0.0)
                 .text_size(px(sizes.note))
                 .tabular_nums()
                 .text_color(quiet),
@@ -83,7 +86,7 @@ pub(crate) fn option(
         .focus_visible(|style| ring(style, 0.0))
         .disabled_style(|style| style.opacity(DIMMED))
         .child(mark(tone, checked))
-        .child(text(label).pb(px(sizes.lift)).flex_1().min_w(px(0.0)))
+        .child(text(label).flex_1().min_w(px(0.0)))
 }
 
 /// The ring of an option, and once it is `checked`, a disc of `tone` with a dot in it. Screen readers hear the option.

@@ -12,6 +12,7 @@ use nsh_core::element::open_url;
 use nsh_core::prelude::*;
 
 use super::UNJOINED;
+use super::finish::veil;
 use super::sizes::{CORNER, sizes};
 use crate::theme::colour;
 
@@ -71,16 +72,14 @@ pub(crate) fn words(source: String) -> Text {
 }
 
 /// A text in Markdown, nsh-base's `text_view`, in `text`, its links in `working`, its code on `well`, as it is written:
-/// [`UNJOINED`]. The look of its parts goes to the text views of the part that calls it. What agents write loads
+/// [`UNJOINED`], with no colour for its syntax, and its alerts in `quiet`, in an edge of `line`. Its other parts take
+/// nsh's tokens, which [`dress`](super::dress) gives the theme's colours. The look of its parts goes to the text views of the part that calls it. What agents write loads
 /// nothing: an image shows its alt text, and HTML shows as text, so that no text opened calls a host. A press on a link
 /// of the web or of a mail opens it outside the UI: no other scheme, as it would have another app do what an agent
 /// wrote. A `$` is a `$`: no text is a formula.
 pub(crate) fn markdown(source: String) -> TextViewElement {
-    let (well, line, working) = (
-        colour(|theme| theme.well),
-        colour(|theme| theme.line),
-        colour(|theme| theme.working),
-    );
+    let (well, line) = (colour(|theme| theme.well), colour(|theme| theme.line));
+    let (working, quiet) = (colour(|theme| theme.working), colour(|theme| theme.quiet));
 
     // nsh binds its own colours, which come after a colour that is not bound: each one here is, to come after them.
     provide_context(
@@ -101,10 +100,20 @@ pub(crate) fn markdown(source: String) -> TextViewElement {
                     .font_feature_settings(UNJOINED)
             })
             .part(TextViewPart::CodeBlock, move |style| {
+                style.bg(move || well).rounded(px(CORNER))
+            })
+            // nsh gives each kind of alert a colour of its own, and takes no other for the sign in its ring.
+            .part(TextViewPart::Alert, move |style| {
                 style
-                    .bg(move || well)
+                    .bg(move || veil(0.0))
                     .border_color(move || line)
-                    .rounded(px(CORNER))
+                    .text_color(move || quiet)
+            })
+            .part(TextViewPart::AlertIcon, move |style| {
+                style.border_color(move || quiet)
+            })
+            .part(TextViewPart::Highlight, move |style| {
+                style.bg(move || working.opacity(0.3))
             })
             .part(TextViewPart::CodeBlockCode, |style| {
                 style.font_feature_settings(UNJOINED)

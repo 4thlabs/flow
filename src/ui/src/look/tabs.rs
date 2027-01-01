@@ -8,7 +8,7 @@ use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
 use super::MARGIN;
-use super::finish::{PRESSED, ring, veil};
+use super::finish::{PRESSED, pointed, ring, veil};
 use super::sizes::{CORNER, EDGE, sizes};
 use crate::theme::colour;
 
@@ -36,14 +36,15 @@ pub(crate) fn parts(label: &'static str) -> TabsElement {
         })
 }
 
-/// A tab of [`parts`], nsh-base's `tab`, named `label`: in `quiet`, on a veil under the pointer, and once it is the
-/// `selected` one, in `text`.
+/// A tab of [`parts`], nsh-base's `tab`, named `label`: in `quiet`, in `text` on a veil under the pointer, and once it
+/// is the `selected` one, in `text`.
 pub(crate) fn part(
     label: &'static str,
     selected: impl Fn() -> bool + Copy + 'static,
 ) -> TabElement {
     let size = sizes().tab;
-    let (quiet, text_ink) = (colour(|theme| theme.quiet), colour(|theme| theme.text));
+    let text_ink = colour(|theme| theme.text);
+    let hover = pointed(selected, veil(0.0), veil(0.05));
 
     tab()
         .selected(selected)
@@ -58,12 +59,10 @@ pub(crate) fn part(
         .text_size(px(size.text))
         .hit_slop(size.slop())
         .transition()
-        .hover(|style| style.bg(veil(0.05)))
+        .text_color(colour(|theme| theme.quiet))
+        .hover(move |style| style.bg(hover).text_color(text_ink))
+        .selected_style(move |style| style.text_color(text_ink))
         .active(|style| style.opacity(PRESSED))
         .focus_visible(|style| ring(style, 0.0))
-        .child(
-            text(label)
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || if selected() { text_ink } else { quiet }),
-        )
+        .child(text(label).font_weight(FontWeight::MEDIUM))
 }

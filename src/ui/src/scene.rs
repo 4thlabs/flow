@@ -25,6 +25,7 @@ use crate::act::Caller;
 use crate::components::map;
 use crate::fonts;
 use crate::live::Reader;
+use crate::look;
 use crate::pages;
 use crate::points::fold;
 use crate::shell::{At, shell};
@@ -529,7 +530,7 @@ impl Component for Scene {
     fn view(props: SceneProps, _: Scope<NoEvent>) -> impl IntoElement {
         let address = props.address;
 
-        provide_context(props.theme);
+        look::dress(props.theme);
         provide_context(Caller::here(
             if props.listed.is_some() || !props.branch.is_empty() {
                 made_up(

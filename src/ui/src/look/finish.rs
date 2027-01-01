@@ -54,13 +54,48 @@ pub(super) struct Finish {
     pub(super) pressed: Glass,
 }
 
-/// The glass of a button that is not the main one: the ground, lit by the text.
+/// Whether the texts of the theme are light, on a dark ground. What lights a control is the lightest of its colours, and
+/// what shades it the darkest: the texts are the first here, and the second in a theme that is light.
+fn is_dark(theme: &Theme) -> bool {
+    let light = |colour: Colour| {
+        let [red, green, blue] = colour.rgb().map(u32::from);
+
+        red * 3 + green * 6 + blue
+    };
+
+    light(theme.text) > light(theme.ground)
+}
+
+/// The lightest colour of the theme.
+fn light(theme: &Theme) -> Colour {
+    if is_dark(theme) {
+        theme.text
+    } else {
+        theme.ground
+    }
+}
+
+/// The darkest colour of the theme.
+fn dark(theme: &Theme) -> Colour {
+    if is_dark(theme) {
+        theme.well
+    } else {
+        theme.text
+    }
+}
+
+/// The glass of a button that is not the main one: the ground, with a little of the text, and lighter at its top.
 pub(super) fn clear() -> Finish {
-    let glass = |top, bottom, edge, light| Glass {
-        top: mixed(|theme| theme.text, |theme| theme.ground, top),
-        bottom: mixed(|theme| theme.text, |theme| theme.ground, bottom),
-        edge: veil(edge),
-        light: veil(light),
+    let is_dark = is_dark(&use_context::<Theme>().expect("the root provides the theme"));
+    let glass = |more, less, edge, lit| {
+        let (top, bottom) = if is_dark { (more, less) } else { (less, more) };
+
+        Glass {
+            top: mixed(|theme| theme.text, |theme| theme.ground, top),
+            bottom: mixed(|theme| theme.text, |theme| theme.ground, bottom),
+            edge: veil(edge),
+            light: colour(light).opacity(lit),
+        }
     };
 
     Finish {
@@ -72,8 +107,8 @@ pub(super) fn clear() -> Finish {
 
 /// The glass of the main button, made of the colour that `fill` gives: lighter at its top, darker at its bottom.
 pub(super) fn lit(fill: fn(&Theme) -> Colour) -> Finish {
-    let lighter = |share| mixed(|theme| theme.text, fill, share);
-    let darker = |share| mixed(|theme| theme.well, fill, share);
+    let lighter = |share| mixed(light, fill, share);
+    let darker = |share| mixed(dark, fill, share);
     let edge = darker(0.20);
 
     Finish {
@@ -81,19 +116,19 @@ pub(super) fn lit(fill: fn(&Theme) -> Colour) -> Finish {
             top: lighter(0.22),
             bottom: darker(0.06),
             edge,
-            light: veil(0.5),
+            light: colour(light).opacity(0.5),
         },
         hover: Glass {
             top: lighter(0.34),
             bottom: colour(fill),
             edge,
-            light: veil(0.5),
+            light: colour(light).opacity(0.5),
         },
         pressed: Glass {
             top: darker(0.12),
             bottom: darker(0.18),
             edge,
-            light: veil(0.16),
+            light: colour(light).opacity(0.16),
         },
     }
 }
@@ -123,10 +158,16 @@ pub(super) fn pointed(
 
 /// The ring of what the keyboard is on, `offset` points out of its edge, which takes the same colour.
 pub(super) fn ring<S: Styled>(style: S, offset: f32) -> S {
+    ringed(style, offset, |theme| theme.working)
+}
+
+/// The [`ring`] in the colour that `edge` gives its edge, such as `text` on a ground of `working`, where an edge of
+/// `working` would not show.
+pub(super) fn ringed<S: Styled>(style: S, offset: f32, edge: fn(&Theme) -> Colour) -> S {
     let working = colour(|theme| theme.working);
 
     style
-        .border_color(working)
+        .border_color(colour(edge))
         .outline(px(3.0))
         .outline_color(working.opacity(0.14))
         .outline_offset(px(offset))
@@ -134,12 +175,15 @@ pub(super) fn ring<S: Styled>(style: S, offset: f32) -> S {
 
 /// The shadow under a list that opens over the page.
 pub(super) fn raised() -> [BoxShadow; 1] {
+    let is_dark = is_dark(&use_context::<Theme>().expect("the root provides the theme"));
+    let share = if is_dark { 0.75 } else { 0.18 };
+
     [BoxShadow {
         offset_x: px(0.0),
         offset_y: px(18.0),
         blur: px(40.0),
         spread: px(-12.0),
-        color: colour(|theme| theme.well).opacity(0.75).dark.into(),
+        color: colour(dark).opacity(share).dark.into(),
         inset: false,
     }]
 }

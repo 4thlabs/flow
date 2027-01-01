@@ -1,7 +1,8 @@
 //! The two sizes of every control, for a pointer and for a finger, and the one place that chooses between them.
 //!
 //! Modified from nsh `v0.12.0`, Apache 2.0, Copyright 2026 Longbridge, whose licence is in `nsh-LICENSE-APACHE`:
-//! `examples/nsh-gallery-ui/theme.ts`, `look/button.ts`, `look/field.tsx`, `look/choice.tsx` and `look/tabs.tsx`.
+//! `examples/nsh-gallery-ui/theme.ts`, `look/button.ts`, `look/field.tsx`, `look/choice.tsx`, `look/surface.tsx`
+//! and `look/tabs.tsx`.
 
 use nsh_core::EdgeInsets;
 use nsh_core::prelude::*;
@@ -60,9 +61,6 @@ pub(super) struct Sizes {
     pub(super) tab: Control,
     /// The capsule of a count.
     pub(super) badge: Control,
-    /// The space under the text of a field, of an option and of an item, which a browser draws a point too low
-    /// without it: it rounds the base line of a text of 14 points down to a whole point.
-    pub(super) lift: f32,
     /// The space between an icon and its label.
     pub(super) gap: f32,
     /// The side of an icon.
@@ -98,7 +96,6 @@ const POINTER: Sizes = Sizes {
     entry: control(28.0, 13.0, 9.0),
     tab: control(30.0, 13.0, 8.0),
     badge: control(16.0, 10.0, 5.0),
-    lift: 1.0,
     gap: 6.0,
     icon: 14.0,
     ring: 16.0,
@@ -123,7 +120,6 @@ const TOUCH: Sizes = Sizes {
     entry: control(44.0, 15.0, 12.0),
     tab: control(40.0, 13.0, 8.0),
     badge: control(20.0, 12.0, 6.0),
-    lift: 0.0,
     gap: 8.0,
     icon: 16.0,
     ring: 22.0,

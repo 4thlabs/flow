@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 use crate::act::Caller;
 use crate::shell::{At, shell};
-use crate::{address, clock, fonts, live, pages, token};
+use crate::{address, clock, fonts, live, look, pages, token};
 
 /// The UI's root: the window `main`, drawn with the fonts of flow. A page that was not launched with its client asks
 /// for the token first. Until flow answers, the shell is drawn with the theme of flow-api, and its line says why; once
@@ -15,7 +15,6 @@ use crate::{address, clock, fonts, live, pages, token};
 /// before flow has answered.
 #[component]
 pub fn App() -> impl IntoElement {
-    provide_context(Theme::default());
     fonts::register();
     clock::tick();
 
@@ -40,20 +39,28 @@ fn root() -> impl IntoElement {
 
     dynamic(move || {
         let Some(token) = token() else {
-            return pages::token().into_element();
+            return untracked(|| {
+                look::dress(Theme::default());
+                pages::token()
+            })
+            .into_element();
         };
 
         // A client made for a token that flow refused since is not this one's.
         match connected.get().filter(|connected| connected.token == token) {
             Some(Connected { api, theme, .. }) => untracked(move || {
                 // What the region makes, the task that follows the runs among them, ends with it.
-                provide_context(theme);
+                look::dress(theme);
                 provide_context(Caller::here(api.clone()));
                 live::follow(api);
                 shell(at)
             })
             .into_element(),
-            None => untracked(move || shell(at)).into_element(),
+            None => untracked(move || {
+                look::dress(Theme::default());
+                shell(at)
+            })
+            .into_element(),
         }
     })
 }

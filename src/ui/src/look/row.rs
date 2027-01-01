@@ -20,6 +20,7 @@ pub(crate) fn row(selected: impl Fn() -> bool + Clone + 'static) -> ButtonElemen
 
     button()
         .selected(selected)
+        .min_h(px(sizes().option.height))
         .px(px(12.0))
         .py(px(10.0))
         .rounded(px(CORNER))
@@ -44,6 +45,7 @@ pub(crate) fn file(
 
     row(selected)
         .accessibility_label(path.clone())
+        .justify_center()
         .gap(px(2.0))
         .text_size(px(sizes().body))
         .child(
