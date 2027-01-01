@@ -133,6 +133,31 @@ fn on_a_phone_the_map_scrolls_sideways() -> Result<(), String> {
     scrolled_into_view(&mut app, "merged")
 }
 
+#[test]
+fn on_a_compact_window_the_way_back_then_the_heading_then_the_map_show_within_its_column()
+-> Result<(), String> {
+    let app = opened(in_a_row(), vec![row(10)], 480.0, 960.0)?;
+    let bounds = |selector: &str| -> Result<Bounds<Points>, String> {
+        Ok(app
+            .screen()
+            .layout(selector)?
+            .ok_or(format!("no {selector}"))?
+            .bounds)
+    };
+    let (back, heading, map) = (
+        bounds("role:button[Runs]")?,
+        bounds("text:#2")?,
+        bounds("id:map")?,
+    );
+
+    assert!(back.bottom() <= heading.top(), "{back:?} {heading:?}");
+    assert!(heading.bottom() <= map.top(), "{heading:?} {map:?}");
+    // The row of ten states is wider than the window: the map scrolls within the column.
+    assert!(map.right() <= px(480.0), "{map:?}");
+    assert!(drawn(&app)?.size.width > map.size.width);
+    Ok(())
+}
+
 /// Where the map is drawn, in the window.
 fn drawn(app: &Headless) -> Result<Bounds<Points>, String> {
     Ok(app.screen().layout("id:drawn")?.ok_or("no drawing")?.bounds)

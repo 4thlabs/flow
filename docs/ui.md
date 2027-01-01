@@ -40,6 +40,7 @@ tried, and why it does not fit.
 | the search, the token | `input` | `input`, dressed by `look::field` |
 | the runs at once | `number_input` | `number_input`, dressed by `look::count`, its field framed as `look::field` |
 | a refusal of flow | `toast_stack` | `toast_stack` and `toast`, in `components/refusals.rs` |
+| a station of the map, the state it shows | `button`, `popover` | `button` and `popover`, in `components/map.rs` |
 | the tabs of a run | `tabs` | not here yet |
 | the workflow of a new run, a set of options | `radio_group` or `toggle_group` | not here yet |
 | the repository of a new run | `select` | not here yet |
@@ -58,6 +59,8 @@ Where nsh has no component that fits, the UI draws its own views, and says why:
   share, with no box for each place, and the text `N of M` beside the boxes says the count to a screen reader.
 - **The dot** of a status and of the stream, `look::dot`, and **the badge** of the menu, `look::badge`, only mark:
   nsh has no badge and no status dot, and the text beside them says what they mark.
+- **The map** is drawn on nsh's `canvas`, from what `flow_map::lay_out` gives: nsh has no component for a metro map.
+  Its stations are nsh's buttons, and the state that a station shows is nsh's `popover`.
 - **The titles and the texts** are nsh's `text`, and the rows of the workflows and of the settings are views over a
   line: none takes a press.
 
@@ -121,9 +124,11 @@ which fills the height and scrolls on its own.
   6 min`, in bold, in the colour of its group: `attention` while it waits, `working` while it is under way, and `quiet`
   once it arrived. On a compact window, the button `Runs` is above it. With no run open, it says
   `Open a run to see it here.` A run that leaves the list closes.
-- **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow. It is
-  made again only when the workflow of the open run changes or another run opens. The map of a workflow alone, with no
-  run, is the same component, with no train.
+- **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
+  `pages/run/map.rs`, as in the mock-up. The open run is its heading, then its map. The map is made again only when
+  the workflow of the open run changes or another run opens. It never widens its column: wider than it, on a compact
+  window or for a long workflow, it scrolls sideways within it, below the heading and the button `Runs`. The map of a
+  workflow alone, with no run, is the same component, with no train.
 - **The workflows**, `pages/workflows.rs`: the title `Workflows`, then each workflow that flow lists, in rows over a
   line: its name in bold, then what it is for, in `quiet`, then why flow refuses it, in full, in `attention`, when it
   does. The page reads `GET /api/workflows` through the client as it opens, once the stream is live, and again only when
@@ -331,9 +336,10 @@ Where a new part goes:
 - **What two places share** goes in `components/`, declared in `components.rs`.
 - **A rule with no view** goes in `runs.rs`, with its tests.
 - **State that the stream feeds** goes in `store.rs`, and `live.rs` alone sets it from flow. Its signals stay
-  private: the views read and change it through its functions. Each part, the runs, their workflows, the places, the stream
-  and the run open, is a signal of its own, written only when its value changes: what reads the places does not run again at a
-  change of a run. What a view alone keeps, such as the text of the search, stays with the view that makes it.
+  private: the views read and change it through its functions. Each part, the runs, their workflows, the places, the
+  stream and the run open, is a signal of its own, written only when its value changes: what reads the places does not
+  run again at a change of a run. What a view alone keeps, such as the text of the search, stays with the view that
+  makes it.
 - **A colour** comes only through `theme::colour`, such as `.bg(colour(|theme| theme.panel))`. A component writes no
   colour, nor reads nsh's own theme.
 - **A test** goes beside what it tests: inline, or in `name/tests.rs` beside `name.rs`. A headless one mounts
