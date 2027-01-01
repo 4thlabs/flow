@@ -16,19 +16,25 @@ const STOPS: [&str; 3] = ["design", "search", "advise"];
 
 /// The map of `workflow` alone, in place of the shell.
 fn alone(workflow: WorkflowDetail) -> Headless {
-    start(SceneProps {
-        alone: Some(workflow),
-        ..SceneProps::default()
-    })
+    start(
+        1440.0,
+        SceneProps {
+            alone: Some(workflow),
+            ..SceneProps::default()
+        },
+    )
 }
 
 /// The map of `workflow` alone, on a desktop, where a press outside a popover goes on to what is under it. The
 /// headless engine is a phone otherwise.
 fn on_a_desktop(workflow: WorkflowDetail) -> Headless {
-    let mut config = config(SceneProps {
-        alone: Some(workflow),
-        ..SceneProps::default()
-    });
+    let mut config = config(
+        1440.0,
+        SceneProps {
+            alone: Some(workflow),
+            ..SceneProps::default()
+        },
+    );
 
     config.environment.os = Os::Linux;
     config.environment.idiom = Idiom::Desktop;
@@ -129,11 +135,14 @@ impl TextEngine for WiderInOverpass {
 
 #[test]
 fn the_map_is_measured_again_in_the_fonts_of_the_ui() -> Result<(), String> {
-    let config = config(SceneProps {
-        alone: Some(workflow()),
-        fonts: true,
-        ..SceneProps::default()
-    });
+    let config = config(
+        1440.0,
+        SceneProps {
+            alone: Some(workflow()),
+            fonts: true,
+            ..SceneProps::default()
+        },
+    );
     let mut app =
         Headless::start_with_text_engine(config, || WiderInOverpass).expect("the scene starts");
 

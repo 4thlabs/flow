@@ -204,6 +204,7 @@ impl Place {
             workflow: "small".to_owned(),
             repo: "4thlabs/flow".to_owned(),
             subject: format!("#{n}"),
+            title: None,
             brief: format!("#{n}"),
             worktree: Some(self.path("worktree").display().to_string()),
         }

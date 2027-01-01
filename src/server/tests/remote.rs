@@ -5,7 +5,8 @@ use std::fs;
 use std::net::TcpListener;
 
 use flow_api::Api;
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::geometry::{px, size};
+use nsh_engine::{EngineConfig, Idiom, Os, Root};
 use nsh_testing::{Headless, WAIT};
 use quoll::client;
 use tokio::runtime::Runtime;
@@ -33,15 +34,17 @@ fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Re
 
     flow_ui::launched_with(api)?;
 
-    let mut window =
-        Headless::start(EngineConfig::new(Root::of::<flow_ui::App>())).expect("the window starts");
+    let mut config = EngineConfig::new(Root::of::<flow_ui::App>());
 
-    window.wait_until("why it is not live", WAIT, |screen| {
-        screen
-            .texts()
-            .iter()
-            .any(|text| text.starts_with("Not live, trying again:"))
-    })?;
+    // A window of a desktop, as `flow window` opens on Linux, wide enough for the side bar: the headless engine is a
+    // phone of iOS by default, whose split view is the system's.
+    config.environment.os = Os::Linux;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport = size(px(1440.0), px(960.0));
+
+    let mut window = Headless::start(config).expect("the window starts");
+
+    window.wait_for("text:Not live")?;
 
     let settings = fs::read_to_string(place.path("flow.toml")).expect("the settings");
 
@@ -71,5 +74,12 @@ fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Re
             .iter()
             .any(|text| text.contains("Give the token"))
     );
+
+    // Nor has it a token of its own to forget.
+    window.press("role:tab[Settings]")?;
+    window.wait_for("role:spinbutton[Runs at once]")?;
+
+    assert!(!window.shows("The token"));
+    assert!(!window.shows("Forget the token"));
     Ok(())
 }

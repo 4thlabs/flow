@@ -20,7 +20,7 @@ use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What, asked, is_finished, moment, read_moment};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
-use crate::subject::{Brief, Subject};
+use crate::subject::{Brief, Subject, Title};
 use crate::turns::{Turn, Turns};
 use crate::workflow::{self, EvalError, Facts, Given, LoadError, Loaded, State};
 
@@ -83,6 +83,10 @@ pub struct Opening {
     pub repo: String,
     /// Its short name, such as `#12`.
     pub subject: Subject,
+    /// What it is called in the lists, such as the title of its issue, when who started it gave one. A file of a run
+    /// that has none leaves it out, as one written before titles does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<Title>,
     /// What the maintainer asks.
     pub brief: Brief,
     /// The folder where the agents work: a worktree for this run, on its branch. Else flow makes one, and removes it at
@@ -92,14 +96,17 @@ pub struct Opening {
     pub language: String,
 }
 
-/// An [`Opening`] as its file holds it, which flow wrote. Its subject is not checked again: `runs_start` checks a new one,
-/// and one written before the brief, which has none, was the number of an issue of its repository, which was all that
-/// it asked, and nothing checked it. A run must open as it was, or flow would not start while it is not over.
+/// An [`Opening`] as its file holds it, which flow wrote. Its subject and its title are not checked again: `runs_start`
+/// checks new ones, and one written before the brief, which has none, was the number of an issue of its repository,
+/// which was all that it asked, and nothing checked it. One written before titles has none. A run must open as it was,
+/// or flow would not start while it is not over.
 #[derive(Deserialize)]
 struct Stored {
     workflow: String,
     repo: String,
     subject: String,
+    #[serde(default)]
+    title: Option<String>,
     brief: Option<Brief>,
     worktree: Option<PathBuf>,
     language: String,
@@ -111,6 +118,7 @@ impl From<Stored> for Opening {
             workflow,
             repo,
             subject,
+            title,
             brief,
             worktree,
             language,
@@ -128,6 +136,7 @@ impl From<Stored> for Opening {
             workflow,
             repo,
             subject,
+            title: title.as_deref().map(Title::unchecked),
             brief,
             worktree,
             language,
@@ -491,6 +500,7 @@ impl<R: Runner> Run<R> {
                 workflow: opening.workflow.clone(),
                 repo: opening.repo.clone(),
                 subject: opening.subject.to_string(),
+                title: opening.title.as_ref().map(ToString::to_string),
                 state: self.kept.state.clone(),
                 status: self.kept.status.clone(),
                 since: moment(self.since()),

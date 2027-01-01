@@ -12,11 +12,12 @@ flow-api = { path = "../api", default-features = false, features = ["client"] }
 flow-map = { path = "../map", default-features = false }
 # The stream of the changes, read one at a time.
 futures-util = { version = "0.3", default-features = false }
-# Since when a run is in its status, or at the task of its state, which its card counts from.
+# Since when a run is in its status, or at the task of its state, which its row counts from.
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
 # What a font that the platform refuses says: the text falls back to the platform's font.
 log = { version = "0.4", default-features = false }
-# The button of a run's card, which has no look of its own.
+# The components of the UI, which have no look of their own: the split view, the tabs, the radios, the buttons and
+# the field.
 nsh-base = { version = "0.12.0", default-features = false }
 # The views, their styles, the signals and the window.
 nsh-core = { version = "0.12.0", default-features = false }
@@ -34,6 +35,11 @@ wasm-bindgen = { version = "=0.2.130", default-features = false }
 nsh-engine = { version = "0.12.0", default-features = false }
 # The headless tests: they press, type and read what is on the screen.
 nsh-testing = { version = "0.12.0", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+# The made-up flow of the scene: the routes of the workflows, served in the process with no port.
+flow-api = { path = "../api", default-features = false, features = ["client", "server"] }
+quoll = { workspace = true, features = ["client", "in-process"] }
 
 [lints]
 workspace = true

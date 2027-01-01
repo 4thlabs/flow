@@ -69,6 +69,15 @@ pub(crate) fn give(token: &str) {
     });
 }
 
+/// Forgets the token, as the user asks: the UI asks for it again.
+pub(crate) fn forget() {
+    Storage::remove_item(KEY);
+    kept().set(Kept {
+        token: None,
+        refused: None,
+    });
+}
+
 /// Forgets the token, which flow refused for `why`: the UI asks for another one.
 pub(crate) fn refused(why: &str) {
     Storage::remove_item(KEY);

@@ -47,7 +47,7 @@ fn the_window_shows_the_runs_of_its_flow_live_and_asks_no_token() -> Result<(), 
         Headless::start(EngineConfig::new(Root::of::<flow_ui::App>())).expect("the window starts");
 
     window.wait_for("label:Find a run")?;
-    window.wait_for_gone("text:Connecting to flow", nsh_testing::WAIT)?;
+    window.wait_for("text:Live")?;
     assert!(
         !window
             .screen()

@@ -3,7 +3,7 @@
 use flow_api::{Change, JournalPart, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
 use flow_core::channel::ChannelError;
 use flow_core::run::Opening;
-use flow_core::{Channel, OpeningError};
+use flow_core::{Brief, Channel, OpeningError, Subject, Title};
 use futures_util::stream;
 use http::StatusCode;
 use quoll::{Error, Events, Response, Result};
@@ -28,15 +28,34 @@ impl RunsServer for App {
 
     async fn start(&self, _: &User, new: NewRun) -> Result<Response<RunView>> {
         let app = self.clone();
-        let wrong =
-            |error: OpeningError| Error::new(StatusCode::UNPROCESSABLE_ENTITY, error.to_string());
-        let opening = Opening {
-            workflow: new.workflow,
-            repo: new.repo,
-            subject: new.subject.try_into().map_err(wrong)?,
-            brief: new.brief.try_into().map_err(wrong)?,
-            worktree: new.worktree.map(Into::into),
-            language: self.language.clone(),
+        let checked = (
+            Subject::try_from(new.subject),
+            new.title.map(Title::try_from).transpose(),
+            Brief::try_from(new.brief),
+        );
+        let opening = match checked {
+            (Ok(subject), Ok(title), Ok(brief)) => Opening {
+                workflow: new.workflow,
+                repo: new.repo,
+                subject,
+                title,
+                brief,
+                worktree: new.worktree.map(Into::into),
+                language: self.language.clone(),
+            },
+            // Every problem at once: the subject, the title and the brief are checked apart.
+            (subject, title, brief) => {
+                let problems: Vec<String> = [subject.err(), title.err(), brief.err()]
+                    .into_iter()
+                    .flatten()
+                    .map(|problem: OpeningError| problem.to_string())
+                    .collect();
+
+                return Err(Error::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    problems.join("; "),
+                ));
+            }
         };
 
         to_its_end(async move {

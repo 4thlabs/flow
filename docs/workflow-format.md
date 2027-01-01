@@ -407,7 +407,8 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
 
 ## The run
 
-A run takes one piece of work through a workflow, in a worktree for it alone. The maintainer gives it two texts:
+A run takes one piece of work through a workflow, in a worktree for it alone. Who starts the run gives it two texts,
+and a third one if they want:
 
 - **its subject, a short name**: one line of 40 characters at most, such as `#12` or `fix-login`. The name of the run,
   of its folder and of its branch come from it, such as `flow-12`, and the news show it. A longer one is refused: what to
@@ -415,6 +416,10 @@ A run takes one piece of work through a workflow, in a worktree for it alone. Th
 - **its brief, what to do**, as long as needed: an issue to read, words of the maintainer, or both. It is not empty. It
   is what the run was started with, and stays so: a prompt reads it, and a guard does not, as the maintainer's words
   during the run are in the journal.
+- **its title, what the lists call it**, such as the title of its issue: one line of 100 characters at most, not blank.
+  It is left out when there is none, and the lists then show the subject. Who starts the run gives it: flow asks no
+  forge for it. `run.json` keeps it, and a run written before titles has none, and still opens. No prompt and no guard
+  reads it.
 
 It has a folder of its own:
 

@@ -1,0 +1,250 @@
+//! The look of nsh-base's components in flow, each written once from the theme: nsh gives them none. A part takes its
+//! titles, its buttons, its rows, its entries of a menu, its options and its dots from here, and only lays them out.
+
+use nsh_base::{
+    ButtonElement, Input, NumberInputElement, RadioElement, TabElement, button, input,
+    number_input, radio, tab,
+};
+use nsh_core::LineHeight;
+use nsh_core::element::{ImageSrc, StyleRefinement};
+use nsh_core::prelude::*;
+
+use crate::theme::colour;
+
+/// The corner of a field, a button, an entry and an option.
+const CORNER: f32 = 10.0;
+
+/// The height of what takes a press, which a finger reaches.
+const PRESS: f32 = 44.0;
+
+/// The title of a page, or of the run open: `words`, big and bold.
+pub(crate) fn title(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(27.0))
+        .line_height(LineHeight::Multiple(1.2))
+        .font_weight(FontWeight::EXTRA_BOLD)
+}
+
+/// The button that goes to another column of a compact window: `label`, in `working`, on no ground of its own, at the
+/// start of its line.
+pub(crate) fn way(label: &'static str) -> ButtonElement {
+    button()
+        .self_start()
+        .min_h(px(PRESS))
+        .justify_center()
+        .active(|style| style.opacity(0.85))
+        .child(
+            text(label)
+                .font_weight(FontWeight::BOLD)
+                .text_color(colour(|theme| theme.working)),
+        )
+}
+
+/// The button of another action: `label`, in `text`, in an edge, on no ground of its own. It is dimmed while it takes
+/// no press.
+pub(crate) fn quiet(label: impl IntoReactive<SharedString>) -> ButtonElement {
+    button()
+        .min_h(px(PRESS))
+        .px(px(18.0))
+        .justify_center()
+        .rounded(px(CORNER))
+        .border_1()
+        .border_color(colour(|theme| theme.edge))
+        .active(|style| style.opacity(0.85))
+        .disabled_style(|style| style.opacity(0.6))
+        .child(
+            text(label)
+                .font_weight(FontWeight::BOLD)
+                .text_color(colour(|theme| theme.text)),
+        )
+}
+
+/// The panel of what waits for the user, such as a refusal: on `panel`, in an edge of `attention`.
+pub(crate) fn waits() -> View {
+    view()
+        .gap(px(14.0))
+        .p(px(20.0))
+        .rounded(px(14.0))
+        .bg(colour(|theme| theme.panel))
+        .border_2()
+        .border_color(colour(|theme| theme.attention))
+}
+
+/// A field, nsh-base's `input`, framed as every field is. Its placeholder is in `quiet`.
+pub(crate) fn field() -> Input {
+    framed(input()).placeholder_color(colour(|theme| theme.quiet).dark)
+}
+
+/// The frame of a field, a text or a number: on `ground`, in an edge, as high as a press, its text in `text`.
+fn framed<S: Styled>(style: S) -> S {
+    style
+        .min_h(px(PRESS))
+        .px(px(14.0))
+        .rounded(px(CORNER))
+        .bg(colour(|theme| theme.ground))
+        .border_1()
+        .border_color(colour(|theme| theme.edge))
+        .text_color(colour(|theme| theme.text))
+}
+
+/// A whole number, nsh-base's `number_input`: its field, framed as every field is, between a button `−` and a button
+/// `+`, in `text`. It is dimmed while it takes nothing.
+pub(crate) fn count() -> NumberInputElement {
+    let (edge, text_ink) = (colour(|theme| theme.edge), colour(|theme| theme.text));
+    let step = |sign: &'static str| {
+        text(sign)
+            .text_size(px(20.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(text_ink)
+    };
+    let button = move |style: StyleRefinement| {
+        style
+            .w(px(PRESS))
+            .h(px(PRESS))
+            .items_center()
+            .justify_center()
+            .rounded(px(CORNER))
+            .border_1()
+            .border_color(edge)
+    };
+
+    number_input()
+        .step(1.0)
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .disabled_style(|style| style.opacity(0.6))
+        .input_style(|style: StyleRefinement| framed(style).w(px(72.0)).text_size(px(18.0)))
+        .decrement_button_style(button)
+        .increment_button_style(button)
+        .decrement_button(step("−"))
+        .increment_button(step("+"))
+}
+
+/// A row of a list, nsh-base's `button`, which a press opens: on no ground of its own, on `selected` under the pointer
+/// and once it is the `selected` one. What it shows is the caller's.
+pub(crate) fn row(selected: impl Fn() -> bool + 'static) -> ButtonElement {
+    let ground = colour(|theme| theme.selected);
+
+    button()
+        .selected(selected)
+        .px(px(12.0))
+        .py(px(11.0))
+        .rounded(px(CORNER))
+        .hover(move |style| style.bg(ground))
+        .selected_style(move |style| style.bg(ground))
+        .active(|style| style.opacity(0.85))
+}
+
+/// An entry of a menu, nsh-base's `tab`, which says `label` after its icon, a line along `icon`, an SVG path in a box
+/// of 18 points: in `quiet`, and once it is the `selected` one, in `text`, on `selected`. What follows the label, such
+/// as a badge, is the caller's child.
+pub(crate) fn entry(
+    label: &'static str,
+    icon: &str,
+    selected: impl Fn() -> bool + Copy + 'static,
+) -> TabElement {
+    let (quiet, text_ink) = (colour(|theme| theme.quiet), colour(|theme| theme.text));
+    let ground = colour(|theme| theme.selected);
+    let ink = move || if selected() { text_ink } else { quiet };
+    // The icon draws in the colour of its text, `currentColor`.
+    let drawn = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{icon}"/></svg>"#
+    );
+
+    tab()
+        .selected(selected)
+        .accessibility_label(label)
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .min_h(px(PRESS))
+        .px(px(12.0))
+        .rounded(px(CORNER))
+        .selected_style(move |style| style.bg(ground))
+        .active(|style| style.opacity(0.85))
+        .child(
+            svg(ImageSrc::svg_markup(&drawn))
+                .test_id("icon")
+                .accessibility_elements_hidden(true)
+                .w(px(18.0))
+                .h(px(18.0))
+                .flex_shrink(0.0)
+                .text_color(ink),
+        )
+        .child(
+            text(label)
+                .flex_1()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(ink),
+        )
+}
+
+/// A row of a page over a line, such as a workflow or a setting: what it holds is the caller's.
+pub(crate) fn lined() -> View {
+    view()
+        .py(px(18.0))
+        .border_t_1()
+        .border_t_color(colour(|theme| theme.line))
+}
+
+/// A dot of 10 points in `ink`, or a ring of it when it is not `filled`: the mark of a status or of the stream. Screen
+/// readers do not hear it: the text beside it says what it marks.
+pub(crate) fn dot(ink: AdaptiveColor, filled: bool) -> View {
+    view()
+        .accessibility_elements_hidden(true)
+        .w(px(10.0))
+        .h(px(10.0))
+        .flex_shrink(0.0)
+        .rounded_full()
+        .border(px(2.5))
+        .border_color(ink)
+        .style_with(move |style| if filled { style.bg(ink) } else { style })
+}
+
+/// How many things wait for the user, `count`, in `attention`, in a ring of the same.
+pub(crate) fn badge(count: impl Fn() -> usize + 'static) -> View {
+    let attention = colour(|theme| theme.attention);
+
+    view()
+        .min_w(px(22.0))
+        .px(px(6.0))
+        .rounded(px(11.0))
+        .border(px(1.5))
+        .border_color(attention)
+        .items_center()
+        .child(
+            text(move || count().to_string())
+                .text_size(px(13.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(attention),
+        )
+}
+
+/// An option of a list that filters, nsh-base's `radio`, named `label`, which says it in `quiet`, then `count` at its
+/// end: once it is the `checked` one, in `text`, on `panel`.
+pub(crate) fn filter(
+    label: impl Fn() -> String + Clone + 'static,
+    count: impl Fn() -> String + 'static,
+    checked: impl Fn() -> bool + Clone + 'static,
+) -> RadioElement {
+    let (quiet, text_ink) = (colour(|theme| theme.quiet), colour(|theme| theme.text));
+    let ground = colour(|theme| theme.panel);
+    let inked = checked.clone();
+    let name = label.clone();
+
+    radio()
+        .checked(checked)
+        .accessibility_label(move || Some(SharedString::from(name())))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .min_h(px(40.0))
+        .px(px(12.0))
+        .rounded(px(CORNER))
+        .checked_style(move |style| style.bg(ground))
+        .active(|style| style.opacity(0.85))
+        .child(text(label).text_color(move || if inked() { text_ink } else { quiet }))
+        .child(text(count).text_size(px(13.0)).text_color(quiet))
+}

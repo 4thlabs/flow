@@ -71,11 +71,35 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
 
     assert!(refused.contains("the subject is one line"), "{refused}");
 
+    // Every problem at once: the subject, the title and the brief.
+    let mut wrong = new.clone();
+
+    wrong["body"]["subject"] = json!(" ");
+    wrong["body"]["title"] = json!("x".repeat(101));
+    wrong["body"]["brief"] = json!("");
+
+    let refused = flow
+        .call(Caller::Maintainer, "runs_start", wrong)
+        .await
+        .expect_err("three problems");
+
+    for problem in [
+        "the subject is empty",
+        "the title has 101 characters, and 100 at most",
+        "the brief is empty",
+    ] {
+        assert!(refused.contains(problem), "{refused}");
+    }
+
     let started = flow
         .call(Caller::Maintainer, "runs_start", new.clone())
         .await;
 
-    assert_eq!(started.expect("it is taken")["status"], "queued");
+    let started = started.expect("it is taken");
+
+    assert_eq!(started["status"], "queued");
+    // A run with no title says none.
+    assert!(started.get("title").is_none(), "{started}");
 
     while flow.show().await["run"]["status"] == "queued" {}
 
@@ -535,6 +559,34 @@ async fn parts(flow: &Flow, caller: Caller<'_>, tool: &str, mut arguments: Value
 
         arguments["from"] = next;
     }
+}
+
+/// A run keeps the title that who started it gave, trimmed, through a restart of flow.
+#[tokio::test]
+async fn a_run_keeps_the_title_it_was_given() {
+    let place = Place::new();
+    let mut flow = place.serve().await;
+    let new = json!({"body": {
+        "workflow": "small", "repo": "4thlabs/flow", "subject": "#12", "title": " The login, fixed ",
+        "brief": "#12", "worktree": place.path("worktree"),
+    }});
+    let started = flow
+        .call(Caller::Maintainer, "runs_start", new)
+        .await
+        .expect("it is taken");
+
+    assert_eq!(started["title"], "The login, fixed");
+
+    // It is in the file of the run, which flow reads again at its next start.
+    flow.program.kill().await.expect("it stops");
+
+    let flow = place.serve().await;
+    let runs = flow
+        .call(Caller::Maintainer, "runs_list", json!({}))
+        .await
+        .expect("the runs");
+
+    assert_eq!(runs[0]["title"], "The login, fixed");
 }
 
 /// The lead of the issue lost its conversation, and its run has a journal over the 120 KiB of a prompt.

@@ -1,6 +1,8 @@
-//! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, the places they take,
-//! what a card says a run does, and for how long, its tone, the task asked that the map lights, and whether a workflow
-//! can show a run.
+//! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, their repositories, the
+//! places they take, what a row says a run does, and for how long, its tone, the task asked that the map lights, and
+//! whether a workflow can show a run.
+
+use std::collections::BTreeMap;
 
 use flow_api::{Colour, Run, Status, Theme, WorkflowDetail};
 use jiff::Timestamp;
@@ -39,10 +41,13 @@ impl Group {
     }
 }
 
-/// The runs that `search` finds, in their groups, in the order of the groups, then in the order given. A group with no
-/// run is left out.
-pub(crate) fn grouped(runs: &[Run], search: &str) -> Vec<(Group, Vec<Run>)> {
-    let found: Vec<&Run> = runs.iter().filter(|run| finds(search, run)).collect();
+/// The runs of `repo` that `search` finds, in their groups, in the order of the groups, then in the order given. A
+/// group with no run is left out. With no repository, they are those of every repository.
+pub(crate) fn grouped(runs: &[Run], search: &str, repo: Option<&str>) -> Vec<(Group, Vec<Run>)> {
+    let found: Vec<&Run> = runs
+        .iter()
+        .filter(|run| repo.is_none_or(|repo| run.repo == repo) && finds(search, run))
+        .collect();
 
     Group::ALL
         .into_iter()
@@ -55,14 +60,71 @@ pub(crate) fn grouped(runs: &[Run], search: &str) -> Vec<(Group, Vec<Run>)> {
         .collect()
 }
 
-/// Whether `search` finds `run`: in its name, its subject, its repository or its workflow, case ignored. An empty
-/// search finds every run.
+/// Whether `search` finds `run`: in its name, its subject, its title, its repository or its workflow, case ignored. An
+/// empty search finds every run.
 fn finds(search: &str, run: &Run) -> bool {
     let search = search.trim().to_lowercase();
+    let title = run.title.as_deref().unwrap_or_default();
 
-    [&run.name, &run.subject, &run.repo, &run.workflow]
+    [&run.name, &run.subject, title, &run.repo, &run.workflow]
         .iter()
         .any(|field| field.to_lowercase().contains(&search))
+}
+
+/// What `run` is called: its title, else its subject.
+pub(crate) fn called(run: &Run) -> &str {
+    run.title.as_deref().unwrap_or(&run.subject)
+}
+
+/// How many of `runs` wait for the user.
+pub(crate) fn waiting(runs: &[Run]) -> usize {
+    let waits = |run: &&Run| Group::of(&run.status) == Group::Waits;
+
+    runs.iter().filter(waits).count()
+}
+
+/// A repository of the runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Repository {
+    /// Its whole name, as the runs give it, such as `4thlabs/flow`.
+    pub(crate) name: String,
+    /// What shows of it: the last part of its name, such as `flow`, unless another repository of the runs ends with the
+    /// same, and then its whole name.
+    pub(crate) shown: String,
+    /// How many runs it has.
+    pub(crate) runs: usize,
+}
+
+/// The repositories of `runs`, each once, in the order of what shows of them.
+pub(crate) fn repositories(runs: &[Run]) -> Vec<Repository> {
+    let mut counts = BTreeMap::<&str, usize>::new();
+
+    for run in runs {
+        *counts.entry(&run.repo).or_default() += 1;
+    }
+
+    let last = |name: &str| name.rsplit('/').next().unwrap_or(name).to_owned();
+    let mut found: Vec<Repository> = counts
+        .iter()
+        .map(|(&name, &runs)| {
+            let short = last(name);
+            let shared = counts.keys().filter(|other| last(other) == short).count() > 1;
+
+            Repository {
+                name: name.to_owned(),
+                shown: if shared { name.to_owned() } else { short },
+                runs,
+            }
+        })
+        .collect();
+
+    found.sort_by(|one, other| one.shown.cmp(&other.shown));
+    found
+}
+
+/// Whether a run of `runs` is of the repository `repo`.
+pub(crate) fn holds(runs: &[Run], repo: &str) -> bool {
+    runs.iter().any(|run| run.repo == repo)
 }
 
 /// How many of `runs` take a place.
@@ -72,7 +134,7 @@ pub(crate) fn taken(runs: &[Run]) -> u32 {
     u32::try_from(taking).unwrap_or(u32::MAX)
 }
 
-/// What the card of `run` says it does.
+/// What the row of `run` says it does.
 pub(crate) fn doing(run: &Run) -> String {
     match &run.status {
         Status::Asking => "Asks you a question".to_owned(),
@@ -101,7 +163,8 @@ pub(crate) fn age(since: &str, now_ms: f64) -> Option<String> {
 }
 
 /// The colour of the theme that tells what a run that does `status` is at: `working` while it works, `attention` while
-/// it waits for the user, and `quiet` otherwise.
+/// it waits for the user, and `quiet` otherwise, in the queue too. The one rule of the colour of a status: the mark of
+/// a row, the heading of the open run and the train of the map take it.
 pub(crate) fn tone(status: &Status) -> fn(&Theme) -> Colour {
     match (status, Group::of(status)) {
         (Status::Working, _) => |theme| theme.working,
@@ -159,7 +222,7 @@ mod tests {
     #[test]
     fn the_groups_keep_their_order_and_the_order_of_their_runs() {
         let names = |runs: &[Run]| runs.iter().map(|run| run.name.clone()).collect::<Vec<_>>();
-        let groups: Vec<_> = grouped(&runs(), "")
+        let groups: Vec<_> = grouped(&runs(), "", None)
             .into_iter()
             .map(|(group, runs)| (group, names(&runs)))
             .collect();
@@ -189,11 +252,86 @@ mod tests {
         }
 
         assert!(!finds("flow-1", &login));
-        assert_eq!(grouped(&runs(), "nothing"), []);
+        assert_eq!(grouped(&runs(), "nothing", None), []);
+    }
+
+    /// The names of the runs of `groups`, in their order.
+    fn names(groups: &[(Group, Vec<Run>)]) -> Vec<&str> {
+        let runs = groups.iter().flat_map(|(_, runs)| runs);
+
+        runs.map(|run| run.name.as_str()).collect()
     }
 
     #[test]
-    fn a_card_says_what_its_run_does() {
+    fn a_repository_keeps_its_runs_and_the_search_still_filters_them() {
+        let runs = runs();
+
+        assert_eq!(names(&grouped(&runs, "", Some("4thlabs/api"))), ["api-6"]);
+        assert!(names(&grouped(&runs, "flow-", Some("4thlabs/api"))).is_empty());
+        assert_eq!(
+            names(&grouped(&runs, "#3", Some("4thlabs/flow"))),
+            ["flow-3"]
+        );
+        assert_eq!(names(&grouped(&runs, "", None)).len(), 6);
+        assert!(!holds(&runs, "4thlabs/gone"));
+        assert!(holds(&runs, "4thlabs/api"));
+    }
+
+    #[test]
+    fn a_repository_shows_by_the_last_part_of_its_name_unless_another_ends_the_same() {
+        let of = |repo: &str| Run {
+            repo: repo.to_owned(),
+            ..run("a-1", "#1", Status::Working)
+        };
+        let runs = [
+            of("4thlabs/quoll"),
+            of("other/flow"),
+            of("4thlabs/flow"),
+            of("4thlabs/flow"),
+            of("lone"),
+        ];
+        let shown: Vec<_> = repositories(&runs)
+            .into_iter()
+            .map(|repo| (repo.name, repo.shown, repo.runs))
+            .collect();
+        let expected = [
+            ("4thlabs/flow", "4thlabs/flow", 2),
+            ("lone", "lone", 1),
+            ("other/flow", "other/flow", 1),
+            ("4thlabs/quoll", "quoll", 1),
+        ]
+        .map(|(name, shown, runs)| (name.to_owned(), shown.to_owned(), runs));
+
+        assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn the_runs_that_wait_are_those_that_ask_or_are_paused() {
+        assert_eq!(waiting(&runs()), 2);
+        assert_eq!(waiting(&[]), 0);
+    }
+
+    #[test]
+    fn a_run_is_called_by_its_title_else_by_its_subject() {
+        let called: Vec<_> = runs().iter().map(|run| called(run).to_owned()).collect();
+
+        assert_eq!(
+            called,
+            [
+                "#1",
+                "The runs as light rows",
+                "The workflow as a metro map",
+                "#4",
+                "#5",
+                "fix-login",
+            ]
+        );
+        assert!(finds("METRO", &runs()[2]));
+        assert!(!finds("metro", &runs()[0]));
+    }
+
+    #[test]
+    fn a_row_says_what_its_run_does() {
         let said: Vec<_> = runs().iter().map(doing).collect();
 
         assert_eq!(

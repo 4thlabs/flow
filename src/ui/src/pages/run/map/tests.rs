@@ -34,7 +34,7 @@ fn opened(
 fn opened_with(props: SceneProps, width: f32, height: f32) -> Result<Headless, String> {
     let run = props.runs.first().ok_or("no run")?;
     let label = format!("label:{}, {}", run.name, doing(run));
-    let mut app = start(props);
+    let mut app = start(width, props);
 
     app.set_viewport(size(px(width), px(height)))?;
     app.wait_for(&label)?;
@@ -131,6 +131,31 @@ fn on_a_phone_the_map_scrolls_sideways() -> Result<(), String> {
     assert!(node.bounds.size.width < content.width);
     assert_eq!(drawn(&app)?.left(), node.bounds.left(), "cut on its left");
     scrolled_into_view(&mut app, "merged")
+}
+
+#[test]
+fn on_a_compact_window_the_way_back_then_the_heading_then_the_map_show_within_its_column()
+-> Result<(), String> {
+    let app = opened(in_a_row(), vec![row(10)], 480.0, 960.0)?;
+    let bounds = |selector: &str| -> Result<Bounds<Points>, String> {
+        Ok(app
+            .screen()
+            .layout(selector)?
+            .ok_or(format!("no {selector}"))?
+            .bounds)
+    };
+    let (back, heading, map) = (
+        bounds("role:button[Runs]")?,
+        bounds("text:#2")?,
+        bounds("id:map")?,
+    );
+
+    assert!(back.bottom() <= heading.top(), "{back:?} {heading:?}");
+    assert!(heading.bottom() <= map.top(), "{heading:?} {map:?}");
+    // The row of ten states is wider than the window: the map scrolls within the column.
+    assert!(map.right() <= px(480.0), "{map:?}");
+    assert!(drawn(&app)?.size.width > map.size.width);
+    Ok(())
 }
 
 /// Where the map is drawn, in the window.
@@ -314,7 +339,7 @@ fn about_to_go_on(reduce_motion: bool) -> Result<(Headless, Frames), String> {
     let mut app = opened_with(
         SceneProps {
             runs: vec![at("write", Status::Working)],
-            then: Some(vec![at("check", Status::Working)]),
+            then: vec![vec![at("check", Status::Working)]],
             feed: Feed::Live,
             workflows: vec![workflow()],
             ..SceneProps::default()

@@ -3,12 +3,14 @@
 //! and the UI shows the runs as flow-api gives them, live, from the stream of flow. A program that opens the UI in a window
 //! gives it its client first, with [`launched_with`].
 
+mod act;
 mod address;
 mod app;
 mod clock;
 mod components;
 mod fonts;
 mod live;
+mod look;
 mod pages;
 mod runs;
 #[cfg(test)]

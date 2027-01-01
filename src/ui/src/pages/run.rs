@@ -1,23 +1,21 @@
-//! The open run, beside the runs. The heading that a run alone gives is here: what an open run shows beyond it comes
+//! The open run, in the last column. The heading that a run alone gives is here: what an open run shows beyond it comes
 //! below, each part in a file of its own in `run/`.
 
 mod map;
 
 use flow_api::Run;
-use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
+use crate::runs::{age, called, doing, tone};
 use crate::store;
 use crate::theme::colour;
+use crate::{clock, look};
 
 /// The open run, or what to do while none is open.
 pub(crate) fn run() -> impl IntoElement {
     let quiet = colour(|theme| theme.quiet);
 
     view()
-        .test_id("open")
-        .px(px(28.0))
-        .pt(px(22.0))
         .gap(px(6.0))
         .child(dynamic(move || match store::open_run() {
             Some(run) => heading(&run).into_element(),
@@ -28,20 +26,31 @@ pub(crate) fn run() -> impl IntoElement {
         .child(map::map())
 }
 
-/// The subject of the run, then where it is and what it does there.
+/// The heading of the run: in `quiet`, its repository and its subject, then its workflow; what it is called, big; then
+/// what it does and for how long, in its tone.
 fn heading(run: &Run) -> impl IntoElement {
-    let said = format!(
-        "{}, workflow {}. {}, {}",
-        run.repo, run.workflow, run.state, run.status
-    );
+    let place = format!("{} {}, workflow {}", run.repo, run.subject, run.workflow);
+    let ink = colour(tone(&run.status));
+    let now = {
+        let run = run.clone();
+
+        move || match age(&run.since, clock::now_ms()) {
+            Some(age) => format!("{}, for {age}", doing(&run)),
+            None => doing(&run),
+        }
+    };
 
     view()
-        .gap(px(6.0))
         .child(
-            text(run.subject.clone())
-                .text_size(px(36.0))
-                .line_height(LineHeight::Multiple(1.1))
-                .font_weight(FontWeight::EXTRA_BOLD),
+            text(place)
+                .text_size(px(14.0))
+                .text_color(colour(|theme| theme.quiet)),
         )
-        .child(text(said).text_color(colour(|theme| theme.quiet)))
+        .child(look::title(called(run).to_owned()).mt(px(4.0)))
+        .child(
+            text(now)
+                .mt(px(6.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(ink),
+        )
 }
