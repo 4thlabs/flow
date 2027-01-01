@@ -463,6 +463,9 @@ and its events, is in the dialect of the `cli` of the agent: for Claude, `claude
   server, no permission to ask and no dialog. The hooks `Stop` and `StopFailure` still tell the end of each turn, as
   with Orca, so the engine reads it the same way. The output tells the rest: that the agent has begun, that its MCP
   server of flow started, that its turn ended, and what went wrong.
+- **A conversation is read as one of Orca**: `claude -p` keeps it in the same file, under the id that flow gave, in the
+  real path of its worktree, and `src/core/src/runner/transcript.rs` reads it. The user follows it in a UI, and writes
+  to the agent there or with `runs_say`, as to one of Orca.
 - **An agent has begun once its program says so**, after its first prompt: one that ends first, or does not say it
   within 90 s, did not start. So does one whose MCP server of flow did not start, as it could not report. An agent that
   goes on with its conversation loses it only when its program says that it no longer has it: after any other failure,

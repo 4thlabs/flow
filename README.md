@@ -42,8 +42,8 @@ You need Orca and Claude Code. For each repository:
 
    The table `[runner]` chooses who runs the agents of new runs. Left out, Orca does, each agent in a terminal of its
    own. With `kind = "process"`, each agent is a process of flow, with no terminal, which ends when flow stops and goes
-   on at its next start. It has no terminal to look at: you write to it with `runs_say`, and its reports are in the
-   journal of its run:
+   on at its next start. You follow its conversation in a UI, as the one of an agent of Orca, and write to it there or
+   with `runs_say`:
 
    ```toml
    [runner]

@@ -2652,3 +2652,63 @@ async fn a_run_kept_before_the_process_runner_goes_on_with_its_agent_of_orca() {
         assert_eq!(kept["runner"], "orca");
     }
 }
+
+#[tokio::test]
+async fn an_agent_of_the_process_runner_is_read_as_one_of_orca() {
+    let place = Place::new();
+    let claude = Path::new(env!("CARGO_MANIFEST_DIR")).join("../core/tests/fixtures/claude.sh");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = vec![place.path("bin")];
+
+    // The made-up Claude of the process runner, found as `claude`.
+    fs::create_dir(place.path("bin")).expect("a folder");
+    std::os::unix::fs::symlink(claude, place.path("bin/claude")).expect("a link");
+    paths.extend(std::env::split_paths(&path));
+    place.add_settings("\n[runner]\nkind = 'process'\nworktrees = 'worktrees'\n");
+
+    let path = std::env::join_paths(paths).expect("a PATH");
+    let flow = place.serve_with(&[("PATH", path)]).await;
+    let runs = flow.ui(&flow.token).runs();
+    let run = || "flow-12".to_owned();
+
+    runs.start(place.new_run(12)).await.expect("it is taken");
+
+    while flow.show().await["run"]["status"] == "queued" {}
+
+    let listed = runs.conversations(run()).await.expect("the list");
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!((listed[0].agent.as_str(), listed[0].live), ("writer", true));
+
+    let id = listed[0].id.clone();
+    let worktree = place.path("worktree");
+    let folder = claude_folder(&place, &worktree);
+    let file = folder.join(format!("{id}.jsonl"));
+
+    fs::create_dir_all(&folder).expect("a folder");
+    add_lines(
+        &file,
+        &[
+            claude_line("user", json!("Write."), None),
+            claude_line(
+                "assistant",
+                json!([{ "type": "text", "text": "Done." }]),
+                Some("end_turn"),
+            ),
+        ],
+    );
+
+    let read = runs.conversation(run(), id, None).await;
+    let kinds: Vec<Value> = read
+        .expect("the conversation")
+        .entries
+        .iter()
+        .map(|entry| serde_json::to_value(entry).expect("JSON")["kind"].take())
+        .collect();
+
+    let kept = fs::read_to_string(place.path("runs/flow-12/run.json")).expect("the run");
+    let kept: Value = serde_json::from_str(&kept).expect("JSON");
+
+    assert_eq!(kinds, ["words", "text", "end"]);
+    assert_eq!(kept["runner"], "process");
+}

@@ -166,7 +166,13 @@ impl Place {
 
     /// Starts the program, and waits until it listens.
     pub(crate) async fn serve(&self) -> Flow {
+        self.serve_with(&[]).await
+    }
+
+    /// As [`Place::serve`], with these variables of the environment besides.
+    pub(crate) async fn serve_with(&self, variables: &[(&str, std::ffi::OsString)]) -> Flow {
         let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_flow"))
+            .envs(variables.iter().map(|(name, value)| (name, value)))
             .arg("serve")
             .arg(self.path("flow.toml"))
             // Claude Code's files of the test, never the user's.
