@@ -14,10 +14,10 @@ use crate::runner::{RunnerError, Start, encode_conversation};
 /// and an answer that comes too late is lost.
 const HOOK: Duration = Duration::from_secs(600);
 
-/// The program.
-/// What Claude writes on its errors when it has no conversation of the id of `--resume`.
+/// What Claude writes on its errors when it has no conversation of the id of `--resume`, before the id.
 const NO_CONVERSATION: &str = "No conversation found with session ID";
 
+/// The program.
 pub(crate) const PROGRAM: &str = "claude";
 
 /// Claude Code, as the process runner speaks to it: its prompts on its input, and its events on its output, each a line
