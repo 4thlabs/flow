@@ -8,7 +8,8 @@ use nsh_core::element::NavPage;
 use nsh_core::platform::{Lifecycle, SizeClass};
 use nsh_core::prelude::*;
 
-use crate::components::{refusals, search, stream};
+use crate::act::Caller;
+use crate::components::{confirm, refusals, search, stream};
 use crate::kept::Kept;
 use crate::look;
 use crate::pages::{
@@ -76,7 +77,8 @@ impl At {
     }
 }
 
-/// The shell, where the user is `at`, on what the store holds, and the refusals of flow above it. Opening a run only
+/// The shell, where the user is `at`, on what the store holds, and above it the refusals of flow, then
+/// what is asked before an action. Opening a run only
 /// reads, so it works while the stream is lost: what changes flow takes nothing then.
 pub(crate) fn shell(at: At) -> impl IntoElement {
     let At {
@@ -227,6 +229,7 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         .bg(colour(|theme| theme.line))
         .child(frame)
         .child(refusals())
+        .children(use_context::<Caller>().map(|caller| confirm(caller.asked())))
 }
 
 /// The page of a column of the split view, named `id` for the tests: on `ground`, with no header, it scrolls on its own,

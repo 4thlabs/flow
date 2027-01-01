@@ -1468,10 +1468,10 @@ fn the_buttons_take_nothing_while_a_call_is_on_its_way() -> Result<(), String> {
         screen.enabled(LESS) == Ok(true)
     })?;
 
-    // The scene has no stream: the count is the one that it gave, whatever the call answered, and a step is from it.
-    assert_eq!(at_once(&app)?, ["4"]);
-    app.press(LESS)?;
-    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "3"])
+    // The scene has no stream: the count is the one that flow answered, and a step is from it.
+    assert_eq!(at_once(&app)?, ["5"]);
+    app.press(MORE)?;
+    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "6"])
 }
 
 /// The wait after which the tab of the changes reads them again, while its run is at work.

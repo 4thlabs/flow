@@ -235,8 +235,8 @@ fn listed(name: &str, refused: Option<&str>) -> WorkflowSummary {
     }
 }
 
-/// The page that starts a run, on a flow that lists two workflows, `wrong` being one that it refuses, and has two runs in `repo` and one elsewhere, and what
-/// the engine gave for it.
+/// The page that starts a run, on a flow that lists two workflows, `wrong` being one that it refuses, and has two runs
+/// in `repo` and one elsewhere, and what the engine gave for it.
 fn new_run(idiom: Idiom, width: f32, repo: &str) -> Result<(Headless, Arc<Mutex<Given>>), String> {
     let in_repo = |name: &str, repo: &str| Run {
         repo: repo.to_owned(),
@@ -846,6 +846,42 @@ fn a_label_twice_as_large_stays_in_its_control() -> Result<(), String> {
                 label.top() >= around.top() && label.bottom() <= around.bottom(),
                 "{label:?} in {around:?}"
             );
+        }
+    }
+
+    Ok(())
+}
+
+/// On the narrowest phone what a setting says keeps the margin of the page, as its line does.
+#[test]
+fn what_a_setting_says_wraps_within_its_line() -> Result<(), String> {
+    for idiom in DEVICES {
+        let (mut app, _) = watched(
+            idiom,
+            360.0,
+            SceneProps {
+                parallel: Some(Parallel {
+                    count: 2,
+                    default: 3,
+                }),
+                feed: Feed::Live,
+                ..SceneProps::default()
+            },
+        )?;
+
+        app.wait_for("role:button[Menu]")?;
+        app.press("role:button[Menu]")?;
+        app.wait_for("role:tab[Settings]")?;
+        app.press("role:tab[Settings]")?;
+        app.wait_for("id:count")?;
+
+        for said in [
+            "How many runs work at the same time. The others wait in the queue.",
+            "The page keeps it. Forget it, and the page asks for it again.",
+        ] {
+            let said = bounds(&app, &format!("text:{said}"))?;
+
+            assert!(said.right().0 <= 360.0 - super::MARGIN, "{said:?}");
         }
     }
 

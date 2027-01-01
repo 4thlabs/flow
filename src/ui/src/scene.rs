@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -472,6 +473,23 @@ pub(crate) struct SceneProps {
     /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the focus,
     /// as a cut does not.
     pub(crate) cuts: bool,
+    /// Whether these two buttons change it [`LATE`] after the press: a dialog, once open, covers them.
+    pub(crate) late: bool,
+}
+
+/// How long after the press a change comes, in a scene that is `late`: longer than a test takes, which moves its clock.
+pub(crate) const LATE: Duration = Duration::from_secs(600);
+
+/// Makes `change` now, or [`LATE`] from now.
+fn change(late: bool, change: impl FnOnce() + 'static) {
+    if late {
+        spawn(async move {
+            timer(LATE).await;
+            change();
+        });
+    } else {
+        change();
+    }
 }
 
 /// The calls of a client, each by the name of its route, such as `runs_changes`, as it leaves the UI: a call is there
@@ -585,15 +603,17 @@ impl Component for Scene {
         };
         // How many changes were given.
         let given = signal(0);
-        let (then, shown) = (props.then, props.detail);
+        let (then, shown, late) = (props.then, props.detail, props.late);
         let changes = (!then.is_empty()).then(|| {
             button()
                 .accessibility_label("Change the runs")
                 .on_press(move |_: &()| {
                     let next = given.get_untracked();
 
-                    if let Some(runs) = then.get(next) {
-                        change_runs(runs, shown.as_ref());
+                    if let Some(runs) = then.get(next).cloned() {
+                        let shown = shown.clone();
+
+                        change(late, move || change_runs(&runs, shown.as_ref()));
                         given.set(next + 1);
                     }
                 })
@@ -603,10 +623,12 @@ impl Component for Scene {
             button()
                 .accessibility_label("Change the stream")
                 .focusable(false)
-                .on_press(|_: &()| {
-                    store::set_feed(match store::feed() {
-                        Feed::Live => Feed::Lost("the test cut it".to_owned()),
-                        _ => Feed::Live,
+                .on_press(move |_: &()| {
+                    change(late, || {
+                        store::set_feed(match untracked(store::feed) {
+                            Feed::Live => Feed::Lost("the test cut it".to_owned()),
+                            _ => Feed::Live,
+                        });
                     });
                 })
                 .child(text("Change the stream"))

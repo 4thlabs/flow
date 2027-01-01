@@ -125,7 +125,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
             };
             let name = name.clone();
 
-            caller.call(restarting, None, move |api| async move {
+            caller.call(restarting, move |api| async move {
                 let run = api.runs().restart(name, None, None).await?;
 
                 // flow answers with the run paused when its task did not start: paused the same way, it is the same
@@ -157,7 +157,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
 
             let (name, said) = (name.clone(), words.get_untracked());
 
-            caller.call(saying, None, move |api| unsent.say(api, name, said));
+            caller.call(saying, move |api| unsent.say(api, name, said));
         }
     };
 

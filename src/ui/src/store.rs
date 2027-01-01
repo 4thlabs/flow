@@ -264,6 +264,14 @@ pub(crate) fn set_parallel(parallel: Parallel) {
     write(Places(Some(parallel)));
 }
 
+/// Sets the places that flow answered to a change of them, which were `before` when it was asked, so that the next
+/// change starts from there. Once the stream has told others meanwhile, it said newer ones, which stay.
+pub(crate) fn answer_parallel(before: Option<Parallel>, parallel: Parallel) {
+    if untracked(self::parallel) == before {
+        set_parallel(parallel);
+    }
+}
+
 /// Sets where the stream of the runs is.
 pub(crate) fn set_feed(feed: Feed) {
     write(Stream(feed));
@@ -303,6 +311,31 @@ mod tests {
 
             set_runs(runs(&["flow-2", "flow-3"]));
             assert_eq!(counts(), (0, 3, 1));
+        });
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn the_answer_to_a_change_of_the_places_gives_way_to_what_the_stream_said_since() {
+        let count = |count| Parallel { count, default: 2 };
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let (owner, ()) = create_root(|| {
+            set_parallel(count(4));
+
+            let before = parallel();
+
+            answer_parallel(before, count(5));
+            assert_eq!(parallel(), Some(count(5)));
+
+            // The stream has told 7 since the change was asked from 5.
+            let before = parallel();
+
+            set_parallel(count(7));
+            answer_parallel(before, count(6));
+            assert_eq!(parallel(), Some(count(7)));
         });
 
         owner.dispose();

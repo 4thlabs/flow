@@ -19,7 +19,7 @@ serde = { version = "1", default-features = false, features = ["derive", "std"] 
 # The lines of the journal, and the errors of a forge.
 serde_json = { version = "1", default-features = false, features = ["raw_value", "std"] }
 # The calls of `orca` and of git, with their time limit, and the files of a run.
-tokio = { version = "1", default-features = false, features = ["fs", "macros", "process", "rt", "sync", "time"] }
+tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 # What goes wrong in a run with nobody to tell it to.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 # A workflow file, with the place of each value.

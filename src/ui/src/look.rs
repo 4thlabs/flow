@@ -12,6 +12,7 @@ mod dress;
 mod field;
 mod finish;
 mod icon;
+mod overlay;
 mod row;
 mod sizes;
 mod space;
@@ -26,6 +27,7 @@ pub(crate) use choice::{filter, option};
 pub(crate) use diff::{diff, diff_head, diff_inset};
 pub(crate) use dress::dress;
 pub(crate) use field::{Step, area, choice, count, field, lines, step, stepper};
+pub(crate) use overlay::{card, scrim};
 pub(crate) use row::{entry, file, row};
 pub(crate) use space::{MARGIN, NAMED, PARTS, ROW, SIDE, TOP, entry_inset};
 pub(crate) use surface::{

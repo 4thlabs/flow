@@ -84,7 +84,7 @@ each module of `look/` says from which files. They are under the Apache License 
   with the families of the fonts, as nsh takes its tokens whole. It gives the scroll bars, thin and in `quiet`: one
   shows while what it is on scrolls, and while the mouse is where it is, which can drag it. It has the code of a text
   all in `text`, as the changes of a run are. nsh lets no style reach two colours: the sign in the ring of an alert of a
-  text, such as `[!NOTE]`, and the ground of the web page until the UI draws. The platform draws the dialogs in its own.
+  text, such as `[!NOTE]`, and the ground of the web page until the UI draws.
 
 | For | nsh's component | In flow now |
 | --- | --- | --- |
@@ -100,7 +100,7 @@ each module of `look/` says from which files. They are under the Apache License 
 | the tabs of a run | `tabs` | `tabs` and `tab`, dressed by `look::parts` and `look::part` |
 | the options of a question, the workflow of a new run | `radio_group` | `radio_group` and `radio`, dressed by `look::option` |
 | the repository of a new run | `select` | `select`, dressed by `look::choice`, its trigger framed as `look::field` |
-| to stop or clean a run | `alert_dialog` | `alert_dialog`, which the platform draws, in `pages/run/end.rs` |
+| to stop or clean a run | `alert_dialog` | `dialog`, as an alert, in `components/confirm.rs`, on `look::scrim` and `look::card`: the platform draws `alert_dialog`, which takes no style |
 | a text in Markdown | `text_view` | `text_view`, dressed by `look::markdown`, in `pages/run/story.rs` |
 | the changes of a file | `diff_view` | `diff_view`, dressed by `look::diff`, `look::diff_inset` and `look::diff_head`, in `pages/run/changes/patch.rs` |
 | a long patch, a long text of a point | `collapsible` | `collapsible`, in `components/folded.rs`, its button dressed by `look::fold` |
@@ -209,13 +209,14 @@ that nsh leaves between them and the open run, where the ground of the shell sho
 - **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name and what
   it is in `quiet`, then what changes it. `Runs at once` is the count of flow between two buttons, `−` and `+`, as
   `− 4 +`, in the frame of one field, with a line in `line` beside each button, and nothing to type. The count is
-  `store::parallel().count` alone, as the stream brings it. A press gives flow the next count, from the one that flow
-  has, with `set_parallel`: 0 at least, and 16 at most, unless flow has more already, which `−` alone leaves. While
-  flow's count is not the one of the settings, a button `Back to <default>` gives none, which `set_parallel` takes as
-  the count of the settings. The three take nothing while a call is on its way, nor while the stream is not live; before
-  flow answers, the count says it is known once the stream is live. `The token` says that the page keeps it, and a
-  button `Forget the token` forgets it from nsh's storage, so that the page asks for it again. A window launched with
-  its client has no token of its own, and shows no `The token`.
+  `store::parallel().count` alone, as the stream brings it, or the answer of flow to a press, unless the stream has
+  brought another one since that press. A press gives flow the next count, from the one that flow has, with
+  `set_parallel`: 0 at least, and 16 at most, unless flow has more already, which `−` alone leaves. While flow's count
+  is not the one of the settings, a button `Back to <default>` gives none, which `set_parallel` takes as the count of
+  the settings. The three take nothing while a call is on its way, nor while the stream is not live; before flow
+  answers, the count says it is known once the stream is live. `The token` says that the page keeps it, and a button
+  `Forget the token` forgets it from nsh's storage, so that the page asks for it again. A window launched with its
+  client has no token of its own, and shows no `The token`.
 - **A refusal of flow**, when a call of the user fails, shows in nsh's `toast_stack`, at the bottom right, as flow says
   it, in a panel in an edge of `attention`, 360 points wide, or less on a narrower window, which keeps the same space on
   its two sides, until its button `Dismiss`, a swipe or Escape takes it away. A refused token asks for another one
@@ -261,13 +262,20 @@ questions or why it is paused, its map, then its tabs, which have [a section of 
 right of the heading, and below it when the two do not hold side by side, is what ends the run.
 
 - **What ends it**, `end.rs`: `Stop` for a run that goes on, `Clean` for one that is over, an arrival, as the list
-  groups it. Each is a quiet button that asks once more, in nsh-base's `alert_dialog`, which the platform draws, then
-  calls flow. `Stop` says that the run and its agents stop for good, and that its branch, its worktree and its pull
-  request stay, then calls the route `stop`. `Clean` says first what it removes, as the route `clean` does it: the
-  worktree of the run, by its path, if flow made it, without force, so that one with changes in no commit stays, and the
-  run with it; the run leaves every list, and its journal is kept. Then it calls the route `clean`. Nothing shows while
-  flow has not shown the run. It shows afresh only for another run, or when the run goes from `Stop` to `Clean`, so that
-  an action on its way stays so while the run changes.
+  groups it. Each is a quiet button that asks once more, in a dialog, then calls flow. `Stop` says that the run and its
+  agents stop for good, and that its branch, its worktree and its pull request stay, then calls the route `stop`.
+  `Clean` says first what it removes, as the route `clean` does it: the worktree of the run, by its path, if flow made
+  it, without force, so that one with changes in no commit stays, and the run with it; the run leaves every list, and
+  its journal is kept. Then it calls the route `clean`. Nothing shows while flow has not shown the run. It shows afresh
+  only for another run, or when the run goes from `Stop` to `Clean`, so that an action on its way stays so while the run
+  changes.
+
+  The dialog, `components/confirm.rs`, is nsh's, above everything: a card on the ground `panel`, 420 points wide and 90 %
+  of the window at most, over a ground made of `well`, which dims the page. It says what it asks, what the action does,
+  then has two quiet buttons: the one that does nothing, and the one of the action. None has the focus as it opens, so
+  that a Return too many chooses nothing. Escape chooses nothing either, and a press beside the card does not close it.
+  The button that asked keeps its name meanwhile, and gets the focus back if the keyboard was on it. It says `Stopping…`
+  or `Cleaning…` once the action is chosen.
 - **Its questions**, `question.rs`, above everything else, while the run asks: the points `question` of its last report,
   in their order, each in full, never cut. A question shows what it asks, its `detail` in `quiet`, then its `options`,
   nsh's `radio_group`: each after a ring, where an option chosen is checked, its ring and its edge in `attention`, and
@@ -584,8 +592,9 @@ src/ui/
                       in their groups, with the row of a run in `list/`; `run.rs`, the open run; `workflows.rs`, the
                       workflows; `settings.rs`, the settings; `start.rs`, the page that starts a run; `token.rs`, the
                       page that asks for the token
-  src/components/     what two places share: the search, the workflows that flow lists, the refusals of flow, a region
-                      that folds, the map of a workflow, and the state of the stream
+  src/components/     what two places share: the search, the workflows that flow lists, the refusals of flow, what is
+                      asked once more before an action, a region that folds, the map of a workflow, and the state of
+                      the stream
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes,
                       and the colours and the corners of its parts;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
@@ -598,8 +607,8 @@ src/ui/
                       `changes/`; `findings.rs`, the tab of the findings
   src/look.rs         the look of nsh's components, each written once from the theme, in `look/`: `sizes.rs`, the two
                       sizes; `finish.rs`, the glass, the veil, the ring and the shadow; then `button.rs`, `field.rs`,
-                      `choice.rs`, `row.rs`, `tabs.rs`, `text.rs`, `surface.rs`, `space.rs`, `icon.rs` and
-                      `diff.rs`; `dress.rs`, what nsh draws by itself
+                      `choice.rs`, `row.rs`, `tabs.rs`, `text.rs`, `surface.rs`, `overlay.rs`, `space.rs`, `icon.rs`
+                      and `diff.rs`; `dress.rs`, what nsh draws by itself
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
                       them, the runs that wait, the places taken, what a run is called, what its row says, its age,
                       the tone of a run, the task asked that the map lights, whether a workflow can show a run, what
@@ -632,14 +641,14 @@ Where a new part goes:
   about a run is a `kept::Kept` there, one for each thing, such as a question by its run and by when it was asked: it
   stays while another run is open too.
 - **An action** calls flow through `act::Caller`, which the root provides once flow has answered, none before: a part
-  takes it with `use_context::<Caller>()`. `Caller::call` runs the call, and the dialog that asks first, if any, under
-  the owner of the shell, so that it outlives the part that made it, and a `Sending` of the part follows it. The call
-  says where the action is once flow has answered: sent, or to do again when the answer shows that it did nothing. Its
-  answer changes nothing that is shown of the runs, which the stream alone changes, and `act::closed` says when an
-  action of the open run takes no press: with no caller, while the stream is not live, and once it is sent.
+  takes it with `use_context::<Caller>()`. `Caller::call` runs the call under the owner of the shell, and `Caller::ask`
+  has the shell ask first, so that both outlive the part that made them, and a `Sending` of the part follows the call.
+  The call says where the action is once flow has answered: sent, or to do again when the answer shows that it did
+  nothing. Its answer changes nothing that is shown of the runs, which the stream alone changes, and `act::closed` says
+  when an action of the open run takes no press: with no caller, while the stream is not live, and once it is sent.
 - **What a part reads of flow on its own**, such as the changes of a run, stays with its view, in an nsh `resource`: it
   takes the client with `use_context::<Caller>()`, and reads nothing while nobody can see it. The tabs `Changes` and
-  `Findings` do it by `pages/run/read.rs`, and draws what follows the value, not one drawing for each answer.
+  `Findings` do it by `pages/run/read.rs`, and draw what follows the value, not one drawing for each answer.
 - **A page composes the styles of `look/`**: it lays out its parts, and says which colour of the theme one takes by its
   state, such as `.text_color(colour(|theme| theme.attention))`. It works out no colour, and gives no size or weight of
   a text, no corner and no height of a control. The map keeps its own, in `components/map/look.rs`. A colour comes only
@@ -721,12 +730,11 @@ cargo quoll dev
 Building the page takes, beside Rust:
 
 - the target `wasm32-unknown-unknown`, from `rustup target add wasm32-unknown-unknown`;
-- clang and `llvm-ar`, from LLVM, which build and archive a library in C, `zstd-sys`, for wasm: nsh-base's feature
-  `editor`, for `diff_view`, pulls it in. On Ubuntu, `apt-get install clang llvm`;
 - the `wasm-bindgen` CLI 0.2.130, the version that `src/ui/Cargo.toml` pins with `=`, which nsh runs on the page;
 - nsh's CLI 0.12.0, from its [release](https://github.com/longbridge/nsh/releases/tag/v0.12.0);
-- a clang and its `llvm-ar`, as the formulas of nsh-base's `text_view` and zstd compile C for wasm32: the CI takes those
-  of its image, and puts `llvm-ar` on the `PATH`. When they are not on the `PATH` under these names,
+- clang and `llvm-ar`, from LLVM, which compile C for wasm32: the formulas of nsh-base's `text_view`, and `zstd-sys`,
+  which its feature `editor`, for `diff_view`, pulls in. On Ubuntu, `apt-get install clang llvm`. The CI takes those of
+  its image, and puts `llvm-ar` on the `PATH`. When they are not on the `PATH` under these names,
   `CC_wasm32_unknown_unknown` and `AR_wasm32_unknown_unknown` name them;
 - `jq`, which reads the version below.
 

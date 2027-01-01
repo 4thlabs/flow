@@ -104,7 +104,7 @@ pub(crate) fn start(form: Form) -> impl IntoElement {
             }
 
             started.set(Some(run.clone()));
-            caller.call(sending, None, move |api| async move {
+            caller.call(sending, move |api| async move {
                 api.runs().start(run).await.map(|_| Sending::Sent)
             });
         }

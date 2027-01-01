@@ -96,7 +96,7 @@ fn asks(asking: Asking) -> impl IntoElement {
 
             let name = name.clone();
 
-            caller.call(sending, None, move |api| unsent.say(api, name, words));
+            caller.call(sending, move |api| unsent.say(api, name, words));
         }
     };
     let last = questions.len() - 1;

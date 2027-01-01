@@ -34,6 +34,8 @@ fn setting(name: &'static str, about: &'static str, control: impl IntoElement) -
             view()
                 .basis(px(320.0))
                 .flex_grow(1.0)
+                .flex_shrink(1.0)
+                .min_w(px(0.0))
                 .gap(px(4.0))
                 .child(look::name(name))
                 .child(look::aside(about)),
@@ -44,9 +46,9 @@ fn setting(name: &'static str, about: &'static str, control: impl IntoElement) -
 /// The most runs at once that `+` gives: flow may have more, by its settings.
 const MOST: u32 = 16;
 
-/// `Runs at once`: flow's count, as the stream brings it, between a button `−` and a button `+`, then a button back to
-/// the one of the settings while flow's is another. A press gives flow the next count, from the one that it has. They
-/// take nothing while a call is on its way, nor while the stream is not live.
+/// `Runs at once`: flow's count, as the stream or the answer to a press brings it, between a button `−` and a button
+/// `+`, then a button back to the one of the settings while flow's is another. A press gives flow the next count, from
+/// the one that it has. They take nothing while a call is on its way, nor while the stream is not live.
 fn parallel() -> View {
     let caller = use_context::<Caller>();
     let sending = signal(Sending::Not);
@@ -56,9 +58,14 @@ fn parallel() -> View {
         move || !has_caller || store::feed() != Feed::Live || sending.get() == Sending::Going
     };
     let give = move |count: Option<u32>| {
+        let before = untracked(store::parallel);
+
         if let Some(caller) = &caller {
-            caller.call(sending, None, move |api| async move {
-                api.runs().set_parallel(count).await.map(|_| Sending::Sent)
+            caller.call(sending, move |api| async move {
+                let now = api.runs().set_parallel(count).await?;
+
+                store::answer_parallel(before, now);
+                Ok(Sending::Sent)
             });
         }
     };
