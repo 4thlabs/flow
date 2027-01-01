@@ -358,7 +358,7 @@ impl<R: Runner> Run<R> {
     ) -> Result<Self, RunError> {
         let forges = Forges::default();
 
-        Self::create_with(runner, Git, forges, workflows, folder, opening).await
+        Self::create_with(runner, Git::default(), forges, workflows, folder, opening).await
     }
 
     /// [`Run::open_with`], with git and the forges that flow knows, and the token of none.
@@ -367,7 +367,7 @@ impl<R: Runner> Run<R> {
     ///
     /// As [`Run::open_with`].
     pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
-        Self::open_with(runner, Git, Forges::default(), workflows, folder).await
+        Self::open_with(runner, Git::default(), Forges::default(), workflows, folder).await
     }
 }
 

@@ -70,7 +70,7 @@ impl Flow {
         let (tell, news) = mpsc::unbounded_channel();
         let (runs, failures) = Runs::open_with(
             orca,
-            Git,
+            Git::default(),
             Forges::new(forges),
             &settings.workflows,
             &settings.runs,

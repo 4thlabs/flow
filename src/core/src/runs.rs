@@ -154,7 +154,16 @@ impl<R: Runner> Runs<R> {
     ) -> Result<(Self, Vec<Failure>), RunError> {
         let forges = Forges::default();
 
-        Self::open_with(runner, Git, forges, workflows, folder, news, parallel).await
+        Self::open_with(
+            runner,
+            Git::default(),
+            forges,
+            workflows,
+            folder,
+            news,
+            parallel,
+        )
+        .await
     }
 }
 

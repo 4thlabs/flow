@@ -2,7 +2,7 @@
 
 use flow_core::forge::{ForgeError, PullStatus};
 use flow_core::source_control::{SourceError, UpToDate};
-use flow_core::{Forge, SourceControl};
+use flow_core::{Forge, Git, SourceControl};
 
 use super::*;
 
@@ -136,6 +136,18 @@ impl Outside {
 }
 
 impl SourceControl for Outside {
+    async fn make_worktree(&self, _: &str, _: &str) -> Result<PathBuf, SourceError> {
+        unreachable!("the runner makes it")
+    }
+
+    async fn remove_worktree(&self, _: &Path) -> Result<(), SourceError> {
+        unreachable!("the runner removes it")
+    }
+
+    async fn changes(&self, worktree: &Path) -> Result<Changes, ChangesError> {
+        Git::default().changes(worktree).await
+    }
+
     async fn bring_up_to_date(&self, worktree: &Path) -> Result<UpToDate, SourceError> {
         assert!(worktree.is_absolute(), "{}", worktree.display());
         self.call("bring".to_owned());

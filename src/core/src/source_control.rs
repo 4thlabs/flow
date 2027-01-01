@@ -4,12 +4,51 @@ mod git;
 
 use std::error::Error;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use flow_api::Changes;
+
+use crate::changes::ChangesError;
 
 pub use git::Git;
 
-/// Brings the branch of a worktree up to date, and shares it.
+/// Makes the worktree of a run, reads its changes, shares its branch, and removes it.
 pub trait SourceControl: Clone + Send + Sync + 'static {
+    /// Makes a worktree of the repository `repo`, such as `4thlabs/flow`, from the last state of its default branch, on a
+    /// new branch. It is called `name`, or almost when that one is taken and the source control finds another one.
+    ///
+    /// # Errors
+    ///
+    /// When the source control does not know the repository, or the worktree is not made, such as for a name that is
+    /// taken when it tries no other.
+    fn make_worktree(
+        &self,
+        repo: &str,
+        name: &str,
+    ) -> impl Future<Output = Result<PathBuf, SourceError>> + Send;
+
+    /// Removes a worktree that [`SourceControl::make_worktree`] made, and its branch when it is merged. No work is lost: a
+    /// branch that is not merged stays, and so does a worktree with changes that are in no commit.
+    ///
+    /// # Errors
+    ///
+    /// When the worktree stays.
+    fn remove_worktree(
+        &self,
+        worktree: &Path,
+    ) -> impl Future<Output = Result<(), SourceError>> + Send;
+
+    /// What the branch of `worktree` changes against the default branch. It only reads, and never waits for an agent that
+    /// works there, nor for the network.
+    ///
+    /// # Errors
+    ///
+    /// When the worktree is gone, its repository has no main, or git fails.
+    fn changes(
+        &self,
+        worktree: &Path,
+    ) -> impl Future<Output = Result<Changes, ChangesError>> + Send;
+
     /// Puts the work of the branch of `worktree` on the last state of the default branch of its remote, and pushes it. It
     /// can be done again at any time: what is up to date is not pushed.
     ///
@@ -36,12 +75,12 @@ pub struct UpToDate {
     pub pushed: bool,
 }
 
-/// Why a branch was not brought up to date. What the source control said holds no password of a URL.
+/// Why a source control did not do what it was asked. What it said holds no password of a URL.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceError {
-    /// It was refused, with what the source control said, for the agent.
+    /// It was refused, with what the source control said, for the agent or the user.
     Refused(String),
-    /// The remote did not answer: it may later.
+    /// There was no answer, such as from the remote: there may be one later.
     NoAnswer(String),
 }
 
