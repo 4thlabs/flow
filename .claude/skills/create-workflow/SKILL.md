@@ -76,7 +76,7 @@ In `workflow.toml`:
   point, which leaves it out, as `F8`, and an agent gives it only for a point of that kind already reported in a
   report `done` or `nothing_to_do`. A key `ref <kind>` names one such point by its id, `refs <kind>` several: flow
   checks that each name exists, never that two points are the same thing, which is a task's to judge.
-  `r.points('finding')` gives the points of a kind, and `r.points('finding', 'reply')` those of both, in the order of
+  `r.points('finding')` gives the points of a kind, and `r.points('finding', 'response')` those of both, in the order of
   the report: give each kind its own call only when the prompt gives each a title of its own. The agent reads them as
   they are written: say what it would get wrong. flow refuses any other kind, key or value. `question` is flow's own.
 - **A rule of a point that a guard counts on goes under `[points.<kind>.check]`**: a CEL expression on `point` that must
