@@ -31,17 +31,35 @@ keyboard and their accessibility, and no look. The look of each one, a button, a
 `look.rs`, from the theme. A component of nsh comes before one of ours: when none fits, this note says which one was
 tried, and why it does not fit.
 
-| For | nsh's component |
-| --- | --- |
-| the three columns | `split_view`, `nav_stack` |
-| the tabs of a run | `tabs` |
-| the workflow of a new run, a set of options | `radio_group` or `toggle_group` |
-| the repository of a new run | `select` |
-| to stop or clean a run | `alert_dialog` |
-| a text in Markdown | `text_view` |
-| the changes of a file | `diff_view` |
-| a refusal of flow | `toast_stack` |
-| find a run or a command | `command` |
+| For | nsh's component | In flow now |
+| --- | --- | --- |
+| the three columns | `split_view`, `nav_stack` | `split_view`, a `nav_stack` of one `nav_page` each |
+| the menu | `tabs` | `tabs` and `tab`, dressed by `look::entry` |
+| the repositories | `radio_group` | `radio_group` and `radio`, dressed by `look::filter` |
+| a run, a way to a column, an action | `button` | `button`, dressed by `look::row`, `look::way`, `look::quiet` |
+| the search, the token | `input` | `input`, dressed by `look::field` |
+| the runs at once | `number_input` | `number_input`, dressed by `look::count`, its field framed as `look::field` |
+| a refusal of flow | `toast_stack` | `toast_stack` and `toast`, in `components/refusals.rs` |
+| the tabs of a run | `tabs` | not here yet |
+| the workflow of a new run, a set of options | `radio_group` or `toggle_group` | not here yet |
+| the repository of a new run | `select` | not here yet |
+| to stop or clean a run | `alert_dialog` | not here yet |
+| a text in Markdown | `text_view` | not here yet |
+| the changes of a file | `diff_view` | not here yet |
+| find a run or a command | `command` | not used: the search is an `input` above the list |
+
+Where nsh has no component that fits, the UI draws its own views, and says why:
+
+- **The list of the runs and its search** are an `input` above the rows, not nsh's `command`, which was read for them.
+  A `command` is a palette, a field over a list of its own that scrolls apart and whose Return chooses and Escape
+  cancels, and it gives one look to the heading of every section: `Waits for you` could not be in `attention` and the
+  others in `quiet`. It is for a palette that finds a run or a command, which is not here yet.
+- **The places** are a box for each place, filled for those taken: nsh's `progress` is one track that fills to a
+  share, with no box for each place, and the text `N of M` beside the boxes says the count to a screen reader.
+- **The dot** of a status and of the stream, `look::dot`, and **the badge** of the menu, `look::badge`, only mark:
+  nsh has no badge and no status dot, and the text beside them says what they mark.
+- **The titles and the texts** are nsh's `text`, and the rows of the workflows and of the settings are views over a
+  line: none takes a press.
 
 ## The frame
 
@@ -215,10 +233,10 @@ Every colour of the UI has a name. A component reads a colour by its name, and n
 
 | Name | Value | What it is for |
 | --- | --- | --- |
-| `ground` | `#17181b` | behind everything |
+| `ground` | `#17181b` | behind everything, and in a field |
 | `well` | `#101113` | the terminal and the changes |
-| `panel` | `#1f2024` | a field, the repository checked, a question |
-| `selected` | `#33353b` | the run that is open |
+| `panel` | `#1f2024` | the repository checked, a refusal, a question |
+| `selected` | `#33353b` | the run and the entry open, a row under the pointer |
 | `line` | `#33353b` | what separates two parts |
 | `edge` | `#5b5e68` | the edge of a field or of a button |
 | `text` | `#f4f2ee` | the text, and a station |

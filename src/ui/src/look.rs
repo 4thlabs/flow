@@ -2,7 +2,8 @@
 //! titles, its buttons, its rows, its entries of a menu, its options and its dots from here, and only lays them out.
 
 use nsh_base::{
-    ButtonElement, NumberInputElement, RadioElement, TabElement, button, number_input, radio, tab,
+    ButtonElement, Input, NumberInputElement, RadioElement, TabElement, button, input,
+    number_input, radio, tab,
 };
 use nsh_core::LineHeight;
 use nsh_core::element::StyleRefinement;
@@ -10,7 +11,7 @@ use nsh_core::prelude::*;
 
 use crate::theme::colour;
 
-/// The corner of a button, an entry and an option.
+/// The corner of a field, a button, an entry and an option.
 const CORNER: f32 = 10.0;
 
 /// The height of what takes a press, which a finger reaches.
@@ -69,11 +70,27 @@ pub(crate) fn waits() -> View {
         .border_color(colour(|theme| theme.attention))
 }
 
-/// A whole number, nsh-base's `number_input`: its field, on `ground` in an edge, between a button `−` and a button
+/// A field, nsh-base's `input`, framed as every field is. Its placeholder is in `quiet`.
+pub(crate) fn field() -> Input {
+    framed(input()).placeholder_color(colour(|theme| theme.quiet).dark)
+}
+
+/// The frame of a field, a text or a number: on `ground`, in an edge, as high as a press, its text in `text`.
+fn framed<S: Styled>(style: S) -> S {
+    style
+        .min_h(px(PRESS))
+        .px(px(14.0))
+        .rounded(px(CORNER))
+        .bg(colour(|theme| theme.ground))
+        .border_1()
+        .border_color(colour(|theme| theme.edge))
+        .text_color(colour(|theme| theme.text))
+}
+
+/// A whole number, nsh-base's `number_input`: its field, framed as every field is, between a button `−` and a button
 /// `+`, in `text`. It is dimmed while it takes nothing.
 pub(crate) fn count() -> NumberInputElement {
-    let (ground, edge) = (colour(|theme| theme.ground), colour(|theme| theme.edge));
-    let text_ink = colour(|theme| theme.text);
+    let (edge, text_ink) = (colour(|theme| theme.edge), colour(|theme| theme.text));
     let step = |sign: &'static str| {
         text(sign)
             .text_size(px(20.0))
@@ -97,18 +114,7 @@ pub(crate) fn count() -> NumberInputElement {
         .items_center()
         .gap(px(6.0))
         .disabled_style(|style| style.opacity(0.6))
-        .input_style(move |style: StyleRefinement| {
-            style
-                .w(px(72.0))
-                .h(px(PRESS))
-                .px(px(12.0))
-                .rounded(px(CORNER))
-                .bg(ground)
-                .border_1()
-                .border_color(edge)
-                .text_color(text_ink)
-                .text_size(px(18.0))
-        })
+        .input_style(|style: StyleRefinement| framed(style).w(px(72.0)).text_size(px(18.0)))
         .decrement_button_style(button)
         .increment_button_style(button)
         .decrement_button(step("−"))

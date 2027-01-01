@@ -1,11 +1,10 @@
 //! The page that asks for the token of flow, before a page that was not launched with it calls flow.
 
-use nsh_base::{button, input};
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
 use crate::theme::colour;
-use crate::token;
+use crate::{look, token};
 
 /// The field of the token, the button that gives it, and why flow refused the last one.
 pub(crate) fn token() -> impl IntoElement {
@@ -36,19 +35,12 @@ pub(crate) fn token() -> impl IntoElement {
                         .text_color(quiet),
                 )
                 .child(
-                    input()
+                    look::field()
                         .value(move || typed.get())
                         .on_change(move |text: &str| typed.set(text.to_owned()))
                         .on_submit(move |_: &str| give())
                         .masked(true)
-                        .label("The token")
-                        .min_h(px(44.0))
-                        .px(px(16.0))
-                        .rounded(px(10.0))
-                        .bg(colour(|theme| theme.panel))
-                        .border_1()
-                        .border_color(colour(|theme| theme.edge))
-                        .text_color(text_ink),
+                        .label("The token"),
                 )
                 .child(dynamic(move || {
                     token::refusal().map(|why| {
@@ -58,22 +50,9 @@ pub(crate) fn token() -> impl IntoElement {
                     })
                 }))
                 .child(
-                    button()
+                    look::quiet("Give the token")
                         .on_press(move |_: &()| give())
-                        .self_start()
-                        .min_h(px(44.0))
-                        .px(px(20.0))
-                        .rounded(px(22.0))
-                        .bg(colour(|theme| theme.selected))
-                        .border_1()
-                        .border_color(colour(|theme| theme.edge))
-                        .active(|style| style.opacity(0.85))
-                        .justify_center()
-                        .child(
-                            text("Give the token")
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(text_ink),
-                        ),
+                        .self_start(),
                 ),
         )
 }

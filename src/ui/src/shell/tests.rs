@@ -991,3 +991,44 @@ fn on_a_narrow_window_the_settings_show_alone_and_menu_goes_back() -> Result<(),
     assert!(!app.shows("Runs at once"));
     Ok(())
 }
+
+#[test]
+fn a_field_is_framed_as_every_field_is() -> Result<(), String> {
+    let theme = Theme::default();
+    let app = settings(
+        WIDE,
+        Parallel {
+            count: 1,
+            default: 1,
+        },
+    )?;
+    let frame = |selector: &str| {
+        let style = app.screen().view_style(selector)?;
+        let style = style.ok_or_else(|| format!("no {selector}"))?;
+
+        Ok::<_, String>((style.background_color, style.border_colors[0]))
+    };
+    let framed = (Some(packed(theme.ground)), packed(theme.edge));
+
+    assert_eq!(frame("role:spinbutton[Runs at once]")?, framed);
+    Ok(())
+}
+
+#[test]
+fn the_search_is_framed_as_every_field_is() -> Result<(), String> {
+    let theme = Theme::default();
+    let mut app = start(WIDE, SceneProps::default());
+
+    app.wait_for("label:Find a run")?;
+
+    let style = app
+        .screen()
+        .view_style("label:Find a run")?
+        .ok_or("no search")?;
+
+    assert_eq!(
+        (style.background_color, style.border_colors[0]),
+        (Some(packed(theme.ground)), packed(theme.edge))
+    );
+    Ok(())
+}
