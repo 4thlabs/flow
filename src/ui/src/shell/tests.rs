@@ -1,6 +1,6 @@
 //! The shell on made-up runs, on nsh's headless engine.
 
-use flow_api::{Parallel, Run, Status, Theme};
+use flow_api::{Colour, Parallel, Run, Status, Theme};
 use nsh_core::prelude::*;
 use nsh_testing::{Headless, WAIT};
 
@@ -133,7 +133,7 @@ fn a_run_that_leaves_the_list_closes() -> Result<(), String> {
 }
 
 #[test]
-fn a_run_that_waits_has_an_edge_in_attention_and_the_open_one_in_text() -> Result<(), String> {
+fn a_row_is_on_no_ground_but_the_open_one_and_its_mark_says_its_status() -> Result<(), String> {
     let theme = Theme::default();
     let mut app = start(
         WIDE,
@@ -146,31 +146,77 @@ fn a_run_that_waits_has_an_edge_in_attention_and_the_open_one_in_text() -> Resul
 
     app.wait_for("label:api-6, Stopped")?;
     app.press("label:api-6, Stopped")?;
-    app.wait_for("text:fix-login")?;
+    app.wait_for("text:4thlabs/api, workflow review. write, stopped")?;
 
-    let looks = |label: &str| {
-        let style = app.screen().view_style(&format!("label:{label}"))?;
-        let style = style.ok_or_else(|| format!("no card {label}"))?;
+    let style = |selector: &str| {
+        let style = app.screen().view_style(selector)?;
 
-        Ok::<_, String>((style.background_color, style.border_colors[0]))
+        style.ok_or_else(|| format!("no {selector}"))
     };
+    let ground = |label: &str| Ok::<_, String>(style(&format!("label:{label}"))?.background_color);
+    let mark = |label: &str| {
+        let style = style(&format!("label:{label} >> id:mark"))?;
 
-    assert_eq!(
-        looks("flow-3, Asks you a question")?,
-        (Some(packed(theme.panel)), packed(theme.attention))
+        Ok::<_, String>((style.border_colors[0], style.background_color))
+    };
+    let (ring, dot) = (
+        |colour: Colour| (packed(colour), None),
+        |colour: Colour| (packed(colour), Some(packed(colour))),
     );
+
+    assert_eq!(ground("api-6, Stopped")?, Some(packed(theme.selected)));
+    assert_eq!(ground("flow-3, Asks you a question")?, None);
+    assert_eq!(mark("flow-3, Asks you a question")?, ring(theme.attention));
     assert_eq!(
-        looks("flow-5, Paused: a limit of the API")?,
-        (Some(packed(theme.panel)), packed(theme.attention))
+        mark("flow-5, Paused: a limit of the API")?,
+        ring(theme.attention)
     );
-    assert_eq!(
-        looks("flow-2, write, at work")?,
-        (Some(packed(theme.panel)), packed(theme.panel))
+    assert_eq!(mark("flow-2, write, at work")?, dot(theme.working));
+    assert_eq!(mark("flow-4, In the queue")?, ring(theme.working));
+    assert_eq!(mark("flow-1, Ended")?, ring(theme.quiet));
+    assert_eq!(mark("api-6, Stopped")?, ring(theme.quiet));
+    Ok(())
+}
+
+#[test]
+fn a_row_says_what_its_run_is_called_and_its_heading_says_its_group() -> Result<(), String> {
+    let theme = Theme::default();
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
     );
-    assert_eq!(
-        looks("api-6, Stopped")?,
-        (Some(packed(theme.selected)), packed(theme.text))
+
+    app.wait_for("label:flow-3, Asks you a question")?;
+
+    // What it is called, its name, its age, which the clock moves, and what it does.
+    let said = |label: &str| {
+        let texts = app.screen().match_texts(&format!("label:{label}"))?;
+
+        texts
+            .into_iter()
+            .next()
+            .ok_or_else(|| format!("no {label}"))
+    };
+    let asking = said("flow-3, Asks you a question")?;
+    let queued = said("flow-4, In the queue")?;
+
+    assert!(
+        asking.starts_with("The workflow as a metro mapflow-3"),
+        "{asking}"
     );
+    assert!(asking.ends_with("Asks you a question"), "{asking}");
+    assert!(queued.starts_with("#4flow-4"), "{queued}");
+
+    let ink = |selector: &str| app.screen().span_style(selector).map(|style| style.color.0);
+
+    assert_eq!(ink("text:Waits for you")?, packed(theme.attention));
+    assert_eq!(ink("text:Under way")?, packed(theme.quiet));
+    assert_eq!(ink("text:Asks you a question")?, packed(theme.attention));
+    assert_eq!(ink("text:In the queue")?, packed(theme.quiet));
     Ok(())
 }
 

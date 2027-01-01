@@ -1,5 +1,5 @@
 //! The look of nsh-base's components in flow, each written once from the theme: nsh gives them none. A part takes its
-//! buttons, its entries of a menu and its options from here, and only lays them out.
+//! buttons, its rows, its entries of a menu and its options from here, and only lays them out.
 
 use nsh_base::{ButtonElement, RadioElement, TabElement, button, radio, tab};
 use nsh_core::prelude::*;
@@ -25,6 +25,21 @@ pub(crate) fn way(label: &'static str) -> ButtonElement {
                 .font_weight(FontWeight::BOLD)
                 .text_color(colour(|theme| theme.working)),
         )
+}
+
+/// A row of a list, nsh-base's `button`, which a press opens: on no ground of its own, on `selected` under the pointer
+/// and once it is the `selected` one. What it shows is the caller's.
+pub(crate) fn row(selected: impl Fn() -> bool + 'static) -> ButtonElement {
+    let ground = colour(|theme| theme.selected);
+
+    button()
+        .selected(selected)
+        .px(px(12.0))
+        .py(px(11.0))
+        .rounded(px(CORNER))
+        .hover(move |style| style.bg(ground))
+        .selected_style(move |style| style.bg(ground))
+        .active(|style| style.opacity(0.85))
 }
 
 /// An entry of a menu, nsh-base's `tab`, which says `label` in `quiet`, and once it is the `selected` one, in `text`, on

@@ -69,7 +69,8 @@ and scrolls on its own.
 - **The runs**: the search, then the runs of the repository checked. The search, `Find a run`, keeps the runs whose
   name, subject, title, repository or workflow holds its text, case ignored. The runs are in three groups, in this
   order. A group with no run is left out, and within a group the runs keep the order they come in. Once the stream is
-  live and flow has no run, it says `No run yet.`
+  live and flow has no run, it says `No run yet.` A group has a small heading, `Waits for you` in `attention`, and the
+  others in `quiet`.
 
   | Group | Status |
   | --- | --- |
@@ -77,11 +78,22 @@ and scrolls on its own.
   | Under way | `queued`, `working` |
   | Arrived | `ended`, `stopped` |
 
-  Each run is a card: its name, and at its right, in `quiet`, for how long it is in its status, or, while it works,
-  since it began the task of its state, from `since`: `now` under a minute, then `N min`, `N h` or `N d`, in whole
-  units, counted again each minute. Then what it is called, its title, else its subject, and what it does, such as
-  `Asks you a question` or `Paused: <why>`, in `attention` for a run that waits. Its ground is `panel`. A run that
-  waits has an edge in `attention`. A press opens the run: its card takes the ground `selected` and an edge in `text`.
+  Each run is a light row, nsh's `button`, in `pages/list/row.rs`, on no ground of its own, with no edge. First the
+  mark of its status, drawn from the theme:
+
+  | Status | Mark |
+  | --- | --- |
+  | `asking`, `paused` | a ring in `attention` |
+  | `working` | a dot in `working` |
+  | `queued` | a ring in `working` |
+  | `ended`, `stopped` | a ring in `quiet` |
+
+  Then what it is called, its title, else its subject, in bold. Below, in `quiet`, its name, and at the right for how
+  long it is in its status, or, while it works, since it began the task of its state, from `since`: `now` under a
+  minute, then `N min`, `N h` or `N d`, in whole units, counted again each minute. Then what it does, such as
+  `Asks you a question` or `Paused: <why>`, in `attention` for a run that waits, else in `quiet`. A screen reader
+  hears its name and what it does. A press opens the run: its row takes the ground `selected`, rounded, as the others
+  do under the pointer.
 - **The open run**: what the run is called, its title, else its subject, then its repository, its workflow, its state
   and what it does there. With no run open, it says `Open a run to see it here.` A run that leaves the list closes.
 - **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow. It is
@@ -178,7 +190,7 @@ Every colour of the UI has a name. A component reads a colour by its name, and n
 | --- | --- | --- |
 | `ground` | `#17181b` | behind everything |
 | `well` | `#101113` | the terminal and the changes |
-| `panel` | `#1f2024` | a card, a question |
+| `panel` | `#1f2024` | a field, the repository checked, a question |
 | `selected` | `#33353b` | the run that is open |
 | `line` | `#33353b` | what separates two parts |
 | `edge` | `#5b5e68` | the edge of a field or of a button |
@@ -224,9 +236,10 @@ src/ui/
   src/shell.rs        the shell, with no logic of a page: nsh's split view, its three columns and the column shown on
                       a compact window
   src/pages/          the panes, one file each: `side.rs`, the side bar, with its places and its state of the stream
-                      in `side/`; `list.rs`, the runs in their groups; `run.rs`, the open run;
+                      in `side/`; `list.rs`, the runs in their groups, with the row of a run in `list/`;
+                      `run.rs`, the open run;
                       `token.rs`, the page that asks for the token
-  src/components/     what two places share: the search, the card of a run, and the map of a workflow
+  src/components/     what two places share: the search, and the map of a workflow
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
@@ -234,8 +247,8 @@ src/ui/
   src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow
   src/look.rs         the look of nsh's components, each written once from the theme
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
-                      them, the runs that wait, the places taken, what a card says, its age, the tone of a run, the
-                      task asked that the map lights, and whether a workflow can show a run
+                      them, the runs that wait, the places taken, what a run is called, what its row says, its age,
+                      the tone of a run, the task asked that the map lights, and whether a workflow can show a run
   src/store.rs        what the stream feeds, the runs and their workflows, and the run open, read and changed
                       through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name

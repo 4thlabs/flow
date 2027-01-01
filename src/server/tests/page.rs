@@ -111,7 +111,7 @@ fn the_page_takes_the_token_and_shows_the_runs() -> Result<(), String> {
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
     page.wait_for("label:flow-12, In the queue")?;
-    // The run was put in the queue just now: its card says so beside its name.
+    // The run was put in the queue just now: its row says so beside its name.
     page.wait_until("the age of the run", WAIT, |screen| {
         let texts = screen.texts();
         let name = texts.iter().position(|text| *text == "flow-12");
@@ -152,7 +152,7 @@ fn a_change_of_flow_shows_live() -> Result<(), String> {
         .block_on(async { served.ui.runs().clean("flow-12".to_owned()).await })
         .map_err(|error| error.to_string())?;
     // A label is matched whole: the name is looked for among the texts.
-    page.wait_until("the card of flow-12 gone", WAIT, |screen| {
+    page.wait_until("the row of flow-12 gone", WAIT, |screen| {
         !screen.texts().contains(&"flow-12")
     })?;
     page.wait_for("label:flow-11, In the queue")
@@ -265,9 +265,9 @@ fn a_wrong_token_is_refused_and_another_is_given() -> Result<(), String> {
 
 #[test]
 fn the_page_is_drawn_with_the_theme_of_flow() -> Result<(), String> {
-    let panel: Colour = "#2a2b30".parse().map_err(|_| "a colour")?;
+    let working: Colour = "#2a2b30".parse().map_err(|_| "a colour")?;
     let served = Served::start_with(|place| {
-        fs::write(place.path("theme.toml"), "panel = \"#2A2B30\"\n").expect("it writes");
+        fs::write(place.path("theme.toml"), "working = \"#2A2B30\"\n").expect("it writes");
         place.add_settings("theme = 'theme.toml'\n");
     });
 
@@ -278,11 +278,14 @@ fn the_page_is_drawn_with_the_theme_of_flow() -> Result<(), String> {
     give(&mut page, &served.flow.token)?;
     page.wait_for("label:flow-12, In the queue")?;
 
-    let card = page.screen().view_style("label:flow-12, In the queue")?;
-    let [red, green, blue] = panel.rgb();
+    // A run in the queue is a ring in `working`.
+    let mark = page
+        .screen()
+        .view_style("label:flow-12, In the queue >> id:mark")?;
+    let [red, green, blue] = working.rgb();
 
     assert_eq!(
-        card.and_then(|card| card.background_color),
+        mark.map(|mark| mark.border_colors[0]),
         Some(u32::from_be_bytes([red, green, blue, u8::MAX]))
     );
     Ok(())

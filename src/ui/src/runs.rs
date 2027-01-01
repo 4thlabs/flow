@@ -1,5 +1,5 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, their repositories, the
-//! places they take, what a card says a run does, and for how long, its tone, the task asked that the map lights, and
+//! places they take, what a row says a run does, and for how long, its tone, the task asked that the map lights, and
 //! whether a workflow can show a run.
 
 use std::collections::BTreeMap;
@@ -134,7 +134,7 @@ pub(crate) fn taken(runs: &[Run]) -> u32 {
     u32::try_from(taking).unwrap_or(u32::MAX)
 }
 
-/// What the card of `run` says it does.
+/// What the row of `run` says it does.
 pub(crate) fn doing(run: &Run) -> String {
     match &run.status {
         Status::Asking => "Asks you a question".to_owned(),
@@ -330,7 +330,7 @@ mod tests {
     }
 
     #[test]
-    fn a_card_says_what_its_run_does() {
+    fn a_row_says_what_its_run_does() {
         let said: Vec<_> = runs().iter().map(doing).collect();
 
         assert_eq!(
