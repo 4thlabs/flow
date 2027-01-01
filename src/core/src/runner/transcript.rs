@@ -24,6 +24,10 @@ const BUDGET: u64 = 256 * 1024;
 /// The longest line that is read: one that is longer is read through and skipped, never held whole.
 const LINE: usize = 16 * 1024 * 1024;
 
+/// The longest name of a folder of `projects/`, in UTF-16 units, as Claude Code writes it: a file system takes no name
+/// of more than 255 bytes, so it cuts a longer one to this length, then adds `-` and a hash of the path.
+const NAME: usize = 200;
+
 /// The longest patch of an [`EditedFile`].
 const PATCH: usize = 64 * 1024;
 
@@ -88,22 +92,28 @@ fn read_in(
     })
 }
 
-/// The file of the conversation `id`, in the folder of its worktree, or in another one: Claude Code shortens a path
-/// that is too long to be a name, and the file is then found by its id alone.
+/// The file of the conversation `id`, in the folder of its worktree. When the name of that folder is longer than
+/// [`NAME`], Claude Code cuts it and adds a hash that flow does not make: the file is then in a folder whose name
+/// begins with what is left. Else a file that is not in its folder is not there yet.
 fn find(config: &Path, worktree: &Path, id: Uuid) -> Option<PathBuf> {
     let projects = config.join("projects");
-    let name = format!("{id}.jsonl");
-    let path = projects.join(folder(worktree)).join(&name);
+    let file = format!("{id}.jsonl");
+    let name = folder(worktree);
 
-    if path.is_file() {
-        return Some(path);
-    }
+    // The name holds ASCII alone, so that its bytes are its UTF-16 units.
+    let Some(cut) = name.get(..NAME).filter(|_| name.len() > NAME) else {
+        let path = projects.join(name).join(file);
 
+        return path.is_file().then_some(path);
+    };
+
+    let cut = format!("{cut}-");
     let folders = fs::read_dir(&projects).ok()?;
 
     folders
         .filter_map(Result::ok)
-        .map(|folder| folder.path().join(&name))
+        .filter(|folder| folder.file_name().to_string_lossy().starts_with(&cut))
+        .map(|folder| folder.path().join(&file))
         .find(|path| path.is_file())
 }
 
@@ -183,21 +193,44 @@ fn read_file(mut file: File, worktree: &Path, from: u64) -> Result<ConversationP
         ..ConversationPart::default()
     };
 
-    // A line that is not whole yet ends the part: it is read again, from its start, once it is.
-    while let Some(whole) = next_line(&mut reader, &mut line)? {
-        if part.next > from && part.next - from + whole.len > BUDGET {
-            part.more = true;
-            break;
-        }
+    loop {
+        // The first line is read whole, however long it is, so that a part always goes on past it.
+        let room = match part.next - from {
+            0 => u64::MAX,
+            read => BUDGET.saturating_sub(read),
+        };
 
-        if whole.is_held {
-            part.entries.extend(entries(&line, part.next, worktree));
-        }
+        match next_line(&mut reader, &mut line, room)? {
+            Next::Whole(whole) => {
+                if whole.is_held {
+                    part.entries.extend(entries(&line, part.next, worktree));
+                }
 
-        part.next += whole.len;
+                part.next += whole.len;
+            }
+            // A line that is not whole yet ends the part: it is read again, from its start, once it is. The first line
+            // of a part is then read from its start at each read, up to the end of the file: Claude Code writes a line
+            // in one write, so that it is seldom seen half written, and for a moment.
+            Next::Half => break,
+            Next::Past => {
+                part.more = true;
+                break;
+            }
+        }
     }
 
     Ok(part)
+}
+
+/// What [`next_line`] read.
+#[derive(Debug)]
+enum Next {
+    /// A whole line.
+    Whole(Whole),
+    /// The end of the file, or a line that has no `\n` yet.
+    Half,
+    /// A line that is longer than the room that was left: it is not read further.
+    Past,
 }
 
 /// A whole line of the file.
@@ -209,9 +242,9 @@ struct Whole {
     is_held: bool,
 }
 
-/// Reads the next line into `line`, when it is whole, and holds it unless it is longer than [`LINE`]. `None` at the
-/// end of the file, or before a line that has no `\n` yet.
-fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<Whole>> {
+/// Reads the next line into `line`, when it is whole, and holds it unless it is longer than [`LINE`]. A line longer
+/// than `room`, its `\n` with it, is read no further than that.
+fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>, room: u64) -> io::Result<Next> {
     let mut whole = Whole {
         len: 0,
         is_held: true,
@@ -223,11 +256,15 @@ fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option
         let read = reader.fill_buf()?;
 
         if read.is_empty() {
-            return Ok(None);
+            return Ok(Next::Half);
         }
 
         let end = read.iter().position(|&byte| byte == b'\n');
         let taken = end.map_or(read.len(), |end| end + 1);
+
+        if whole.len + taken as u64 > room {
+            return Ok(Next::Past);
+        }
 
         if whole.is_held && line.len() + taken <= LINE {
             line.extend_from_slice(&read[..taken]);
@@ -240,7 +277,7 @@ fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option
         whole.len += taken as u64;
 
         if end.is_some() {
-            return Ok(Some(whole));
+            return Ok(Next::Whole(whole));
         }
     }
 }
@@ -266,10 +303,7 @@ fn entries(line: &[u8], place: u64, worktree: &Path) -> Vec<ConversationEntry> {
 
 /// What a line of the file shows.
 fn events(line: &Value, worktree: &Path) -> Vec<ConversationEvent> {
-    if HIDDEN
-        .iter()
-        .any(|mark| line.get(mark) == Some(&Value::Bool(true)))
-    {
+    if is_hidden(line) {
         return Vec::new();
     }
 
@@ -279,6 +313,18 @@ fn events(line: &Value, worktree: &Path) -> Vec<ConversationEvent> {
         Some("attachment") => queued(line).into_iter().collect(),
         _ => Vec::new(),
     }
+}
+
+/// Whether a line is one that the conversation does not show, by its marks, or by its origin: a message of the
+/// program's own, such as the notice that a command in the background ended, says where it is from. An older version
+/// writes no origin.
+fn is_hidden(line: &Value) -> bool {
+    let origin = line.get("origin").and_then(|origin| text(origin, "kind"));
+
+    HIDDEN
+        .iter()
+        .any(|mark| line.get(mark) == Some(&Value::Bool(true)))
+        || origin.is_some_and(|origin| origin != "human")
 }
 
 /// What the model says in a line of its message: its texts and its tools, then the end of its turn.
@@ -742,21 +788,29 @@ mod tests {
     }
 
     #[test]
-    fn a_file_in_another_folder_is_found_by_its_id() {
+    fn the_folder_of_a_long_path_is_found_by_its_start() {
         let claude = Claude::new();
-        let folder = claude.config.path().join("projects/-home-a-short-1234");
+        let long = format!("/{}", "a".repeat(NAME + 20));
+        let cut = format!("-{}", "a".repeat(NAME - 1));
 
-        fs::create_dir_all(&folder).expect("a folder");
-        fs::write(
-            folder.join(format!("{}.jsonl", claude.id)),
-            format!("{}\n", user(json!("Hi."))),
-        )
-        .expect("it writes");
+        // Another folder, which Claude Code would make for a path with the same start, holds no such file.
+        for folder in [format!("{cut}-other"), format!("{cut}-1x2y3z")] {
+            fs::create_dir_all(claude.config.path().join("projects").join(folder))
+                .expect("a folder");
+        }
 
-        let part =
-            read_in(claude.config.path(), Path::new("/elsewhere"), claude.id, 0).expect("a part");
+        let folder = claude.config.path().join(format!("projects/{cut}-1x2y3z"));
+        let file = folder.join(format!("{}.jsonl", claude.id));
 
-        assert_eq!(part.entries.len(), 1);
+        fs::write(file, format!("{}\n", user(json!("Hi.")))).expect("it writes");
+
+        let read =
+            |worktree: &str| read_in(claude.config.path(), Path::new(worktree), claude.id, 0);
+
+        assert_eq!(read(&long).expect("a part").entries.len(), 1);
+
+        // A path that Claude Code does not cut has its file in its own folder alone.
+        assert_eq!(read("/elsewhere"), Ok(ConversationPart::default()));
     }
 
     #[test]
@@ -936,6 +990,9 @@ mod tests {
         );
         let mut summary = user(json!("This session is being continued."));
 
+        let mut notice = user(json!("<task-notification>x</task-notification>"));
+
+        notice["origin"] = json!({ "kind": "task-notification" });
         meta["isMeta"] = json!(true);
         sidechain["isSidechain"] = json!(true);
         summary["isCompactSummary"] = json!(true);
@@ -949,6 +1006,7 @@ mod tests {
             json!({ "type": "assistant", "message": "not an object" }),
             json!({ "type": "user", "message": { "content": 12 } }),
             meta,
+            notice,
             sidechain,
             summary,
             assistant(json!([{ "type": "redacted_thinking", "data": "x" }, { "type": "a_block_to_come" }]), None),
@@ -1057,6 +1115,36 @@ mod tests {
 
         assert_eq!((first.entries.len(), first.more), (1, true));
         assert_eq!(claude.what(first.next).0, [words("After.")]);
+    }
+
+    #[test]
+    fn a_line_is_read_no_further_than_the_room_that_is_left() {
+        let claude = Claude::new();
+        let before = user(json!("Before.")).to_string();
+
+        // A line that is still being written, and already past the budget.
+        claude.write(&format!("{before}\n"));
+        claude.write(&"x".repeat(300 * 1024));
+
+        let first = claude.read(0).expect("a part");
+        let start = before.len() as u64 + 1;
+
+        assert_eq!(
+            (first.entries.len(), first.next, first.more),
+            (1, start, true)
+        );
+        assert_eq!(claude.what(start), (vec![], start));
+    }
+
+    #[test]
+    fn words_of_the_user_that_say_where_they_are_from_are_read() {
+        let claude = Claude::new();
+        let mut typed = user(json!("Typed."));
+
+        typed["origin"] = json!({ "kind": "human" });
+        claude.add(&[typed]);
+
+        assert_eq!(claude.what(0).0, [words("Typed.")]);
     }
 
     #[test]
