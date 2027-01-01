@@ -781,12 +781,12 @@ order in which they start, those of the queue too.
   those that are not merged yet. A ticket that would wait for itself, through others or not, is refused, as it would
   never start, and so is a name that flow does not know.
 - **The user says that a run is merged, with `runs_merged`**: flow guesses it neither from git nor from the forge. The
-  run is over, or cleaned, and then named as its folder in `cleaned/`. It gives the tickets that go in the queue by it.
-  An end, a stop or a clean releases nothing: the work may be in no merge, and what comes after it would start from a main
-  without it.
+  run is over, cleaned or not, and named as the tickets have it in `after`, by the name that it had in the list. It gives
+  the tickets that go in the queue by it. An end, a stop or a clean releases nothing: the work may be in no merge, and
+  what comes after it would start from a main without it.
 - **A merged run that goes on after its end is merged no more**, as its new work is not: each ticket not started that
-  comes after it waits again. It is also the way back from a merge said by mistake, for a run that ended. A new run that takes the name
-  of an old one is not merged either.
+  comes after it waits again. It is also the way back from a merge said by mistake, for a run that ended. A new
+  run that takes the name of an old one is not merged either.
 - **The oldest starts first until the user moves a ticket**, with `place`: before another one, or last. flow then keeps
   the order, a new ticket goes last, and a run that goes back to the queue after its end has the place that it had.
 - **A change comes before the start of the ticket, or after it**: the run starts with all of the change, or the change is
@@ -795,13 +795,15 @@ order in which they start, those of the queue too.
   so a mistake is told to who is there to mend it. A move, a new `after` or a return to sort reads nothing, and is never
   refused for a workflow that is wrong. As for any run of the queue, it is not read again when the ticket starts.
 - **A ticket begins at the first state of its workflow**, unless the user sent it to another one with `runs_restart`: it
-  stays there, with their words. A change that gives another workflow, or one that no longer has the state, is then
+  stays there, with their words. So a first state that changed in its files is the one of the ticket once flow starts
+  again, or a change reads them. A change that gives another workflow, or one that no longer has the state, is then
   refused, as the words were for that state: the user takes the ticket away, and writes another.
 - **`runs_clean` takes a ticket away.** What comes after it still waits for it: the user changes their `after`, or says
   that it is merged, when its work was done elsewhere.
 - **`tickets.json`, in the folder of the runs, keeps which ones are to sort, what each comes after, the order and the
-  merges.** What a ticket works on is in its `run.json`, as for any run. When a change writes both, what holds the ticket is
-  written first and what lets it start last, so a stop of flow between the two starts nothing wrong.
+  merges.** What a ticket works on is in its `run.json`, as for any run. When a change writes both, the ticket is to
+  sort until all is written: a change cut halfway, by a stop of flow or a write that fails, leaves it to sort, and the
+  user says the change again, and lets it start.
 - **A ticket whose workflow is wrong keeps flow from starting**, as any run that is not over, even one to sort.
 
 ## The page

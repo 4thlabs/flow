@@ -250,8 +250,8 @@ impl<R: Runner> Runs<R> {
     ///
     /// When the run is no ticket any more, `edit` names a run that flow does not know, or a place before what is no
     /// other ticket, the ticket would wait for itself, another run has its worktree, its workflow is wrong, or the user
-    /// sent it to a state that it would lose: nothing changes then. Or when a file cannot be written: a part of `edit`
-    /// may then be kept, and never one that starts a ticket which `edit` holds, or starts it without all of `edit`.
+    /// sent it to a state that it would lose: nothing changes then. Or when a file cannot be written: the ticket is then
+    /// as it was, or to sort with a part of `edit`, and starts only once the user lets it again.
     pub async fn change_ticket(
         &self,
         name: &str,
@@ -274,25 +274,22 @@ impl<R: Runner> Runs<R> {
                 true => Some(run.prepare(edit.opening).await?),
                 false => None,
             };
-            // Two files, and flow may stop between them, or fail to write the second one. What holds the ticket is
-            // written first, and what lets it start last.
-            let is_free = tickets.is_free(name);
             let written = async {
-                if !is_free {
-                    self.keep_tickets(&queuing, tickets.clone()).await?;
-                }
-
+                // Two files, and flow may stop between them, or fail to write one. The ticket is to sort meanwhile, so
+                // that it never starts with a part of the change.
                 if let Some(prepared) = prepared {
+                    let held = self.change_tickets(&queuing, |tickets| {
+                        tickets.set_to_sort(name, true);
+                        Ok(())
+                    });
+
+                    held.await?;
                     run.change(prepared).await?;
                 }
 
-                if is_free {
-                    self.keep_tickets(&queuing, tickets).await?;
-                }
-
-                Ok(())
+                self.keep_tickets(&queuing, tickets).await
             };
-            let written: Result<(), RunError> = written.await;
+            let written = written.await;
 
             // Once the tickets are in place, as the run told its own change before. And after a failure too, as the
             // first file may be written.
@@ -438,6 +435,8 @@ impl<R: Runner> Runs<R> {
         _queuing: &Queuing<'_>,
         mut changed: Tickets,
     ) -> Result<(), RunError> {
+        changed.count_from(&self.kept_tickets());
+
         if changed != *self.kept_tickets() {
             changed.write(&self.folder.join(TICKETS)).await?;
             *self.kept_tickets() = changed;
@@ -585,11 +584,7 @@ impl<R: Runner> Runs<R> {
                 self.moved.notify_one();
             }
 
-            for ticket in self.tickets() {
-                if ticket.after.iter().any(|after| after == name) {
-                    self.changed(&ticket.name);
-                }
-            }
+            self.tell_after(name);
         }
 
         Some(restarted.map(|()| run))
@@ -639,8 +634,14 @@ impl<R: Runner> Runs<R> {
 
         while let Some((name, run, writes)) = self.next().await {
             let mut run = run.lock().await;
+            // One that goes back to the queue after its end keeps those that it had.
+            let earlier = match run.is_ticket() {
+                true => Some(self.earlier(run.opening(), &name).await),
+                false => None,
+            };
 
-            // Last, as what comes before may wait for long.
+            // Last, with no wait between them and the launch: what comes before may wait for long, while flow closes or
+            // the user takes back what let the run start.
             if self.closes.load(Ordering::Relaxed) {
                 return;
             }
@@ -655,10 +656,7 @@ impl<R: Runner> Runs<R> {
                 continue;
             }
 
-            // One that goes back to the queue after its end keeps those that it had.
-            if run.is_ticket() {
-                let earlier = self.earlier(run.opening(), &name).await;
-
+            if let Some(earlier) = earlier {
                 run.set_earlier(earlier);
             }
 
@@ -814,14 +812,17 @@ impl<R: Runner> Runs<R> {
         found.into_iter().map(|(_, ticket)| ticket).collect()
     }
 
-    /// The user says that the work of the run `name` is merged: a run that is over, or one cleaned, named as its folder
-    /// in `cleaned/`. Gives the names of the tickets that go in the queue by it, none when it was said before. `None`
-    /// when there is no such run.
+    /// The user says that the work of the run `name` is merged: a run that is over, cleaned or not, by the name that the
+    /// tickets have in `after`. Gives the names of the tickets that go in the queue by it, none when it was said before.
+    /// `None` when there is no such run.
     ///
     /// # Errors
     ///
     /// When the run is not over, or it cannot be kept.
     pub async fn merged(&self, name: &str) -> Option<Result<Vec<String>, RunError>> {
+        // First, as `restart` and `clean`, and until the merge is kept: the run does not go on meanwhile.
+        let queuing = self.queuing.lock().await;
+
         match self.run(name).await {
             Some(run) if run.is_ticket() => {
                 return Some(Err(RunError::NotNow(
@@ -841,15 +842,19 @@ impl<R: Runner> Runs<R> {
             },
         }
 
-        Some(self.mark_merged(name).await)
+        Some(self.mark_merged(&queuing, name).await)
     }
 
     /// Keeps that the work of the run `name` is merged, and wakes the queue for the tickets that waited for it alone,
     /// whose names it gives. The one place that says so: the user does by [`Runs::merged`], and the merge that flow will
-    /// see by itself (#135) says it here too. Its caller holds no run, as `queuing` is taken before any.
-    async fn mark_merged(&self, name: &str) -> Result<Vec<String>, RunError> {
-        let queuing = self.queuing.lock().await;
-        let merged = self.change_tickets(&queuing, |tickets| Ok(tickets.merge(name)));
+    /// see by itself (#135) says it here too. Its caller has seen that the run is over since it holds `queuing`: one that
+    /// went on meanwhile would count as merged.
+    async fn mark_merged(
+        &self,
+        queuing: &Queuing<'_>,
+        name: &str,
+    ) -> Result<Vec<String>, RunError> {
+        let merged = self.change_tickets(queuing, |tickets| Ok(tickets.merge(name)));
         let mut freed = merged.await?;
 
         {
@@ -864,13 +869,18 @@ impl<R: Runner> Runs<R> {
         }
 
         self.changed(name);
-
-        for name in &freed {
-            self.changed(name);
-        }
-
+        self.tell_after(name);
         self.moved.notify_one();
         Ok(freed)
+    }
+
+    /// Tells that each ticket that comes after the run `name` changed, as that run is merged, or is merged no more.
+    fn tell_after(&self, name: &str) {
+        for ticket in self.tickets() {
+            if ticket.after.iter().any(|after| after == name) {
+                self.changed(&ticket.name);
+            }
+        }
     }
 
     /// The run `name`, for the caller alone until it drops it. It waits for who has it.

@@ -23,7 +23,7 @@ use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
 use crate::subject::{Brief, Subject, Title};
 use crate::turns::{Turn, Turns};
-use crate::workflow::{self, EvalError, Facts, Given, LoadError, Loaded, State};
+use crate::workflow::{self, EvalError, Facts, Given, LoadError, Loaded, State, Workflow};
 
 /// The file of what flow needs to go on after it stopped. No guard sees it.
 pub(crate) const KEPT: &str = "run.json";
@@ -276,6 +276,20 @@ impl<S> Kept<S> {
             self.since = Some(SystemTime::now());
         }
     }
+
+    /// As [`Run::is_ticket`].
+    fn is_ticket(&self) -> bool {
+        self.status == Status::Queued && self.started == Some(false)
+    }
+
+    /// The state where a ticket begins: the first one of `workflow`, its workflow as its files are now, or the one where
+    /// the user sent it, when it `was_sent`, as its journal then tells.
+    fn begins_at<'a>(&'a self, was_sent: bool, workflow: &'a Workflow) -> &'a str {
+        match was_sent {
+            true => &self.state,
+            false => &workflow.first,
+        }
+    }
 }
 
 /// A conversation that a run began.
@@ -433,19 +447,9 @@ impl<R: Runner> Run<R> {
             None => self.kept.opening.clone(),
         };
         let loaded = load(&self.workflows, &opening.workflow).await?;
-
-        if self.journal().entries().is_empty() {
-            let state = loaded.workflow.first.clone();
-
-            return Ok(Prepared {
-                opening,
-                loaded,
-                state,
-            });
-        }
-
-        let (state, workflow) = (self.kept.state.clone(), &opening.workflow);
-        let why = if workflow != before {
+        let was_sent = !self.journal().entries().is_empty();
+        let state = self.kept.begins_at(was_sent, &loaded.workflow).to_owned();
+        let why = if was_sent && opening.workflow != *before {
             Some("and takes no other workflow")
         } else if !loaded.workflow.states.contains_key(&state) {
             Some("which the workflow no longer has")
@@ -504,7 +508,7 @@ impl<R: Runner> Run<R> {
     /// # Errors
     ///
     /// When a file of the run cannot be read, its workflow is wrong, or no longer has the state of a run that has not
-    /// ended.
+    /// ended. A ticket that the user sent to no state takes the first one of its workflow as it is now.
     pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
         let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
         // First, as another flow may still write the rest.
@@ -536,6 +540,12 @@ impl<R: Runner> Run<R> {
 
         if kept.started.is_none() {
             kept.started = Some(kept.status != Status::Queued || last.is_some());
+        }
+
+        if kept.is_ticket()
+            && let Some(loaded) = &loaded
+        {
+            kept.state = kept.begins_at(last.is_some(), &loaded.workflow).to_owned();
         }
 
         // flow stopped after it wrote that the maintainer sent the run to a state, and before it kept it there.
@@ -648,7 +658,7 @@ impl<R: Runner> Run<R> {
     /// Whether it is a ticket: a run in the queue that was never launched. One that ended and went back to the queue is
     /// none.
     pub(crate) fn is_ticket(&self) -> bool {
-        self.kept.status == Status::Queued && self.kept.started == Some(false)
+        self.kept.is_ticket()
     }
 
     /// Has the run tell each change to `changes`, under the name `name`, once it is written. Gives its view and its

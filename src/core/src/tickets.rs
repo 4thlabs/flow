@@ -78,6 +78,11 @@ impl Tickets {
         self.writes
     }
 
+    /// Counts on from the writes of `kept`, which it is about to replace: it may be a copy of older ones.
+    pub(crate) fn count_from(&mut self, kept: &Self) {
+        self.writes = kept.writes;
+    }
+
     /// Takes the new run `name`: a ticket to sort that waits for `after`, or else one that may start. What was kept of an
     /// old run of this name, such as its merge, is not its own.
     ///
@@ -408,6 +413,12 @@ mod tests {
 
         assert_eq!(read.writes(), 0, "the count is not in the file");
         assert_eq!(Tickets { writes: 1, ..read }, tickets);
+
+        let mut older = Tickets::default();
+
+        older.count_from(&tickets);
+        older.write(&file).await.expect("it writes");
+        assert_eq!(older.writes(), 2, "who read the ones before sees it");
 
         std::fs::write(&file, "{").expect("it writes");
 

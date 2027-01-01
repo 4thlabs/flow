@@ -277,9 +277,10 @@ async fn a_ticket_waits_until_the_work_of_the_others_is_merged() {
     let mut changes = runs.changes();
 
     assert_eq!(merged(&runs, &first).await, ["flow-2"]);
+    // Each ticket that comes after it is told, one that is not free yet too.
     assert_eq!(
         told(&mut changes),
-        ["flow-1", "flow-2"].map(|name| Change::Run {
+        ["flow-1", "flow-2", "flow-3", "flow-4"].map(|name| Change::Run {
             name: name.to_owned()
         })
     );
@@ -747,17 +748,26 @@ async fn a_ticket_sent_to_a_state_stays_there() {
     assert!(calls[1].contains("The typo."), "{calls:?}");
 }
 
-/// A change writes two files. When one of them cannot be written, nothing starts that the change holds, and nothing
-/// starts with a part of it.
+/// A change writes two files. When one of them cannot be written, the ticket is as it was, or to sort: it never starts
+/// with a part of the change.
 #[tokio::test]
 async fn a_change_that_is_written_in_part_starts_nothing_wrong() {
-    for (was_to_sort, is_to_sort) in [(false, true), (true, false)] {
+    for (was_free, to_sort, waits) in [
+        (true, Some(true), false),
+        (true, Some(false), true),
+        (true, None, false),
+        (false, Some(false), false),
+        (false, Some(false), true),
+    ] {
         for fails in ["tickets.json.new", "flow-1/run.json.new"] {
+            println!("free {was_free}, to sort {to_sort:?}, waits {waits}, {fails} fails");
+
             let place = Place::new();
             let (stage, runs) = board(&place).await;
             let name = add(&runs, &place, "#1", &[]).await.expect("it is added");
+            let other = add(&runs, &place, "#9", &[]).await.expect("it is added");
 
-            if !was_to_sort {
+            if was_free {
                 let_start(&runs, &name).await;
             }
 
@@ -769,48 +779,177 @@ async fn a_change_that_is_written_in_part_starts_nothing_wrong() {
             };
             let edit = TicketEdit {
                 opening: Some(opening),
-                to_sort: Some(is_to_sort),
+                to_sort,
+                after: waits.then(|| vec![other.clone()]),
                 ..TicketEdit::default()
             };
 
             fs::create_dir(&in_the_way).expect("a folder");
 
+            let before = runs.tickets();
             let mut changes = runs.changes();
             let changed = change(&runs, &name, edit.clone()).await;
 
-            assert!(changed.is_err(), "{fails}");
-            assert!(is_only(&told(&mut changes), &name), "{fails}");
+            assert!(changed.is_err());
+            assert!(is_only(&told(&mut changes), &name));
             fs::remove_dir(&in_the_way).expect("it is there");
 
             // What is kept is what flow finds once it is there again.
             let kept = runs.tickets();
             let runs = reopen(&place, &stage, runs).await;
 
-            assert_eq!(runs.tickets(), kept, "{fails}");
+            assert_eq!(runs.tickets(), kept);
+
+            // What the change has it wait for is merged: it was done elsewhere, and its ticket taken away.
+            let cleaned = runs.clean(&other).await.expect("it is there");
+
+            cleaned.expect("it is cleaned");
+            merged(&runs, &other).await;
             runs.launch().await;
 
             let started = starts(&stage);
 
-            if is_to_sort && fails.starts_with("tickets") {
+            if was_free && fails.starts_with("tickets") {
                 // Nothing of it is kept: the user let the ticket start as it was.
+                assert_eq!(kept, before);
                 assert_eq!(
                     started,
                     ["[4thlabs/flow #1 write] (Be brief.) Write #12 on issue-12."]
                 );
             } else {
-                assert_eq!(started, Vec::<String>::new(), "{fails}");
-                assert!(kept[0].to_sort, "{fails}");
+                assert_eq!(started, Vec::<String>::new());
+                assert!(kept[0].to_sort);
 
                 // Said again, it is done whole.
                 let ticket = change(&runs, &name, edit).await.expect("it is changed");
 
                 assert_eq!(
-                    (ticket.to_sort, &*ticket.run.brief),
-                    (is_to_sort, "changed")
+                    (ticket.to_sort, &*ticket.run.brief, ticket.after.len()),
+                    (to_sort.unwrap_or(true), "changed", usize::from(waits))
                 );
             }
         }
     }
+}
+
+/// A ticket that the user sent to no state begins at the first state of its workflow as it is when flow starts, were the
+/// one before still there or not.
+#[tokio::test]
+async fn a_ticket_takes_the_first_state_that_its_workflow_has_when_flow_starts() {
+    let renamed = WORKFLOW.replace("\"Write\"", "\"Draft\"");
+    let renamed = renamed.replace("[state.Write]", "[state.Draft]");
+
+    for (workflow, start) in [
+        (
+            WORKFLOW.replace("first = \"Write\"", "first = \"Read\""),
+            "[4thlabs/flow #1 read] Read.",
+        ),
+        (
+            renamed,
+            "[4thlabs/flow #1 write] (Be brief.) Write #12 on issue-12.",
+        ),
+    ] {
+        let place = Place::new();
+        let (stage, runs) = board(&place).await;
+        let name = add(&runs, &place, "#1", &[]).await.expect("it is added");
+
+        let_start(&runs, &name).await;
+        fs::write(place.path("workflow/workflow.toml"), workflow).expect("it writes");
+
+        let runs = reopen(&place, &stage, runs).await;
+
+        runs.launch().await;
+        assert_eq!(starts(&stage), [start]);
+    }
+}
+
+/// The user says that a run is merged while it is sent back to work: whoever comes first, its new work is not merged.
+#[tokio::test]
+async fn a_merge_and_a_restart_of_the_same_run_have_one_outcome() {
+    for merge_is_first in [true, false] {
+        let place = Place::new();
+        let (_, runs) = board(&place).await;
+        let first = start(&runs, ticket_on(&place, "#1"))
+            .await
+            .expect("it starts");
+
+        end(&runs, &place, &first).await;
+
+        let second = add(&runs, &place, "#2", &[&first])
+            .await
+            .expect("it is added");
+
+        let_start(&runs, &second).await;
+
+        // Both wait for the run, or for each other, before one of them has it.
+        let held = runs.run(&first).await.expect("it is there");
+        let merge = runs.merged(&first);
+        let restart = async {
+            let restarted = runs.restart(&first, Some("Read"), None).await;
+
+            restarted.expect("it is there").map(drop)
+        };
+        let release = async { drop(held) };
+        let (merge, restart) = if merge_is_first {
+            let (merge, restart, ()) = tokio::join!(biased; merge, restart, release);
+
+            (merge, restart)
+        } else {
+            let (restart, merge, ()) = tokio::join!(biased; restart, merge, release);
+
+            (merge, restart)
+        };
+
+        restart.expect("it goes on");
+        assert_eq!(merge.expect("it is there").is_ok(), merge_is_first);
+        assert_eq!(kept_tickets(&place)["merged"], serde_json::json!([]));
+        assert_eq!(runs.tickets()[0].waits_for, [first]);
+        assert_eq!(listed(&runs), ["flow-1"]);
+    }
+}
+
+/// A run goes back to work while flow starts the ticket that comes after it: the ticket waits again.
+#[tokio::test]
+async fn a_ticket_that_waits_again_while_it_starts_does_not_start() {
+    let place = Place::new();
+    let (stage, runs) = board(&place).await;
+    let first = start(&runs, ticket_on(&place, "#1"))
+        .await
+        .expect("it starts");
+
+    end(&runs, &place, &first).await;
+    merged(&runs, &first).await;
+
+    let second = add(&runs, &place, "#2", &[&first])
+        .await
+        .expect("it is added");
+
+    let_start(&runs, &second).await;
+    starts(&stage);
+
+    // The launch looks for the earlier runs in the files of the cleaned ones. A pipe in place of one holds it there,
+    // from the moment when it is opened to be written until it is closed.
+    let cleaned = place.path("runs/cleaned/flow-2");
+    let pipe = cleaned.join("run.json");
+
+    fs::create_dir_all(&cleaned).expect("a folder");
+
+    let made = std::process::Command::new("mkfifo").arg(&pipe).status();
+
+    assert!(made.expect("mkfifo runs").success());
+
+    let restart = async {
+        let open = move || fs::OpenOptions::new().write(true).open(pipe);
+        let held = tokio::task::spawn_blocking(open).await.expect("it opens");
+        let restarted = runs.restart(&first, Some("Read"), None).await;
+
+        drop(restarted.expect("it is there").expect("it goes on"));
+        drop(held.expect("the pipe"));
+    };
+
+    tokio::join!(runs.launch(), restart);
+    assert_eq!(starts(&stage), ["[4thlabs/flow #1 read] Read."]);
+    assert_eq!(tickets(&runs), [second]);
 }
 
 /// A move, or a return to sort, reads no workflow: one that is wrong now does not keep the user from it.
