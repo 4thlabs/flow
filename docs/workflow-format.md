@@ -485,7 +485,8 @@ and its events, is in the dialect of the `cli` of the agent: for Claude, `claude
   with its exit status and what last went wrong, with the secrets removed as in the logs.
 - **The worktrees are made by git**, from each repository that the settings name, in a folder of their own: flow fetches
   `origin`, and adds a worktree on a new branch from its main branch, which follows no branch. A name that is taken has
-  a number after it, as `flow-12-2`. It removes the worktree without force, and its branch when the main branch of
+  a number after it, as `flow-12-2`. git has 10 min to write it: one that it made halfway is removed, with its new
+  branch, which holds no commit yet. It removes the worktree without force, and its branch when the main branch of
   `origin` has it: no work is lost.
 
 ## The run

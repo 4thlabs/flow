@@ -10,6 +10,9 @@ use tokio::time::timeout;
 /// The longest that a call of git runs. One that fetches may be long.
 const TIMEOUT: Duration = Duration::from_secs(120);
 
+/// The longest that git makes a worktree: it writes every file of a large repository.
+const ADD: Duration = Duration::from_secs(600);
+
 /// Why git did not do what it was asked, or does not tell the state of a worktree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct GitError(pub(crate) String);
@@ -79,20 +82,25 @@ pub(crate) async fn add_worktree(
             return Err(GitError(format!("{} is not UTF-8", path.display())));
         };
 
-        git(
-            repo,
-            &[
-                "worktree",
-                "add",
-                "--quiet",
-                "--no-track",
-                "-b",
-                &name,
-                folder,
-                &main,
-            ],
-        )
-        .await?;
+        let args = [
+            "worktree",
+            "add",
+            "--quiet",
+            "--no-track",
+            "-b",
+            &name,
+            folder,
+            &main,
+        ];
+
+        if let Err(error) = git_within(repo, &args, ADD).await {
+            // A worktree cut halfway would take the name, and the next one would be `name-2`.
+            if let Err(GitError(why)) = undo_add(repo, &path, &name, &main).await {
+                tracing::warn!("{why}");
+            }
+
+            return Err(error);
+        }
 
         return Ok(path);
     }
@@ -167,9 +175,44 @@ async fn origin_main(repo: &Path) -> Result<String, GitError> {
     git(repo, &head).await
 }
 
+/// Removes what a `worktree add` of `path`, on the new branch `name` from `main`, that failed made: the folder, which
+/// was not there before it, and the branch while it holds no commit of its own.
+async fn undo_add(repo: &Path, path: &Path, name: &str, main: &str) -> Result<(), GitError> {
+    match tokio::fs::remove_dir_all(path).await {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            return Err(failed(repo, &["worktree", "add"], &error.to_string()));
+        }
+        _ => {}
+    }
+
+    git(repo, &["worktree", "prune"]).await?;
+
+    let branch = format!("refs/heads/{name}");
+    let is_made = run(repo, &["rev-parse", "--verify", "--quiet", &branch])
+        .await?
+        .status
+        .success();
+    let is_empty = is_made
+        && run(repo, &["merge-base", "--is-ancestor", &branch, main])
+            .await?
+            .status
+            .success();
+
+    if is_empty {
+        git(repo, &["branch", "-D", name]).await?;
+    }
+
+    Ok(())
+}
+
 /// What git prints, when it succeeds.
 async fn git(worktree: &Path, args: &[&str]) -> Result<String, GitError> {
-    let output = run(worktree, args).await?;
+    git_within(worktree, args, TIMEOUT).await
+}
+
+/// As [`git`], within `limit`.
+async fn git_within(worktree: &Path, args: &[&str], limit: Duration) -> Result<String, GitError> {
+    let output = run_within(worktree, args, limit).await?;
 
     if !output.status.success() {
         let why = String::from_utf8_lossy(&output.stderr);
@@ -182,6 +225,11 @@ async fn git(worktree: &Path, args: &[&str]) -> Result<String, GitError> {
 
 /// What git gives, whether it succeeds or not.
 async fn run(worktree: &Path, args: &[&str]) -> Result<Output, GitError> {
+    run_within(worktree, args, TIMEOUT).await
+}
+
+/// As [`run`], within `limit`.
+async fn run_within(worktree: &Path, args: &[&str], limit: Duration) -> Result<Output, GitError> {
     let mut git = Command::new("git");
 
     git.arg("-C").arg(worktree).args(args).kill_on_drop(true);
@@ -190,9 +238,9 @@ async fn run(worktree: &Path, args: &[&str]) -> Result<Output, GitError> {
         git.env_remove(name);
     }
 
-    timeout(TIMEOUT, git.output())
+    timeout(limit, git.output())
         .await
-        .map_err(|_| failed(worktree, args, &format!("it did not end in {TIMEOUT:?}")))?
+        .map_err(|_| failed(worktree, args, &format!("it did not end in {limit:?}")))?
         .map_err(|error| failed(worktree, args, &error.to_string()))
 }
 
@@ -209,6 +257,7 @@ fn failed(worktree: &Path, args: &[&str], why: &str) -> GitError {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::fs::PermissionsExt as _;
     use std::process::Command;
 
     use tempfile::TempDir;
@@ -354,6 +403,37 @@ mod tests {
         assert!(!worktree.exists());
         // Merged: its branch goes too.
         assert!(sh(&place.path("apart"), &["branch", "--list", "flow-12"]).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_worktree_that_git_made_halfway_leaves_nothing() {
+        let place = Place::new();
+        let hook = place.path("repo/.git/hooks/post-checkout");
+
+        // It fails once git has made the folder and the branch.
+        std::fs::write(&hook, "#!/bin/sh\nexit 1\n").expect("it writes");
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755))
+            .expect("it is a program");
+        // Its own hooks, whatever the settings of git of the machine say.
+        let hooks = place.path("repo/.git/hooks");
+
+        sh(
+            &place.path("repo"),
+            &["config", "core.hooksPath", hooks.to_str().expect("UTF-8")],
+        );
+
+        let added = add_worktree(&place.path("repo"), &place.path("worktrees"), "flow-12").await;
+
+        added.expect_err("its hook fails");
+        assert!(!place.path("worktrees/flow-12").exists());
+        assert!(!has_branch(&place, "flow-12"));
+
+        // The name is free again.
+        std::fs::remove_file(&hook).expect("it is removed");
+        assert_eq!(
+            place.add("flow-12").await,
+            place.path("worktrees").join("flow-12")
+        );
     }
 
     #[tokio::test]
