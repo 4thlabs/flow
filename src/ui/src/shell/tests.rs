@@ -1092,3 +1092,42 @@ fn the_places_are_boxes_up_to_four_and_a_count_past_it() -> Result<(), String> {
     assert_eq!(drawn(5)?, (0, vec!["Places2 of 5".to_owned()]));
     Ok(())
 }
+
+#[test]
+fn a_press_on_a_repository_opens_the_runs() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Workflows]")?;
+    app.press("role:tab[Workflows]")?;
+    app.wait_for("text:One review, for a small change.")?;
+    app.press("role:radio[api]")?;
+    app.wait_for("label:Find a run")?;
+
+    assert_eq!(app.screen().selected(RUNS), Ok(true));
+    assert!(app.screen().selected("role:radio[api]")?);
+    Ok(())
+}
+
+#[test]
+fn each_entry_of_the_menu_draws_its_icon() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for(RUNS)?;
+
+    assert_eq!(app.screen().count("id:icon")?, 3);
+    Ok(())
+}

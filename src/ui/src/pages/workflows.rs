@@ -55,11 +55,8 @@ pub(crate) fn workflows() -> impl IntoElement {
 /// A workflow, over a line: its name, then what it is for, in `quiet`, then why flow refuses it, in full, in
 /// `attention`.
 fn workflow(workflow: WorkflowSummary) -> View {
-    view()
+    look::lined()
         .gap(px(4.0))
-        .py(px(18.0))
-        .border_t_1()
-        .border_t_color(colour(|theme| theme.line))
         .child(
             text(workflow.name)
                 .text_size(px(18.0))

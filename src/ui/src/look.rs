@@ -6,7 +6,7 @@ use nsh_base::{
     number_input, radio, tab,
 };
 use nsh_core::LineHeight;
-use nsh_core::element::StyleRefinement;
+use nsh_core::element::{ImageSrc, StyleRefinement};
 use nsh_core::prelude::*;
 
 use crate::theme::colour;
@@ -136,14 +136,21 @@ pub(crate) fn row(selected: impl Fn() -> bool + 'static) -> ButtonElement {
         .active(|style| style.opacity(0.85))
 }
 
-/// An entry of a menu, nsh-base's `tab`, which says `label` in `quiet`, and once it is the `selected` one, in `text`, on
-/// `selected`. What follows the label, such as a badge, is the caller's child.
+/// An entry of a menu, nsh-base's `tab`, which says `label` after its icon, a line along `icon`, an SVG path in a box
+/// of 18 points: in `quiet`, and once it is the `selected` one, in `text`, on `selected`. What follows the label, such
+/// as a badge, is the caller's child.
 pub(crate) fn entry(
     label: &'static str,
+    icon: &str,
     selected: impl Fn() -> bool + Copy + 'static,
 ) -> TabElement {
     let (quiet, text_ink) = (colour(|theme| theme.quiet), colour(|theme| theme.text));
     let ground = colour(|theme| theme.selected);
+    let ink = move || if selected() { text_ink } else { quiet };
+    // The icon draws in the colour of its text, `currentColor`.
+    let drawn = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="{icon}"/></svg>"#
+    );
 
     tab()
         .selected(selected)
@@ -157,11 +164,28 @@ pub(crate) fn entry(
         .selected_style(move |style| style.bg(ground))
         .active(|style| style.opacity(0.85))
         .child(
+            svg(ImageSrc::svg_markup(&drawn))
+                .test_id("icon")
+                .accessibility_elements_hidden(true)
+                .w(px(18.0))
+                .h(px(18.0))
+                .flex_shrink(0.0)
+                .text_color(ink),
+        )
+        .child(
             text(label)
                 .flex_1()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(move || if selected() { text_ink } else { quiet }),
+                .text_color(ink),
         )
+}
+
+/// A row of a page over a line, such as a workflow or a setting: what it holds is the caller's.
+pub(crate) fn lined() -> View {
+    view()
+        .py(px(18.0))
+        .border_t_1()
+        .border_t_color(colour(|theme| theme.line))
 }
 
 /// A dot of 10 points in `ink`, or a ring of it when it is not `filled`: the mark of a status or of the stream. Screen

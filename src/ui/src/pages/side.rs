@@ -41,6 +41,17 @@ impl Section {
         }
     }
 
+    /// The path of its icon, in a box of 18 points, drawn with a line: those of the mock-up.
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Runs => "M2 5H16M2 9H16M2 13H10",
+            Self::Workflows => {
+                "M4 6a2 2 0 1 0 0-4a2 2 0 1 0 0 4M14 16a2 2 0 1 0 0-4a2 2 0 1 0 0 4M4 6V10a4 4 0 0 0 4 4H12"
+            }
+            Self::Settings => "M2 5H9M13 5H16M11 3V7M2 13H5M9 13H16M7 11V15",
+        }
+    }
+
     /// How many of its things wait for the user, which its entry shows while there are.
     fn waits(self) -> usize {
         match self {
@@ -81,7 +92,7 @@ pub(crate) fn side(
                 .font_weight(FontWeight::EXTRA_BOLD),
         )
         .child(menu(section, column))
-        .child(filters(repo))
+        .child(filters(repo, section))
         .child(
             view()
                 .mt(auto())
@@ -111,7 +122,7 @@ fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl Into
         let waits = move || shown.waits();
 
         list.child(
-            look::entry(shown.name(), move || section.get() == shown)
+            look::entry(shown.name(), shown.icon(), move || section.get() == shown)
                 .accessibility_description(move || {
                     let waits = waits();
 
@@ -127,8 +138,13 @@ fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl Into
 }
 
 /// The repositories of the runs, nsh-base's radios: `All`, then each with its number of runs. A press, or an arrow key,
-/// checks one in `repo`.
-fn filters(repo: Signal<Option<String>>) -> impl IntoElement {
+/// checks one in `repo`, and opens the runs in `section`. On a compact window the side bar stays.
+fn filters(repo: Signal<Option<String>>, section: Signal<Section>) -> impl IntoElement {
+    let choose = move |chosen: Option<String>| {
+        repo.set(chosen);
+        section.set(Section::Runs);
+    };
+
     view()
         .gap(px(2.0))
         .child(
@@ -150,7 +166,7 @@ fn filters(repo: Signal<Option<String>>) -> impl IntoElement {
                         || store::runs().len().to_string(),
                         move || repo.with(Option::is_none),
                     )
-                    .on_change(move |_: &bool| repo.set(None)),
+                    .on_change(move |_: &bool| choose(None)),
                 )
                 .child(each(
                     || repositories(&store::runs()),
@@ -168,7 +184,7 @@ fn filters(repo: Signal<Option<String>>) -> impl IntoElement {
                             move || shown.with(|shown| shown.runs.to_string()),
                             is_checked,
                         )
-                        .on_change(move |_: &bool| repo.set(Some(name.clone())))
+                        .on_change(move |_: &bool| choose(Some(name.clone())))
                     },
                 )),
         )

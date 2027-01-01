@@ -24,15 +24,12 @@ pub(crate) fn settings() -> impl IntoElement {
 
 /// A setting over a line: its `name` in bold and what it is, in `quiet`, then what changes it, `control`.
 fn setting(name: &'static str, about: &'static str, control: impl IntoElement) -> View {
-    view()
+    look::lined()
         .flex_row()
         .flex_wrap()
         .items_center()
         .justify_between()
         .gap(px(12.0))
-        .py(px(18.0))
-        .border_t_1()
-        .border_t_color(colour(|theme| theme.line))
         .child(
             view()
                 .basis(px(320.0))

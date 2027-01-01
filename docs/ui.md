@@ -73,13 +73,15 @@ which fills the height and scrolls on its own.
   - the menu, nsh's `tabs`, upright: an entry for each section of the page, which opens it, `Runs`, `Workflows`, then
     `Settings`. The section open is the shell's own, and the column of the runs shows while it is `Runs`. `Runs` has a
     badge in `attention`: how many runs wait for the user, whatever the repository chosen, while there are. An entry
-    says its name in `quiet`, and once open, in `text`, on `selected`;
+    says its name in `quiet`, and once open, in `text`, on `selected`, after its icon, in the same ink: nsh's `svg`,
+    a line along a path of the mock-up, in a box of 18 points, whose `currentColor` is the ink of the entry;
   - `Repositories`, nsh's `radio_group`, upright: `All`, then each repository of the runs with its number of runs, in
     the order of what shows of them. A repository shows by the last part of its name, such as `flow` for `4thlabs/flow`,
     unless another one of the runs ends with the same, and then both by their whole names. The one checked is the
-    shell's own, and keeps its runs only, with the search: `All` gives them all back. A repository that no run has any
-    more is checked no more, and `All` is: a run of it that comes back does not bring it back. An option says its name
-    in `quiet`, and once checked, in `text`, on `panel`;
+    shell's own, and keeps its runs only, with the search: `All` gives them all back. Checking one opens the runs, as
+    the mock-up does, whatever the section open. A repository that no run has any more is checked no more, and `All` is:
+    a run of it that comes back does not bring it back. An option says its name in `quiet`, and once checked, in `text`,
+    on `panel`;
   - at its bottom, over a line, in `quiet`: `Places`, then a box for each place, filled in `working` for each run that
     takes one, and `N of M`. Past 4 places, the boxes would not hold beside `Places`: `N of M` alone shows. A run at
     work or paused takes a place, and a run that asks takes none: `Status::takes_place` says it, the same rule that the
@@ -124,9 +126,9 @@ which fills the height and scrolls on its own.
   run, is the same component, with no train.
 - **The workflows**, `pages/workflows.rs`: the title `Workflows`, then each workflow that flow lists, in rows over a
   line: its name in bold, then what it is for, in `quiet`, then why flow refuses it, in full, in `attention`, when it
-  does. The page reads `GET /workflows` through the client as it opens, once the stream is live, and again only when the
-  stream comes back live: a change of a run reads nothing. Before flow answers, it says so in `quiet`, and when the read
-  fails, why, in `attention`. Starting a run of a workflow is not here yet.
+  does. The page reads `GET /api/workflows` through the client as it opens, once the stream is live, and again only when
+  the stream comes back live: a change of a run reads nothing. Before flow answers, it says so in `quiet`, and when the
+  read fails, why, in `attention`. Starting a run of a workflow is not here yet.
 - **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name in
   bold and what it is in `quiet`, then what changes it. `Runs at once`, nsh's `number_input`, from 0 to 16 by 1, shows
   the count of the places, `store::parallel().count`, and stays while the store changes: only the button that follows
@@ -150,11 +152,17 @@ which fills the height and scrolls on its own.
   sends its press for the entry already open too, which is the way back to the runs, and for the entry that an arrow key
   moves the focus to, with nothing to tell the two apart: an arrow key in the menu opens the next section, as a tab
   opens its panel, and the button `Menu` is the way back. A radio has no press of its own, and checks as an arrow key
-  moves the focus: checking a repository keeps the side bar. nsh shows the way back on iOS alone: elsewhere it is the
-  app's.
+  moves the focus: checking a repository opens the runs, and keeps the side bar. nsh shows the way back on iOS alone:
+  elsewhere it is the app's.
 - **On a regular window**, the shell gives the split view `automatic`: off iOS it shows every column, and on iOS it
   follows what the user shows. iOS was not tried. A column of the split view is given once, so the shell makes it
-  again as the section changes: a section with no column between the side bar and the detail leaves it out.
+  again as the section changes: a section with no column between the side bar and the detail leaves it out. The side
+  bar is made again with it, and the entry of the menu that had the focus loses it: an arrow key opens the next
+  section, and the second one does nothing until Tab comes back to the menu. nsh gives no way to keep it: a slot of
+  its components is filled once, from Rust, so the column of the runs can neither come nor go in the same split view;
+  none of the visibilities of three columns shows the side bar and the detail without the runs; an element is a value
+  that goes where it is placed, and nsh has nothing that moves a side bar made once into the split view made again;
+  and a tab focuses through its own `ElementRef`, which an app cannot reach to give it the focus back.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
 
 ## The token and the stream
