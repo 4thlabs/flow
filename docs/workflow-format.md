@@ -614,8 +614,10 @@ a browser, and needs no route.
   scrubber does not know, such as `GITHUB_TOKEN=...`, or a bare token, is not masked. No text of a conversation is
   logged.
 - **The user's words are theirs**: words that an agent got are `by: user` when they are the words of the user, sent
-  with `runs_say`, as the journal holds them, or while they are being sent; every other one, such as a prompt of flow,
-  is `by: flow`. So the words of `runs_say` are in the conversation once, as the user's.
+  with `runs_say`, as the journal holds them, or while they are being sent. So are words that end with them after a
+  blank line: a new conversation that begins with the user's words reads the prompt of its task first, in the same
+  message. Every other one, such as a prompt of flow, is `by: flow`. So the words of `runs_say` are in the
+  conversation once, as the user's.
 - **A run says since when it is in its status**, or, while it works, since it began the task of its state, in `since`, in
   RFC 3339 to the second, as the journal says its times.
 - **A run says the task that its agent asked**, in `asked`, while that task is the one under way: once flow has acted

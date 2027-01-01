@@ -26,7 +26,8 @@ pub const AGAIN: Duration = Duration::from_millis(250);
 /// `part`, safe to serve. Each of its texts goes through the scrubber, which takes its secrets out, then is cut past
 /// [`TEXT`], at a character: the scrubber reads a secret whole, and a cut could leave a part of it that it would not
 /// see. A patch is left out past [`PATCH`] instead, as a part of a patch is not one. Words whose text, trimmed, is one
-/// of `words`, the user's, are theirs.
+/// of `words`, the user's, are theirs, and so are those that end with them after a blank line: the first message of a
+/// new conversation that goes on with the user's words.
 pub(crate) fn safe(part: ConversationPart, words: &[String]) -> ConversationPart {
     let entries = part.entries.into_iter().map(|entry| ConversationEntry {
         what: safe_event(entry.what, words),
@@ -57,7 +58,14 @@ fn safe_event(event: ConversationEvent, words: &[String]) -> ConversationEvent {
             file: safe_file(file),
         },
         ConversationEvent::Words { text, by } => {
-            let is_users = words.iter().any(|words| *words == text.text.trim());
+            let said = text.text.trim();
+            // A new conversation that begins with the user's words reads the prompt of its task first, then them.
+            let is_users = words.iter().any(|words| {
+                said == words
+                    || said
+                        .strip_suffix(words.as_str())
+                        .is_some_and(|before| before.ends_with("\n\n"))
+            });
 
             ConversationEvent::Words {
                 text: cut(text),
@@ -347,5 +355,13 @@ mod tests {
 
         assert_eq!(by(safe_one(words("\nLook at x. "), &users)), By::User);
         assert_eq!(by(safe_one(words("Look at x. Then y."), &users)), By::Flow);
+
+        // After the prompt of a task, in a new conversation, and never at the end of another text.
+        assert_eq!(
+            by(safe_one(words("Write.\n\nLook at x.\n"), &users)),
+            By::User
+        );
+        assert_eq!(by(safe_one(words("Write. Look at x."), &users)), By::Flow);
+        assert_eq!(by(safe_one(words("Write.\nLook at x."), &users)), By::Flow);
     }
 }

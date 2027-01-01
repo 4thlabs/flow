@@ -77,6 +77,12 @@ fn read_in(
     id: Uuid,
     from: u64,
 ) -> Result<ConversationPart, RunnerError> {
+    // Claude Code names the folder after the real path of its folder, and gives the paths of the files under it: a
+    // worktree reached through a link is read where the link leads. One that is gone has no real path any more: its
+    // path is the one that it had, as flow keeps it.
+    let real = fs::canonicalize(worktree);
+    let worktree = real.as_deref().unwrap_or(worktree);
+
     let Some(path) = find(config, worktree, id) else {
         return nothing_from(from);
     };
@@ -785,6 +791,45 @@ mod tests {
         assert!(
             matches!(claude.read(1), Err(RunnerError::Refused { code, .. }) if code == "no_such_place")
         );
+    }
+
+    #[test]
+    fn a_worktree_reached_through_a_link_is_read_where_it_leads() {
+        let claude = Claude::new();
+        let place = tempfile::tempdir().expect("a folder");
+        let real = place.path().join("real");
+
+        fs::create_dir(&real).expect("a folder");
+
+        let real = fs::canonicalize(&real).expect("its real path");
+        let link = place.path().join("link");
+
+        std::os::unix::fs::symlink(&real, &link).expect("a link");
+
+        let folder = claude.config.path().join("projects").join(folder(&real));
+        let edited = json!({
+            "filePath": real.join("src/a.rs"),
+            "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-a", "+b"] }],
+        });
+
+        fs::create_dir_all(&folder).expect("a folder");
+        fs::write(
+            folder.join(format!("{}.jsonl", claude.id)),
+            format!("{}\n", result("t-1", "ok", edited)),
+        )
+        .expect("it writes");
+
+        let part = read_in(claude.config.path(), &link, claude.id, 0).expect("a part");
+        let paths: Vec<&str> = part
+            .entries
+            .iter()
+            .filter_map(|entry| match &entry.what {
+                ConversationEvent::Edit { file, .. } => Some(file.path.as_str()),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(paths, ["src/a.rs"]);
     }
 
     #[test]
