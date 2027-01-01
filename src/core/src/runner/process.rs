@@ -43,6 +43,11 @@ const ENDS: u32 = 4;
 /// The time between two looks at a group of processes that was asked to end.
 const LOOK: Duration = Duration::from_millis(50);
 
+/// The variable of the environment that marks each process of an agent, with the id of its conversation: what it
+/// starts inherits it, in another group or session too, and under another parent once it is gone. Claude runs each
+/// command in a session of its own, out of the reach of its group.
+const MARK: &str = "FLOW_AGENT";
+
 /// The runner that starts each agent as a process of flow, in a process group of its own, in its worktree, and talks to
 /// it on its input and its output. Its agents end with flow: [`Process::close`] stops them.
 ///
@@ -395,6 +400,8 @@ impl Runner for Process {
         for name in CALLER {
             command.env_remove(name);
         }
+
+        command.env(MARK, start.id.to_string());
 
         let shown = Path::new(&program).display().to_string();
         let mut child = command
@@ -825,7 +832,7 @@ async fn wait(
         stdin.take();
     }
 
-    let ended = end_group(live.spawned.pid, grace).await;
+    let ended = end_agent(&live.spawned, grace).await;
 
     // A process that left the group may still hold the pipes: both get one grace, together.
     let _ = timeout(grace, async {
@@ -878,13 +885,20 @@ async fn reap(folder: &Path, grace: Duration) -> Result<(), RunnerError> {
                     None => signal(left.pid, "0").await?,
                 };
 
-                if is_left {
-                    let conversation = &left.conversation;
+                let conversation = &left.conversation;
 
+                if is_left {
                     tracing::info!(
                         "what the agent of {conversation} runs was left by an earlier flow: it is stopped"
                     );
                     end_group(left.pid, grace).await?;
+                }
+
+                // Its agent may have ended long ago, and what it started still run, under another parent.
+                if let Err(error) = end_marked(left.id, grace).await {
+                    tracing::error!(
+                        "what the agent of {conversation} started may still run: {error}"
+                    );
                 }
             }
             Err(error) => tracing::warn!("{}: {error}", file.display()),
@@ -920,6 +934,94 @@ async fn end_group(group: u32, grace: Duration) -> Result<(), RunnerError> {
     }
 }
 
+/// Ends the group of the agent `spawned`, and every process marked with its conversation, together: each gets the same
+/// grace.
+///
+/// # Errors
+///
+/// When a process is still there, or `kill` or `ps` does not run.
+async fn end_agent(spawned: &Spawned, grace: Duration) -> Result<(), RunnerError> {
+    let (group, marked) =
+        tokio::join!(end_group(spawned.pid, grace), end_marked(spawned.id, grace));
+
+    group.and(marked)
+}
+
+/// Ends each process marked with the conversation `id`, as [`end_group`] ends a group: asks them, then kills what is
+/// left after `grace`.
+///
+/// # Errors
+///
+/// When a process is still there, or `kill` or `ps` does not run.
+async fn end_marked(id: Uuid, grace: Duration) -> Result<(), RunnerError> {
+    for signal in ["TERM", "KILL"] {
+        let left: Vec<String> = marked(id).await?.iter().map(u32::to_string).collect();
+
+        if left.is_empty() {
+            return Ok(());
+        }
+
+        // One that ended meanwhile is no error: what is left is looked at again.
+        send_with("kill", &left, signal).await?;
+
+        let until = Instant::now() + grace;
+
+        while Instant::now() < until {
+            if marked(id).await?.is_empty() {
+                return Ok(());
+            }
+
+            tokio::time::sleep(LOOK).await;
+        }
+    }
+
+    Err(RunnerError::NoAnswer(format!(
+        "the processes marked with {MARK}={id} have not ended"
+    )))
+}
+
+/// The processes that run with the mark of the conversation `id`. A process that has ended and is not waited for yet
+/// has no environment: it is not one.
+///
+/// # Errors
+///
+/// When `ps` does not run, or cannot show the environment.
+async fn marked(id: Uuid) -> Result<Vec<u32>, RunnerError> {
+    // `e` shows the environment after the command, of the processes of this user, with `ps` of Linux and of macOS.
+    let output = Command::new("ps")
+        .args(["axeww", "-o", "pid=,command="])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .await
+        .map_err(|error| RunnerError::NoAnswer(format!("ps did not run: {error}")))?;
+
+    if !output.status.success() {
+        return Err(RunnerError::NoAnswer(format!(
+            "ps cannot show the processes: it {}",
+            output.status
+        )));
+    }
+
+    Ok(marked_in(&String::from_utf8_lossy(&output.stdout), id))
+}
+
+/// The pids of the lines of `ps` whose words hold the mark of `id`.
+fn marked_in(listed: &str, id: Uuid) -> Vec<u32> {
+    let mark = format!("{MARK}={id}");
+
+    listed
+        .lines()
+        .filter_map(|line| {
+            let mut words = line.split_ascii_whitespace();
+            let pid = words.next()?.parse().ok()?;
+
+            words.any(|word| word == mark).then_some(pid)
+        })
+        .collect()
+}
+
 /// Whether the group `group` has no process within `limit`.
 async fn is_gone(group: u32, limit: Duration) -> Result<bool, RunnerError> {
     let until = Instant::now() + limit;
@@ -943,13 +1045,14 @@ async fn is_gone(group: u32, limit: Duration) -> Result<bool, RunnerError> {
 ///
 /// When `kill` does not run: it cannot tell.
 async fn signal(group: u32, signal: &str) -> Result<bool, RunnerError> {
-    send_with("kill", group, signal).await
+    send_with("kill", &[format!("-{group}")], signal).await
 }
 
-/// As [`signal`], with the program `kill`.
-async fn send_with(kill: &str, group: u32, signal: &str) -> Result<bool, RunnerError> {
+/// Sends `signal` with the program `kill` to `targets`, a pid each or, after `-`, a group, and whether all got it.
+async fn send_with(kill: &str, targets: &[String], signal: &str) -> Result<bool, RunnerError> {
     let sent = Command::new(kill)
-        .args(["-s", signal, "--", &format!("-{group}")])
+        .args(["-s", signal, "--"])
+        .args(targets)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -1038,7 +1141,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_kill_that_does_not_run_is_an_error() {
-        let sent = send_with("no-such-kill-for-flow", 1, "0").await;
+        let sent = send_with("no-such-kill-for-flow", &["-1".to_owned()], "0").await;
 
         assert!(
             matches!(&sent, Err(RunnerError::NoAnswer(why)) if why.contains("did not run")),
@@ -1046,5 +1149,17 @@ mod tests {
         );
         // No process has this group.
         assert_eq!(signal(u32::MAX >> 2, "0").await, Ok(false));
+    }
+
+    #[test]
+    fn a_process_is_marked_by_a_word_of_its_environment() {
+        let id = Uuid::new_v4();
+        let listed = format!(
+            "  12 sleep 120 HOME=/home/x {MARK}={id} PATH=/bin\n  13 sleep 120 {MARK}={id}0\n  14 echo {MARK}={id}\nnot a line\n"
+        );
+
+        // The word alone: not one that starts with it.
+        assert_eq!(marked_in(&listed, id), [12, 14]);
+        assert_eq!(marked_in(&listed, Uuid::new_v4()), Vec::<u32>::new());
     }
 }

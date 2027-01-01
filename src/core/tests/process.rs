@@ -310,7 +310,7 @@ async fn a_start_whose_file_cannot_be_written_did_not_start() {
 }
 
 #[tokio::test]
-async fn a_stop_waits_no_longer_for_a_process_that_left_the_group() {
+async fn a_stop_ends_what_left_the_group_and_waits_no_longer_for_it() {
     let place = Place::new();
     let process = place.process().await;
     let spawned = place
@@ -322,12 +322,10 @@ async fn a_stop_waits_no_longer_for_a_process_that_left_the_group() {
     let stopped = process.stop(&spawned).await;
     let took = began.elapsed();
 
-    StdCommand::new("kill")
-        .arg(escaped.trim())
-        .status()
-        .expect("kill runs");
     stopped.expect("it stops");
-    // It holds the output: its last lines get one grace, of 2 s, and not one for each pipe.
+    // It is in a session of its own, as a command of Claude is, and it has the mark of the agent.
+    assert!(!is_alive(escaped.trim().parse().expect("a pid")));
+    // It held the output: the last lines get one grace, of 2 s, and not one for each pipe.
     assert!(took < Duration::from_secs(3), "{took:?}");
 }
 
@@ -450,9 +448,15 @@ async fn the_agents_that_an_earlier_flow_left_are_stopped() {
     // Awaited meanwhile, as its parent would: a zombie is still in its group.
     let mut left = left;
     let stopped = tokio::spawn(async move { left.wait().await });
-    // Its leader has ended, as Claude does when its input closes with flow, and what it started still runs.
+    // Its leader has ended, as Claude does when its input closes with flow, and what it started still runs: one in its
+    // group, and one in a session of its own, as Claude runs a command, with the mark of the agent.
+    let id = Uuid::new_v4();
     let mut orphan = Command::new("sh")
-        .args(["-c", "sleep 1000 & echo $! > orphan.pid"])
+        .args([
+            "-c",
+            "sleep 1000 & echo $! > orphan.pid; setsid sleep 1000 & echo $! > escaped.pid",
+        ])
+        .env("FLOW_AGENT", id.to_string())
         .current_dir(place.path("worktree"))
         .process_group(0)
         .spawn()
@@ -463,8 +467,10 @@ async fn the_agents_that_an_earlier_flow_left_are_stopped() {
 
     let child = fs::read_to_string(place.path("worktree/orphan.pid")).expect("a pid");
     let child: u32 = child.trim().parse().expect("a pid");
+    let escaped = fs::read_to_string(place.path("worktree/escaped.pid")).expect("a pid");
+    let escaped: u32 = escaped.trim().parse().expect("a pid");
     let orphan = Spawned {
-        id: Uuid::new_v4(),
+        id,
         pid: leader,
         started: "Thu Jan  1 00:00:00 1970".to_owned(),
         conversation: "2-read".to_owned(),
@@ -473,7 +479,7 @@ async fn the_agents_that_an_earlier_flow_left_are_stopped() {
     let orphan_file = folder.join(format!("{}.json", orphan.id));
 
     fs::write(&orphan_file, serde_json::to_vec(&orphan).expect("JSON")).expect("it writes");
-    assert!(is_alive(child));
+    assert!(is_alive(child) && is_alive(escaped));
 
     let process = place.process().await;
 
@@ -482,6 +488,7 @@ async fn the_agents_that_an_earlier_flow_left_are_stopped() {
         .expect("it is awaited")
         .expect("it was stopped");
     assert!(!is_alive(child));
+    assert!(!is_alive(escaped));
     assert!(!orphan_file.exists());
     assert_eq!(other.try_wait().expect("it says"), None);
     assert!(!left_file.exists());
