@@ -75,9 +75,9 @@ where
         .flex_grow(1.0)
         .child(dynamic(move || {
             read.error().map(|why| {
-                text(why)
+                look::plain(why)
                     .px(px(look::MARGIN))
-                    .py(px(20.0))
+                    .py(px(look::TOP))
                     .text_color(colour(|theme| theme.attention))
             })
         }))

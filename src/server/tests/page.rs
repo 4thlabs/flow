@@ -7,7 +7,7 @@ use std::time::Duration;
 use flow_api::{ApiClient, Colour, NewRun, Runs as _};
 use nsh_engine::geometry::{point, px, size};
 use nsh_engine::{EngineConfig, Idiom, Root};
-use nsh_testing::{DialogAnswer, Headless};
+use nsh_testing::Headless;
 use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
@@ -751,7 +751,6 @@ fn a_paused_run_restarts_then_stops_from_the_page() -> Result<(), String> {
     let served = Served::working();
     let mut page = open_flow_12(&served)?;
 
-    page.answer_dialogs_myself();
     served.cut();
     page.wait_for("text:Paused")?;
     page.wait_for("text:the agent of write was cut: rate_limit: 429 Too Many Requests")?;
@@ -762,12 +761,8 @@ fn a_paused_run_restarts_then_stops_from_the_page() -> Result<(), String> {
 
     press(&mut page, "Stop")?;
 
-    let asked = page
-        .pending_dialog()
-        .and_then(|dialog| dialog.title.clone());
-
-    assert_eq!(asked.as_deref(), Some("Stop flow-12 for good?"));
-    page.answer_dialog(DialogAnswer::Press("Stop it for good".to_owned()))?;
+    page.wait_for("role:alertdialog[Stop flow-12 for good?]")?;
+    press(&mut page, "Stop it for good")?;
     page.wait_for("label:flow-12, Stopped")?;
     page.wait_for("role:button[Clean]")
 }
@@ -916,13 +911,14 @@ fn a_stopped_run_is_cleaned_from_the_page_and_leaves_the_list() -> Result<(), St
 
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
-    page.answer_dialogs_myself();
     page.press("label:flow-12, Stopped")?;
     press(&mut page, "Clean")?;
 
-    let removes = page
-        .pending_dialog()
-        .and_then(|dialog| dialog.message.clone());
+    let asked = "role:alertdialog[Clean flow-12?]";
+
+    page.wait_for(asked)?;
+
+    let removes = page.screen().accessibility_description(asked)?;
 
     assert!(
         removes.as_deref().is_some_and(
@@ -930,7 +926,7 @@ fn a_stopped_run_is_cleaned_from_the_page_and_leaves_the_list() -> Result<(), St
         ),
         "{removes:?}"
     );
-    page.answer_dialog(DialogAnswer::Press("Clean it".to_owned()))?;
+    press(&mut page, "Clean it")?;
     page.wait_until("the row of flow-12 gone", WAIT, |screen| {
         !screen.texts().contains(&"flow-12")
     })?;

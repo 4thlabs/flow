@@ -148,7 +148,7 @@ fn a_long_text_wraps_within_the_tab() -> Result<(), String> {
             .map(|node| node.bounds)
             .collect();
         let end = texts.iter().map(|at| at.origin.x.0 + at.size.width.0);
-        let tall = texts.iter().filter(|at| at.size.height.0 > 48.0);
+        let tall = texts.iter().filter(|at| at.size.height.0 > 40.0);
 
         assert!(
             end.fold(0.0, f32::max) <= width - 28.0,

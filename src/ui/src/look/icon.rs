@@ -1,0 +1,33 @@
+//! The icons, each a line along a path.
+//!
+//! The paths of this file are modified from nsh `v0.12.0`, Apache 2.0, Copyright 2026 Longbridge, whose licence is in
+//! `nsh-LICENSE-APACHE`: `examples/nsh-gallery-ui/icons.tsx`.
+
+use nsh_core::element::{ImageSrc, Svg};
+use nsh_core::prelude::*;
+
+/// What opens a list below it.
+pub(super) const DOWN: &str = "M4.5 6.75 9 11.25 13.5 6.75";
+
+/// What is chosen.
+pub(super) const CHOSEN: &str = "M4 9.5 7.6 12.6 14 5.4";
+
+/// One less.
+pub(super) const LESS: &str = "M3.6 9H14.4";
+
+/// One more.
+pub(super) const MORE: &str = "M9 3.6V14.4M3.6 9H14.4";
+
+/// An icon, `side` points wide and high: a line along `path`, an SVG path in a box of 18 points, in the colour of its
+/// text, `currentColor`. Screen readers do not hear it: the label beside it says what it is for.
+pub(super) fn drawn(path: &str, side: f32) -> Svg {
+    let markup = format!(
+        r#"<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="{path}"/></svg>"#
+    );
+
+    svg(ImageSrc::svg_markup(&markup))
+        .accessibility_elements_hidden(true)
+        .w(px(side))
+        .h(px(side))
+        .flex_shrink(0.0)
+}

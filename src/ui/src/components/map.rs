@@ -47,16 +47,20 @@ where
     let workflow = Rc::new(workflow.clone());
     let run = computed(run);
 
-    dynamic(move || {
-        let family = tokens()
+    // Of the tokens of nsh, the map follows this one alone: its colours change with no other layout.
+    let family = computed(|| {
+        tokens()
             .font(FONT_SANS)
-            .map_or_else(|| "sans-serif".to_owned(), ToString::to_string);
+            .map_or_else(|| "sans-serif".to_owned(), ToString::to_string)
+    });
 
-        match lay_out(&workflow, |text, kind| look(kind).measure(&family, text)) {
+    dynamic(move || {
+        let laid_out =
+            family.with(|family| lay_out(&workflow, |text, kind| look(kind).measure(family, text)));
+
+        match laid_out {
             Ok(map) => drawn(&map, &workflow, run).into_element(),
-            Err(error) => text(error.to_string())
-                .text_color(colour(|theme| theme.quiet))
-                .into_element(),
+            Err(error) => crate::look::aside(error.to_string()).into_element(),
         }
     })
 }
@@ -97,13 +101,7 @@ fn drawn(map: &Map, workflow: &Rc<WorkflowDetail>, run: Memo<Option<Run>>) -> im
         }
     });
 
-    let (text_ink, ground) = (colour(|theme| theme.text), colour(|theme| theme.ground));
-    let (working, plain, edge) = (
-        colour(|theme| theme.working),
-        colour(|theme| theme.panel),
-        colour(|theme| theme.edge),
-    );
-    let quiet = colour(|theme| theme.quiet);
+    let text_ink = colour(|theme| theme.text);
     // The station whose state is shown, if any: one at a time.
     let shown = signal(None::<String>);
     let stations = map.stations.iter().map(|station| {
@@ -145,11 +143,11 @@ fn drawn(map: &Map, workflow: &Rc<WorkflowDetail>, run: Memo<Option<Run>>) -> im
                     });
                 })
                 .trigger(
-                    named(button(), &station.at, &station.state, Text::Station)
-                        .accessibility_label(station.state.clone())
-                        .rounded_full()
-                        .bg(tone)
-                        .text_color(ground),
+                    look::station(
+                        named(button(), &station.at, &station.state, Text::Station),
+                        tone,
+                    )
+                    .accessibility_label(station.state.clone()),
                 )
                 .children(state.map(|state| panel(workflow, state))),
         )
@@ -159,15 +157,10 @@ fn drawn(map: &Map, workflow: &Rc<WorkflowDetail>, run: Memo<Option<Run>>) -> im
 
         let at = geometry::bounds(&stop.at);
 
-        named(view(), &stop.at, &stop.task, Text::Stop)
+        look::stop(named(view(), &stop.at, &stop.task, Text::Stop), on)
             .absolute()
             .left(at.origin.x)
             .top(at.origin.y)
-            .rounded(px(8.0))
-            .bg(move || if on() { working } else { plain })
-            .inset_ring(px(1.5))
-            .inset_ring_color(move || if on() { working } else { edge })
-            .text_color(move || if on() { ground } else { quiet })
             // The words of the map say them.
             .accessibility_elements_hidden(true)
     });
@@ -274,13 +267,7 @@ fn train(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
 
         let slides = element_ref();
         let first = Cell::new(true);
-        let ground = move || {
-            run.with(|run| {
-                run.as_ref().map_or(AdaptiveColor::default(), |run| {
-                    colour(tone(&run.status)).opacity(0.32)
-                })
-            })
-        };
+        let status = move || run.with(|run| run.as_ref().map(|run| run.status.clone()));
 
         effect(move || {
             frame.with(|_| ());
@@ -295,7 +282,7 @@ fn train(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
         });
 
         Some(
-            view()
+            look::train(view(), status)
                 .test_id("train")
                 .element_ref(&slides)
                 .absolute()
@@ -308,8 +295,6 @@ fn train(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
                         .w(at.size.width)
                         .h(at.size.height)
                 })
-                .rounded_full()
-                .bg(ground)
                 .accessibility_elements_hidden(true)
                 .child(dynamic(move || {
                     let at = frame.get().filter(|_| rings.get())?;
@@ -324,11 +309,9 @@ fn train(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
 fn ring(size: Size<Points>, grown: &AnimatedValue) -> View {
     let wider = |side: Points| 1.0 + 2.0 * RING / side.0;
 
-    view()
+    look::ring(view())
         .test_id("ring")
         .size_full()
-        .rounded_full()
-        .bg(colour(|theme| theme.working).opacity(0.5))
         .bind_opacity(&grown.interpolate(&[0.0, 1.0], &[1.0, 0.0]))
         .bind_transform(
             TransformKind::ScaleX,
@@ -354,19 +337,12 @@ fn halo(at: &Rect) -> Bounds<Points> {
 /// `element` as a box of the map at `at`, of its size, with `name` in its middle, in the look of `kind`: `at` is
 /// already measured with it.
 fn named<E: Styled + ParentElement>(element: E, at: &Rect, name: &str, kind: Text) -> E {
-    let look = look(kind);
-
     element
         .w(px(at.size.width))
         .h(px(at.size.height))
         .items_center()
         .justify_center()
-        .child(
-            text(name.to_owned())
-                .text_size(px(look.size))
-                .font_weight(look.weight)
-                .allow_font_scaling(false),
-        )
+        .child(look::named(name, kind))
 }
 
 #[cfg(test)]

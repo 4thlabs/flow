@@ -36,6 +36,13 @@ struct Workflows(Vec<WorkflowDetail>);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Places(Option<Parallel>);
 
+/// The changes of the places that the user asked flow for: how many, and whether the last one is on its way.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Changes {
+    asked: u64,
+    is_under_way: bool,
+}
+
 /// Where the stream is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Stream(Feed);
@@ -264,6 +271,37 @@ pub(crate) fn set_parallel(parallel: Parallel) {
     write(Places(Some(parallel)));
 }
 
+/// How many changes of the places the user asked flow for, none while one is on its way.
+pub(crate) fn changes() -> Option<u64> {
+    global::<Changes>().with(|changes| (!changes.is_under_way).then_some(changes.asked))
+}
+
+/// Says that a change of the places leaves for flow: one at a time.
+pub(crate) fn start_change() {
+    global::<Changes>().update(|changes| {
+        changes.asked += 1;
+        changes.is_under_way = true;
+    });
+}
+
+/// Says that no change of the places is on its way any more, be it taken, refused, or left with no answer.
+pub(crate) fn end_change() {
+    let changes = global::<Changes>().get_untracked();
+
+    write(Changes {
+        is_under_way: false,
+        ..changes
+    });
+}
+
+/// Sets the places that a read of flow gave. `since` is what [`changes`] said as the read began: when a change was on
+/// its way meanwhile, flow may have read them before it, and they are left out. They are read again once it has ended.
+pub(crate) fn read_parallel(since: Option<u64>, parallel: Parallel) {
+    if since.is_some() && since == untracked(changes) {
+        set_parallel(parallel);
+    }
+}
+
 /// Sets where the stream of the runs is.
 pub(crate) fn set_feed(feed: Feed) {
     write(Stream(feed));
@@ -303,6 +341,42 @@ mod tests {
 
             set_runs(runs(&["flow-2", "flow-3"]));
             assert_eq!(counts(), (0, 3, 1));
+        });
+
+        owner.dispose();
+    }
+
+    #[test]
+    fn a_read_that_a_change_of_the_places_crosses_is_left_out() {
+        let count = |count| Parallel { count, default: 2 };
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+
+        let (owner, ()) = create_root(|| {
+            let before = changes();
+
+            read_parallel(before, count(4));
+            assert_eq!(parallel(), Some(count(4)));
+
+            // The read began before the change, and ends while it is on its way, then after it.
+            start_change();
+
+            read_parallel(before, count(5));
+            assert_eq!(parallel(), Some(count(4)));
+
+            // This one began while the change was on its way.
+            let during = changes();
+
+            read_parallel(during, count(5));
+            assert_eq!(parallel(), Some(count(4)));
+
+            end_change();
+            read_parallel(before, count(5));
+            read_parallel(during, count(5));
+            assert_eq!(parallel(), Some(count(4)));
+
+            read_parallel(changes(), count(5));
+            assert_eq!(parallel(), Some(count(5)));
         });
 
         owner.dispose();

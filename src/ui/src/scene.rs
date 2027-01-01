@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -24,11 +25,17 @@ use quoll::{Authenticate, Bearer, Error, Response, client, server};
 use crate::act::Caller;
 use crate::components::map;
 use crate::fonts;
-use crate::live::Reader;
+use crate::live::{self, Reader};
+use crate::look;
 use crate::pages;
 use crate::points::fold;
 use crate::shell::{At, shell};
 use crate::store::{self, Feed};
+use crate::theme::colour;
+
+mod places;
+
+pub(crate) use places::Places;
 
 /// A colour of the theme as the screen gives it, `0xRRGGBBAA`.
 pub(crate) fn packed(colour: Colour) -> u32 {
@@ -430,6 +437,8 @@ pub(crate) fn says(n: i64, from: &str, text: &str) -> Entry {
 /// What the store is given, as the stream would give it: by default, no run, no place, and a stream not answered.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SceneProps {
+    /// The theme that the UI is drawn in: flow's by default.
+    pub(crate) theme: Theme,
     pub(crate) runs: Vec<Run>,
     pub(crate) parallel: Option<Parallel>,
     pub(crate) feed: Feed,
@@ -454,6 +463,9 @@ pub(crate) struct SceneProps {
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
     pub(crate) fonts: bool,
+    /// Whether the button `Change the colours` is there, which writes nsh's tokens with another colour, and the same
+    /// fonts.
+    pub(crate) colours: bool,
     /// What flow lists of its workflows, for the page of the workflows and the start of a run. Given, or with a
     /// `branch`, the client calls a made-up flow that serves them alone, by the routes of `Workflows`; else `address`.
     pub(crate) listed: Option<Vec<WorkflowSummary>>,
@@ -464,11 +476,31 @@ pub(crate) struct SceneProps {
     /// The address of the flow that the client calls when there is no made-up one: by default one where nothing
     /// answers, so that a call fails as when flow cannot be reached.
     pub(crate) address: Option<String>,
+    /// A made-up flow whose stream the scene follows, as the app does, in place of the others: the store is given the
+    /// rest of these props, and then what that flow answers.
+    pub(crate) follows: Option<Places>,
     /// Whether the made-up flow refuses each call that lists them, in order: past the last, it lists them.
     pub(crate) refuses: Vec<bool>,
     /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the focus,
     /// as a cut does not.
     pub(crate) cuts: bool,
+    /// Whether these two buttons change it [`LATE`] after the press: a dialog, once open, covers them.
+    pub(crate) late: bool,
+}
+
+/// How long after the press a change comes, in a scene that is `late`: longer than a test takes, which moves its clock.
+pub(crate) const LATE: Duration = Duration::from_secs(600);
+
+/// Makes `change` now, or [`LATE`] from now.
+fn change(late: bool, change: impl FnOnce() + 'static) {
+    if late {
+        spawn(async move {
+            timer(LATE).await;
+            change();
+        });
+    } else {
+        change();
+    }
 }
 
 /// The calls of a client, each by the name of its route, such as `runs_changes`, as it leaves the UI: a call is there
@@ -527,23 +559,29 @@ impl Component for Scene {
     fn view(props: SceneProps, _: Scope<NoEvent>) -> impl IntoElement {
         let address = props.address;
 
-        provide_context(Theme::default());
-        provide_context(Caller::here(
-            if props.listed.is_some() || !props.branch.is_empty() {
-                made_up(
-                    props.listed.unwrap_or_default(),
-                    props.refuses,
-                    props.branch,
-                    props.calls,
-                )
-            } else {
-                client::builder()
-                    .build::<Api>(address.as_deref().unwrap_or("http://127.0.0.1:9"))
-                    .expect("an address")
-            },
-        ));
+        look::dress(props.theme);
 
-        provide_context(Reader::idle());
+        let followed = props.follows.map(|flow| flow.client());
+
+        provide_context(Caller::here(if let Some(api) = &followed {
+            api.clone()
+        } else if props.listed.is_some() || !props.branch.is_empty() {
+            made_up(
+                props.listed.unwrap_or_default(),
+                props.refuses,
+                props.branch,
+                props.calls,
+            )
+        } else {
+            client::builder()
+                .build::<Api>(address.as_deref().unwrap_or("http://127.0.0.1:9"))
+                .expect("an address")
+        }));
+
+        match followed {
+            Some(api) => live::follow(api),
+            None => provide_context(Reader::idle()),
+        }
 
         let content = if let Some(workflow) = props.alone {
             map(&workflow, || None).into_element()
@@ -582,15 +620,17 @@ impl Component for Scene {
         };
         // How many changes were given.
         let given = signal(0);
-        let (then, shown) = (props.then, props.detail);
+        let (then, shown, late) = (props.then, props.detail, props.late);
         let changes = (!then.is_empty()).then(|| {
             button()
                 .accessibility_label("Change the runs")
                 .on_press(move |_: &()| {
                     let next = given.get_untracked();
 
-                    if let Some(runs) = then.get(next) {
-                        change_runs(runs, shown.as_ref());
+                    if let Some(runs) = then.get(next).cloned() {
+                        let shown = shown.clone();
+
+                        change(late, move || change_runs(&runs, shown.as_ref()));
                         given.set(next + 1);
                     }
                 })
@@ -600,10 +640,12 @@ impl Component for Scene {
             button()
                 .accessibility_label("Change the stream")
                 .focusable(false)
-                .on_press(|_: &()| {
-                    store::set_feed(match store::feed() {
-                        Feed::Live => Feed::Lost("the test cut it".to_owned()),
-                        _ => Feed::Live,
+                .on_press(move |_: &()| {
+                    change(late, || {
+                        store::set_feed(match untracked(store::feed) {
+                            Feed::Live => Feed::Lost("the test cut it".to_owned()),
+                            _ => Feed::Live,
+                        });
                     });
                 })
                 .child(text("Change the stream"))
@@ -615,12 +657,25 @@ impl Component for Scene {
                 .child(text("Register the fonts"))
         });
 
+        let colours = props.colours.then(|| {
+            button()
+                .accessibility_label("Change the colours")
+                .on_press(|_: &()| {
+                    let mut drawn = Tokens::clone(&untracked(tokens));
+
+                    drawn.set_color("brand", colour(|theme| theme.attention));
+                    set_tokens(drawn);
+                })
+                .child(text("Change the colours"))
+        });
+
         view()
             .flex_1()
             .child(content)
             .children(changes)
             .children(cuts)
             .children(register)
+            .children(colours)
             .into_element()
     }
 }

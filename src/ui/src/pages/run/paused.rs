@@ -8,7 +8,6 @@ use crate::act::{self, Caller, Sending};
 use crate::kept::Kept;
 use crate::look;
 use crate::store;
-use crate::theme::colour;
 
 /// The words for the agent of a run that flow has not taken: those that the user types while the run is paused, and an
 /// answer that did not reach the agent. They go only once flow takes them, or another answer in the place of the one
@@ -126,7 +125,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
             };
             let name = name.clone();
 
-            caller.call(restarting, None, move |api| async move {
+            caller.call(restarting, move |api| async move {
                 let run = api.runs().restart(name, None, None).await?;
 
                 // flow answers with the run paused when its task did not start: paused the same way, it is the same
@@ -158,7 +157,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
 
             let (name, said) = (name.clone(), words.get_untracked());
 
-            caller.call(saying, None, move |api| unsent.say(api, name, said));
+            caller.call(saying, move |api| unsent.say(api, name, said));
         }
     };
 
@@ -166,7 +165,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
         .test_id("paused")
         .mt(px(12.0))
         .child(look::heading("Paused"))
-        .child(text(why).text_color(colour(|theme| theme.text)))
+        .child(look::plain(why))
         .child(
             look::action(
                 |theme| theme.working,
@@ -185,7 +184,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
             view()
                 .flex_row()
                 .flex_wrap()
-                .items_end()
+                .items_center()
                 .gap(px(8.0))
                 .child(
                     // An answer to several questions has several lines, and Return sends them, as in any field.

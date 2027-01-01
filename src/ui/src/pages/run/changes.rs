@@ -87,10 +87,9 @@ pub(crate) fn drawn(changes: Memo<Changes>) -> impl IntoElement {
     when(
         move || is_empty.get(),
         || {
-            text("No change against main yet.")
+            look::aside("No change against main yet.")
                 .px(px(look::MARGIN))
-                .py(px(20.0))
-                .text_color(colour(|theme| theme.quiet))
+                .py(px(look::TOP))
         },
     )
     .otherwise(move || {
@@ -109,7 +108,14 @@ pub(crate) fn drawn(changes: Memo<Changes>) -> impl IntoElement {
                 }
             })
             .bg(colour(|theme| theme.well))
-            .child(list(changes, open))
+            .child(list(changes, open).style_with(move |style| {
+                // The file is below them, and not at their right.
+                if is_narrow.get() {
+                    style.border_r(px(0.0))
+                } else {
+                    style
+                }
+            }))
             .child(
                 view()
                     .test_id("file")
@@ -124,21 +130,17 @@ pub(crate) fn drawn(changes: Memo<Changes>) -> impl IntoElement {
 
 /// The files of `changes`, how many flow left out, then the paths held in no commit that are none of them.
 fn list(changes: Memo<Changes>, open: Signal<Option<String>>) -> View {
-    let quiet = colour(|theme| theme.quiet);
     let files = move || changes.with(|changes| changes.files.clone());
 
-    view()
+    look::lined_right()
         .test_id("files")
         .basis(px(FILES))
         .flex_grow(1.0)
         .flex_shrink(1.0)
         .min_w(px(0.0))
-        .px(px(12.0))
+        .px(px(look::SIDE))
         .py(px(14.0))
         .gap(px(2.0))
-        .border_r_1()
-        .border_r_color(colour(|theme| theme.line))
-        .text_size(px(look::TAB_TEXT))
         .child(each(
             files,
             |file| file.path.clone(),
@@ -152,10 +154,9 @@ fn list(changes: Memo<Changes>, open: Signal<Option<String>>) -> View {
             let left_out = changes.with(|changes| changes.left_out);
 
             (left_out > 0).then(|| {
-                text(format!("And at least {left_out} more files."))
-                    .px(px(12.0))
+                look::aside(format!("And at least {left_out} more files."))
+                    .px(px(look::ROW))
                     .py(px(8.0))
-                    .text_color(quiet)
             })
         }))
         .child(dynamic(move || {
@@ -163,15 +164,11 @@ fn list(changes: Memo<Changes>, open: Signal<Option<String>>) -> View {
 
             (!paths.is_empty()).then(|| {
                 view()
-                    .px(px(12.0))
+                    .px(px(look::ROW))
                     .pt(px(14.0))
-                    .gap(px(6.0))
-                    .child(
-                        text("Not committed")
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(quiet),
-                    )
-                    .children(paths.into_iter().map(text))
+                    .gap(px(look::NAMED))
+                    .child(look::section("Not committed"))
+                    .children(paths.into_iter().map(look::plain))
             })
         }))
 }
@@ -288,18 +285,14 @@ fn filled(pane: Pane, file: Memo<Option<ChangedFile>>) -> AnyElement {
                 .unwrap_or_default()
         })
     };
-    let said = |words: Text| {
-        words
-            .px(px(20.0))
-            .py(px(14.0))
-            .text_color(colour(|theme| theme.quiet))
-            .into_element()
-    };
+    let said = |words: Text| words.px(px(20.0)).py(px(14.0)).into_element();
 
     match pane {
-        Pane::Binary => said(text("A binary file: no lines to show.")),
-        Pane::TooLarge => said(text(move || format!("Too large to show: {}.", counted()))),
-        Pane::NoLine => said(text("No line changes.")),
+        Pane::Binary => said(look::aside("A binary file: no lines to show.")),
+        Pane::TooLarge => said(look::aside(move || {
+            format!("Too large to show: {}.", counted())
+        })),
+        Pane::NoLine => said(look::aside("No line changes.")),
         Pane::Patch { is_several } => {
             let lines = file.with(|file| {
                 file.as_ref()

@@ -1,9 +1,11 @@
 //! The story of the open run, on made-up entries, on nsh's headless engine.
 
-use flow_api::{Entry, Outcome, Point, Said, Status, What};
+use flow_api::{Entry, Outcome, Point, Said, Status, Theme, What};
+use nsh_core::FontFeatureSettings;
 use nsh_testing::{Headless, WAIT};
 
-use crate::scene::{SceneProps, says, shown, start};
+use crate::look::UNJOINED;
+use crate::scene::{SceneProps, packed, says, shown, start};
 use crate::store::Feed;
 
 /// The width of the mock-up.
@@ -233,4 +235,46 @@ fn the_words_of_the_user_keep_their_lines() -> Result<(), String> {
     );
 
     app.wait_for("text:Which one? a\nWhy? Both compile.")
+}
+
+/// Overpass Mono joins `->` into one sign of one column, and `fi` into another: code is shown as it is written.
+#[test]
+fn the_code_of_a_text_joins_no_signs() -> Result<(), String> {
+    let words = "`a -> b`\n\n```\nfile -> fixed\n```\n";
+    let mut app = story(vec![says(1, "write", words)], Feed::Live);
+
+    for code in ["a -> b", "file -> fixed"] {
+        let code = format!("text:{code}");
+
+        app.wait_for(&code)?;
+        assert_eq!(
+            app.screen().span_style(&code)?.font_feature_settings,
+            FontFeatureSettings::parse(UNJOINED).expect("features in CSS"),
+            "{code}"
+        );
+    }
+
+    Ok(())
+}
+
+/// nsh has colours of its own for them, which the theme replaces.
+#[test]
+fn the_code_and_the_links_of_a_text_are_in_the_colours_of_the_theme() -> Result<(), String> {
+    let theme = Theme::default();
+    let words = "`code`\n\n[link](https://example.com)";
+    let mut app = story(vec![says(1, "write", words)], Feed::Live);
+
+    app.wait_for("text:link")?;
+
+    let code = app.screen().span_style("text:code")?;
+
+    assert_eq!(
+        code.background.map(|ground| ground.color.0),
+        Some(packed(theme.well))
+    );
+    assert_eq!(
+        app.screen().span_style("text:link")?.color.0,
+        packed(theme.working)
+    );
+    Ok(())
 }

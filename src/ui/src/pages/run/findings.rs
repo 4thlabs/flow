@@ -55,21 +55,15 @@ pub(super) fn findings(run: Run, is_seen: Memo<bool>) -> AnyElement {
 /// Each kind of `told`, under its name and what it is, with its points, or `None yet.`. It is made once, and follows
 /// `told`: a text that the user opened stays open.
 pub(crate) fn drawn(told: Memo<Vec<Told>>) -> impl IntoElement {
-    let quiet = colour(|theme| theme.quiet);
-
     view()
         .test_id("findings")
         .px(px(look::MARGIN))
         .pt(px(8.0))
-        .pb(px(32.0))
+        .pb(px(look::MARGIN))
         .max_w(px(860.0))
         .child(when(
             move || told.with(Vec::is_empty),
-            move || {
-                text("The workflow of this run declares no kind of point.")
-                    .py(px(12.0))
-                    .text_color(quiet)
-            },
+            move || look::aside("The workflow of this run declares no kind of point.").py(px(12.0)),
         ))
         .child(each(
             told,
@@ -80,7 +74,6 @@ pub(crate) fn drawn(told: Memo<Vec<Told>>) -> impl IntoElement {
 
 /// A kind: its name, what it is, then its points, each over a line.
 fn of_kind(kind: ReadSignal<Told>) -> impl IntoElement {
-    let quiet = colour(|theme| theme.quiet);
     let points = move || {
         kind.with(|kind| {
             let points = kind.points.iter().cloned().enumerate();
@@ -92,20 +85,12 @@ fn of_kind(kind: ReadSignal<Told>) -> impl IntoElement {
     };
 
     view()
-        .pt(px(18.0))
-        .child(
-            text(move || kind.with(|kind| kind.name.clone()))
-                .text_size(px(18.0))
-                .font_weight(FontWeight::BOLD),
-        )
-        .child(
-            text(move || kind.with(|kind| kind.about.clone()))
-                .mt(px(2.0))
-                .text_color(quiet),
-        )
+        .pt(px(look::PARTS))
+        .child(look::heading(move || kind.with(|kind| kind.name.clone())))
+        .child(look::aside(move || kind.with(|kind| kind.about.clone())).mt(px(2.0)))
         .child(when(
             move || kind.with(|kind| kind.points.is_empty()),
-            move || text("None yet.").py(px(14.0)).text_color(quiet),
+            move || look::aside("None yet.").py(px(14.0)),
         ))
         .child(each(
             points,
@@ -117,14 +102,11 @@ fn of_kind(kind: ReadSignal<Told>) -> impl IntoElement {
 /// A point: its levels at the left, in their colours, when it has any, then its title and its other texts, and what
 /// became of it. On a narrow screen its levels come above its text. Each text wraps within its column.
 fn of_point(point: ReadSignal<Kept>) -> impl IntoElement {
-    view()
+    look::lined_below()
         .flex_row()
         .flex_wrap()
         .gap_x(px(14.0))
         .gap_y(px(4.0))
-        .py(px(14.0))
-        .border_b_1()
-        .border_b_color(colour(|theme| theme.line))
         .child(dynamic(move || point.with(|(_, point)| levels(point))))
         .child(
             view()
@@ -157,9 +139,7 @@ fn levels(point: &Shown) -> Option<View> {
             Tone::Quiet => colour(|theme| theme.quiet),
         };
 
-        text(level.clone())
-            .font_weight(FontWeight::BOLD)
-            .text_color(ink)
+        look::name(level.clone()).text_color(ink)
     });
 
     (!point.levels.is_empty()).then(|| {
@@ -188,7 +168,7 @@ fn title(point: &Shown) -> Option<Text> {
         .fold(None, |title: Option<Text>, part| {
             Some(match title {
                 Some(title) => title.child("  ").child(part),
-                None => text("").child(part),
+                None => look::plain("").child(part),
             })
         })
 }

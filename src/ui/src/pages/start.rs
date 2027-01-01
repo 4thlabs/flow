@@ -7,7 +7,6 @@ use nsh_core::prelude::*;
 
 use crate::act::{self, Caller, Sending};
 use crate::components::listed;
-use crate::theme::colour;
 use crate::{look, runs, store};
 
 /// The value of the last item of the repositories, which shows a field for one that no run has: no repository is
@@ -105,7 +104,7 @@ pub(crate) fn start(form: Form) -> impl IntoElement {
             }
 
             started.set(Some(run.clone()));
-            caller.call(sending, None, move |api| async move {
+            caller.call(sending, move |api| async move {
                 api.runs().start(run).await.map(|_| Sending::Sent)
             });
         }
@@ -114,13 +113,13 @@ pub(crate) fn start(form: Form) -> impl IntoElement {
     view()
         .test_id("start")
         .max_w(px(640.0))
-        .gap(px(18.0))
+        .gap(px(look::PARTS))
         .child(look::title("New run"))
         .child(
             view()
                 .flex_row()
                 .flex_wrap()
-                .gap(px(18.0))
+                .gap(px(look::PARTS))
                 .child(
                     repository(typed, another, sending)
                         .basis(px(240.0))
@@ -188,11 +187,11 @@ fn typing(typed: Signal<NewRun>, sending: Signal<Sending>, edit: impl FnOnce(&mu
     }
 }
 
-/// `child` below its name, `label`, in bold.
+/// `child` below its name, `label`.
 fn labelled(label: &'static str, child: impl IntoElement) -> View {
     view()
-        .gap(px(6.0))
-        .child(text(label).font_weight(FontWeight::BOLD))
+        .gap(px(look::NAMED))
+        .child(look::name(label))
         .child(child)
 }
 
@@ -278,8 +277,8 @@ fn repository(typed: Signal<NewRun>, another: Signal<bool>, sending: Signal<Send
 /// takes no press, and says why.
 fn workflow(typed: Signal<NewRun>, sending: Signal<Sending>) -> View {
     view()
-        .gap(px(6.0))
-        .child(text("Workflow").font_weight(FontWeight::BOLD))
+        .gap(px(look::NAMED))
+        .child(look::name("Workflow"))
         .child(listed(move |workflows| options(workflows, typed, sending)).gap(px(8.0)))
 }
 
@@ -289,7 +288,6 @@ fn options(
     typed: Signal<NewRun>,
     sending: Signal<Sending>,
 ) -> View {
-    let quiet = colour(|theme| theme.quiet);
     let about = {
         let workflows = workflows.clone();
 
@@ -319,21 +317,22 @@ fn options(
                     let name = workflow.name;
                     let checked = name.clone();
 
-                    look::option(name.clone(), |theme| theme.working)
-                        .disabled(workflow.refused.is_some())
-                        .checked(move || typed.with(|typed| typed.workflow == checked))
-                        .on_change(move |_: &bool| {
-                            typing(typed, sending, |typed| typed.workflow = name.clone());
-                        })
+                    look::option(
+                        name.clone(),
+                        |theme| theme.working,
+                        move || typed.with(|typed| typed.workflow == checked),
+                    )
+                    .disabled(workflow.refused.is_some())
+                    .on_change(move |_: &bool| {
+                        typing(typed, sending, |typed| typed.workflow = name.clone());
+                    })
                 })),
         )
-        .child(dynamic(move || {
-            about().map(|about| text(about).text_color(quiet))
-        }))
+        .child(dynamic(move || about().map(look::aside)))
         .children(
-            refused.into_iter().map(move |(name, why)| {
-                text(format!("flow refuses {name}: {why}")).text_color(quiet)
-            }),
+            refused
+                .into_iter()
+                .map(move |(name, why)| look::aside(format!("flow refuses {name}: {why}"))),
         )
 }
 

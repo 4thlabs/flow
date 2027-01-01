@@ -10,7 +10,6 @@ use crate::look;
 use crate::pages::run::paused::Unsent;
 use crate::runs::{self, Reply};
 use crate::store;
-use crate::theme::colour;
 
 /// The width that the detail of a question takes at most, so that its lines stay easy to read.
 const DETAIL: f32 = 700.0;
@@ -97,7 +96,7 @@ fn asks(asking: Asking) -> impl IntoElement {
 
             let name = name.clone();
 
-            caller.call(sending, None, move |api| unsent.say(api, name, words));
+            caller.call(sending, move |api| unsent.say(api, name, words));
         }
     };
     let last = questions.len() - 1;
@@ -105,7 +104,7 @@ fn asks(asking: Asking) -> impl IntoElement {
     look::waits()
         .test_id("question")
         .mt(px(12.0))
-        .gap(px(22.0))
+        .gap(px(look::PARTS))
         .children(questions.into_iter().enumerate().map(|(at, question)| {
             let button = (at == last).then(|| {
                 let send = send.clone();
@@ -140,16 +139,15 @@ fn one<Send: Fn() + 'static, Button: IntoElement>(
     let options = runs::options(question).to_vec();
 
     view()
-        .gap(px(14.0))
+        .gap(px(12.0))
         .child(
             view()
-                .gap(px(6.0))
+                .gap(px(look::NAMED))
                 .child(look::heading(asked.clone()))
-                .children(runs::detail(question).map(|detail| {
-                    text(detail.to_owned())
-                        .max_w(px(DETAIL))
-                        .text_color(colour(|theme| theme.quiet))
-                })),
+                .children(
+                    runs::detail(question)
+                        .map(|detail| look::aside(detail.to_owned()).max_w(px(DETAIL))),
+                ),
         )
         .children((!options.is_empty()).then(|| {
             radio_group()
@@ -158,19 +156,23 @@ fn one<Send: Fn() + 'static, Button: IntoElement>(
                 .children(options.into_iter().map(move |option| {
                     let checked = option.clone();
 
-                    look::option(option.clone(), |theme| theme.attention)
-                        .checked(move || {
+                    look::option(
+                        option.clone(),
+                        |theme| theme.attention,
+                        move || {
                             replies.with(|replies| replies[at].chosen.as_ref() == Some(&checked))
-                        })
-                        .on_change(move |_: &bool| {
-                            replies.update(|replies| replies[at].chosen = Some(option.clone()));
-                        })
+                        },
+                    )
+                    .on_change(move |_: &bool| {
+                        replies.update(|replies| replies[at].chosen = Some(option.clone()));
+                    })
                 }))
         }))
         .child(
             view()
                 .flex_row()
                 .flex_wrap()
+                .items_center()
                 .gap(px(8.0))
                 .child(
                     look::field()

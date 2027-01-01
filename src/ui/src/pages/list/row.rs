@@ -10,9 +10,9 @@ use crate::runs::{Group, age, called, doing, tone};
 use crate::store;
 use crate::theme::colour;
 
-/// A run, which a press opens: the mark of its status, in its tone, a dot while it works and a ring otherwise, then what it is called, its name and for how long it is in its
-/// status, or, while it works, at the task of its state, then what it does, in `attention` while it waits. A press
-/// shows the open run alone in `column`, on a compact window.
+/// A run, which a press opens: the mark of its status, in its tone, a dot while it works and a ring otherwise, then
+/// what it is called, its name and for how long it is in its status, or, while it works, at the task of its state, then
+/// what it does, in `attention` while it waits. A press shows the open run alone in `column`, on a compact window.
 pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> impl IntoElement {
     let name = run.with_untracked(|run| run.name.clone());
     let is_open = {
@@ -39,27 +39,22 @@ pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> imp
         .child(dynamic(move || {
             let (ink, filled) = run.with(|run| (tone(&run.status), run.status == Status::Working));
 
-            look::dot(colour(ink), filled).test_id("mark").mt(px(5.0))
+            look::dot_by_name(colour(ink), filled).test_id("mark")
         }))
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
                 .gap(px(2.0))
-                .child(
-                    text(move || run.with(|run| called(run).to_owned()))
-                        .font_weight(FontWeight::BOLD),
-                )
+                .child(look::name(move || run.with(|run| called(run).to_owned())))
                 .child(
                     view()
                         .flex_row()
                         .justify_between()
                         .gap(px(8.0))
-                        .text_size(px(13.0))
-                        .text_color(quiet)
-                        .child(text(move || run.with(|run| run.name.clone())))
+                        .child(look::note(move || run.with(|run| run.name.clone())))
                         .child(
-                            text(move || {
+                            look::note(move || {
                                 run.with(|run| age(&run.since, clock::now_ms()))
                                     .unwrap_or_default()
                             })
@@ -68,8 +63,7 @@ pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> imp
                         ),
                 )
                 .child(
-                    text(move || run.with(doing))
-                        .text_size(px(14.0))
+                    look::aside(move || run.with(doing))
                         .text_color(move || if waits() { attention } else { quiet }),
                 ),
         )

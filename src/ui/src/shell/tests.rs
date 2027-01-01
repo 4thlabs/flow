@@ -6,11 +6,12 @@ use flow_api::{Colour, FileChange, Parallel, Run, RunDetail, Status, Theme, Work
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use nsh_core::time::Clock;
-use nsh_testing::{Headless, WAIT};
+use nsh_testing::{DragOptions, Headless, WAIT};
 
 use crate::look;
 use crate::scene::{
-    Calls, SceneProps, adding, changes, config, file, packed, run, runs, shown as detail_of, start,
+    Calls, SceneProps, adding, changes, config, file, packed, question, run, runs,
+    shown as detail_of, start,
 };
 use crate::store::Feed;
 
@@ -277,6 +278,14 @@ fn a_row_is_on_no_ground_but_the_open_one_and_its_mark_says_its_status() -> Resu
     app.press("label:api-6, Stopped")?;
     app.wait_for("text:4thlabs/api fix-login, workflow review")?;
 
+    let (ring, dot) = (
+        |colour: Colour| (packed(colour), None),
+        |colour: Colour| (packed(colour), Some(packed(colour))),
+    );
+
+    // The pointer is on it still, and changes nothing.
+    app.hover("label:api-6, Stopped")?;
+
     let style = |selector: &str| {
         let style = app.screen().view_style(selector)?;
 
@@ -288,10 +297,6 @@ fn a_row_is_on_no_ground_but_the_open_one_and_its_mark_says_its_status() -> Resu
 
         Ok::<_, String>((style.border_colors[0], style.background_color))
     };
-    let (ring, dot) = (
-        |colour: Colour| (packed(colour), None),
-        |colour: Colour| (packed(colour), Some(packed(colour))),
-    );
 
     assert_eq!(ground("api-6, Stopped")?, Some(packed(theme.selected)));
     assert_eq!(ground("flow-3, Asks you a question")?, None);
@@ -1131,9 +1136,13 @@ fn the_search_is_framed_as_every_field_is() -> Result<(), String> {
         .view_style("label:Find a run")?
         .ok_or("no search")?;
 
+    let edge = packed(theme.edge);
+    // A veil of its edge.
+    let ground = (edge & 0xffff_ff00) | 41;
+
     assert_eq!(
         (style.background_color, style.border_colors[0]),
-        (Some(packed(theme.ground)), packed(theme.edge))
+        (Some(ground), edge)
     );
     Ok(())
 }
@@ -1459,10 +1468,10 @@ fn the_buttons_take_nothing_while_a_call_is_on_its_way() -> Result<(), String> {
         screen.enabled(LESS) == Ok(true)
     })?;
 
-    // The scene has no stream: the count is the one that it gave, whatever the call answered, and a step is from it.
-    assert_eq!(at_once(&app)?, ["4"]);
-    app.press(LESS)?;
-    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "3"])
+    // The scene has no stream: the count is the one that flow answered, and a step is from it.
+    assert_eq!(at_once(&app)?, ["5"]);
+    app.press(MORE)?;
+    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "6"])
 }
 
 /// The wait after which the tab of the changes reads them again, while its run is at work.
@@ -1712,5 +1721,333 @@ fn on_a_wide_window_the_side_bar_alone_says_that_the_stream_is_lost() -> Result<
     app.press("label:Change the stream")?;
     app.wait_for("text:Not live")?;
     assert_eq!(cuts(&app), (1, 1));
+    Ok(())
+}
+
+/// The shell in a window `width` wide, with a run that asks open.
+fn asks_in(width: f32) -> Result<Headless, String> {
+    let options = ["In the page, for as long as it is open", "Nowhere"];
+    let asked = question("Where does the token stay?", &options);
+    let detail = detail_of(Status::Asking, vec![asked]);
+    let mut app = start(
+        width,
+        SceneProps {
+            runs: runs(),
+            detail: Some(detail),
+            listed: Some(listed()),
+            feed: Feed::Live,
+            cuts: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for(SEND)?;
+    Ok(app)
+}
+
+/// Whether `part` leaves `whole` on neither side.
+fn is_within(part: Bounds<Points>, whole: Bounds<Points>) -> bool {
+    part.left() >= whole.left() && part.right() <= whole.right()
+}
+
+/// The button that answers the questions of the open run.
+const SEND: &str = "role:button[Send the answer]";
+
+/// The button that shows the side bar.
+const MENU: &str = "role:button[Menu]";
+
+/// Which of the side bar, the runs and the open run show, with a run open.
+fn beside(app: &Headless) -> [bool; 3] {
+    [
+        app.shows("flow"),
+        app.shows("Waits for you"),
+        app.shows(ASKING),
+    ]
+}
+
+#[test]
+fn a_window_with_no_room_for_three_columns_shows_the_runs_and_the_open_run() -> Result<(), String> {
+    for (width, is_three) in [
+        (600.0, false),
+        (700.0, false),
+        (899.0, false),
+        (900.0, true),
+    ] {
+        let app = asks_in(width)?;
+        let bounds = |selector: &str| {
+            let layout = app.screen().layout(selector)?;
+
+            layout
+                .map(|layout| layout.bounds)
+                .ok_or_else(|| format!("no {selector} in {width}"))
+        };
+
+        assert_eq!(beside(&app), [is_three, true, true], "{width}");
+        assert_eq!(app.screen().count(MENU)?, usize::from(!is_three), "{width}");
+
+        let (open, panel, send) = (bounds("id:open")?, bounds("id:question")?, bounds(SEND)?);
+
+        assert!(open.size.width >= px(300.0), "{width}: {open:?}");
+        assert_eq!(open.right(), px(width));
+        assert!(is_within(panel, open), "{width}: {panel:?} in {open:?}");
+        assert!(is_within(send, panel), "{width}: {send:?} in {panel:?}");
+
+        let tabs = ["Story", "Changes", "Findings"];
+        let tops: Vec<Points> = tabs
+            .iter()
+            .map(|tab| Ok(bounds(&format!("role:tab[{tab}]"))?.top()))
+            .collect::<Result<_, String>>()?;
+
+        assert!(tops.iter().all(|top| *top == tops[0]), "{width}: {tops:?}");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn the_runs_pulled_wide_leave_its_width_to_the_open_run() -> Result<(), String> {
+    let mut app = asks_in(899.0)?;
+
+    app.drag(
+        "role:splitter >> nth=0",
+        point(px(500.0), px(0.0)),
+        DragOptions::default(),
+    )?;
+
+    for width in [899.0, 700.0, 600.0] {
+        app.set_viewport(size(px(width), px(960.0)))?;
+
+        let open = app.screen().layout("id:open")?.ok_or("no open run")?.bounds;
+
+        assert_eq!(open.size.width, px(300.0), "{width}");
+    }
+
+    Ok(())
+}
+
+/// Pulls the line `nth` between two columns to the right, further than it goes.
+fn pull(app: &mut Headless, nth: usize) -> Result<(), String> {
+    app.drag(
+        &format!("role:splitter >> nth={nth}"),
+        point(px(1_200.0), px(0.0)),
+        DragOptions::default(),
+    )
+}
+
+/// How wide the column `id` is.
+fn wide(app: &Headless, id: &str) -> Result<f32, String> {
+    let layout = app.screen().layout(id)?.ok_or_else(|| format!("no {id}"))?;
+
+    Ok(layout.bounds.size.width.0)
+}
+
+/// Whichever line is pulled first, and as the window narrows.
+#[test]
+fn the_side_bar_and_the_runs_pulled_wide_leave_its_width_to_the_open_run() -> Result<(), String> {
+    for lines in [[0, 1], [1, 0]] {
+        let mut app = asks_in(WIDE)?;
+        let before = (wide(&app, "id:side")?, wide(&app, "id:runs")?);
+
+        for line in lines {
+            pull(&mut app, line)?;
+            assert!(wide(&app, "id:open")? >= 300.0, "{lines:?}, {line}");
+        }
+
+        assert!(wide(&app, "id:side")? > before.0 + 200.0, "{lines:?}");
+        assert!(wide(&app, "id:runs")? > before.1 + 200.0, "{lines:?}");
+
+        for width in [WIDE, 1_000.0, 900.0, 899.0, 600.0, 900.0] {
+            app.set_viewport(size(px(width), px(960.0)))?;
+            assert_eq!(wide(&app, "id:open")?, 300.0, "{lines:?}, {width}");
+        }
+    }
+
+    Ok(())
+}
+
+/// The side bar alone is pulled, then the window narrows.
+#[test]
+fn the_side_bar_pulled_wide_leaves_its_width_to_the_page_beside_it() -> Result<(), String> {
+    let mut app = asks_in(WIDE)?;
+
+    pull(&mut app, 0)?;
+    app.set_viewport(size(px(900.0), px(960.0)))?;
+    assert!(wide(&app, "id:open")? >= 300.0);
+
+    // Another section has two columns.
+    app.press("role:tab[Settings]")?;
+    app.wait_for("text:The token")?;
+    pull(&mut app, 0)?;
+
+    for width in [900.0, 700.0, 600.0] {
+        app.set_viewport(size(px(width), px(960.0)))?;
+        assert_eq!(wide(&app, "id:open")?, 300.0, "{width}");
+    }
+
+    Ok(())
+}
+
+/// From the page of another section, on a window that was compact: with the side bar shown alone, or with the page.
+#[test]
+fn a_press_on_a_repository_shows_its_runs_on_a_window_that_was_compact() -> Result<(), String> {
+    for shows_menu in [true, false] {
+        let mut app = settings(
+            NARROW,
+            Parallel {
+                count: 1,
+                default: 1,
+            },
+            None,
+        )?;
+
+        if shows_menu {
+            app.press(MENU)?;
+            app.wait_for(RUNS)?;
+        }
+
+        app.set_viewport(size(px(700.0), px(960.0)))?;
+        app.wait_for("role:radio[api]")?;
+        app.press("role:radio[api]")?;
+        app.wait_for(MENU)?;
+        assert!(app.shows("api-6"));
+        assert!(!app.shows("flow"), "the side bar is over the runs");
+
+        // Compact again, the runs are the column that shows.
+        app.set_viewport(size(px(NARROW), px(960.0)))?;
+        app.wait_for(MENU)?;
+        assert!(app.shows("api-6"));
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_menu_left_open_closes_as_the_window_gets_room_for_three_columns() -> Result<(), String> {
+    let mut app = asks_in(700.0)?;
+
+    app.press(MENU)?;
+    app.wait_for(BACK)?;
+    app.set_viewport(size(px(1_000.0), px(960.0)))?;
+    app.wait_for("text:Waits for you")?;
+    app.set_viewport(size(px(700.0), px(960.0)))?;
+    app.wait_for(MENU)?;
+    assert_eq!(beside(&app), [false, true, true]);
+    Ok(())
+}
+
+/// The open run is never made again: what it shows stays.
+#[test]
+fn the_open_tab_stays_as_the_side_bar_comes_and_goes() -> Result<(), String> {
+    const TAB: &str = "role:tab[Findings]";
+
+    let mut app = asks_in(899.0)?;
+    let made = app.screen().id(SEND)?;
+    let stays = |app: &Headless| -> Result<(), String> {
+        assert!(app.screen().selected(TAB)?);
+        assert_eq!(app.screen().id(SEND)?, made);
+        Ok(())
+    };
+
+    app.press(TAB)?;
+    app.press(MENU)?;
+    app.wait_for(RUNS)?;
+    stays(&app)?;
+
+    for (width, shown) in [(900.0, RUNS), (700.0, MENU)] {
+        app.set_viewport(size(px(width), px(960.0)))?;
+        app.wait_for(shown)?;
+        stays(&app)?;
+    }
+
+    app.press(MENU)?;
+    app.press(BACK)?;
+    app.wait_for("text:Waits for you")?;
+    stays(&app)
+}
+
+#[test]
+fn the_menu_takes_the_place_of_the_runs_until_something_is_chosen() -> Result<(), String> {
+    let mut app = asks_in(700.0)?;
+    let opened = |app: &mut Headless| -> Result<(), String> {
+        app.press(MENU)?;
+        app.wait_for(RUNS)?;
+        assert_eq!(beside(app), [true, false, true]);
+        Ok(())
+    };
+
+    // Back to the runs with nothing chosen: by the button, by the entry already open, by Escape.
+    for back in [BACK, RUNS] {
+        opened(&mut app)?;
+        app.press(back)?;
+        app.wait_for(MENU)?;
+        assert_eq!(beside(&app), [false, true, true], "{back}");
+    }
+
+    opened(&mut app)?;
+    app.press_key("escape")?;
+    app.wait_for(MENU)?;
+    assert_eq!(beside(&app), [false, true, true]);
+
+    // A repository shows its runs.
+    opened(&mut app)?;
+    app.press("role:radio[api]")?;
+    app.wait_for(MENU)?;
+    assert!(app.shows("api-6"));
+    assert!(!app.shows("flow-5"));
+
+    // Another section has the side bar beside its page, and the runs come back without the menu.
+    for section in ["role:tab[Workflows]", NEW] {
+        opened(&mut app)?;
+        app.press(section)?;
+        app.wait_for_gone(&format!("text:{ASKING}"), WAIT)?;
+        assert!(app.shows("flow"), "{section}");
+        assert_eq!(app.screen().count(MENU)?, 0, "{section}");
+        app.press(RUNS)?;
+        app.wait_for(MENU)?;
+        assert_eq!(app.screen().count(RUNS)?, 0, "{section}");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn an_arrow_in_the_repositories_keeps_the_menu_in_the_place_of_the_runs() -> Result<(), String> {
+    let mut app = asks_in(700.0)?;
+
+    app.press(MENU)?;
+    app.wait_for("role:radio[All]")?;
+    // Tab goes to Runs, to New run, to the menu, then to the repositories, at the one checked.
+    for _ in 0..4 {
+        app.press_key("tab")?;
+    }
+
+    app.press_key("down")?;
+    app.wait_until("a repository is checked", WAIT, |screen| {
+        screen.selected("role:radio[All]") == Ok(false)
+    })?;
+
+    assert_eq!(beside(&app), [true, false, true]);
+    Ok(())
+}
+
+#[test]
+fn the_runs_say_that_the_stream_is_lost_while_the_side_bar_is_hidden() -> Result<(), String> {
+    let mut app = asks_in(700.0)?;
+
+    app.press("label:Change the stream")?;
+    app.wait_for("id:runs >> text:Not live")?;
+    assert_eq!(cuts(&app), (1, 1));
+
+    // The side bar says it in their place.
+    app.press(MENU)?;
+    app.wait_for(RUNS)?;
+    assert_eq!(cuts(&app), (1, 1));
+
+    // With room for the three, it alone does.
+    app.press(BACK)?;
+    app.set_viewport(size(px(900.0), px(960.0)))?;
+    app.wait_for(RUNS)?;
+    assert_eq!(cuts(&app), (1, 1));
+    assert_eq!(app.screen().count("id:runs >> text:Not live")?, 0);
     Ok(())
 }

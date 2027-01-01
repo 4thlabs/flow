@@ -29,6 +29,8 @@ pub(crate) enum Ask {
     Open(Option<String>),
     /// The entries of the journal of the run open before the first one read.
     Older,
+    /// The places, once no change of them is on its way: what was read of them meanwhile was left out.
+    Places,
 }
 
 /// What the story asks the task of the stream to read: the root provides it with that task, none before flow has
@@ -87,17 +89,25 @@ pub(crate) async fn connect(token: String) -> Result<(ApiClient, Theme), String>
 /// Follows the runs into the store, from the stream of their changes, for as long as the view that calls it is there:
 /// its task ends with it, and the stream it reads with it. The task alone reads what the store holds and sets where the
 /// stream is, one read at a time, so that no answer overtakes a newer one. It reads the run open, and its story, as it
-/// opens, and again each time it reads everything. It provides the `Reader` that asks it for older entries of that
-/// story.
+/// opens, and again each time it reads everything. It reads the places again once the changes of them that the user
+/// asks for have ended, and goes on meanwhile. It provides the `Reader` that asks it for older entries of that story.
 pub(crate) fn follow(api: ApiClient) {
     let (reads, mut asked) = mpsc::unbounded();
     let open = computed(|| store::open_run().map(|run| run.name));
-    let opened = reads.clone();
+    let (opened, changed) = (reads.clone(), reads.clone());
 
+    // A change that the shell before this one waited for ended with it.
+    store::end_change();
     provide_context(Reader(reads));
     effect(move || {
         // Refused once the task has ended, and the view with it: nothing is left to read.
         let _ = opened.unbounded_send(Ask::Open(open.get()));
+    });
+    effect(move || {
+        // Refused or with no answer too: flow may have taken the change, or another client made one meanwhile.
+        if store::changes().is_some_and(|asked| asked > 0) {
+            let _ = changed.unbounded_send(Ask::Places);
+        }
     });
 
     spawn(async move {
@@ -119,6 +129,7 @@ pub(crate) fn follow(api: ApiClient) {
                             }
                             Ask::Open(None) => {}
                             Ask::Older => read_older(&api).await,
+                            Ask::Places => read_parallel(&api).await,
                         }
 
                         continue;
@@ -156,11 +167,12 @@ pub(crate) fn follow(api: ApiClient) {
 async fn read_all(api: &ApiClient) {
     loop {
         let read = async {
+            let since = store::changes();
             let parallel = api.runs().parallel().await?;
             let runs = api.runs().list().await?;
             let workflows = followed(&runs);
 
-            store::set_parallel(parallel);
+            store::read_parallel(since, parallel);
             store::set_runs(runs);
 
             if let Some(run) = store::open_run() {
@@ -362,8 +374,10 @@ async fn read_workflows(api: &ApiClient, names: Vec<String>) {
 
 /// Reads the places again, or everything when that fails.
 async fn read_parallel(api: &ApiClient) {
+    let since = store::changes();
+
     match api.runs().parallel().await {
-        Ok(parallel) => store::set_parallel(parallel),
+        Ok(parallel) => store::read_parallel(since, parallel),
         Err(error) if is_refused(&error) => token::refused(&said(&error)),
         Err(_) => read_all(api).await,
     }

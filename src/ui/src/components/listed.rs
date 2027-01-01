@@ -5,6 +5,7 @@ use nsh_core::prelude::*;
 
 use crate::act::Caller;
 use crate::live;
+use crate::look;
 use crate::store::{self, Feed};
 use crate::theme::colour;
 
@@ -36,7 +37,7 @@ pub(crate) fn listed<V: IntoElement>(show: impl Fn(Vec<WorkflowSummary>) -> V + 
         // nsh keeps the last list after a failure: why the last read failed shows above it.
         .child(dynamic(move || {
             listed.error().map(|why| {
-                text(format!("The workflows could not be read: {why}"))
+                look::plain(format!("The workflows could not be read: {why}"))
                     .text_color(colour(|theme| theme.attention))
             })
         }))
@@ -44,11 +45,10 @@ pub(crate) fn listed<V: IntoElement>(show: impl Fn(Vec<WorkflowSummary>) -> V + 
             Some(workflows) => Some(show(workflows).into_element()),
             None if listed.error().is_some() => None,
             None => Some(
-                text(match listed.loading() {
+                look::aside(match listed.loading() {
                     true => "Reading the workflows…",
                     false => "The workflows are read once the stream is live.",
                 })
-                .text_color(colour(|theme| theme.quiet))
                 .into_element(),
             ),
         }))
