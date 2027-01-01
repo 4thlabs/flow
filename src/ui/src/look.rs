@@ -5,9 +5,9 @@
 use flow_api::{Colour, Theme};
 use nsh_base::text_view::PartStyle;
 use nsh_base::{
-    ButtonElement, DiffViewStyles, Input, MarkdownOptions, NumberInputElement, RadioElement,
-    SelectElement, SelectEntry, TabElement, TabsElement, TextViewElement, TextViewLinkPressEvent,
-    TextViewPart, TextViewParts, button, input, number_input, radio, select, tab, tabs, text_view,
+    ButtonElement, DiffViewStyles, Input, MarkdownOptions, RadioElement, SelectElement,
+    SelectEntry, TabElement, TabsElement, TextViewElement, TextViewLinkPressEvent, TextViewPart,
+    TextViewParts, button, input, radio, select, tab, tabs, text_view,
 };
 use nsh_core::element::{ImageSrc, StyleRefinement, Svg, open_url};
 use nsh_core::geometry::Axis;
@@ -163,6 +163,18 @@ pub(crate) fn markdown(source: String) -> TextViewElement {
         .text_color(colour(|theme| theme.text))
 }
 
+/// A button that moves a count by one, its `sign` larger than words: quiet.
+pub(crate) fn step(sign: &'static str) -> ButtonElement {
+    quiet(sign).text_size(px(20.0))
+}
+
+/// A count that buttons change, between them.
+pub(crate) fn count(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(18.0))
+        .font_weight(FontWeight::BOLD)
+}
+
 /// What a tab of the open run says aside, `words`, such as what an entry of its story is: smaller than the text beside
 /// it, in `quiet`.
 pub(crate) fn aside(words: impl IntoReactive<SharedString>) -> Text {
@@ -238,7 +250,7 @@ pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
         })
 }
 
-/// The frame of a field, a text, a number or a choice: on `ground`, in an edge, as high as a press, its text in `text`.
+/// The frame of a field, a text or a choice: on `ground`, in an edge, as high as a press, its text in `text`.
 fn framed<S: Styled>(style: S) -> S {
     style
         .min_h(px(PRESS))
@@ -248,40 +260,6 @@ fn framed<S: Styled>(style: S) -> S {
         .border_1()
         .border_color(colour(|theme| theme.edge))
         .text_color(colour(|theme| theme.text))
-}
-
-/// A whole number, nsh-base's `number_input`: its field, framed as every field is, between a button `−` and a button
-/// `+`, in `text`. It is dimmed while it takes nothing.
-pub(crate) fn count() -> NumberInputElement {
-    let (edge, text_ink) = (colour(|theme| theme.edge), colour(|theme| theme.text));
-    let step = |sign: &'static str| {
-        text(sign)
-            .text_size(px(20.0))
-            .font_weight(FontWeight::BOLD)
-            .text_color(text_ink)
-    };
-    let button = move |style: StyleRefinement| {
-        style
-            .w(px(PRESS))
-            .h(px(PRESS))
-            .items_center()
-            .justify_center()
-            .rounded(px(CORNER))
-            .border_1()
-            .border_color(edge)
-    };
-
-    number_input()
-        .step(1.0)
-        .flex_row()
-        .items_center()
-        .gap(px(6.0))
-        .disabled_style(|style| style.opacity(0.6))
-        .input_style(|style: StyleRefinement| framed(style).w(px(72.0)).text_size(px(18.0)))
-        .decrement_button_style(button)
-        .increment_button_style(button)
-        .decrement_button(step("−"))
-        .increment_button(step("+"))
 }
 
 /// A row of a list, nsh-base's `button`, which a press opens: on no ground of its own, on `selected` under the pointer

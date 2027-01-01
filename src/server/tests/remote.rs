@@ -88,7 +88,7 @@ fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Re
 
     // Nor has it a token of its own to forget.
     window.press("role:tab[Settings]")?;
-    window.wait_for("role:spinbutton[Runs at once]")?;
+    window.wait_for("role:button[One more run at once]")?;
 
     assert!(!window.shows("The token"));
     assert!(!window.shows("Forget the token"));

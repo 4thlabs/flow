@@ -572,159 +572,39 @@ fn the_tab_of_the_findings_shows_the_points_of_the_reports() -> Result<(), Strin
 fn the_settings_change_the_runs_at_once_of_flow_and_go_back_to_the_default() -> Result<(), String> {
     let served = Served::start();
     let mut page = served.open();
+    // What the page shows, which the stream brings, and what flow has.
+    let is = |page: &mut Headless, at_once: u32| {
+        page.wait_until("the count of flow", WAIT, |screen| {
+            screen.match_texts("id:count") == Ok(vec![at_once.to_string()])
+        })?;
+        assert_eq!(count(&served)?, at_once);
+        Ok::<_, String>(())
+    };
 
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
     page.press("role:tab[Settings]")?;
     // The flow of the test takes no place: 0, where its settings say 1.
     page.wait_for("text:Back to 1")?;
+    is(&mut page, 0)?;
 
-    assert_eq!(
-        page.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("0")
-    );
-
-    page.press("text:Back to 1")?;
-    // The stream brings the count that flow took, and the way back goes.
-    page.wait_until("the count of the settings", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
-    })?;
+    press(&mut page, "Back to 1")?;
+    is(&mut page, 1)?;
     page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
 
-    assert_eq!(count(&served)?, 1);
+    press(&mut page, "One more run at once")?;
+    is(&mut page, 2)?;
+    press(&mut page, "One run less at once")?;
+    is(&mut page, 1)?;
 
-    // A step of the buttons is sent at once.
-    page.press("text:+")?;
-    page.wait_for("text:Back to 1")?;
-    page.wait_until("the count of the page", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("2"))
-    })?;
-
-    assert_eq!(count(&served)?, 2);
-    Ok(())
-}
-
-#[test]
-fn a_count_typed_while_the_runs_change_is_sent_whole_once_it_is_given() -> Result<(), String> {
-    let served = Served::start();
-    let mut page = served.open();
-
-    give(&mut page, &served.flow.token)?;
-    live(&mut page)?;
-    page.press("role:tab[Settings]")?;
-    page.wait_for("role:spinbutton[Runs at once]")?;
-    page.clear("role:spinbutton[Runs at once]")?;
-    page.type_text("role:spinbutton[Runs at once]", "1")?;
-    // A run comes by the stream between two digits: the side bar counts it.
-    served.queue(13);
-    page.wait_until("the run in the side bar", WAIT, |screen| {
-        screen.match_texts("role:radio[All]") == Ok(vec!["All1".to_owned()])
-    })?;
-
-    // Nothing is sent while the count is typed.
-    assert_eq!(count(&served)?, 0);
-
-    page.type_text("role:spinbutton[Runs at once]", "2")?;
-    page.submit("role:spinbutton[Runs at once]")?;
-    page.wait_until("the count sent", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("12"))
-            && screen.shows("Back to 1")
-    })?;
-
-    assert_eq!(count(&served)?, 12);
-    Ok(())
-}
-
-#[test]
-fn a_step_made_while_the_field_has_the_focus_is_sent_on_return() -> Result<(), String> {
-    let served = Served::start();
-    let mut page = served.open();
-
-    give(&mut page, &served.flow.token)?;
-    live(&mut page)?;
-    page.press("role:tab[Settings]")?;
-    page.wait_for("text:Back to 1")?;
-    // Typing nothing gives the field the focus.
-    page.type_text("role:spinbutton[Runs at once]", "")?;
-    // The buttons never take the focus: the field keeps it, and shows the step before it is sent.
-    page.press("text:+")?;
-    page.wait_until("the count stepped", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
-    })?;
-
-    assert_eq!(count(&served)?, 0);
-
-    page.submit("role:spinbutton[Runs at once]")?;
-    // flow takes 1, its default: the way back goes.
-    page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
-
-    assert_eq!(count(&served)?, 1);
-    Ok(())
-}
-
-#[test]
-fn a_field_left_with_nothing_to_send_shows_the_count_that_flow_took_meanwhile() -> Result<(), String>
-{
-    let served = Served::start();
-    let mut page = served.open();
-
-    give(&mut page, &served.flow.token)?;
-    live(&mut page)?;
-    page.press("role:tab[Settings]")?;
-    page.wait_for("text:Back to 1")?;
-    // Typing nothing gives the field the focus.
-    page.type_text("role:spinbutton[Runs at once]", "")?;
-    // flow takes its default from elsewhere while the field has the focus: the way back goes, and the field keeps 0.
+    // A count given elsewhere shows too, and a step is from it.
     served
         .runtime
-        .block_on(async { served.ui.runs().set_parallel(None).await })
+        .block_on(async { served.ui.runs().set_parallel(Some(20)).await })
         .map_err(|error| error.to_string())?;
-    page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
-
-    assert_eq!(
-        page.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("0")
-    );
-
-    // Tab leaves the field with no edit.
-    page.press_key("tab")?;
-    page.wait_until("the count of flow", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
-    })
-}
-
-#[test]
-fn a_count_of_flow_past_the_most_of_the_field_stays_as_the_field_is_left() -> Result<(), String> {
-    let served = Served::start();
-    let mut page = served.open();
-
-    give(&mut page, &served.flow.token)?;
-    live(&mut page)?;
-    page.press("role:tab[Settings]")?;
-    page.wait_for("text:Back to 1")?;
-    set(&served, 20)?;
-    page.wait_until("the count of flow", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("20"))
-    })?;
-    // Typing nothing gives the field the focus, and Tab leaves it with no edit.
-    page.type_text("role:spinbutton[Runs at once]", "")?;
-    page.press_key("tab")?;
-
-    assert_eq!(
-        page.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("20")
-    );
-    assert_eq!(count(&served)?, 20);
-    Ok(())
-}
-
-/// Sets the count of runs at once of `served` to `count`, from outside the page.
-fn set(served: &Served, count: u32) -> Result<(), String> {
-    served
-        .runtime
-        .block_on(async { served.ui.runs().set_parallel(Some(count)).await })
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    is(&mut page, 20)?;
+    press(&mut page, "One run less at once")?;
+    is(&mut page, 19)
 }
 
 /// The count of runs at once of `served`, as flow says it.

@@ -45,7 +45,7 @@ tried, and why it does not fit.
 | a run, a way to a column, an action, `New run` | `button` | `button`, dressed by `look::row`, `look::way`, `look::action`, `look::quiet` |
 | a file in the list of the changes | `button` | `button`, dressed by `look::file`, on `look::row` |
 | the search, the token, the words of an answer, those of a new run | `input` | `input`, dressed by `look::field`, `look::lines` and `look::area` |
-| the runs at once | `number_input` | `number_input`, dressed by `look::count`, its field framed as `look::field` |
+| the runs at once | `button` | two `button`, dressed by `look::step`, around flow's count: `number_input` is a field that takes keys |
 | a refusal of flow | `toast_stack` | `toast_stack` and `toast`, in `components/refusals.rs` |
 | a station of the map, the state it shows | `button`, `popover` | `button` and `popover`, in `components/map.rs` |
 | the tabs of a run | `tabs` | `tabs` and `tab`, dressed by `look::parts` and `look::part` |
@@ -154,28 +154,14 @@ which fills the height and scrolls on its own.
 - **The start of a run**, `pages/start.rs`, which `New run` opens, in two columns as the workflows and the settings:
   below, in a section of its own. The run open stays the one open meanwhile: the entry `Runs` shows it again.
 - **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name in bold
-  and what it is in `quiet`, then what changes it. `Runs at once`, nsh's `number_input`, from 0 by 1, shows the count
-  being chosen, a signal of the view, and stays while the store changes: only the button that follows comes and goes.
-  The field is controlled, so a key or a step of its buttons `−` and `+` reports a count that the view writes, and the
-  field shows it. While the field does not have the focus, the count chosen follows the count of the places,
-  `store::parallel().count`, that the stream brings, and takes it again when flow refuses a call: `act.rs` gives the
-  view where its call is, `Sending`. A field left with nothing to send takes it too, as it may have changed while the
-  field had the focus, unless the field shows a count sent with it, which the stream brings. The count chosen is sent
-  with `set_parallel` once the user gives it, a whole number: on Return, as the field is left, or at once on a step made
-  without the focus, as the buttons never take it; never on each key, nor when it is flow's count already. What the user
-  gives while a call is on its way, a count or the way back, waits for its end, the last one given winning, and goes
-  then unless flow has it: what the call gave, once flow took it, as the stream may not have brought it yet, else the
-  count of the store. While the page is open, the last one given is never lost. A call outlives the page that made it,
-  but what waits for it goes with the page: a count given just before the user leaves `Settings` is not sent. The field
-  goes up to 16, or to flow's count or its default when one is more, as nsh holds a count to its maximum as the field is
-  left: a count of flow is never lowered by a focus. While the stream is not live, nsh disables the field and takes its
-  focus away: a count typed then is dropped, and the field shows flow's count again. While flow's count is not the one
-  of the settings, a button `Back to <default>` gives none, which `set_parallel` takes as the count of the settings, by
-  the same way as the field. Both take nothing while the stream is not live; before flow answers, the count says it is
-  known once the stream is live. A count that flow takes shows when the stream reads the places again, not from the
-  answer of the call. `The token` says that the page keeps it, and a button `Forget the token` forgets it from nsh's
-  storage, so that the page asks for it again. A window launched with its client has no token of its own, and shows no
-  `The token`.
+  and what it is in `quiet`, then what changes it. `Runs at once` is the count of flow between two buttons, `−` and `+`,
+  as `− 4 +`, with nothing to type. The count is `store::parallel().count` alone, as the stream brings it. A press gives
+  flow the next count, from the one that flow has, with `set_parallel`: 0 at least, and 16 at most, unless flow has more
+  already, which `−` alone leaves. While flow's count is not the one of the settings, a button `Back to <default>` gives
+  none, which `set_parallel` takes as the count of the settings. The three take nothing while a call is on its way, nor
+  while the stream is not live; before flow answers, the count says it is known once the stream is live. `The token`
+  says that the page keeps it, and a button `Forget the token` forgets it from nsh's storage, so that the page asks for
+  it again. A window launched with its client has no token of its own, and shows no `The token`.
 - **A refusal of flow**, when a call of the user fails, shows in nsh's `toast_stack`, at the bottom right, as flow says
   it, in a panel in an edge of `attention`, until its button `Dismiss`, a swipe or Escape takes it away. A refused token
   asks for another one instead. `components/refusals.rs` shows them, and `act.rs` calls flow, under the owner of the
@@ -616,13 +602,13 @@ and every entry of its journal from `scene::entry`. `tests/app.rs` mounts the ro
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
 runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440
 wide, where every column shows, and waits for `Live` in its side bar. It types the token, wrong then right, sees the
-runs, a change that flow makes, the theme of the settings, the count of runs at once that the settings change, a count
-typed while the runs change, the changes of a run, on a worktree with commits and on a run with none, a commit made
-while a long patch is open and scrolled, and the points of a report. A run asks, the page answers it, and the run goes
-on; two pages on the same run show the same, whichever answers. A run is paused, restarts from the page, then stops from
-it; a stopped run is cleaned from the page, and leaves the list. The story of a run shows its entries the newest first,
-and follows a new one live; of a journal of more than twenty entries, `Older entries` reads the beginning; the story of
-a cleaned run goes with it. A run started from the page comes in the list:
+runs, a change that flow makes, the theme of the settings, the count of runs at once that the settings change, the
+changes of a run, on a worktree with commits and on a run with none, a commit made while a long patch is open and
+scrolled, and the points of a report. A run asks, the page answers it, and the run goes on; two pages on the same run
+show the same, whichever answers. A run is paused, restarts from the page, then stops from it; a stopped run is cleaned
+from the page, and leaves the list. The story of a run shows its entries the newest first, and follows a new one live;
+of a journal of more than twenty entries, `Older entries` reads the beginning; the story of a cleaned run goes with it.
+A run started from the page comes in the list:
 
 ```bash
 cargo test -p flow-server --test page

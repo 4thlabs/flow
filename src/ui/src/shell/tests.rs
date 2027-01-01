@@ -1026,8 +1026,17 @@ fn settings(width: f32, parallel: Parallel, address: Option<&str>) -> Result<Hea
 
     app.wait_for("role:tab[Settings]")?;
     app.press("role:tab[Settings]")?;
-    app.wait_for("role:spinbutton[Runs at once]")?;
+    app.wait_for("text:Runs at once")?;
     Ok(app)
+}
+
+/// The buttons of the count of runs at once.
+const LESS: &str = "role:button[One run less at once]";
+const MORE: &str = "role:button[One more run at once]";
+
+/// The count of runs at once that the settings show.
+fn at_once(app: &Headless) -> Result<Vec<String>, String> {
+    app.screen().match_texts("id:count")
 }
 
 #[test]
@@ -1042,10 +1051,7 @@ fn the_settings_show_the_count_of_runs_at_once_and_the_way_back_to_the_default()
         None,
     )?;
 
-    assert_eq!(
-        app.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("3")
-    );
+    assert_eq!(at_once(&app)?, ["3"]);
     assert!(app.shows("Back to 2"));
     assert!(!app.shows("Waits for you"));
     assert!(app.shows("Forget the token"));
@@ -1088,10 +1094,7 @@ fn a_refusal_of_flow_is_a_toast_until_it_is_dismissed() -> Result<(), String> {
     })?;
 
     // The count stays: only the stream changes it.
-    assert_eq!(
-        app.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("3")
-    );
+    assert_eq!(at_once(&app)?, ["3"]);
     Ok(())
 }
 
@@ -1113,29 +1116,6 @@ fn on_a_narrow_window_the_settings_show_alone_and_menu_goes_back() -> Result<(),
     app.wait_for("role:tab[Settings]")?;
 
     assert!(!app.shows("Runs at once"));
-    Ok(())
-}
-
-#[test]
-fn a_field_is_framed_as_every_field_is() -> Result<(), String> {
-    let theme = Theme::default();
-    let app = settings(
-        WIDE,
-        Parallel {
-            count: 1,
-            default: 1,
-        },
-        None,
-    )?;
-    let frame = |selector: &str| {
-        let style = app.screen().view_style(selector)?;
-        let style = style.ok_or_else(|| format!("no {selector}"))?;
-
-        Ok::<_, String>((style.background_color, style.border_colors[0]))
-    };
-    let framed = (Some(packed(theme.ground)), packed(theme.edge));
-
-    assert_eq!(frame("role:spinbutton[Runs at once]")?, framed);
     Ok(())
 }
 
@@ -1258,7 +1238,7 @@ fn each_entry_of_the_menu_draws_its_icon() -> Result<(), String> {
 }
 
 #[test]
-fn a_count_that_flow_refuses_gives_way_to_the_count_of_flow() -> Result<(), String> {
+fn a_step_that_flow_refuses_changes_nothing_shown() -> Result<(), String> {
     let mut app = settings(
         WIDE,
         Parallel {
@@ -1268,19 +1248,38 @@ fn a_count_that_flow_refuses_gives_way_to_the_count_of_flow() -> Result<(), Stri
         None,
     )?;
 
-    // A step made without the focus is sent at once, and nothing answers the client of the scene.
-    app.press("text:+")?;
-    app.wait_for("role:button[Dismiss]")?;
-    app.wait_until("the count of flow", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("3"))
+    // Nothing answers the client of the scene, and the toast says why.
+    app.press(MORE)?;
+    app.wait_for("text:the call `runs_set_parallel` got no response")?;
+    app.wait_until("a step takes a press again", WAIT, |screen| {
+        screen.enabled(MORE) == Ok(true)
     })?;
 
-    // The toast says why.
-    app.wait_for("text:the call `runs_set_parallel` got no response")
+    assert_eq!(at_once(&app)?, ["3"]);
+    Ok(())
 }
 
 #[test]
-fn a_count_typed_when_the_stream_is_lost_is_dropped() -> Result<(), String> {
+fn a_step_stays_from_0_to_16_unless_flow_has_more() -> Result<(), String> {
+    for (count, less, more) in [
+        (0, false, true),
+        (1, true, true),
+        (15, true, true),
+        (16, true, false),
+        (20, true, false),
+    ] {
+        let app = settings(WIDE, Parallel { count, default: 1 }, None)?;
+
+        assert_eq!(at_once(&app)?, [count.to_string()]);
+        assert_eq!(app.screen().enabled(LESS)?, less, "{count}");
+        assert_eq!(app.screen().enabled(MORE)?, more, "{count}");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn no_count_is_given_while_the_stream_is_lost() -> Result<(), String> {
     let mut app = start(
         WIDE,
         SceneProps {
@@ -1297,17 +1296,17 @@ fn a_count_typed_when_the_stream_is_lost_is_dropped() -> Result<(), String> {
 
     app.wait_for("role:tab[Settings]")?;
     app.press("role:tab[Settings]")?;
-    app.wait_for("role:spinbutton[Runs at once]")?;
-    app.clear("role:spinbutton[Runs at once]")?;
-    app.type_text("role:spinbutton[Runs at once]", "5")?;
-    // nsh takes the focus off the field that the cut disables.
-    app.press("label:Change the stream")?;
-    app.wait_until("the count of flow", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("3"))
-    })?;
+    app.wait_for(MORE)?;
+    assert!(app.screen().enabled(MORE)?);
 
-    // A call would fail, as nothing answers the client of the scene.
-    assert!(!app.shows("Dismiss"));
+    app.press("label:Change the stream")?;
+    app.wait_for("text:Not live")?;
+
+    for button in [LESS, MORE, "role:button[Back to 2]"] {
+        assert!(!app.screen().enabled(button)?, "{button}");
+    }
+
+    assert_eq!(at_once(&app)?, ["3"]);
     Ok(())
 }
 
@@ -1351,8 +1350,8 @@ fn a_read_of_the_workflows_that_fails_shows_over_the_old_list() -> Result<(), St
 }
 
 /// A made-up flow over HTTP, on a free port: it answers each `PUT /api/parallel` with the count asked, or its default
-/// 2 for none, and keeps the counts asked, in order, an empty one for none. It holds its first answer until `release` is sent, so that what comes meanwhile finds the
-/// call on its way.
+/// 2 for none, and keeps the counts asked, in order, an empty one for none. It holds its first answer until `release`
+/// is sent, so that the test sees the call on its way.
 struct Held {
     address: String,
     asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -1437,7 +1436,7 @@ impl Held {
 }
 
 #[test]
-fn a_step_made_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
+fn the_buttons_take_nothing_while_a_call_is_on_its_way() -> Result<(), String> {
     let flow = Held::start();
     let mut app = settings(
         WIDE,
@@ -1448,51 +1447,22 @@ fn a_step_made_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), Strin
         Some(&flow.address),
     )?;
 
-    app.press("text:+")?;
-    app.wait_until("the first call", WAIT, |_| flow.asked() == ["5"])?;
-    // The first call is held: the second step finds it on its way.
-    app.press("text:+")?;
+    app.press(MORE)?;
+    app.wait_until("the call", WAIT, |_| flow.asked() == ["5"])?;
+
+    for button in [LESS, MORE, "role:button[Back to 2]"] {
+        assert!(!app.screen().enabled(button)?, "{button}");
+    }
+
     flow.release.send(()).map_err(|error| error.to_string())?;
-    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "6"])
-}
+    app.wait_until("a step takes a press again", WAIT, |screen| {
+        screen.enabled(LESS) == Ok(true)
+    })?;
 
-#[test]
-fn a_step_back_to_flows_count_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
-    let flow = Held::start();
-    let mut app = settings(
-        WIDE,
-        Parallel {
-            count: 3,
-            default: 2,
-        },
-        Some(&flow.address),
-    )?;
-
-    app.press("text:+")?;
-    app.wait_until("the first call", WAIT, |_| flow.asked() == ["4"])?;
-    // flow still has 3 as the second step gives it: the call on its way gives 4.
-    app.press("text:−")?;
-    flow.release.send(()).map_err(|error| error.to_string())?;
-    app.wait_until("the second call", WAIT, |_| flow.asked() == ["4", "3"])
-}
-
-#[test]
-fn the_way_back_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
-    let flow = Held::start();
-    let mut app = settings(
-        WIDE,
-        Parallel {
-            count: 3,
-            default: 2,
-        },
-        Some(&flow.address),
-    )?;
-
-    app.press("text:+")?;
-    app.wait_until("the first call", WAIT, |_| flow.asked() == ["4"])?;
-    app.press("text:Back to 2")?;
-    flow.release.send(()).map_err(|error| error.to_string())?;
-    app.wait_until("the way back", WAIT, |_| flow.asked() == ["4", ""])
+    // The scene has no stream: the count is the one that it gave, whatever the call answered, and a step is from it.
+    assert_eq!(at_once(&app)?, ["4"]);
+    app.press(LESS)?;
+    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "3"])
 }
 
 /// The wait after which the tab of the changes reads them again, while its run is at work.
