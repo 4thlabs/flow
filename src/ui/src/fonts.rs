@@ -1,6 +1,5 @@
-//! The type of the UI, Overpass and Overpass Mono, in the binary. Both are under the SIL Open Font License, whose
-//! text is in `fonts/OFL.txt`. The copy of Overpass classes its spacing accents as bases, not as marks, as docs/ui.md
-//! says: a browser would draw them on the letter beside them.
+//! The type of the UI, Inter and Overpass Mono, in the binary. Both are under the SIL Open Font License, whose text is
+//! in `fonts/Inter-LICENSE.txt` for the first, and in `fonts/OFL.txt` for the second.
 
 use nsh_core::element::{FONT_MONO, FONT_SANS};
 use nsh_core::prelude::*;
@@ -8,7 +7,7 @@ use nsh_core::prelude::*;
 /// Each font, beside the token of nsh that its family takes: the default text, then the monospaced one. Both are
 /// variable fonts, which draw every weight.
 const FONTS: [(&str, &[u8]); 2] = [
-    (FONT_SANS, include_bytes!("../fonts/Overpass[wght].ttf")),
+    (FONT_SANS, include_bytes!("../fonts/InterVariable.ttf")),
     (FONT_MONO, include_bytes!("../fonts/OverpassMono[wght].ttf")),
 ];
 
@@ -39,6 +38,8 @@ pub(crate) fn register() {
 
 #[cfg(test)]
 mod tests {
+    use std::ops::RangeInclusive;
+
     use skrifa::raw::tables::gpos::{MarkBasePos, MarkLigPos, MarkMarkPos, PositionSubtables};
     use skrifa::raw::tables::layout::CoverageTable;
     use skrifa::raw::{ReadError, TableProvider as _};
@@ -81,9 +82,21 @@ mod tests {
         Ok(marks)
     }
 
-    /// Whether `char` is drawn over the letter before it: a combining diacritical mark, or one of the font's own.
+    /// The characters drawn over the letter before them: those that Unicode classes as marks with no width of their
+    /// own, in the ranges that the fonts have, and the font's own, in the private use area.
+    const COMBINING: [RangeInclusive<u32>; 7] = [
+        0x300..=0x36f,
+        0x483..=0x489,
+        0x1dc0..=0x1dff,
+        0x20d0..=0x20f0,
+        0x2de0..=0x2dff,
+        0xa69e..=0xa69f,
+        0xe000..=0xf8ff,
+    ];
+
+    /// Whether `char` is drawn over the letter before it.
     fn combines(char: u32) -> bool {
-        (0x300..=0x36f).contains(&char) || (0xe000..=0xf8ff).contains(&char)
+        COMBINING.iter().any(|range| range.contains(&char))
     }
 
     /// A shaper such as HarfBuzz gives no width to a glyph that GDEF classes as a mark, and draws one of the marks of a

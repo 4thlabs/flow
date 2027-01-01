@@ -158,13 +158,16 @@ fn one<Send: Fn() + 'static, Button: IntoElement>(
                 .children(options.into_iter().map(move |option| {
                     let checked = option.clone();
 
-                    look::option(option.clone(), |theme| theme.attention)
-                        .checked(move || {
+                    look::option(
+                        option.clone(),
+                        |theme| theme.attention,
+                        move || {
                             replies.with(|replies| replies[at].chosen.as_ref() == Some(&checked))
-                        })
-                        .on_change(move |_: &bool| {
-                            replies.update(|replies| replies[at].chosen = Some(option.clone()));
-                        })
+                        },
+                    )
+                    .on_change(move |_: &bool| {
+                        replies.update(|replies| replies[at].chosen = Some(option.clone()));
+                    })
                 }))
         }))
         .child(

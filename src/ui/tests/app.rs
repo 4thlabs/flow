@@ -66,17 +66,17 @@ fn a_token_forgotten_in_the_settings_is_asked_for_again() -> Result<(), String> 
 }
 
 #[test]
-fn the_text_is_drawn_in_overpass() -> Result<(), String> {
+fn the_text_is_drawn_in_inter() -> Result<(), String> {
     let mut app = start();
-    let in_overpass = |screen: &Screen| {
+    let in_inter = |screen: &Screen| {
         let style = screen.span_style("text:the page sends it to flow, and keeps it.");
 
         style.is_ok_and(|style| {
             style
                 .font_family
-                .is_some_and(|family| &*family.name() == "Overpass")
+                .is_some_and(|family| &*family.name() == "Inter Variable")
         })
     };
 
-    app.wait_until("the text in Overpass", WAIT, in_overpass)
+    app.wait_until("the text in Inter", WAIT, in_inter)
 }

@@ -1,0 +1,133 @@
+//! The texts: the titles, what is said aside, and the Markdown that the agents write.
+//!
+//! Modified from nsh `v0.12.0`, Apache 2.0, Copyright 2026 Longbridge, whose licence is in `nsh-LICENSE-APACHE`, for
+//! the sizes of the titles: `examples/gallery/ui.tsx` and `examples/nsh-gallery-ui/look/overlay.ts`.
+
+use nsh_base::{
+    MarkdownOptions, TextViewElement, TextViewLinkPressEvent, TextViewPart, TextViewParts,
+    text_view,
+};
+use nsh_core::LineHeight;
+use nsh_core::element::open_url;
+use nsh_core::prelude::*;
+
+use super::UNJOINED;
+use super::sizes::{CORNER, sizes};
+use crate::theme::colour;
+
+/// The size of a paragraph of a text, Markdown or not, and its line, as a multiple of it: those of nsh-base's
+/// `text_view`, so that the words shown as they were written align with the Markdown beside them.
+const BODY: f32 = 15.0;
+const BODY_LINE: f32 = 1.7;
+
+/// The schemes of the links that a press opens. nsh has no list of its own to choose from: its `text_view` opens any
+/// scheme that another app registered, but those that run code or name a file.
+const LINKS: [&str; 3] = ["http", "https", "mailto"];
+
+/// The title of a page, or of the run open: `words`, the largest.
+pub(crate) fn title(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(sizes().title))
+        .line_height(LineHeight::Multiple(1.25))
+        .letter_spacing(px(-0.2))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+/// The title of a panel: `words`, smaller than the one of a page.
+pub(crate) fn heading(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(sizes().heading))
+        .line_height(LineHeight::Multiple(1.3))
+        .font_weight(FontWeight::SEMIBOLD)
+}
+
+/// What is said aside, `words`, such as what an entry of a story is, or where the stream is: smaller than the text
+/// beside it, in `quiet`.
+pub(crate) fn aside(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(body()))
+        .text_color(colour(|theme| theme.quiet))
+}
+
+/// What is smaller still, `words`, in `quiet`, such as when an entry of a story was.
+pub(crate) fn note(words: impl IntoReactive<SharedString>) -> Text {
+    text(words)
+        .text_size(px(sizes().note))
+        .text_color(colour(|theme| theme.quiet))
+}
+
+/// The size of the texts beside the titles, such as the rows of a tab and what it says in `quiet`.
+pub(crate) fn body() -> f32 {
+    sizes().body
+}
+
+/// Words shown as they were written, each line on its own, in `text`, at the size and the line of a paragraph of
+/// Markdown.
+pub(crate) fn words(source: String) -> Text {
+    text(source)
+        .text_size(px(BODY))
+        .line_height(px(BODY * BODY_LINE))
+        .text_color(colour(|theme| theme.text))
+}
+
+/// A text in Markdown, nsh-base's `text_view`, in `text`, its links in `working`, its code on `well`, as it is written:
+/// [`UNJOINED`]. The look of its parts goes to the text views of the part that calls it. What agents write loads
+/// nothing: an image shows its alt text, and HTML shows as text, so that no text opened calls a host. A press on a link
+/// of the web or of a mail opens it outside the UI: no other scheme, as it would have another app do what an agent
+/// wrote. A `$` is a `$`: no text is a formula.
+pub(crate) fn markdown(source: String) -> TextViewElement {
+    let (well, line, working) = (
+        colour(|theme| theme.well),
+        colour(|theme| theme.line),
+        colour(|theme| theme.working),
+    );
+
+    // nsh binds its own colours, which come after a colour that is not bound: each one here is, to come after them.
+    provide_context(
+        TextViewParts::new()
+            .part(TextViewPart::Paragraph, |style| {
+                style.text_size(px(BODY)).line_height(px(BODY * BODY_LINE))
+            })
+            .part(TextViewPart::Link, move |style| {
+                style
+                    .text_color(move || working)
+                    .text_decoration_color(move || working.opacity(0.4))
+            })
+            .part(TextViewPart::Code, move |style| {
+                style
+                    .bg(move || well)
+                    .rounded(px(4.0))
+                    .px(px(4.0))
+                    .font_feature_settings(UNJOINED)
+            })
+            .part(TextViewPart::CodeBlock, move |style| {
+                style
+                    .bg(move || well)
+                    .border_color(move || line)
+                    .rounded(px(CORNER))
+            })
+            .part(TextViewPart::CodeBlockCode, |style| {
+                style.font_feature_settings(UNJOINED)
+            }),
+    );
+
+    text_view()
+        .markdown(Some(SharedString::from(source)))
+        .options(MarkdownOptions {
+            images: false,
+            html: false,
+            // An agent writes `$HOME` for a shell, and no formula.
+            math: false,
+            ..MarkdownOptions::default()
+        })
+        .on_link_press(|pressed: &TextViewLinkPressEvent| {
+            let scheme = pressed.url.split(':').next().unwrap_or_default();
+
+            if LINKS.iter().any(|link| link.eq_ignore_ascii_case(scheme)) {
+                // Whether it opened is the platform's to show.
+                drop(open_url(pressed.url.to_string()));
+            }
+        })
+        .gap(px(8.0))
+        .text_color(colour(|theme| theme.text))
+}

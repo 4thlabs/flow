@@ -4,9 +4,10 @@ use flow_api::Runs as _;
 use nsh_core::prelude::*;
 
 use crate::act::{Caller, Sending};
+use crate::look::{self, Step};
 use crate::store::{self, Feed};
 use crate::theme::colour;
-use crate::{address, look, token};
+use crate::{address, token};
 
 /// The page: `Runs at once`, then `The token`, which a window launched with its client does not show: it has no token
 /// of its own to forget.
@@ -65,11 +66,11 @@ fn parallel() -> View {
     let step = {
         let give = give.clone();
 
-        move |sign: &'static str, label: &'static str, next: fn(u32) -> Option<u32>| {
+        move |step: Step, label: &'static str, next: fn(u32) -> Option<u32>| {
             let give = give.clone();
             let next = move || store::parallel().and_then(|parallel| next(parallel.count));
 
-            look::step(sign)
+            look::step(step)
                 .accessibility_label(label)
                 .disabled(move || closed() || next().is_none())
                 .on_press(move |_: &()| {
@@ -99,18 +100,18 @@ fn parallel() -> View {
                 .flex_row()
                 .items_center()
                 .gap(px(12.0))
-                .child(step("−", "One run less at once", |count| {
-                    count.checked_sub(1)
-                }))
-                .child(
+                .child(look::stepper(
+                    step(Step::Less, "One run less at once", |count| {
+                        count.checked_sub(1)
+                    }),
                     look::count(|| {
                         store::parallel().map_or_else(String::new, |it| it.count.to_string())
                     })
                     .test_id("count"),
-                )
-                .child(step("+", "One more run at once", |count| {
-                    (count < MOST).then_some(count + 1)
-                }))
+                    step(Step::More, "One more run at once", |count| {
+                        (count < MOST).then_some(count + 1)
+                    }),
+                ))
                 .child(dynamic(back.clone()))
         },
     );

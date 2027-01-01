@@ -92,25 +92,25 @@ fn each_station_holds_its_name_on_one_line() -> Result<(), String> {
     Ok(())
 }
 
-/// The text engine of the headless tests, which measures every family alike, made a tenth wider in Overpass, the font
+/// The text engine of the headless tests, which measures every family alike, made a tenth wider in Inter, the font
 /// of the UI: what a platform's engine does, as each font has its own widths.
-struct WiderInOverpass;
+struct WiderInInter;
 
-impl TextEngine for WiderInOverpass {
+impl TextEngine for WiderInInter {
     /// The text prepared by the headless engine, and how much wider it is.
     type Prepared = (ApproxPrepared, f32);
 
     fn prepare(&self, text: &AttributedText) -> Self::Prepared {
-        let in_overpass = text.spans.iter().any(|span| {
+        let in_inter = text.spans.iter().any(|span| {
             span.style
                 .font_family
                 .as_ref()
-                .is_some_and(|family| &*family.name() == "Overpass")
+                .is_some_and(|family| &*family.name() == "Inter Variable")
         });
 
         (
             ApproxTextEngine.prepare(text),
-            if in_overpass { 1.1 } else { 1.0 },
+            if in_inter { 1.1 } else { 1.0 },
         )
     }
 
@@ -144,14 +144,14 @@ fn the_map_is_measured_again_in_the_fonts_of_the_ui() -> Result<(), String> {
         },
     );
     let mut app =
-        Headless::start_with_text_engine(config, || WiderInOverpass).expect("the scene starts");
+        Headless::start_with_text_engine(config, || WiderInInter).expect("the scene starts");
 
     app.wait_for("text:merged")?;
 
     let before = station(app.screen(), "merged")?;
 
     app.press("label:Register the fonts")?;
-    app.wait_until("the station measured in Overpass", WAIT, |screen| {
+    app.wait_until("the station measured in Inter", WAIT, |screen| {
         station(screen, "merged").is_ok_and(|after| after.size.width > before.size.width)
     })?;
 

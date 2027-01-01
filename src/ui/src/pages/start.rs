@@ -319,12 +319,15 @@ fn options(
                     let name = workflow.name;
                     let checked = name.clone();
 
-                    look::option(name.clone(), |theme| theme.working)
-                        .disabled(workflow.refused.is_some())
-                        .checked(move || typed.with(|typed| typed.workflow == checked))
-                        .on_change(move |_: &bool| {
-                            typing(typed, sending, |typed| typed.workflow = name.clone());
-                        })
+                    look::option(
+                        name.clone(),
+                        |theme| theme.working,
+                        move || typed.with(|typed| typed.workflow == checked),
+                    )
+                    .disabled(workflow.refused.is_some())
+                    .on_change(move |_: &bool| {
+                        typing(typed, sending, |typed| typed.workflow = name.clone());
+                    })
                 })),
         )
         .child(dynamic(move || {

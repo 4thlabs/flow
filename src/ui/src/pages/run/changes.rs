@@ -138,7 +138,7 @@ fn list(changes: Memo<Changes>, open: Signal<Option<String>>) -> View {
         .gap(px(2.0))
         .border_r_1()
         .border_r_color(colour(|theme| theme.line))
-        .text_size(px(look::TAB_TEXT))
+        .text_size(px(look::body()))
         .child(each(
             files,
             |file| file.path.clone(),

@@ -277,6 +277,14 @@ fn a_row_is_on_no_ground_but_the_open_one_and_its_mark_says_its_status() -> Resu
     app.press("label:api-6, Stopped")?;
     app.wait_for("text:4thlabs/api fix-login, workflow review")?;
 
+    let (ring, dot) = (
+        |colour: Colour| (packed(colour), None),
+        |colour: Colour| (packed(colour), Some(packed(colour))),
+    );
+
+    // The pointer is on it still, and changes nothing.
+    app.hover("label:api-6, Stopped")?;
+
     let style = |selector: &str| {
         let style = app.screen().view_style(selector)?;
 
@@ -288,10 +296,6 @@ fn a_row_is_on_no_ground_but_the_open_one_and_its_mark_says_its_status() -> Resu
 
         Ok::<_, String>((style.border_colors[0], style.background_color))
     };
-    let (ring, dot) = (
-        |colour: Colour| (packed(colour), None),
-        |colour: Colour| (packed(colour), Some(packed(colour))),
-    );
 
     assert_eq!(ground("api-6, Stopped")?, Some(packed(theme.selected)));
     assert_eq!(ground("flow-3, Asks you a question")?, None);
@@ -1131,9 +1135,13 @@ fn the_search_is_framed_as_every_field_is() -> Result<(), String> {
         .view_style("label:Find a run")?
         .ok_or("no search")?;
 
+    let edge = packed(theme.edge);
+    // A veil of its edge.
+    let ground = (edge & 0xffff_ff00) | 41;
+
     assert_eq!(
         (style.background_color, style.border_colors[0]),
-        (Some(packed(theme.ground)), packed(theme.edge))
+        (Some(ground), edge)
     );
     Ok(())
 }

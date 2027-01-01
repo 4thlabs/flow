@@ -92,7 +92,7 @@ pub struct Theme {
     pub selected: Colour,
     /// What separates two parts.
     pub line: Colour,
-    /// The edge of a field or of a button.
+    /// The edge of a field, and the ring of an option.
     pub edge: Colour,
     /// The text, and a station.
     pub text: Colour,

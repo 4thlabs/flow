@@ -430,6 +430,8 @@ pub(crate) fn says(n: i64, from: &str, text: &str) -> Entry {
 /// What the store is given, as the stream would give it: by default, no run, no place, and a stream not answered.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SceneProps {
+    /// The theme that the UI is drawn in: flow's by default.
+    pub(crate) theme: Theme,
     pub(crate) runs: Vec<Run>,
     pub(crate) parallel: Option<Parallel>,
     pub(crate) feed: Feed,
@@ -527,7 +529,7 @@ impl Component for Scene {
     fn view(props: SceneProps, _: Scope<NoEvent>) -> impl IntoElement {
         let address = props.address;
 
-        provide_context(Theme::default());
+        provide_context(props.theme);
         provide_context(Caller::here(
             if props.listed.is_some() || !props.branch.is_empty() {
                 made_up(

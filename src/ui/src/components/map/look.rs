@@ -21,8 +21,8 @@ const STATION: Look = Look {
     size: 16.0,
     weight: FontWeight::EXTRA_BOLD,
     pad_x: 18.0,
-    // 32 points high in Overpass, whose line is 1.266 of its size.
-    pad_y: 5.9,
+    // 32 points high in Inter, whose line is 1.21 of its size.
+    pad_y: 6.32,
 };
 
 /// The name of a task asked, in its stop.
@@ -30,8 +30,8 @@ const STOP: Look = Look {
     size: 14.0,
     weight: FontWeight::BOLD,
     pad_x: 14.0,
-    // 30 points high in Overpass.
-    pad_y: 6.15,
+    // 30 points high in Inter.
+    pad_y: 6.53,
 };
 
 /// How `text` looks.
