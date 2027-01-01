@@ -78,14 +78,23 @@ impl Tickets {
         self.writes
     }
 
-    /// Adds the ticket `name`, to sort, which waits for `after`.
+    /// Takes the new run `name`: a ticket to sort that waits for `after`, or else one that may start. What was kept of an
+    /// old run of this name, such as its merge, is not its own.
     ///
     /// # Errors
     ///
     /// As [`Tickets::set_after`].
-    pub(crate) fn add(&mut self, name: &str, after: &[String]) -> Result<(), RunError> {
-        self.to_sort.insert(name.to_owned());
-        self.set_after(name, after)
+    pub(crate) fn add(&mut self, name: &str, after: Option<&[String]>) -> Result<(), RunError> {
+        self.forget(name);
+        self.merged.remove(name);
+
+        match after {
+            Some(after) => {
+                self.set_to_sort(name, true);
+                self.set_after(name, after)
+            }
+            None => Ok(()),
+        }
     }
 
     /// Has the ticket `name` be to sort, or lets it start.
@@ -212,6 +221,16 @@ impl Tickets {
         held.into_iter().filter(|name| self.is_free(name)).collect()
     }
 
+    /// Whether the work of the run `name` is merged.
+    pub(crate) fn is_merged(&self, name: &str) -> bool {
+        self.merged.contains(name)
+    }
+
+    /// Takes back that the work of the run `name` is merged: what comes after it waits again.
+    pub(crate) fn unmerge(&mut self, name: &str) {
+        self.merged.remove(name);
+    }
+
     /// Forgets the ticket `name`. What waits for it still does, and its work stays merged when it is.
     pub(crate) fn forget(&mut self, name: &str) {
         self.to_sort.remove(name);
@@ -252,7 +271,9 @@ mod tests {
     fn a_ticket_is_added_to_sort() {
         let mut tickets = Tickets::default();
 
-        tickets.add("b", &names(&["a", "a"])).expect("it is added");
+        tickets
+            .add("b", Some(&names(&["a", "a"])))
+            .expect("it is added");
         assert!(tickets.is_to_sort("b"));
         assert_eq!(tickets.after("b"), ["a"], "each name once");
 
@@ -273,6 +294,24 @@ mod tests {
         assert_eq!(tickets.merge("a"), Vec::<String>::new(), "said twice");
         assert_eq!(tickets.merge("b"), ["c"]);
         assert!(!tickets.is_free("e"));
+    }
+
+    #[test]
+    fn a_ticket_waits_again_for_what_is_merged_no_more() {
+        let mut tickets = sorted(&[("b", &["a"])]);
+
+        tickets.merge("a");
+        tickets.unmerge("a");
+        assert_eq!(tickets.waits_for("b"), ["a"]);
+
+        // Nor is a new run of its name merged.
+        for after in [None, Some(&[][..])] {
+            tickets.merge("a");
+            tickets.add("a", after).expect("it is added");
+            assert!(!tickets.is_merged("a"));
+            assert_eq!(tickets.is_to_sort("a"), after.is_some());
+            assert_eq!(tickets.waits_for("b"), ["a"]);
+        }
     }
 
     #[test]
@@ -360,7 +399,7 @@ mod tests {
         let mut tickets = Tickets::load(&file).await.expect("there are none");
 
         assert_eq!(tickets, Tickets::default());
-        tickets.add("b", &names(&["a"])).expect("it is added");
+        tickets.add("b", Some(&names(&["a"]))).expect("it is added");
         tickets.merge("x");
         tickets.write(&file).await.expect("it writes");
         assert_eq!(tickets.writes(), 1);

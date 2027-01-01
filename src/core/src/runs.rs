@@ -221,7 +221,7 @@ impl<R: Runner> Runs<R> {
     }
 
     /// Adds a ticket, to sort: a run that flow keeps, and does not start before the user allows it and the work of each
-    /// run that `after` names is merged. Gives its name.
+    /// run that `after` names is merged. Gives it.
     ///
     /// # Errors
     ///
@@ -230,25 +230,28 @@ impl<R: Runner> Runs<R> {
         &self,
         opening: Opening,
         after: Vec<String>,
-    ) -> Result<String, RunError> {
+    ) -> Result<Ticket, RunError> {
         let queuing = self.queuing.lock().await;
 
         self.refuse_unknown(&after).await?;
 
-        let (name, _) = self.make(&queuing, opening, Some(&after)).await?;
+        let (name, _held) = self.make(&queuing, opening, Some(&after)).await?;
 
-        Ok(name)
+        Ok(self.ticket(&name))
     }
 
     /// Changes the ticket `name` as `edit` says, and gives it as it is then. Its name stays, whatever it works on. The one
     /// way to change a ticket, and it has the run alone until the end: a launch of the same ticket comes before it, and
     /// the run is refused as started, or after it, and sees all of it. `None` when there is no such run.
     ///
+    /// Its workflow is read again when `edit` gives what it works on, or lets it start, and not for the rest.
+    ///
     /// # Errors
     ///
     /// When the run is no ticket any more, `edit` names a run that flow does not know, or a place before what is no
-    /// other ticket, the ticket would wait for itself, another run has its worktree, or its workflow is wrong: nothing
-    /// changes then. Or when a file cannot be written: what the run works on may then be changed, and the rest is not.
+    /// other ticket, the ticket would wait for itself, another run has its worktree, its workflow is wrong, or the user
+    /// sent it to a state that it would lose: nothing changes then. Or when a file cannot be written: a part of `edit`
+    /// may then be kept, and never one that starts a ticket which `edit` holds, or starts it without all of `edit`.
     pub async fn change_ticket(
         &self,
         name: &str,
@@ -267,19 +270,47 @@ impl<R: Runner> Runs<R> {
                 self.refuse_taken(worktree, Some(name)).await?;
             }
 
-            run.change(edit.opening).await?;
-            self.keep_tickets(&queuing, tickets).await?;
-            // The run told its change before the tickets had theirs.
+            let prepared = match edit.opening.is_some() || edit.to_sort == Some(false) {
+                true => Some(run.prepare(edit.opening).await?),
+                false => None,
+            };
+            // Two files, and flow may stop between them, or fail to write the second one. What holds the ticket is
+            // written first, and what lets it start last.
+            let is_free = tickets.is_free(name);
+            let written = async {
+                if !is_free {
+                    self.keep_tickets(&queuing, tickets.clone()).await?;
+                }
+
+                if let Some(prepared) = prepared {
+                    run.change(prepared).await?;
+                }
+
+                if is_free {
+                    self.keep_tickets(&queuing, tickets).await?;
+                }
+
+                Ok(())
+            };
+            let written: Result<(), RunError> = written.await;
+
+            // Once the tickets are in place, as the run told its own change before. And after a failure too, as the
+            // first file may be written.
             self.changed(name);
             self.moved.notify_one();
-
-            let (apart, tickets) = (self.map_apart(), self.kept_tickets());
-            let ticket = ticket_of(&lock(&apart[name].view), &tickets);
-
-            Ok(ticket.expect("a ticket is one until it starts, and its run is held"))
+            written?;
+            Ok(self.ticket(name))
         };
 
         Some(changed.await)
+    }
+
+    /// The ticket `name`, whose run the caller holds, so that it has not started.
+    fn ticket(&self, name: &str) -> Ticket {
+        let (apart, tickets) = (self.map_apart(), self.kept_tickets());
+        let ticket = ticket_of(&lock(&apart[name].view), &tickets);
+
+        ticket.expect("a ticket is one until it starts, and its run is held")
     }
 
     /// The tickets once the ticket `name` is changed as `edit` says, which are not kept yet.
@@ -347,15 +378,8 @@ impl<R: Runner> Runs<R> {
             new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned), None).await?;
         let created = async {
             // Before the run is there: a stop of flow between the two must not leave one that starts without the user.
-            let kept = self.change_tickets(queuing, |tickets| match after {
-                Some(after) => tickets.add(&name, after),
-                None => {
-                    tickets.forget(&name);
-                    Ok(())
-                }
-            });
-
-            kept.await?;
+            self.change_tickets(queuing, |tickets| tickets.add(&name, after))
+                .await?;
 
             Run::create(
                 self.runner.clone(),
@@ -368,10 +392,11 @@ impl<R: Runner> Runs<R> {
         let mut run = match created.await {
             Ok(run) => run,
             Err(error) => {
-                // It is empty when nothing of the run was written. The error to tell is the first one.
-                let _ = tokio::fs::remove_dir(&folder).await;
-
-                self.forget_ticket(queuing, &name).await;
+                // It is empty when nothing of the run was written. Else the run may be there at the next start of flow,
+                // and must still be to sort. The error to tell is the first one.
+                if tokio::fs::remove_dir(&folder).await.is_ok() {
+                    self.forget_ticket(queuing, &name).await;
+                }
 
                 return Err(error);
             }
@@ -512,6 +537,9 @@ impl<R: Runner> Runs<R> {
     /// Restarts the run `name`, and gives it: at `state` with the maintainer's `words`, as [`Run::restart_at`] does, or
     /// else its task, as [`Run::restart`] does. `None` when there is no such run.
     ///
+    /// The new work of a run that ended is not merged, were the one before merged: each ticket that comes after it waits
+    /// for it again. So it is the way back from a merge that the user said by mistake.
+    ///
     /// # Errors
     ///
     /// When the run cannot do it, `words` come with no state, or the run ended in a worktree of the maintainer that another
@@ -526,31 +554,75 @@ impl<R: Runner> Runs<R> {
         let queuing = self.queuing.lock().await;
         let mut run = self.run(name).await?;
         // Only one that ended takes a worktree back. The others do not keep the queue waiting while they start an agent.
-        let _queuing = (*run.status() == Status::Ended).then_some(queuing);
-        let restarted = async {
-            let Some(state) = state else {
-                if words.is_some() {
-                    let why = "words go with a state: `runs_say` gives them to the agent";
+        let queuing = (*run.status() == Status::Ended).then_some(queuing);
+        // Before the run goes on: a stop of flow between the two starts nothing that waits for it.
+        let merged = match &queuing {
+            Some(queuing) if self.kept_tickets().is_merged(name) => {
+                let unmerged = self.change_tickets(queuing, |tickets| {
+                    tickets.unmerge(name);
+                    Ok(())
+                });
 
-                    return Err(RunError::NotNow(why.to_owned()));
+                if let Err(error) = unmerged.await {
+                    return Some(Err(error));
                 }
 
-                return run.restart().await;
-            };
+                Some(queuing)
+            }
+            _ => None,
+        };
+        let restarted = self.send_on(name, &mut run, state, words).await;
 
-            // flow never removes it, so it is not kept for this run once it ended.
-            if *run.status() == Status::Ended
-                && let Some(worktree) = &run.opening().worktree
-            {
-                self.refuse_taken(worktree, Some(name)).await?;
+        if let Some(queuing) = merged {
+            // The run was refused, and its work is merged as before.
+            if *run.status() == Status::Ended {
+                let again = self.change_tickets(queuing, |tickets| Ok(tickets.merge(name)));
+
+                if let Err(error) = again.await {
+                    tracing::error!("{name}: its work counts as merged no more: {error}");
+                }
+
+                self.moved.notify_one();
             }
 
-            run.restart_at(state, words.unwrap_or_default()).await?;
-            self.moved.notify_one();
-            Ok(())
+            for ticket in self.tickets() {
+                if ticket.after.iter().any(|after| after == name) {
+                    self.changed(&ticket.name);
+                }
+            }
+        }
+
+        Some(restarted.map(|()| run))
+    }
+
+    /// What [`Runs::restart`] does of `run`, whose name is `name`, once the tickets are as they must be.
+    async fn send_on(
+        &self,
+        name: &str,
+        run: &mut Run<R>,
+        state: Option<&str>,
+        words: Option<&str>,
+    ) -> Result<(), RunError> {
+        let Some(state) = state else {
+            if words.is_some() {
+                let why = "words go with a state: `runs_say` gives them to the agent";
+
+                return Err(RunError::NotNow(why.to_owned()));
+            }
+
+            return run.restart().await;
         };
 
-        Some(restarted.await.map(|()| run))
+        // flow never removes it, so it is not kept for this run once it ended.
+        if *run.status() == Status::Ended
+            && let Some(worktree) = &run.opening().worktree
+        {
+            self.refuse_taken(worktree, Some(name)).await?;
+        }
+
+        run.restart_at(state, words.unwrap_or_default()).await?;
+        self.moved.notify_one();
+        Ok(())
     }
 
     /// Starts the runs of the queue, each one as soon as there is a place. It never returns.
@@ -610,7 +682,7 @@ impl<R: Runner> Runs<R> {
             match run.status() {
                 // What stops one, such as a limit of the API, may stop each one: the rest of the queue waits with it.
                 status if status.takes_place() => taken += 1,
-                Status::Queued if self.kept_tickets().is_free(&name) => {
+                Status::Queued if !run.is_ticket() || self.kept_tickets().is_free(&name) => {
                     queue.push((run.queued(), name, Arc::clone(&shared)));
                 }
                 _ => {}
@@ -1162,8 +1234,7 @@ fn ticket_of(view: &Shown, tickets: &Tickets) -> Option<Ticket> {
 
 /// What `view` shows in the list of the runs, `None` for a ticket that is not free: it is not in the queue yet.
 fn listed<'a>(view: &'a Shown, tickets: &Tickets) -> Option<&'a RunDetail> {
-    let run = &view.detail.run;
-    let is_listed = run.status != Status::Queued || tickets.is_free(&run.name);
+    let is_listed = view.ticket.is_none() || tickets.is_free(&view.detail.run.name);
 
     is_listed.then_some(&view.detail)
 }

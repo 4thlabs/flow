@@ -97,6 +97,14 @@ pub(crate) struct Shown {
     pub(crate) ticket: Option<NewRun>,
 }
 
+/// What a change makes of a ticket, checked and not written yet, as [`Run::prepare`] gives it.
+#[derive(Debug)]
+pub(crate) struct Prepared {
+    opening: Opening,
+    loaded: Loaded,
+    state: String,
+}
+
 /// What a run works on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Stored")]
@@ -408,29 +416,68 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Has a ticket work on `opening`, or on what it did when there is none, and reads its workflow again, as the ticket
-    /// may have been written long ago. With another workflow it is at its first state. With the same one it stays where
-    /// it is, as the user may have sent it there, while the workflow has the state.
+    /// What a ticket is to be, once it works on `opening`, or on what it did when there is none. It reads its workflow
+    /// again, as the ticket may have been written long ago, and writes nothing. It is at the first state of the workflow,
+    /// unless the user sent it to another one, as its journal tells: it stays there.
     ///
     /// # Errors
     ///
-    /// When it is no ticket, its workflow is wrong, its new worktree has no branch, or its file cannot be written. It is
-    /// then as it was.
-    pub(crate) async fn change(&mut self, opening: Option<Opening>) -> Result<(), RunError> {
+    /// When it is no ticket, its workflow is wrong, or its new worktree has no branch. Or when the user sent it to a
+    /// state, and `opening` gives another workflow, or the workflow no longer has that state: their words are for it.
+    pub(crate) async fn prepare(&self, opening: Option<Opening>) -> Result<Prepared, RunError> {
         self.refuse_unless_ticket()?;
 
+        let before = &self.kept.opening.workflow;
         let opening = match opening {
             Some(opening) => on_a_branch(opening).await?,
             None => self.kept.opening.clone(),
         };
         let loaded = load(&self.workflows, &opening.workflow).await?;
-        let workflow = &loaded.workflow;
-        let stays = opening.workflow == self.kept.opening.workflow
-            && workflow.states.contains_key(&self.kept.state);
-        let state = match stays {
-            true => self.kept.state.clone(),
-            false => workflow.first.clone(),
+
+        if self.journal().entries().is_empty() {
+            let state = loaded.workflow.first.clone();
+
+            return Ok(Prepared {
+                opening,
+                loaded,
+                state,
+            });
+        }
+
+        let (state, workflow) = (self.kept.state.clone(), &opening.workflow);
+        let why = if workflow != before {
+            Some("and takes no other workflow")
+        } else if !loaded.workflow.states.contains_key(&state) {
+            Some("which the workflow no longer has")
+        } else {
+            None
         };
+
+        if let Some(why) = why {
+            return Err(RunError::NotNow(format!(
+                "the ticket was sent to the state {state:?} of the workflow {before:?}, {why}: take it away, and \
+                 write another one"
+            )));
+        }
+
+        Ok(Prepared {
+            opening,
+            loaded,
+            state,
+        })
+    }
+
+    /// Has a ticket be as [`Run::prepare`] gave it, with no other change between the two.
+    ///
+    /// # Errors
+    ///
+    /// When its file cannot be written. It is then as it was.
+    pub(crate) async fn change(&mut self, prepared: Prepared) -> Result<(), RunError> {
+        let Prepared {
+            opening,
+            loaded,
+            state,
+        } = prepared;
         let changed = Kept {
             worktree: opening.worktree.clone(),
             opening,
