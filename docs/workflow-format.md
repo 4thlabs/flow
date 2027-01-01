@@ -454,12 +454,14 @@ agent: see "The forge task".
   name, pending, passed or failed, whether it is required, its link, and its job when the forge runs it itself, with
   each required check of the base, pending while it has not reported on the head; `threads`, each with its id, whether
   it is resolved, and its comments, each with its author and its body; `reviews`, those that ask for changes, given on
-  the head, each with its id and its body; `pending`, the reviews asked of a bot and not given on the head; and
-  `merge`, what the forge still asks before the merge, in its own terms, such as an approval, a review that still asks
-  for changes after a fix or an answer, or a branch behind on a forge that is `strict`. A look whose `head` is not the
-  commit that flow pushed counts as pending: the forge has not seen the push yet. The comments on the pull request
-  itself are left out, as most are the notices of bots, except those that carry a marker of flow: so flow sees its
-  answer to a review, and does not post it twice.
+  the head, each with its id and its body; `pending`, the reviews asked of a bot and not given on the head; and `merge`,
+  what the forge still asks before the merge, in its own terms, such as an approval, a review that still asks for
+  changes after a fix or an answer, or a branch behind on a forge that is `strict`. A look whose `head` is not the
+  commit that flow pushed counts as pending: the forge has not seen the push yet. A new head counts as pending too until
+  a check reports on it, or 5 minutes after the push when none does: so a repository with no CI still goes on, and a run
+  does not turn `ready` before its CI has started. The comments on the pull request itself are left out, as most are the
+  notices of bots, except those that carry a marker of flow: so flow sees its answer to a review, and does not post it
+  twice.
 - **`log_tail(repo, job, lines)` gives the end of the log of a job that the forge runs.** A status of an outside CI has
   only its link.
 - **`answer(repo, pull request, to, text)` posts the text in the thread `to`, and resolves it** where the forge can.
@@ -477,22 +479,25 @@ In order:
 
 1. When `run.json` knows a pull request, flow looks at it first: merged, the task reports no blocker; closed, the run
    stops. So it is at each start of the task: after a restart of flow, a push refused, or a `publish` or an `answer`
-   that failed. Once the run leaves its forge state after a merge, `run.json` forgets the pull request: a later forge
-   task opens a new one.
+   that failed. Merged while `HEAD` holds commits that are not in `pushed`, the run pauses, with why, as those commits
+   would else reach nobody. Once the run leaves its forge state after a merge, `run.json` forgets the pull request: a
+   later forge task opens a new one.
 2. It aborts a rebase left unfinished, then fetches. Changes in no commit in the worktree pause the run, with why.
 3. It takes the commits of someone else: those of `origin/<branch>` after `pushed`, the commit that flow last pushed,
    which `run.json` keeps. It replays them on the worktree's `HEAD`, once `git merge-tree --write-tree` finds no
    conflict. When `origin/<branch>` is still `pushed`, the branch is the worktree's own, whatever an agent rebased or
    amended. When `origin/<branch>` does not hold `pushed`, someone rewrote it: the run pauses, with why. With no
    `pushed`, a remote branch that `HEAD` holds is taken as pushed, and one that `HEAD` does not hold pauses the run.
+   Once flow has taken the commits of someone else, `pushed` is that `origin/<branch>`, and step 5 pushes `HEAD` when
+   it differs from it: so a look while the run waits reads the head that flow expects.
 4. It rebases on the base when the branch is behind it, as `git merge-base --is-ancestor` says, with no conflict, only
    when the task starts from a step of the run, a line of `next` or a send to the state, as after a fix. The same task
    started again, after a restart, a push refused or a call that failed, does not rebase a branch that it has pushed:
    while the run waits, the rules of "The wait for the merge" alone rebase it.
 5. It pushes with `--force-with-lease=<branch>:<pushed>`, an empty value on the first push, which says that the branch
-   must not exist yet, and `--force-if-includes`, then keeps the commit in `pushed`. A push refused, as the branch
-   moved meanwhile, starts the task again from step 1. So a stop between a rebase and its push is safe: the remote
-   branch is still `pushed`.
+   must not exist yet, and `--force-if-includes`, then keeps the commit in `pushed`. A push that its lease refuses, as
+   the branch moved meanwhile, starts the task again from step 1. So a stop between a rebase and its push is safe: the
+   remote branch is still `pushed`.
 
 A conflict, with the base or with the remote branch, is a blocker `on = conflict`, and nothing is rebased nor pushed.
 So is a rebase that stops on a conflict that `git merge-tree` did not see: flow aborts it, and pushes nothing. A
@@ -528,9 +533,9 @@ A call to a forge fails in four ways:
 
 A thing that is not found is an answer where it may be absent, as a pull request not opened yet, and else `Other`. A
 403 on a read of the protection or the rules of a branch is the forge saying nothing: every check is reported, `strict`
-is false, and the run does not pause. A
-`publish` or an `answer` that fails with no pause is tried again from the top of the forge task, whose steps can each
-be done twice.
+is false, and the run does not pause. A `publish` or an `answer` that fails with no pause is tried again from the top
+of the forge task, whose steps can each be done twice. A failure of git other than a push that its lease refuses, such
+as a hook, a missing credential or a protected branch, pauses the run, with the message of git.
 
 The tests of the engine have a made-up forge, in `src/core/tests/fixtures/`, as they have a made-up runner. `flow test`
 and the simulation call no forge: they draw the reports of a forge task, as they draw those of an agent.
