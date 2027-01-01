@@ -27,8 +27,8 @@ quoll::api! {
     /// What the maintainer does.
     #[auth(Bearer)]
     pub group Runs {
-        /// Has flow write to your session from now on, when a run asks, is paused or ends: do not poll. A run that ended
-        /// waits for the maintainer until `runs_clean`. Call it before
+        /// Has flow write to your session from now on, when a run asks, is paused, is ready to be merged or ends: do not
+        /// poll. A run that ended waits for the maintainer until `runs_clean`. Call it before
         /// you start a run, and again when `ORCA_TERMINAL_HANDLE` has changed, such as after a restart of Orca. Gives the
         /// runs that wait for the maintainer, the user of your session. Their questions come to you: show each one in
         /// full, and never answer in their place. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.

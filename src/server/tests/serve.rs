@@ -11,6 +11,7 @@ use flow_api::{
     Theme,
 };
 use flow_core::journal::BUDGET;
+use flow_server::Settings;
 use futures_util::{Stream, StreamExt};
 use quoll::client::{self, Followed};
 use serde_json::{Value, json};
@@ -1653,6 +1654,15 @@ fn wrong_settings_are_refused() {
                 "`origins`: a browser writes `https://[0:0::1]:8790` as `https://[::1]:8790`: write it so",
             ],
         ),
+        // A forge takes the name of a variable, and nothing else.
+        (
+            format!("{right}[forges.'github.com']\ntoken_env = 'X'\nkind = 'github'\n"),
+            vec!["unknown field `kind`"],
+        ),
+        (
+            format!("{right}[forges.'github.com']\n"),
+            vec!["missing field `token_env`"],
+        ),
         // Each problem of a theme is told, with its line.
         (
             format!("{right}theme = 'theme.toml'\n"),
@@ -1693,6 +1703,82 @@ fn wrong_settings_are_refused() {
 
 /// A page of an origin that the settings name calls the routes of the UI, behind the token, with the headers of CORS,
 /// and its preflight is answered. A page of any other origin is still refused, and the tools refuse the one named too.
+/// flow needs the token of a forge only once a run is at a task that it does itself: it starts without it, and says then
+/// what it lacks.
+#[tokio::test]
+async fn the_token_of_a_forge_is_read_at_the_task_that_needs_it() {
+    const WORKFLOW: &str = r#"
+description = "Publishes."
+first = "Publish"
+
+[agents]
+writer = { cli = "claude", model = "opus", effort = "high" }
+
+[tasks]
+publish = { forge = "publish.md" }
+
+[state.Publish]
+do = "publish"
+next = [{ id = "P", to = "End" }]
+
+[state.End]
+"#;
+
+    let place = Place::new();
+    let settings = Settings::read(&place.path("flow.toml")).expect("they are right");
+
+    assert!(settings.forges.is_empty());
+
+    // The remote is at GitHub, and the program that git calls to reach it answers from a folder of the test.
+    let ssh = place.path("ssh.sh");
+    let script = format!("cd '{}' && eval \"$2\"\n", place.folder.path().display());
+
+    fs::write(&ssh, script).expect("it writes");
+    place.git_in(".", &["clone", "--quiet", "--bare", "worktree", "o/r.git"]);
+    place.git_in("o/r.git", &["branch", "main"]);
+    place.git_in("o/r.git", &["symbolic-ref", "HEAD", "refs/heads/main"]);
+
+    for args in [
+        &["remote", "add", "origin", "git@github.com:o/r.git"][..],
+        &["config", "ssh.variant", "simple"],
+        &[
+            "config",
+            "core.sshCommand",
+            &format!("sh '{}'", ssh.display()),
+        ],
+    ] {
+        place.git_in("worktree", args);
+    }
+
+    fs::write(place.path("workflows/small/workflow.toml"), WORKFLOW).expect("it writes");
+    fs::write(place.path("workflows/small/publish.md"), "A title\n").expect("it writes");
+    place.add_settings(
+        "\n[forges.'github.com']\ntoken_env = 'FLOW_TEST_NOT_SET'\n[forges.'example.com']\ntoken_env = 'X'\n",
+    );
+
+    let flow = place.serve().await;
+    let new = json!({"body": place.new_run(12)});
+
+    flow.call(Caller::Maintainer, "runs_start", new)
+        .await
+        .expect("it is queued");
+
+    let why = loop {
+        let run = json!({"run": "flow-12"});
+        let shown = flow.call(Caller::Maintainer, "runs_show", run).await;
+        let status = &shown.expect("the run")["run"]["status"];
+
+        if let Some(why) = status["paused"]["why"].as_str() {
+            break why.to_owned();
+        }
+    };
+
+    assert!(
+        why.contains("the environment variable `FLOW_TEST_NOT_SET` is not set"),
+        "{why}"
+    );
+}
+
 #[tokio::test]
 async fn the_settings_name_the_pages_of_other_origins() {
     let place = Place::new();
