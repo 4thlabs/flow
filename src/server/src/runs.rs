@@ -7,7 +7,7 @@ use flow_api::{
 use flow_core::channel::ChannelError;
 use flow_core::run::{Opening, RunError};
 use flow_core::runner::RunnerError;
-use flow_core::{Brief, Channel, OpeningError, Subject, Title};
+use flow_core::{Brief, Channel, OpeningError, Reading, Subject, Title};
 use futures_util::{StreamExt, stream};
 use http::StatusCode;
 use quoll::{Error, Events, Response, Result};
@@ -189,10 +189,23 @@ impl RunsServer for App {
         id: String,
         from: Option<u64>,
     ) -> Result<Response<ConversationPart>> {
-        let part = self.runs.conversation(&name, &id, from.unwrap_or(0)).await;
-        let part = part.ok_or_else(|| no_run(&name))?;
+        let part = self
+            .part(&name, &id, Reading::From(from.unwrap_or(0)))
+            .await?;
 
-        Ok(Response::new(part.map_err(unread)?))
+        Ok(Response::new(part))
+    }
+
+    async fn back(
+        &self,
+        _: &User,
+        name: String,
+        id: String,
+        before: Option<u64>,
+    ) -> Result<Response<ConversationPart>> {
+        let part = self.part(&name, &id, before.map_or(Reading::Last, Reading::Before));
+
+        Ok(Response::new(part.await?))
     }
 
     async fn follow(
@@ -216,6 +229,15 @@ impl RunsServer for App {
         let parts = stream::iter(first.map(Ok)).chain(rest);
 
         Ok(Response::new(Events::try_new(parts)))
+    }
+}
+
+impl App {
+    /// The part of the conversation `id` of the run `name` that `reading` says.
+    async fn part(&self, name: &str, id: &str, reading: Reading) -> Result<ConversationPart> {
+        let part = self.runs.conversation(name, id, reading).await;
+
+        part.ok_or_else(|| no_run(name))?.map_err(unread)
     }
 }
 

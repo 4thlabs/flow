@@ -13,6 +13,7 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
+use crate::conversation::Reading;
 use crate::workflow::Agent;
 
 pub use orca::{Orca, Terminal};
@@ -126,19 +127,19 @@ pub trait Runner: Clone + Send + Sync + 'static {
     fn stop(&self, session: &Self::Session)
     -> impl Future<Output = Result<(), RunnerError>> + Send;
 
-    /// The conversation that the program of an agent in `worktree` keeps under `id`, from the place `from`: 0, or the
-    /// `next` of a part that it gave. It can be read once the agent has ended too, and the engine follows it as it
-    /// grows by reading it again from there. A conversation that the program has not written yet is an empty part.
+    /// The conversation that the program of an agent in `worktree` keeps under `id`, the part that `reading` says.
+    /// It can be read once the agent has ended too, and the engine follows it as it grows by reading it again from the
+    /// `next` of the last part. A conversation that the program has not written yet is an empty part.
     ///
     /// # Errors
     ///
-    /// A [`RunnerError::Refused`] when `from` is no place of the conversation: it is read again from 0. Another one
-    /// when it cannot be read.
+    /// A [`RunnerError::Refused`] when the place of `reading` is none of the conversation: it is read again from 0, or
+    /// from its last part. Another one when it cannot be read.
     fn read(
         &self,
         worktree: &Path,
         id: Uuid,
-        from: u64,
+        reading: Reading,
     ) -> impl Future<Output = Result<ConversationPart, RunnerError>> + Send;
 }
 

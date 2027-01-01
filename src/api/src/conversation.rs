@@ -19,16 +19,20 @@ pub struct Conversation {
     pub live: bool,
 }
 
-/// A part of a conversation, in order. A part reads at most 256 KiB of the file that the program keeps, and always one
-/// whole line of it at least, and never splits a line: a line that is still being written is read in a later part,
-/// once it is whole.
+/// A part of a conversation, in order: what it holds from `first` to `next`. A place to read from, or before, is 0, or
+/// a `first` or a `next` that flow gave, and nothing else. A part reads at most 256 KiB of the file that the program
+/// keeps, and always one whole line of it at least, and never splits a line: a line that is still being written is read
+/// in a later part, once it is whole.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 pub struct ConversationPart {
     /// What the part holds, in order.
     pub entries: Vec<ConversationEntry>,
-    /// The place to go on from, for what comes after this part: it is the only place to read from, besides 0.
+    /// The place where the part begins, for what comes before it: the part that ends there. 0 when nothing is before
+    /// it. A part may hold few entries, or none, while `first` is not 0, as the program keeps much that is not shown.
+    pub first: u64,
+    /// The place where the part ends, for what comes after it: the part that begins there.
     pub next: u64,
-    /// Whether the part stopped at its budget before the end of what is there: reading from `next` gives more at once.
+    /// Whether whole lines are there already after `next`: reading from it gives more at once.
     pub more: bool,
 }
 
@@ -36,7 +40,7 @@ pub struct ConversationPart {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ConversationEntry {
     /// Its place in the conversation, unique and growing, for its order and to tell it from another one only: it is no
-    /// place to read from, which is the `next` of a part.
+    /// place to read from or before, which is the `first` or the `next` of a part.
     pub place: u64,
     /// When the program wrote it, in UTC, RFC 3339, to the second, when the program says.
     #[serde(default, skip_serializing_if = "Option::is_none")]

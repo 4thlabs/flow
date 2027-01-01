@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, broadcast, watch};
 use uuid::Uuid;
 
-use crate::conversation::{Following, Voices};
+use crate::conversation::{Following, Reading, Voices};
 use crate::journal::{self, Journal};
 use crate::news::News;
 use crate::run::{
@@ -549,7 +549,7 @@ impl<R: Runner> Runs<R> {
         )
     }
 
-    /// A part of the conversation `id` of the run `name`, from `from`. `None` when the run is not in the
+    /// The part of the conversation `id` of the run `name` that `reading` says. `None` when the run is not in the
     /// list.
     ///
     /// # Errors
@@ -559,14 +559,14 @@ impl<R: Runner> Runs<R> {
         &self,
         name: &str,
         id: &str,
-        from: u64,
+        reading: Reading,
     ) -> Option<Result<ConversationPart, RunError>> {
-        let following = match self.follow(name, id, from)? {
+        let following = match self.follow(name, id, 0)? {
             Ok(following) => following,
             Err(error) => return Some(Err(error)),
         };
 
-        Some(following.read().await)
+        Some(following.read(reading).await)
     }
 
     /// The conversation `id` of the run `name`, followed from `from`. `None` when the run is not in the list. The

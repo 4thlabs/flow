@@ -21,6 +21,17 @@ pub const PATCH: usize = 64 * 1024;
 /// The time between two reads of a conversation that is followed, once it has given what it holds.
 pub const AGAIN: Duration = Duration::from_millis(250);
 
+/// Which part of a conversation to read. A place is 0, or the `first` or the `next` of a part that was read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    /// The part that begins at the place.
+    From(u64),
+    /// The part that ends at the place.
+    Before(u64),
+    /// The part that ends where the conversation does, at the last of its whole lines.
+    Last,
+}
+
 /// `part` with its texts bounded, and the words of the user told from flow's own. Each text is cut past [`TEXT`], at a
 /// character. A patch is left out past [`PATCH`] instead, as a part of a patch is not one. Words whose text, trimmed,
 /// is one of `words`, the user's, are theirs, and so are those that end with them after a blank line: the first message
@@ -111,7 +122,7 @@ pub(crate) struct Voices {
     pub(crate) saying: Arc<Mutex<Vec<String>>>,
 }
 
-/// The part of the conversation `id` of an agent in `worktree` from `from`, as `runner` reads it, its texts
+/// The part of the conversation `id` of an agent in `worktree` that `reading` says, as `runner` reads it, its texts
 /// bounded, with the words of the user in `voices` told from flow's own.
 ///
 /// # Errors
@@ -122,9 +133,9 @@ async fn part<R: Runner>(
     worktree: &Path,
     id: Uuid,
     voices: Voices,
-    from: u64,
+    reading: Reading,
 ) -> Result<ConversationPart, RunError> {
-    let part = runner.read(worktree, id, from).await;
+    let part = runner.read(worktree, id, reading).await;
     let part = part.map_err(RunError::Runner)?;
     let has_words = part
         .entries
@@ -207,18 +218,19 @@ impl<R: Runner> Following<R> {
         }
     }
 
-    /// The part from where it is, with no wait: it may hold no entry. It does not move on.
+    /// The part that `reading` says, wherever the following is, with no wait: it may hold no entry. It does not move
+    /// on.
     ///
     /// # Errors
     ///
     /// When the runner cannot read the conversation.
-    pub(crate) async fn read(&self) -> Result<ConversationPart, RunError> {
+    pub(crate) async fn read(&self, reading: Reading) -> Result<ConversationPart, RunError> {
         part(
             &self.runner,
             &self.worktree,
             self.id,
             self.voices.clone(),
-            self.from,
+            reading,
         )
         .await
     }
@@ -230,7 +242,7 @@ impl<R: Runner> Following<R> {
     ///
     /// When the runner cannot read the conversation, such as from a place that is none: it does not move on.
     pub async fn step(&mut self) -> Result<Option<ConversationPart>, RunError> {
-        let part = self.read().await?;
+        let part = self.read(Reading::From(self.from)).await?;
 
         // Only once nothing else is awaited: a call dropped before it gives the part again.
         self.from = part.next;
@@ -288,6 +300,7 @@ mod tests {
                 at: None,
                 what,
             }],
+            first: 0,
             next: 1,
             more: false,
         }

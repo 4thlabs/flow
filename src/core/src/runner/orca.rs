@@ -11,6 +11,7 @@ use tokio::time::timeout;
 use uuid::Uuid;
 
 use super::{Runner, RunnerError, Start, encode_conversation, transcript};
+use crate::conversation::Reading;
 use crate::git::{self, GitError};
 use crate::orca::{Program, TIMEOUT, find, flag, is_gone, text, value, yes};
 use crate::workflow::{Agent, Cli};
@@ -371,9 +372,9 @@ impl Runner for Orca {
         &self,
         worktree: &Path,
         id: Uuid,
-        from: u64,
+        reading: Reading,
     ) -> Result<ConversationPart, RunnerError> {
-        transcript::read(worktree, id, from).await
+        transcript::read(worktree, id, reading).await
     }
 }
 

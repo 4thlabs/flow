@@ -113,6 +113,7 @@ pub(crate) fn router(app: App, origins: Vec<String>) -> anyhow::Result<Router> {
             "runs_events",
             "runs_conversations",
             "runs_conversation",
+            "runs_back",
             "runs_follow",
         ])?
         .allowed_origins(browsers())?

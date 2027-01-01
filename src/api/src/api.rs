@@ -100,13 +100,21 @@ quoll::api! {
         /// run is in no list, and its conversations are not served.
         GET "/runs/{run}/conversations" => conversations(run: String) -> Vec<Conversation>;
         /// A part of a conversation of a run, for the UI: no tool, as a conversation would fill the context of a
-        /// session. It starts at `from`, 0 when it is left out: 0, or a `next` that flow gave, else it is refused, and
-        /// the client reads from 0. A part reads at most 256 KiB of the file that the program of the agent keeps, and
-        /// never splits an entry; `more` says that more is there already, from `next`. A text holds 16 KiB at most,
-        /// and its `left_out` says how many bytes were cut; a patch past 64 KiB is left out, and `added` and `removed`
-        /// still count. Nothing in it is masked, and flow never logs its text.
+        /// session. It starts at `from`, 0 when it is left out: 0, or a `first` or a `next` that flow gave, else it is
+        /// refused, and the client reads from 0. A part reads at most 256 KiB of the file that the program of the agent
+        /// keeps, and never splits an entry; `more` says that more is there already, from `next`. A text holds 16 KiB
+        /// at most, and its `left_out` says how many bytes were cut; a patch past 64 KiB is left out, and `added` and
+        /// `removed` still count. Nothing in it is masked, and flow never logs its text.
         GET "/runs/{run}/conversations/{id}?from={from}"
             => conversation(run: String, id: String, from: Option<u64>) -> ConversationPart;
+        /// A part of a conversation of a run, read from its end, for the UI: no tool, as a conversation would fill the
+        /// context of a session. With no `before`, it is the last part, up to the last line that is whole; with one,
+        /// the part that ends there: 0, or a `first` or a `next` that flow gave, else it is refused, and the client
+        /// reads the last part again. Its bounds and its cuts are those of a part read from its start. Its `first` is
+        /// the `before` of the part before it, until it is 0: a part may hold few entries or none before that. What
+        /// comes next is followed live from its `next`.
+        GET "/runs/{run}/conversations/{id}/back?before={before}"
+            => back(run: String, id: String, before: Option<u64>) -> ConversationPart;
         /// A conversation of a run followed live, for the UI: no tool, as a conversation would fill the context of a
         /// session. It gives what is after `from`, 0 when it is left out, in parts, at once, then each new part as the
         /// conversation grows. Each event is a part with entries, never an empty one, with its `next`. A client whose

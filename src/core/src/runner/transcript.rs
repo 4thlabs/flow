@@ -16,10 +16,14 @@ use serde_json::{Map, Value};
 use uuid::Uuid;
 
 use super::RunnerError;
+use crate::conversation::Reading;
 use crate::journal::{moment, read_moment};
 
 /// What a part reads of the file at most, past its first line.
 const BUDGET: u64 = 256 * 1024;
+
+/// What is read of the file at a time.
+const BLOCK: usize = 64 * 1024;
 
 /// The longest line that is read: one that is longer is read through and skipped, never held whole.
 const LINE: usize = 16 * 1024 * 1024;
@@ -40,21 +44,21 @@ const HIDDEN: [&str; 4] = [
     "isVisibleInTranscriptOnly",
 ];
 
-/// The conversation `id` of an agent in `worktree`, from the place `from`: 0, or the `next` of a part.
+/// The part of the conversation `id` of an agent in `worktree` that `reading` says.
 ///
 /// # Errors
 ///
-/// A [`RunnerError::Refused`] `no_such_place` when `from` is not the start of a line of the file, and a
+/// A [`RunnerError::Refused`] `no_such_place` when the place of `reading` is not the start of a line of the file, and a
 /// [`RunnerError::NoAnswer`] when the file cannot be read. A file that is not there yet gives an empty part.
 pub(crate) async fn read(
     worktree: &Path,
     id: Uuid,
-    from: u64,
+    reading: Reading,
 ) -> Result<ConversationPart, RunnerError> {
     let worktree = worktree.to_owned();
     let read = tokio::task::spawn_blocking(move || match config() {
-        Some(config) => read_in(&config, &worktree, id, from),
-        None => nothing_from(from),
+        Some(config) => read_in(&config, &worktree, id, reading),
+        None => nothing(reading),
     });
 
     read.await
@@ -75,7 +79,7 @@ fn read_in(
     config: &Path,
     worktree: &Path,
     id: Uuid,
-    from: u64,
+    reading: Reading,
 ) -> Result<ConversationPart, RunnerError> {
     // Claude Code names the folder after the real path of its folder, and gives the paths of the files under it: a
     // worktree reached through a link is read where the link leads. One that is gone has no real path any more: its
@@ -84,16 +88,16 @@ fn read_in(
     let worktree = real.as_deref().unwrap_or(worktree);
 
     let Some(path) = find(config, worktree, id) else {
-        return nothing_from(from);
+        return nothing(reading);
     };
 
     let file = match File::open(&path) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return nothing_from(from),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return nothing(reading),
         file => file.map_err(|error| cannot_read(id, &error))?,
     };
 
-    read_file(file, worktree, from).map_err(|error| match error {
-        Failed::Place => no_such_place(from),
+    read_file(&file, worktree, reading).map_err(|error| match error {
+        Failed::Place(place) => no_such_place(place),
         Failed::Io(error) => cannot_read(id, &error),
     })
 }
@@ -139,18 +143,20 @@ fn folder(worktree: &Path) -> String {
     name
 }
 
-/// The part of a file that is not there: an empty one from its start, which is its only place.
-fn nothing_from(from: u64) -> Result<ConversationPart, RunnerError> {
-    match from {
-        0 => Ok(ConversationPart::default()),
-        _ => Err(no_such_place(from)),
+/// The part of a file that is not there: an empty one at its start, which is its only place.
+fn nothing(reading: Reading) -> Result<ConversationPart, RunnerError> {
+    match reading {
+        Reading::Last | Reading::From(0) | Reading::Before(0) => Ok(ConversationPart::default()),
+        Reading::From(place) | Reading::Before(place) => Err(no_such_place(place)),
     }
 }
 
-fn no_such_place(from: u64) -> RunnerError {
+fn no_such_place(place: u64) -> RunnerError {
     RunnerError::Refused {
         code: "no_such_place".to_owned(),
-        message: format!("{from} is not the start of a line of the conversation: read from 0"),
+        message: format!(
+            "{place} is not the start of a line of the conversation: read from 0, or the last part again"
+        ),
     }
 }
 
@@ -161,8 +167,8 @@ fn cannot_read(id: Uuid, error: &io::Error) -> RunnerError {
 /// Why a file was not read.
 #[derive(Debug)]
 enum Failed {
-    /// The place to read from is not the start of a line.
-    Place,
+    /// The place to read from, or before, is not the start of a line.
+    Place(u64),
     Io(io::Error),
 }
 
@@ -172,71 +178,122 @@ impl From<io::Error> for Failed {
     }
 }
 
-/// The part of `file` from `from`, in the conversation of an agent in `worktree`.
-fn read_file(mut file: File, worktree: &Path, from: u64) -> Result<ConversationPart, Failed> {
+/// The part of `file` that `reading` says, in the conversation of an agent in `worktree`. A part that is read from its
+/// end is first found backwards, then its lines are read as those of any other.
+fn read_file(file: &File, worktree: &Path, reading: Reading) -> Result<ConversationPart, Failed> {
     let len = file.metadata()?.len();
+    let (first, end) = match reading {
+        Reading::From(from) => (check_place(file, from, len)?, None),
+        Reading::Before(before) => {
+            let end = check_place(file, before, len)?;
 
-    if from > len {
-        return Err(Failed::Place);
+            (first_before(file, end)?, Some(end))
+        }
+        Reading::Last => {
+            // A line that is still being written is left to the next read from there.
+            let end = last_start(file, 0, len)?.unwrap_or(0);
+
+            (first_before(file, end)?, Some(end))
+        }
+    };
+
+    let mut reader = BufReader::with_capacity(BLOCK, file);
+    let mut line = Vec::new();
+    let mut part = ConversationPart {
+        first,
+        next: first,
+        ..ConversationPart::default()
+    };
+
+    reader.seek(SeekFrom::Start(first))?;
+
+    while end.is_none_or(|end| part.next < end) {
+        // The first line is read whole, however long it is, so that a part always goes on past it.
+        let room = match part.next - first {
+            0 => u64::MAX,
+            read => BUDGET.saturating_sub(read),
+        };
+
+        // A line that is not whole yet ends the part: it is read again, from its start, once it is. The first line of
+        // a part is then read from its start at each read, up to the end of the file: Claude Code writes a line in one
+        // write, so that it is seldom seen half written, and for a moment.
+        let Some(whole) = next_line(&mut reader, &mut line, room)? else {
+            break;
+        };
+
+        if whole.is_held {
+            part.entries.extend(entries(&line, part.next, worktree));
+        }
+
+        part.next += whole.len;
     }
 
-    // A line ends just before the place to read from, unless it is the start of the file.
-    if let Some(before) = from.checked_sub(1) {
+    part.more = last_start(file, part.next, len)?.is_some();
+    Ok(part)
+}
+
+/// `place`, when it is the start of a line of `file`, which holds `len` bytes: its start, or after a `\n`.
+fn check_place(mut file: &File, place: u64, len: u64) -> Result<u64, Failed> {
+    if place > len {
+        return Err(Failed::Place(place));
+    }
+
+    if let Some(before) = place.checked_sub(1) {
         let mut byte = [0];
 
         file.seek(SeekFrom::Start(before))?;
         file.read_exact(&mut byte)?;
 
         if byte != *b"\n" {
-            return Err(Failed::Place);
+            return Err(Failed::Place(place));
         }
     }
 
-    let mut reader = BufReader::with_capacity(64 * 1024, file);
-    let mut line = Vec::new();
-    let mut part = ConversationPart {
-        next: from,
-        ..ConversationPart::default()
-    };
-
-    loop {
-        // The first line is read whole, however long it is, so that a part always goes on past it.
-        let room = match part.next - from {
-            0 => u64::MAX,
-            read => BUDGET.saturating_sub(read),
-        };
-
-        match next_line(&mut reader, &mut line, room)? {
-            Next::Whole(whole) => {
-                if whole.is_held {
-                    part.entries.extend(entries(&line, part.next, worktree));
-                }
-
-                part.next += whole.len;
-            }
-            // A line that is not whole yet ends the part: it is read again, from its start, once it is. The first line
-            // of a part is then read from its start at each read, up to the end of the file: Claude Code writes a line
-            // in one write, so that it is seldom seen half written, and for a moment.
-            Next::Half => break,
-            Next::Past => {
-                part.more = true;
-                break;
-            }
-        }
-    }
-
-    Ok(part)
+    Ok(place)
 }
 
-/// What [`next_line`] read.
-#[derive(Debug)]
-enum Next {
-    /// A whole line.
-    Whole(Whole),
-    /// The end of the file, or a line that has no `\n` yet.
-    Half,
-    /// A line that is longer than the room that was left: it is not read further.
-    Past,
+/// Where the part of `file` that ends at `end`, the start of a line, begins: at the earliest line from which the part
+/// holds [`BUDGET`] at most, else at the last line alone, however long it is. Nothing before the part is held.
+fn first_before(mut file: &File, end: u64) -> io::Result<u64> {
+    // The `\n` before the earliest line that the budget could hold.
+    let Some(start) = end.checked_sub(BUDGET + 1) else {
+        return Ok(0);
+    };
+
+    file.seek(SeekFrom::Start(start))?;
+
+    // Up to the byte before the last `\n` of the part, after which no line of it begins.
+    let skipped = BufReader::with_capacity(BLOCK, file.take(BUDGET)).skip_until(b'\n')? as u64;
+
+    if skipped < BUDGET {
+        return Ok(start + skipped);
+    }
+
+    // No line begins there, or an empty one, at its last byte.
+    Ok(last_start(file, 0, end - 1)?.unwrap_or(0))
+}
+
+/// The start of the last line that follows a `\n` in `file`, for a `\n` between `from` and `to`, looked for by blocks
+/// from `to`. `None` when there is no `\n` there.
+fn last_start(mut file: &File, from: u64, to: u64) -> io::Result<Option<u64>> {
+    let mut block = Vec::new();
+    let mut end = to;
+
+    while end > from {
+        let start = end.saturating_sub(BLOCK as u64).max(from);
+
+        block.clear();
+        file.seek(SeekFrom::Start(start))?;
+        file.take(end - start).read_to_end(&mut block)?;
+
+        if let Some(at) = block.iter().rposition(|&byte| byte == b'\n') {
+            return Ok(Some(start + at as u64 + 1));
+        }
+
+        end = start;
+    }
+
+    Ok(None)
 }
 
 /// A whole line of the file.
@@ -248,9 +305,14 @@ struct Whole {
     is_held: bool,
 }
 
-/// Reads the next line into `line`, when it is whole, and holds it unless it is longer than [`LINE`]. A line longer
-/// than `room`, its `\n` with it, is read no further than that.
-fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>, room: u64) -> io::Result<Next> {
+/// Reads the next line into `line`, when it is whole, and holds it unless it is longer than [`LINE`]. `None` at the end
+/// of the file, for a line that has no `\n` yet, and for one longer than `room`, its `\n` with it, which is read no
+/// further than that.
+fn next_line(
+    reader: &mut impl BufRead,
+    line: &mut Vec<u8>,
+    room: u64,
+) -> io::Result<Option<Whole>> {
     let mut whole = Whole {
         len: 0,
         is_held: true,
@@ -260,16 +322,11 @@ fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>, room: u64) -> io::Re
 
     loop {
         let read = reader.fill_buf()?;
-
-        if read.is_empty() {
-            return Ok(Next::Half);
-        }
-
         let end = read.iter().position(|&byte| byte == b'\n');
         let taken = end.map_or(read.len(), |end| end + 1);
 
-        if whole.len + taken as u64 > room {
-            return Ok(Next::Past);
+        if taken == 0 || whole.len + taken as u64 > room {
+            return Ok(None);
         }
 
         if whole.is_held && line.len() + taken <= LINE {
@@ -283,7 +340,7 @@ fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>, room: u64) -> io::Re
         whole.len += taken as u64;
 
         if end.is_some() {
-            return Ok(Next::Whole(whole));
+            return Ok(Some(whole));
         }
     }
 }
@@ -700,7 +757,52 @@ mod tests {
         }
 
         fn read(&self, from: u64) -> Result<ConversationPart, RunnerError> {
-            read_in(self.config.path(), Path::new(WORKTREE), self.id, from)
+            self.part(Reading::From(from))
+        }
+
+        fn part(&self, reading: Reading) -> Result<ConversationPart, RunnerError> {
+            read_in(self.config.path(), Path::new(WORKTREE), self.id, reading)
+        }
+
+        fn len(&self) -> u64 {
+            self.file().metadata().expect("the file").len()
+        }
+
+        /// Every part from the end back to 0, in the order of the conversation, each ending where the one after it
+        /// begins.
+        fn back(&self) -> Vec<ConversationPart> {
+            let mut parts = vec![self.part(Reading::Last).expect("a part")];
+
+            while let Some(first) = parts
+                .last()
+                .map(|part| part.first)
+                .filter(|&first| first > 0)
+            {
+                let part = self.part(Reading::Before(first)).expect("a part");
+
+                assert_eq!((part.next, part.more), (first, true));
+                assert!(part.first < first);
+                parts.push(part);
+            }
+
+            parts.reverse();
+            parts
+        }
+
+        /// Every entry, read from the start.
+        fn whole(&self) -> Vec<ConversationEntry> {
+            let mut part = self.read(0).expect("a part");
+            let mut entries = part.entries;
+
+            while part.more {
+                let first = part.next;
+
+                part = self.read(first).expect("a part");
+                assert_eq!(part.first, first);
+                entries.append(&mut part.entries);
+            }
+
+            entries
         }
 
         /// What the conversation holds from `from`, and where it goes on.
@@ -820,7 +922,8 @@ mod tests {
         .expect("it writes");
 
         let read = |worktree: &Path| {
-            let part = read_in(claude.config.path(), worktree, claude.id, 0).expect("a part");
+            let part = read_in(claude.config.path(), worktree, claude.id, Reading::From(0));
+            let part = part.expect("a part");
             let paths = part
                 .entries
                 .into_iter()
@@ -857,8 +960,14 @@ mod tests {
 
         fs::write(file, format!("{}\n", user(json!("Hi.")))).expect("it writes");
 
-        let read =
-            |worktree: &str| read_in(claude.config.path(), Path::new(worktree), claude.id, 0);
+        let read = |worktree: &str| {
+            read_in(
+                claude.config.path(),
+                Path::new(worktree),
+                claude.id,
+                Reading::From(0),
+            )
+        };
 
         assert_eq!(read(&long).expect("a part").entries.len(), 1);
 
@@ -1184,7 +1293,7 @@ mod tests {
 
         assert_eq!(
             (first.entries.len(), first.next, first.more),
-            (1, start, true)
+            (1, start, false)
         );
         assert_eq!(claude.what(start), (vec![], start));
     }
@@ -1215,5 +1324,168 @@ mod tests {
             (vec![], LINE as u64 + 2, true)
         );
         assert_eq!(claude.what(first.next).0, [words("After.")]);
+    }
+
+    #[test]
+    fn the_parts_back_to_the_start_are_the_whole_conversation() {
+        let claude = Claude::new();
+
+        // Lines of many lengths, some past the budget, and some that are not shown.
+        for n in 0..400_usize {
+            let text = "x".repeat(n * 7919 % 9000);
+
+            claude.add(&[match n {
+                100 | 101 | 399 => user(json!("x".repeat(300 * 1024))),
+                _ if n % 3 == 0 => json!({ "type": "system", "content": text }),
+                _ => assistant(json!([{ "type": "text", "text": text }]), Some("end_turn")),
+            }]);
+        }
+
+        let parts = claude.back();
+
+        assert!(parts.len() > 5, "{}", parts.len());
+        assert_eq!(
+            parts.last().map(|part| (part.next, part.more)),
+            Some((claude.len(), false))
+        );
+
+        for part in &parts {
+            assert!(part.next - part.first <= BUDGET || part.entries.len() == 1);
+        }
+
+        let back: Vec<_> = parts.into_iter().flat_map(|part| part.entries).collect();
+
+        assert_eq!(back, claude.whole());
+    }
+
+    #[test]
+    fn a_part_back_begins_at_the_earliest_line_within_the_budget() {
+        let claude = Claude::new();
+        let line = |len: u64| {
+            format!(
+                "{}\n",
+                "x".repeat(usize::try_from(len - 1).expect("a length"))
+            )
+        };
+        let first = || claude.part(Reading::Last).expect("a part").first;
+
+        // The budget exactly, from the start, then after a line.
+        claude.write(&line(BUDGET / 2));
+        claude.write(&line(BUDGET / 2));
+        assert_eq!(first(), 0);
+        claude.write(&line(BUDGET / 2));
+        assert_eq!(first(), BUDGET / 2);
+
+        // One byte more.
+        claude.write(&line(BUDGET / 2 + 1));
+        assert_eq!(first(), BUDGET / 2 * 3);
+
+        // An empty line, after one that the budget cannot hold.
+        claude.write(&line(BUDGET));
+        claude.write("\n");
+        assert_eq!(first(), claude.len() - 1);
+    }
+
+    #[test]
+    fn a_last_line_half_written_is_left_to_the_next_read() {
+        let claude = Claude::new();
+        let line = user(json!("Whole.")).to_string();
+        let (half, rest) = line.split_at(10);
+
+        claude.write(half);
+        assert_eq!(claude.part(Reading::Last), Ok(ConversationPart::default()));
+
+        claude.write(&format!("{rest}\n"));
+        claude.write(half);
+
+        let last = claude.part(Reading::Last).expect("a part");
+
+        assert_eq!(
+            (last.first, last.next, last.more),
+            (0, line.len() as u64 + 1, false)
+        );
+        assert_eq!(last.entries.len(), 1);
+        assert_eq!(claude.what(last.next), (vec![], last.next));
+
+        claude.write(&format!("{rest}\n"));
+        assert_eq!(
+            claude.what(last.next),
+            (vec![words("Whole.")], claude.len())
+        );
+    }
+
+    #[test]
+    fn a_line_past_the_budget_or_too_long_to_hold_is_passed_going_back() {
+        let claude = Claude::new();
+
+        claude.add(&[user(json!("Before."))]);
+
+        let before = claude.len();
+
+        claude.write(&"x".repeat(LINE + 1));
+        claude.write("\n");
+
+        let after = claude.len();
+
+        claude.add(&[user(json!("x".repeat(300 * 1024)))]);
+
+        let parts: Vec<_> = claude
+            .back()
+            .into_iter()
+            .map(|part| (part.first, part.next, part.entries.len()))
+            .collect();
+
+        assert_eq!(
+            parts,
+            [(0, before, 1), (before, after, 0), (after, claude.len(), 1)]
+        );
+    }
+
+    #[test]
+    fn a_part_back_that_shows_nothing_still_goes_back() {
+        let claude = Claude::new();
+        let hidden = json!({ "type": "system", "content": "x".repeat(200 * 1024) });
+
+        claude.add(&[user(json!("First.")), hidden.clone(), hidden]);
+
+        let last = claude.part(Reading::Last).expect("a part");
+
+        assert_eq!(last.entries, []);
+        assert!(last.first > 0);
+
+        let before = claude.part(Reading::Before(last.first)).expect("a part");
+
+        assert_eq!((before.entries.len(), before.first), (1, 0));
+    }
+
+    #[test]
+    fn a_part_ends_at_the_start_of_a_line_alone() {
+        let claude = Claude::new();
+        let refused = |before| {
+            let part = claude.part(Reading::Before(before));
+
+            matches!(part, Err(RunnerError::Refused { ref code, .. }) if code == "no_such_place")
+        };
+
+        // A file that is not there.
+        assert_eq!(claude.part(Reading::Last), Ok(ConversationPart::default()));
+        assert_eq!(
+            claude.part(Reading::Before(0)),
+            Ok(ConversationPart::default())
+        );
+        assert!(refused(1));
+
+        claude.add(&[user(json!("A."))]);
+
+        for before in [1, claude.len() - 1, claude.len() + 1] {
+            assert!(refused(before), "{before}");
+        }
+
+        let none = claude.part(Reading::Before(0)).expect("a part");
+
+        assert_eq!(
+            (none.entries, none.first, none.next, none.more),
+            (vec![], 0, 0, true)
+        );
     }
 }
