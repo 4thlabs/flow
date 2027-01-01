@@ -12,6 +12,7 @@ mod fonts;
 mod live;
 mod look;
 mod pages;
+mod points;
 mod runs;
 #[cfg(test)]
 mod scene;

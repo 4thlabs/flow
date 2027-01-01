@@ -3,6 +3,7 @@
 use nsh_core::prelude::*;
 
 use super::changes::changes;
+use super::findings::findings;
 use crate::{look, store};
 
 /// A tab of the open run.
@@ -10,10 +11,12 @@ use crate::{look, store};
 enum Tab {
     /// What its branch changes.
     Changes,
+    /// What its reports told, point by point.
+    Findings,
 }
 
 /// The tabs, in their order, each with its name.
-const TABS: [(Tab, &str); 1] = [(Tab::Changes, "Changes")];
+const TABS: [(Tab, &str); 2] = [(Tab::Changes, "Changes"), (Tab::Findings, "Findings")];
 
 /// The tabs, then the open one, down to the bottom of the column: nothing while no run is open. Another run keeps the
 /// tab that is open. Only that one is made, once for a run, and it reads flow only while `is_seen`.
@@ -47,6 +50,7 @@ pub(super) fn tabs(is_seen: Memo<bool>) -> impl IntoElement {
                     untracked(move || {
                         store::open_run().map(|run| match tab {
                             Tab::Changes => changes(run, is_seen),
+                            Tab::Findings => findings(run, is_seen),
                         })
                     })
                 }))

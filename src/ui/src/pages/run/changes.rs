@@ -11,7 +11,7 @@ use nsh_core::prelude::*;
 use self::patch::patch;
 use super::read::{read, shown};
 use crate::components::folded;
-use crate::look;
+use crate::look::{self, Fold};
 use crate::runs::counts;
 use crate::store;
 use crate::theme::colour;
@@ -316,7 +316,7 @@ fn filled(pane: Pane, file: Memo<Option<ChangedFile>>) -> AnyElement {
 
             // A patch that grows past it while it shows does not fold under the user.
             match lines > LONG {
-                true => folded(counted, shown).into_element(),
+                true => folded(counted, shown, Fold::Pane).into_element(),
                 false => shown.into_element(),
             }
         }

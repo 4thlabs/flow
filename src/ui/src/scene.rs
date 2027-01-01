@@ -1,4 +1,4 @@
-//! What the tests give the UI: made-up runs, workflows and changes, and a scene that draws the
+//! What the tests give the UI: made-up runs, workflows, changes, kinds of points and reports, and a scene that draws the
 //! shell on them, as the stream would give them, or a part alone.
 
 use std::collections::VecDeque;
@@ -8,8 +8,9 @@ use axum::Json;
 use axum::http::StatusCode;
 use axum::routing::get;
 use flow_api::{
-    Api, ApiClient, ChangedFile, Changes, Colour, FileChange, Page, PageServices, Parallel, Run,
-    Status, Theme, WorkflowAsk, WorkflowDetail, WorkflowState, WorkflowSummary, WorkflowTask,
+    Api, ApiClient, ChangedFile, Changes, Colour, Entry, FileChange, Form, Outcome, Page,
+    PageServices, Parallel, Point, Report, Run, Said, Status, Theme, What, WorkflowAsk,
+    WorkflowDetail, WorkflowKey, WorkflowPoint, WorkflowState, WorkflowSummary, WorkflowTask,
     WorkflowTransition, WorkflowsServer,
 };
 use nsh_base::button;
@@ -24,6 +25,7 @@ use crate::act::Caller;
 use crate::components::map;
 use crate::fonts;
 use crate::pages;
+use crate::points::fold;
 use crate::shell::shell;
 use crate::store::{self, Feed};
 
@@ -276,6 +278,100 @@ pub(crate) fn changes() -> Changes {
     }
 }
 
+/// Made-up kinds of points, with neutral names: `issue`, with an id, a level and texts, `note`, with no id, and `reply`,
+/// which names issues.
+pub(crate) fn kinds() -> Vec<WorkflowPoint> {
+    let key = |name: &str, required: bool, form: Form| WorkflowKey {
+        name: name.to_owned(),
+        about: String::new(),
+        required,
+        form,
+    };
+    let kind = |name: &str, keys: Vec<WorkflowKey>| WorkflowPoint {
+        name: name.to_owned(),
+        about: format!("A {name}."),
+        keys,
+    };
+    let levels = Form::OneOf(["big", "some", "small"].map(str::to_owned).to_vec());
+
+    vec![
+        kind(
+            "issue",
+            vec![
+                key("aside", false, Form::Text),
+                key("id", true, Form::Id),
+                key("level", true, levels),
+                key("text", true, Form::Text),
+                key("where", true, Form::Text),
+            ],
+        ),
+        kind("note", vec![key("text", true, Form::Text)]),
+        kind(
+            "reply",
+            vec![
+                key("issue", false, Form::Ref("issue".to_owned())),
+                key("issues", false, Form::Refs("issue".to_owned())),
+                key("text", true, Form::Text),
+            ],
+        ),
+    ]
+}
+
+/// The entry `n` of a journal: a report that ended so, with `points`.
+pub(crate) fn entry(n: i64, outcome: Outcome, points: Vec<Point>) -> Entry {
+    Entry {
+        n,
+        from: "someone".to_owned(),
+        at: None,
+        what: What::Report {
+            report: Report {
+                task: "a task".to_owned(),
+                outcome,
+                head: String::new(),
+                summary: String::new(),
+                points,
+            },
+            answers: None,
+        },
+    }
+}
+
+/// Reports of the made-up kinds: two issues, one mended by a reply and one with a long aside, and no note.
+pub(crate) fn reports() -> Vec<Entry> {
+    let text = |said: &str| Said::Text(said.to_owned());
+    let long = "A long aside. ".repeat(30);
+    let issue = |id: &str, level: &str, said: &str| {
+        Point::new(
+            "issue",
+            [
+                ("id", text(id)),
+                ("level", text(level)),
+                ("text", text(said)),
+                ("where", text("src/a.rs:12")),
+            ],
+        )
+    };
+    let mut aside = issue("I2", "small", "A label is cut.");
+
+    aside.keys.insert("aside".to_owned(), text(&long));
+
+    vec![
+        entry(
+            1,
+            Outcome::Done,
+            vec![issue("I1", "big", "A press is lost."), aside],
+        ),
+        entry(
+            2,
+            Outcome::Done,
+            vec![Point::new(
+                "reply",
+                [("issue", text("I1")), ("text", text("Mended."))],
+            )],
+        ),
+    ]
+}
+
 /// What the store is given, as the stream would give it: by default, no run, no place, and a stream not answered.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SceneProps {
@@ -292,6 +388,9 @@ pub(crate) struct SceneProps {
     /// Changes of a branch, as its reads give them: the tab of the changes is drawn alone on the first ones, in place of
     /// the shell, and a button `Read again` gives the next ones at each press.
     pub(crate) changes: Vec<Changes>,
+    /// Kinds of points, and the entries of a journal, as its reads give them: the tab of the findings is drawn alone on
+    /// the first ones, in place of the shell, and a button `Read again` gives the next ones at each press.
+    pub(crate) points: (Vec<WorkflowPoint>, Vec<Vec<Entry>>),
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
     pub(crate) fonts: bool,
@@ -390,6 +489,11 @@ impl Component for Scene {
             read_again(props.changes, |changes| {
                 pages::changes(changes).into_element()
             })
+        } else if !props.points.1.is_empty() {
+            let (kinds, read) = props.points;
+            let told = read.iter().map(|entries| fold(&kinds, entries)).collect();
+
+            read_again(told, |told| pages::findings(told).into_element())
         } else {
             store::set_runs(props.runs);
 

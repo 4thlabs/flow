@@ -1519,3 +1519,24 @@ fn a_page_in_the_background_stops_the_reads() -> Result<(), String> {
     assert!(app.screen().selected("label:new.rs")?);
     Ok(())
 }
+
+/// The findings are read under the same rule. Their read asks for the workflow of the run first, which the made-up flow
+/// has not: it ends there, and that call alone tells it.
+#[test]
+fn on_a_narrow_window_the_findings_are_read_only_while_the_run_shows() -> Result<(), String> {
+    const WORKFLOW: &str = "workflows_show";
+    let calls = Calls::default();
+    let mut app = on_the_changes(NARROW, &calls)?;
+    let before = calls.of(WORKFLOW);
+
+    app.press("role:tab[Findings]")?;
+    assert_eq!(calls.of(WORKFLOW), before + 1);
+
+    app.press(BACK)?;
+    app.press("label:Change the runs")?;
+    assert_eq!(calls.of(WORKFLOW), before + 1);
+
+    app.press(WORKING)?;
+    assert_eq!(calls.of(WORKFLOW), before + 2);
+    Ok(())
+}

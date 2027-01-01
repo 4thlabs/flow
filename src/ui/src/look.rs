@@ -258,13 +258,31 @@ pub(crate) fn part(
         )
 }
 
-/// The button that shows a folded region, and folds it again: `label`, in bold.
-pub(crate) fn fold(label: impl IntoReactive<SharedString>) -> ButtonElement {
-    button()
-        .active(|style| style.opacity(0.85))
-        .px(px(20.0))
-        .py(px(14.0))
-        .child(text(label).font_weight(FontWeight::BOLD))
+/// Where a region folds, which gives the look of the button that shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fold {
+    /// A pane of its own, such as the changes of a file: the button is padded, in bold.
+    Pane,
+    /// A text among others, in a column: the button is a line in `quiet`, at the size of the texts beside it.
+    Line,
+}
+
+/// The button that shows a folded region, and folds it again: `label`, in the look of `fold`.
+pub(crate) fn fold(label: impl IntoReactive<SharedString>, fold: Fold) -> ButtonElement {
+    let button = button().active(|style| style.opacity(0.85));
+    let label = text(label);
+
+    match fold {
+        Fold::Pane => button
+            .px(px(20.0))
+            .py(px(14.0))
+            .child(label.font_weight(FontWeight::BOLD)),
+        Fold::Line => button.child(
+            label
+                .text_size(px(TAB_TEXT))
+                .text_color(colour(|theme| theme.quiet)),
+        ),
+    }
 }
 
 /// The features of Overpass Mono that code goes without: `liga` joins `fi` and `ffi`, and `calt` joins `->`, each into

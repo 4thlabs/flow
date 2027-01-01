@@ -2,12 +2,15 @@
 //! below, each part in a file of its own in `run/`.
 
 mod changes;
+mod findings;
 mod map;
 mod read;
 mod tabs;
 
 #[cfg(test)]
 pub(crate) use changes::drawn as changes;
+#[cfg(test)]
+pub(crate) use findings::drawn as findings;
 
 use flow_api::Run;
 use nsh_core::prelude::*;

@@ -8,9 +8,10 @@ use flow_api::{ApiClient, Colour, NewRun, Runs as _};
 use nsh_engine::geometry::{point, px, size};
 use nsh_engine::{EngineConfig, Idiom, Root};
 use nsh_testing::Headless;
+use serde_json::json;
 use tokio::runtime::Runtime;
 
-use place::{Flow, Place};
+use place::{Caller, Flow, Place};
 
 #[expect(
     dead_code,
@@ -436,6 +437,39 @@ fn a_patch_that_the_user_reads_stays_at_its_place_as_the_changes_are_read_again(
     })?;
     assert!(page.shows("line 300"));
     Ok(())
+}
+
+/// The tab of the findings shows the points of a report that flow took, under the kind that the workflow declares.
+#[test]
+fn the_tab_of_the_findings_shows_the_points_of_the_reports() -> Result<(), String> {
+    let served = Served::start();
+    let agent = Caller::Agent(Some(("flow-12", "1-write")));
+
+    served.queue(12);
+    served.runtime.block_on(async {
+        served
+            .ui
+            .runs()
+            .set_parallel(Some(1))
+            .await
+            .map_err(|error| error.to_string())?;
+
+        while served.flow.show().await["run"]["status"] == "queued" {}
+
+        let points = json!([{"kind": "finding", "text": "A press is lost."}]);
+        let done = served.place.report("write", "done", points);
+
+        served.flow.call(agent, "task_report", done).await.map(drop)
+    })?;
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("label:flow-12, Read, at work")?;
+    page.press("label:Findings")?;
+    page.wait_for("text:F1  A press is lost.")?;
+    page.wait_for("text:Something to fix.")
 }
 
 #[test]
