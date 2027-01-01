@@ -120,7 +120,9 @@ async fn refuse_merges(worktree: &Path, base: &str) -> Result<(), SourceError> {
 /// Puts the work on `base`, as `origin` has it. One that fails is aborted.
 async fn rebase(worktree: &Path, base: &str) -> Result<(), SourceError> {
     let onto = format!("origin/{base}");
-    let args = ["rebase", &onto];
+    // With the setting `rebase.autoStash`, git would set aside what is in no commit, and succeed even when it does not
+    // apply again.
+    let args = ["rebase", "--no-autostash", &onto];
     let GitError(why) = match call(worktree, &args).await {
         Ok(output) if output.status.success() => return Ok(()),
         Ok(output) => failed(worktree, &args, &message(&output)),

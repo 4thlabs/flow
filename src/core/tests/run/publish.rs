@@ -654,8 +654,43 @@ async fn a_task_that_changes_hands_pauses_the_run() {
 
     look(&mut run).await;
     assert_eq!(*run.status(), paused(why));
+    assert_eq!(stage.there().len(), 1, "the agent is still at work");
     run.restart().await.expect("it restarts");
     assert_eq!(*run.status(), Status::Waiting);
+    assert_eq!(stage.there(), Vec::<u32>::new());
+}
+
+/// Else it would write in the worktree that flow rebases.
+#[tokio::test]
+async fn an_agent_whose_task_flow_took_is_stopped_when_the_user_sends_the_run_to_a_state() {
+    let (place, stage, outside) = (place(), Stage::default(), Outside::new());
+    let workflow = place.path("workflow/workflow.toml");
+    let by_an_agent = PUBLISHES.replace(
+        r#"{ forge = "publish.md" }"#,
+        r#"{ prompt = "publish.md", agent = "writer" }"#,
+    );
+
+    fs::write(&workflow, by_an_agent).expect("it writes");
+
+    let mut run = launched(&place, &stage, &outside).await;
+
+    done(&mut run, &place, "write").await;
+    assert_eq!((run.state(), run.status()), ("Publish", &Status::Working));
+    fs::write(&workflow, PUBLISHES).expect("it writes");
+    drop(run);
+
+    let mut run = reopened(&place, &stage, &outside).await;
+
+    look(&mut run).await;
+    assert!(
+        matches!(run.status(), Status::Paused { .. }),
+        "{}",
+        run.status()
+    );
+    assert_eq!(stage.there().len(), 1, "the agent is still at work");
+    run.restart_at("Publish", "").await.expect("it goes on");
+    assert_eq!(*run.status(), Status::Waiting);
+    assert_eq!(stage.there(), Vec::<u32>::new());
 }
 
 #[tokio::test]

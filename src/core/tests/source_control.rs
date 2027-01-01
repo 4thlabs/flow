@@ -176,7 +176,8 @@ async fn a_conflict_leaves_the_worktree_as_it_was() {
     let why = place.refusal().await;
 
     assert!(
-        why.contains("CONFLICT") && why.contains("shared.txt"),
+        // What git prints, then what it says on its errors.
+        why.contains("CONFLICT") && why.contains("shared.txt") && why.contains("could not apply"),
         "{why}"
     );
     assert!(why.contains("No rebase is under way"), "{why}");
@@ -185,19 +186,29 @@ async fn a_conflict_leaves_the_worktree_as_it_was() {
 
 #[tokio::test]
 async fn a_change_in_no_commit_is_refused_and_kept() {
-    let place = Place::new();
+    // Whatever the user set for their own rebases.
+    for autostash in ["false", "true"] {
+        let place = Place::new();
 
-    place.commit("work", "work.txt", "work");
-    place.move_base("other.txt", "second");
-    fs::write(place.path("work/work.txt"), "changed").expect("it writes");
+        git(
+            &place.path("repo"),
+            &["config", "rebase.autoStash", autostash],
+        );
+        place.commit("work", "work.txt", "work");
+        place.move_base("other.txt", "second");
+        fs::write(place.path("work/work.txt"), "changed").expect("it writes");
 
-    let why = place.refusal().await;
+        let why = place.refusal().await;
 
-    assert!(why.contains("git rebase origin/main"), "{why}");
-    assert_eq!(
-        fs::read_to_string(place.path("work/work.txt")).expect("it is there"),
-        "changed"
-    );
+        assert!(
+            why.contains("git rebase --no-autostash origin/main"),
+            "{why}"
+        );
+        assert_eq!(
+            fs::read_to_string(place.path("work/work.txt")).expect("it is there"),
+            "changed"
+        );
+    }
 }
 
 #[tokio::test]

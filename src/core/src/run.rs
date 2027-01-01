@@ -1423,8 +1423,9 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
 
         let over = match self.floor() {
             Ok((_, agent)) => vec![agent],
-            // No agent does the task: one that is still there did it before the workflow changed.
-            Err(_) => self.over_at(&self.kept.state),
+            // No agent does the task. One that did it before the workflow changed may still be at work, and flow is about
+            // to rebase the worktree: it goes on with its conversation at its next task.
+            Err(_) => self.agents(),
         };
 
         self.dismiss(over).await?;
@@ -1476,7 +1477,13 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
         self.check_worktree().await?;
 
         let before = reread.map(|reread| mem::replace(&mut self.loaded, Ok(reread)));
-        let mut over = self.over_at(state);
+        // As in `restart`, one may still be at work on a task that no agent does any more.
+        let may_be_at_work =
+            matches!(self.kept.status, Status::Paused { .. }) && self.published().is_some();
+        let mut over = match may_be_at_work {
+            true => self.agents(),
+            false => self.over_at(state),
+        };
 
         // Its agent is at work on the task, or may be: one whose report is in has done it, unless it asked another task,
         // and waits for the answer. The agent of a task that it asked is at work on it while the journal has the question,
