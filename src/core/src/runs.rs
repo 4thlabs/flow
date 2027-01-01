@@ -1359,9 +1359,8 @@ fn mark<R: Runner, S: SourceControl, F: Forge>(run: &Run<R, S, F>) -> Mark {
 }
 
 /// Tells the news of the run `name` when it went on since `told`. That it is ready is told once in a stay at its state,
-/// and again after a pause: `ready` is the length of its journal the last time, which grows only when the run leaves the
-/// state. Gives when to look
-/// at its pull request, `None` when there is nothing to look at.
+/// and again after a pause: `ready` is the length of its journal the last time, which grows only when the run leaves
+/// the state. Gives when to look at its pull request, `None` when there is nothing to look at.
 async fn tell<R: Runner, S: SourceControl, F: Forge>(
     name: &str,
     run: &Weak<AsyncMutex<Run<R, S, F>>>,

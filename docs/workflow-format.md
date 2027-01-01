@@ -807,8 +807,9 @@ a browser, and needs no route.
   as there is a place: the oldest, unless the user gave an order, as "The tickets" says. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
   even over the number: the maintainer does not wait.
-- **A run whose pull request flow waits for takes no place**, `waiting` as well as `ready`. It goes back to the queue, in
-  its order, before an agent does its next task.
+- **A run whose pull request flow waits for takes no place**, `waiting` as well as `ready`. After the report of that
+  task, it goes back to the queue, in its order, before an agent does its next one. When the user sends it to a state,
+  it goes on at once, even over the number.
 - **A run that is paused keeps its place.** What paused it, such as a limit of the API, may pause each one: the rest of the
   queue then waits, in place of starting and failing in turn. A stop of the run frees its place. After a
   restart, it has it until it asks or ends.

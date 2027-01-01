@@ -1701,8 +1701,6 @@ fn wrong_settings_are_refused() {
     assert!(!place.path("runs").exists());
 }
 
-/// A page of an origin that the settings name calls the routes of the UI, behind the token, with the headers of CORS,
-/// and its preflight is answered. A page of any other origin is still refused, and the tools refuse the one named too.
 /// flow needs the token of a forge only once a run is at a task that it does itself: it starts without it, and says then
 /// what it lacks.
 #[tokio::test]
@@ -1779,6 +1777,8 @@ next = [{ id = "P", to = "End" }]
     );
 }
 
+/// A page of an origin that the settings name calls the routes of the UI, behind the token, with the headers of CORS,
+/// and its preflight is answered. A page of any other origin is still refused, and the tools refuse the one named too.
 #[tokio::test]
 async fn the_settings_name_the_pages_of_other_origins() {
     let place = Place::new();

@@ -140,13 +140,10 @@ async fn rebase(worktree: &Path, base: &str) -> Result<(), SourceError> {
 
 /// Pushes `branch`, unless `origin` has it as it is. Work that someone else pushed on it is never lost: git refuses.
 async fn push(worktree: &Path, branch: &str) -> Result<bool, SourceError> {
-    let tracking = format!("refs/remotes/origin/{branch}");
-    let theirs = call(worktree, &["rev-parse", "--verify", "--quiet", &tracking])
-        .await
-        .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+    let theirs = pushed(worktree, branch).await?;
     let ours = ask(worktree, &["rev-parse", "HEAD"], SourceError::Refused).await?;
 
-    if theirs.read.bytes == ours.as_bytes() {
+    if theirs.as_ref() == Some(&ours) {
         return Ok(false);
     }
 
@@ -162,7 +159,14 @@ async fn push(worktree: &Path, branch: &str) -> Result<bool, SourceError> {
         .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
 
     if output.status.success() {
-        return Ok(true);
+        // Else each look would push again, and take it for something new.
+        return match pushed(worktree, branch).await? {
+            Some(_) => Ok(true),
+            None => Err(SourceError::Refused(format!(
+                "git keeps nothing of `{branch}` on origin, as this clone does not fetch every branch: \
+                 `git remote set-branches origin '*'` mends it"
+            ))),
+        };
     }
 
     let GitError(why) = failed(worktree, &args, &message(&output));
@@ -172,6 +176,19 @@ async fn push(worktree: &Path, branch: &str) -> Result<bool, SourceError> {
         Some(1) => SourceError::Refused(why),
         _ => SourceError::NoAnswer(why),
     })
+}
+
+/// The commit of `branch` on `origin`, as the clone knows it, and a line feed. `None` when it knows none.
+async fn pushed(worktree: &Path, branch: &str) -> Result<Option<String>, SourceError> {
+    let tracking = format!("refs/remotes/origin/{branch}");
+    let output = call(worktree, &["rev-parse", "--verify", "--quiet", &tracking])
+        .await
+        .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+
+    Ok(output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.read.bytes).into_owned()))
 }
 
 /// What git prints, as it is, or what `error` makes of its message when it fails.

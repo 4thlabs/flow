@@ -375,3 +375,38 @@ async fn a_branch_that_origin_deleted_is_pushed_again() {
     assert_eq!(place.bring().await, Ok(place.up_to_date(true)));
     assert_eq!(place.pushed(), place.head());
 }
+
+/// As `git clone --single-branch` and `--depth 1` make it: git keeps nothing of what it pushed there.
+#[tokio::test]
+async fn a_clone_that_fetches_one_branch_only_is_refused_until_it_fetches_them_all() {
+    let place = Place::new();
+    let work = place.path("work");
+
+    git(
+        &work,
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/main:refs/remotes/origin/main",
+        ],
+    );
+    place.commit("work", "work.txt", "work");
+
+    let why = place.refusal().await;
+
+    assert!(
+        why.contains("`git remote set-branches origin '*'` mends it"),
+        "{why}"
+    );
+
+    git(&work, &["remote", "set-branches", "origin", "*"]);
+    assert_eq!(place.bring().await, Ok(place.up_to_date(false)));
+    assert_eq!(place.pushed(), place.head());
+
+    git(
+        &work,
+        &["commit", "--quiet", "--amend", "--message", "mended"],
+    );
+    assert_eq!(place.bring().await, Ok(place.up_to_date(true)));
+    assert_eq!(place.pushed(), place.head());
+}
