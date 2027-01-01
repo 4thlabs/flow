@@ -43,9 +43,13 @@ async fn an_issue_goes_through_its_workflow_by_the_tools() {
             "runs_show",
             "runs_clean",
             "runs_journal",
+            "runs_merged",
             "runs_restart",
             "runs_say",
             "runs_stop",
+            "runs_tickets",
+            "runs_add_ticket",
+            "runs_change_ticket",
             "workflows_list",
             "workflows_show"
         ]
@@ -1865,6 +1869,7 @@ fn routes(url: &str) -> Vec<(String, reqwest::Method, String)> {
             let method = reqwest::Method::from_bytes(method.to_uppercase().as_bytes());
             let path = path
                 .replace("{run}", "flow-99")
+                .replace("{ticket}", "flow-99")
                 .replace("{workflow}", "small");
 
             routes.push((
@@ -1909,7 +1914,11 @@ fn arguments(name: &str) -> Value {
             "workflow": "none", "repo": "4thlabs/flow", "subject": "#1", "brief": "#1",
         }}),
         "runs_set_parallel" => json!({"count": 2}),
-        "runs_parallel" | "runs_list" => json!({}),
+        "runs_parallel" | "runs_list" | "runs_tickets" => json!({}),
+        "runs_add_ticket" => json!({"body": {"run": {
+            "workflow": "none", "repo": "4thlabs/flow", "subject": "#1", "brief": "#1",
+        }}}),
+        "runs_change_ticket" => json!({"ticket": "flow-99", "body": {"to_sort": true}}),
         "runs_say" => json!({"run": "flow-99", "body": "x"}),
         _ => json!({"run": "flow-99"}),
     }
@@ -1963,7 +1972,7 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
     }
 
     // The routes of `Runs`, with the four of the conversations, the changes, and the theme.
-    assert_eq!(runs, 18);
+    assert_eq!(runs, 22);
 
     // With no `[ui]`, flow opens one address only.
     assert_eq!(flow.listening(), 1);
@@ -1976,7 +1985,7 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
         .filter(|name| name.starts_with("runs_"))
         .collect();
 
-    assert_eq!(tools.len(), 11);
+    assert_eq!(tools.len(), 15);
 
     for name in tools {
         // The error of the tool is the problem of the route, whole.
@@ -2016,6 +2025,237 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
         flow.call(Caller::Session(None), "workflows_list", json!({}))
             .await
             .is_ok()
+    );
+}
+
+/// What the tool `name` refuses of `arguments`: the status and the detail of its problem.
+async fn refusal(flow: &Flow, name: &str, arguments: Value) -> (u64, String) {
+    let called = flow.call(Caller::Maintainer, name, arguments).await;
+    let problem = called.expect_err("it is refused");
+    let status = serde_json::from_str::<Value>(&problem).expect("a problem")["status"].as_u64();
+
+    (status.expect("its status"), detail(&problem))
+}
+
+#[tokio::test]
+async fn a_ticket_starts_once_the_work_before_it_is_merged() {
+    let place = Place::new();
+
+    fs::create_dir(place.path("second")).expect("a folder");
+    place.repository("second");
+
+    let mut flow = place.serve().await;
+    let call = async |name: &str, arguments: Value| {
+        let called = flow.call(Caller::Maintainer, name, arguments).await;
+
+        called.unwrap_or_else(|error| panic!("{name}: {error}"))
+    };
+    let names = |list: &Value, key: &str| -> Vec<String> {
+        let list = list.as_array().expect("a list").iter();
+
+        list.map(|one| one[key].as_str().expect("a name").to_owned())
+            .collect()
+    };
+    let new = |subject: &str, worktree: &str| {
+        json!({
+            "workflow": "small", "repo": "4thlabs/flow", "subject": subject, "brief": subject,
+            "worktree": place.path(worktree),
+        })
+    };
+
+    // Two tickets, the second after the first. They are to sort, and no run of the list.
+    let first = call(
+        "runs_add_ticket",
+        json!({"body": {"run": new("#1", "worktree")}}),
+    )
+    .await;
+    let second = json!({"body": {"run": new("#2", "second"), "after": ["flow-1"]}});
+    let second = call("runs_add_ticket", second).await;
+
+    assert_eq!(
+        first,
+        json!({
+            "name": "flow-1", "run": new("#1", "worktree"), "to_sort": true, "after": [], "waits_for": [],
+        })
+    );
+    assert_eq!(second["waits_for"], json!(["flow-1"]));
+    assert_eq!(
+        call("runs_tickets", json!({})).await,
+        json!([first, second])
+    );
+    assert_eq!(call("runs_list", json!({})).await, json!([]));
+    assert_eq!(
+        refusal(&flow, "runs_show", json!({"run": "flow-1"})).await,
+        (
+            404,
+            "\"flow-1\" is a ticket that is not in the queue: `runs_tickets` gives it".to_owned()
+        )
+    );
+
+    // What is refused changes nothing.
+    let mut blank = new("#1", "worktree");
+
+    blank["subject"] = json!(" ");
+
+    let on_first = |change: Value| json!({"ticket": "flow-1", "body": change});
+
+    for (tool, arguments, status, why) in [
+        (
+            "runs_change_ticket",
+            on_first(json!({"after": ["flow-2"]})),
+            409,
+            "waits for",
+        ),
+        (
+            "runs_change_ticket",
+            on_first(json!({"after": ["flow-9"]})),
+            409,
+            "flow has no run \"flow-9\"",
+        ),
+        (
+            "runs_change_ticket",
+            on_first(json!({"place": {"before": "flow-9"}})),
+            409,
+            "flow-9",
+        ),
+        (
+            "runs_change_ticket",
+            on_first(json!({"sorted": true})),
+            400,
+            "sorted",
+        ),
+        (
+            "runs_change_ticket",
+            on_first(json!({"run": blank.clone()})),
+            422,
+            "the subject is empty",
+        ),
+        (
+            "runs_change_ticket",
+            json!({"ticket": "flow-9", "body": {}}),
+            404,
+            "flow has no run \"flow-9\"",
+        ),
+        (
+            "runs_add_ticket",
+            json!({"body": {"run": blank}}),
+            422,
+            "the subject is empty",
+        ),
+        (
+            "runs_add_ticket",
+            json!({"body": {"run": new("#3", "third"), "to_sort": false}}),
+            400,
+            "to_sort",
+        ),
+        (
+            "runs_merged",
+            json!({"run": "flow-1"}),
+            409,
+            "the run is not started",
+        ),
+        (
+            "runs_merged",
+            json!({"run": "flow-9"}),
+            404,
+            "flow has no run \"flow-9\"",
+        ),
+    ] {
+        let (code, text) = refusal(&flow, tool, arguments).await;
+
+        assert_eq!(code, status, "{tool}: {text}");
+        assert!(text.contains(why), "{tool}: {text}");
+    }
+
+    assert_eq!(
+        call("runs_tickets", json!({})).await,
+        json!([first, second])
+    );
+
+    // The user lets both start. The second one still waits, out of the list.
+    for name in ["flow-2", "flow-1"] {
+        let start = json!({"ticket": name, "body": {"to_sort": false}});
+
+        assert_eq!(call("runs_change_ticket", start).await["to_sort"], false);
+    }
+
+    wait_for(&flow, "flow-1", "Write", "working").await;
+
+    let (code, why) = refusal(
+        &flow,
+        "runs_change_ticket",
+        on_first(json!({"to_sort": true})),
+    )
+    .await;
+
+    assert_eq!(code, 409, "{why}");
+    assert!(why.contains("started"), "{why}");
+    assert_eq!(
+        names(&call("runs_list", json!({})).await, "name"),
+        ["flow-1"]
+    );
+    assert_eq!(
+        names(&call("runs_tickets", json!({})).await, "name"),
+        ["flow-2"]
+    );
+
+    // Its end releases nothing, here by a stop: the user says that its work is merged.
+    call("runs_stop", json!({"run": "flow-1"})).await;
+    assert_eq!(
+        call("runs_tickets", json!({})).await[0]["waits_for"],
+        json!(["flow-1"])
+    );
+    assert_eq!(
+        refusal(&flow, "runs_show", json!({"run": "flow-2"}))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        call("runs_merged", json!({"run": "flow-1"})).await,
+        json!(["flow-2"])
+    );
+    wait_for(&flow, "flow-2", "Write", "working").await;
+    assert_eq!(
+        names(&call("runs_list", json!({})).await, "name"),
+        ["flow-1", "flow-2"]
+    );
+    assert_eq!(call("runs_tickets", json!({})).await, json!([]));
+
+    // A clean takes a ticket away.
+    let third = json!({"body": {"run": new("#3", "worktree")}});
+
+    assert_eq!(call("runs_add_ticket", third).await["name"], "flow-3");
+    call("runs_clean", json!({"run": "flow-3"})).await;
+    assert_eq!(call("runs_tickets", json!({})).await, json!([]));
+
+    // One whose workflow is gone once flow starts again says why it does not start.
+    let other = place.path("workflows/other");
+
+    fs::create_dir(&other).expect("a folder");
+
+    for file in ["workflow.toml", "write.md", "read.md"] {
+        fs::copy(place.path("workflows/small").join(file), other.join(file)).expect("it is copied");
+    }
+
+    let mut fourth = new("#4", "worktree");
+
+    fourth["workflow"] = json!("other");
+
+    let fourth = call("runs_add_ticket", json!({"body": {"run": fourth}})).await;
+
+    assert!(fourth.get("problem").is_none(), "{fourth}");
+    flow.program.kill().await.expect("it stops");
+    fs::remove_dir_all(other).expect("it is there");
+
+    let flow = place.serve().await;
+    let tickets = flow
+        .call(Caller::Maintainer, "runs_tickets", json!({}))
+        .await;
+
+    assert_eq!(
+        tickets.expect("the tickets")[0]["problem"],
+        "\"other\" names no workflow"
     );
 }
 

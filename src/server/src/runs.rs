@@ -1,13 +1,13 @@
 //! What the maintainer does.
 
 use flow_api::{
-    Change, Changes, Conversation, ConversationPart, JournalPart, NewRun, Parallel, Run as RunView,
-    RunDetail, RunsServer,
+    Change, Changes, Conversation, ConversationPart, JournalPart, NewRun, NewTicket, Parallel,
+    Run as RunView, RunDetail, RunsServer, Ticket, TicketChange,
 };
 use flow_core::channel::ChannelError;
 use flow_core::run::{Opening, RunError};
 use flow_core::runner::RunnerError;
-use flow_core::{Brief, ChangesError, Channel, OpeningError, Reading, Subject, Title};
+use flow_core::{Brief, ChangesError, Channel, OpeningError, Reading, Subject, TicketEdit, Title};
 use futures_util::{StreamExt, stream};
 use http::StatusCode;
 use quoll::{Error, Events, Response, Result};
@@ -32,35 +32,7 @@ impl RunsServer for App {
 
     async fn start(&self, _: &User, new: NewRun) -> Result<Response<RunView>> {
         let app = self.clone();
-        let checked = (
-            Subject::try_from(new.subject),
-            new.title.map(Title::try_from).transpose(),
-            Brief::try_from(new.brief),
-        );
-        let opening = match checked {
-            (Ok(subject), Ok(title), Ok(brief)) => Opening {
-                workflow: new.workflow,
-                repo: new.repo,
-                subject,
-                title,
-                brief,
-                worktree: new.worktree.map(Into::into),
-                language: self.language.clone(),
-            },
-            // Every problem at once: the subject, the title and the brief are checked apart.
-            (subject, title, brief) => {
-                let problems: Vec<String> = [subject.err(), title.err(), brief.err()]
-                    .into_iter()
-                    .flatten()
-                    .map(|problem: OpeningError| problem.to_string())
-                    .collect();
-
-                return Err(Error::new(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    problems.join("; "),
-                ));
-            }
-        };
+        let opening = self.opening(new)?;
 
         to_its_end(async move {
             let (name, run) = app.runs.queue(opening).await.map_err(refused)?;
@@ -90,9 +62,18 @@ impl RunsServer for App {
     }
 
     async fn show(&self, _: &User, name: String) -> Result<Response<RunDetail>> {
-        let detail = self.runs.detail(&name).ok_or_else(|| no_run(&name))?;
+        if let Some(detail) = self.runs.detail(&name) {
+            return Ok(Response::new(detail));
+        }
 
-        Ok(Response::new(detail))
+        let is_ticket = self.runs.tickets().iter().any(|ticket| ticket.name == name);
+
+        Err(match is_ticket {
+            true => Error::not_found(format!(
+                "{name:?} is a ticket that is not in the queue: `runs_tickets` gives it"
+            )),
+            false => no_run(&name),
+        })
     }
 
     async fn journal(
@@ -179,6 +160,57 @@ impl RunsServer for App {
         .await
     }
 
+    async fn tickets(&self, _: &User) -> Result<Response<Vec<Ticket>>> {
+        Ok(Response::new(self.runs.tickets()))
+    }
+
+    async fn add_ticket(&self, _: &User, new: NewTicket) -> Result<Response<Ticket>> {
+        let app = self.clone();
+        let opening = self.opening(new.run)?;
+
+        to_its_end(async move {
+            let ticket = app.runs.add_ticket(opening, new.after).await;
+
+            Ok(Response::new(ticket.map_err(refused)?))
+        })
+        .await
+    }
+
+    async fn change_ticket(
+        &self,
+        _: &User,
+        name: String,
+        change: TicketChange,
+    ) -> Result<Response<Ticket>> {
+        let app = self.clone();
+        let edit = TicketEdit {
+            opening: change.run.map(|run| self.opening(run)).transpose()?,
+            to_sort: change.to_sort,
+            after: change.after,
+            place: change.place,
+        };
+
+        to_its_end(async move {
+            let changed = app.runs.change_ticket(&name, edit).await;
+            let ticket = changed.ok_or_else(|| no_run(&name))?.map_err(refused)?;
+
+            Ok(Response::new(ticket))
+        })
+        .await
+    }
+
+    async fn merged(&self, _: &User, name: String) -> Result<Response<Vec<String>>> {
+        let app = self.clone();
+
+        to_its_end(async move {
+            let merged = app.runs.merged(&name).await;
+            let released = merged.ok_or_else(|| no_run(&name))?.map_err(refused)?;
+
+            Ok(Response::new(released))
+        })
+        .await
+    }
+
     async fn events(&self, _: &User) -> Result<Response<Events<Change>>> {
         // Before the answer: what the client reads once it has it is no older than the stream.
         let changes = self.runs.changes();
@@ -249,6 +281,40 @@ impl RunsServer for App {
 }
 
 impl App {
+    /// What a run works on, checked, with the language of the settings.
+    fn opening(&self, new: NewRun) -> Result<Opening> {
+        let checked = (
+            Subject::try_from(new.subject),
+            new.title.map(Title::try_from).transpose(),
+            Brief::try_from(new.brief),
+        );
+
+        match checked {
+            (Ok(subject), Ok(title), Ok(brief)) => Ok(Opening {
+                workflow: new.workflow,
+                repo: new.repo,
+                subject,
+                title,
+                brief,
+                worktree: new.worktree.map(Into::into),
+                language: self.language.clone(),
+            }),
+            // Every problem at once: the subject, the title and the brief are checked apart.
+            (subject, title, brief) => {
+                let problems: Vec<String> = [subject.err(), title.err(), brief.err()]
+                    .into_iter()
+                    .flatten()
+                    .map(|problem: OpeningError| problem.to_string())
+                    .collect();
+
+                Err(Error::new(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    problems.join("; "),
+                ))
+            }
+        }
+    }
+
     /// The part of the conversation `id` of the run `name` that `reading` says.
     async fn part(&self, name: &str, id: &str, reading: Reading) -> Result<ConversationPart> {
         let part = self.runs.conversation(name, id, reading).await;
