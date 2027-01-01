@@ -468,6 +468,72 @@ A thing that is not found is an answer where it may be absent, as a pull request
 The tests of the engine have a made-up forge, in `src/core/tests/fixtures/`, as they have a made-up runner. `flow test`
 and the simulation call no forge: they draw the reports of a forge task, as they draw those of an agent.
 
+### The three forges
+
+What flow calls on each forge, from the docs of GitHub's REST and GraphQL APIs, the API description of Forgejo 16, and
+the REST API 7.1 of Azure DevOps. `R` is `/repos/{owner}/{repo}` under `https://api.github.com`, or
+`https://<host>/api/v3` on GitHub Enterprise, with GraphQL at `/graphql`; `/repos/{owner}/{repo}` under
+`https://<host>/api/v1` on Forgejo; and `git/repositories/{repo}` under
+`https://dev.azure.com/{organization}/{project}/_apis` on Azure DevOps, whose `{repo}` is the id that
+`GET git/repositories/{name}` gives.
+
+| What flow needs | GitHub | Forgejo | Azure DevOps |
+| --- | --- | --- | --- |
+| push | git, to `github.com/{owner}/{repo}` | git, to `<host>/{owner}/{repo}` | git, to `dev.azure.com/{organization}/{project}/_git/{repo}`, or `ssh.dev.azure.com:v3/{organization}/{project}/{repo}` |
+| the open pull request of the branch | `GET R/pulls?head={owner}:{branch}&state=open` | `GET R/pulls?head={branch}&state=open` | `GET R/pullrequests?searchCriteria.sourceRefName=refs/heads/{branch}&searchCriteria.status=active` |
+| open it | `POST R/pulls`: `head`, `base`, `title`, `body` | `POST R/pulls`: `head`, `base`, `title`, `body` | `POST R/pullrequests`: `sourceRefName`, `targetRefName`, `title`, `description`, `completionOptions` |
+| update its title and description | `PATCH R/pulls/{number}`: `title`, `body` | `PATCH R/pulls/{index}`: `title`, `body` | `PATCH R/pullrequests/{id}`: `title`, `description` |
+| its state and head | GraphQL `PullRequest`: `state`, `OPEN`, `MERGED` or `CLOSED`, and `headRefOid` | `GET R/pulls/{index}`: `state`, `merged`, `head.sha` | `GET R/pullrequests/{id}`: `status`, `active`, `completed` or `abandoned`, and `lastMergeSourceCommit` |
+| its conflicts | git's; `mergeable`, `CONFLICTING` or `UNKNOWN` while GitHub computes it | git's; `mergeable` | git's; `mergeStatus`, `conflicts` |
+| behind, and `strict` | git's; `strict_required_status_checks_policy` of `GET R/rules/branches/{base}` | git's; `block_on_outdated_branch` of `GET R/branch_protections` | git's; no policy asks for it: `strict` is false |
+| its checks, on the head | GraphQL `Commit.statusCheckRollup.contexts`: `CheckRun` (`name`, `status`, `conclusion`, `detailsUrl`, `databaseId`) and `StatusContext` (`context`, `state`, `targetUrl`) | `GET R/commits/{sha}/status`: `statuses` (`context`, `status`, `target_url`); the jobs: `GET R/actions/runs?head_sha={sha}`, then `GET R/actions/runs/{run_id}/jobs` | `GET policy/evaluations?artifactId=vstfs:///CodeReview/CodeReviewId/{projectId}/{id}`, `7.1-preview.1`: `status`, `context`; `GET R/pullRequests/{id}/statuses`: `state`, `context.name`, `targetUrl` |
+| the end of the log of a red job | `GET R/actions/jobs/{job_id}/logs`: a 302 to another origin, valid a minute | `GET R/actions/jobs/{job_id}/logs`: `text/plain` | `GET build/builds/{buildId}/timeline`: the record `failed` and its `log.id`; `GET build/builds/{buildId}/logs`: `lineCount`; then `GET build/builds/{buildId}/logs/{logId}?startLine=&endLine=` |
+| which checks are required | GraphQL `isRequired(pullRequestNumber:)` of `CheckRun` and of `StatusContext` | `enable_status_check` and `status_check_contexts`, patterns, of `GET R/branch_protections` | `configuration.isBlocking` of each policy evaluation |
+| the threads, and whether each is resolved | GraphQL `PullRequest.reviewThreads`: `id`, `isResolved`, `comments` (`author`, `body`) | no thread: `GET R/pulls/{index}/reviews`, then `GET R/pulls/{index}/reviews/{id}/comments`: `path`, `position`, `resolver`, `user`, `body` | `GET R/pullRequests/{id}/threads`: `id`, `status`, open while `active` or `pending`, `comments` (`author`, `content`, `commentType`) |
+| an answer in a thread | GraphQL `addPullRequestReviewThreadReply`: `pullRequestReviewThreadId`, `body` | none | `POST R/pullRequests/{id}/threads/{threadId}/comments`: `content`, `parentCommentId` |
+| resolve a thread | GraphQL `resolveReviewThread`: `threadId` | none | `PATCH R/pullRequests/{id}/threads/{threadId}`: `status` `fixed` |
+| the review of a bot, not given on the head | GraphQL `PullRequest.reviewRequests`, whose `requestedReviewer` may be a `Bot`; `GET R/pulls/{number}/reviews`: `user`, `commit_id` | `requested_reviewers` of the pull request; `GET R/pulls/{index}/reviews`: `user`, `commit_id`, `stale` | none |
+| an issue, and its close | `#12`, `owner/name#12`; closed by a keyword, as `Closes #12`, at the merge into the default branch | the same, at the merge | a work item `#12`, linked when the description names it; closed at the merge by `completionOptions.transitionWorkItems`, which flow sets |
+| the token | `Authorization: Bearer <token>`, with `X-GitHub-Api-Version` and a `User-Agent` | `Authorization: token <token>` | `Authorization: Basic`, with an empty user and the token |
+| pages | `Link`, `per_page` 100 at most; GraphQL `first` 100 at most, `pageInfo.endCursor` | `Link` and `X-Total-Count`, `page` and `limit` | `$top` and `$skip`; `continuationToken` for the builds |
+| rate limit | `x-ratelimit-remaining` and `x-ratelimit-reset`, a 403 or a 429, `retry-after`; GraphQL in points, its error in a 200 | none in its docs | a 429 with `Retry-After`; a request delayed is a 200 with `Retry-After` and `X-RateLimit-Reset` |
+| the longest description | none in its docs | none in its docs | 4000 characters |
+
+Where a forge lacks something:
+
+- **Forgejo has no thread, and no route to answer nor to resolve one.** A thread is the review comments of one `path`
+  and line, and its id is the id of the first one. It is resolved when its `resolver` is set, by the user in the page.
+  flow answers with `POST R/pulls/{index}/reviews`, a review `COMMENT` of one comment at the same `path` and line, which
+  the page may show in the same conversation; else with a comment on the pull request, `POST R/issues/{index}/comments`,
+  that quotes the thread. A thread whose last comment is the answer of flow, with its marker, is open no more.
+- **Azure DevOps asks no bot for a review, and has no `strict`**: `pending` stays empty, and `strict` false. A build of
+  a policy that expires when the base moves is pending again, and flow waits for it as for any check.
+- **A status of an outside CI has no log**, on any forge: its finding gives its link.
+- **A description longer than the forge takes is cut**, with a last line that says so: the journal keeps it whole.
+- **GitHub gives the log of a job at another origin**, which quoll follows with no credential.
+
+What quoll lacks for these routes, each with what flow does until it has it:
+
+- **Pages by the `Link` header**, on GitHub and Forgejo ([quoll#23](https://github.com/4thlabs/quoll/issues/23)), and
+  by a cursor in the body, in GraphQL ([quoll#80](https://github.com/4thlabs/quoll/issues/80)): flow loops by hand.
+- **A pair of the query fixed for every route**, as `#[header]` fixes a header: Azure DevOps wants `api-version=7.1`,
+  and `7.1-preview.1` for the policy evaluations. Until then, it is an argument of each route.
+
+Every other route fits: each parameter fills a whole segment, the log of Forgejo is a `Text`, the one of GitHub `Bytes`
+after the redirect, an error of GraphQL in a 200 an envelope, as the guides of quoll read Slack, and the token of
+Forgejo a scheme of flow's own.
+
+Still to try, as the docs leave it open:
+
+- **Azure DevOps, all of it**, as flow has no account there: the name of a repository in place of its id, which only
+  `GET git/repositories/{name}` says it takes; the two forms of `artifactId` that the docs give; the build of a
+  policy, which a policy evaluation names only in its `context`; a work item closed by `transitionWorkItems`; the
+  remotes of `<organization>.visualstudio.com`; and the id that Orca gives its repositories.
+- **GitHub**: the `databaseId` of a check run as the id of its job; the rules of a branch, and the review that a bot
+  is asked for, read with a token that is not an admin's.
+- **Forgejo**: whether the page shows an answer in the conversation of its thread; which protection is the one of the
+  base, as `rule_name` is a pattern; which job of `actions/runs` is which status; and who may read `branch_protections`.
+
 ## The run
 
 A run takes one piece of work through a workflow, in a worktree for it alone. Who starts the run gives it two texts,
