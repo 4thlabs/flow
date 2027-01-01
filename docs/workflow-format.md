@@ -366,8 +366,8 @@ What the maintainer said: {{all.maintainer}}
 ## The agents
 
 flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs, whether it is at
-rest and when it ends, stop it, and read its conversation. It makes the worktrees too. `Orca` is its one runner, which runs each agent in a
-terminal, in the worktree of its run, through the program `orca`.
+rest and when it ends, stop it, and read its conversation. It makes the worktrees too. `Orca`, the default runner, runs
+each agent in a terminal, in the worktree of its run, through the program `orca`. `Process`, below, is the other one.
 
 flow may have more than one runner, each with its name. A run keeps in its `run.json` the name of the runner that
 started it, and goes on with that one, whatever runner new runs take since: a run kept with no name has the first one.
@@ -452,6 +452,34 @@ Each choice of `Orca` here was tried in Orca 1.4.310:
   is relative to the worktree when it is in it.
 - **The maintainer opens each repository once in Claude Code**, to trust it: its worktrees are then trusted too. Else the
   agent does not start, and flow says what its terminal asks.
+
+`Process` is the other runner: each agent is a process of flow, in its worktree, which reads its messages on its input
+and writes its events on its output, a line of JSON for each. What is of its program, its command line, its messages
+and its events, is in the dialect of the `cli` of the agent: for Claude, `claude -p` with its input and its output in
+`stream-json`. Its agents end with flow. Each choice:
+
+- **The first prompt is the first message on its input**, whole, however long: an argument has a limit.
+- **The options are those of Orca**, built by the same code: the model, the effort, the system prompt, flow alone as MCP
+  server, no permission to ask and no dialog. The hooks `Stop` and `StopFailure` still tell the end of each turn, as
+  with Orca, so the engine reads it the same way. The output tells the rest: that the agent has begun, that its MCP
+  server of flow started, that its turn ended, and what went wrong.
+- **An agent has begun once its program says so**, after its first prompt: one that ends first, or does not say it
+  within 90 s, did not start. So does one whose MCP server of flow did not start, as it could not report.
+- **Each agent is a process group of its own.** A stop asks the whole group to end, then kills what is left 5 s later:
+  a build or a server that the agent started ends with it. When the agent ends on its own, what is left of its group
+  ends too. A process that left the group on purpose, as a daemon does, is out of reach.
+- **Each agent has a file in the folder of the runner** while its group runs: its process, the moment that process
+  started, its worktree and its conversation. At its next start, flow stops each group that a file names, when its
+  process started at that moment, before it opens any run: after a crash of flow, no agent runs twice. A pid alone is
+  not enough, as the system gives it again. The folder has a lock: two flows never share it.
+- **Nothing blocks**: flow reads the output and the errors of each agent until it ends, whatever it writes, and leaves
+  out a line over 8 MiB. A message that the agent does not read within 30 s stops it, as its input may hold half of it.
+- **The end of what an agent writes on its errors is kept**, 64 KiB, for when it fails: the user reads its last lines,
+  with its exit status and what last went wrong, with the secrets removed as in the logs.
+- **The worktrees are made by git**, from each repository that the settings name, in a folder of their own: flow fetches
+  `origin`, and adds a worktree on a new branch from its main branch, which follows no branch. A name that is taken has
+  a number after it, as `flow-12-2`. It removes the worktree without force, and its branch when the main branch of
+  `origin` has it: no work is lost.
 
 ## The run
 

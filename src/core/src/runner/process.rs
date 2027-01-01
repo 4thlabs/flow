@@ -1,0 +1,889 @@
+//! [`Process`], the runner whose agents are processes of flow: each one talks on its input and its output, a line of JSON
+//! for each message and each event, in the dialect of its program.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::TryLockError;
+use std::io::{self, Write as _};
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{ExitStatus, Stdio};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use flow_api::ConversationPart;
+use quoll_redact::Scrubbed;
+use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command};
+use tokio::sync::{Mutex as AsyncMutex, watch};
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, timeout};
+use uuid::Uuid;
+
+use super::dialect::{self, Event};
+use super::{Runner, RunnerError, Start, transcript};
+use crate::conversation::Reading;
+use crate::git::{self, GitError};
+use crate::orca::CALLER;
+use crate::workflow::Cli;
+
+/// How much of the end of what an agent writes on its errors is kept, for when it fails.
+const KEPT: usize = 64 * 1024;
+
+/// The longest line of an agent that is read. A longer one is left out, as no event is so long.
+const LONGEST_LINE: usize = 8 * 1024 * 1024;
+
+/// How many lines of the end of what an agent wrote on its errors say why it ended, and how many bytes at most.
+const TAIL: (usize, usize) = (5, 1000);
+
+/// The time between two looks at a group of processes that was asked to end.
+const LOOK: Duration = Duration::from_millis(50);
+
+/// The runner that starts each agent as a process of flow, in a process group of its own, in its worktree, and talks to
+/// it on its input and its output. Its agents end with flow: [`Process::close`] stops them.
+///
+/// It keeps a file for each agent in its folder while its group runs, to stop it at the next start of flow when flow did
+/// not stop it, such as after a crash. [`Process::new`] does so, before any run is opened: no agent runs twice.
+#[derive(Debug, Clone)]
+pub struct Process(Arc<Inner>);
+
+#[derive(Debug)]
+struct Inner {
+    folder: PathBuf,
+    tools: String,
+    turns: String,
+    /// The folder where it makes the worktrees.
+    worktrees: PathBuf,
+    /// Each repository, by its name on the forge, at its path.
+    repos: BTreeMap<String, PathBuf>,
+    options: Options,
+    /// The agents that this flow started, until they are stopped.
+    agents: Mutex<BTreeMap<Key, Arc<Live>>>,
+    /// The lock of its folder, which keeps any other flow out of it.
+    _lock: std::fs::File,
+}
+
+/// What [`Process`] can be told, beside its folders.
+#[derive(Debug, Clone)]
+pub struct Options {
+    /// The program to start in place of the one of the `cli` of each agent, such as its path. `None` for its own, found
+    /// in the `PATH`.
+    pub program: Option<PathBuf>,
+    /// The longest that a message takes to reach an agent. One that does not read it is stopped, as its input may then
+    /// hold half of it.
+    pub write: Duration,
+    /// The longest before an agent has begun its conversation, its first prompt written.
+    pub start: Duration,
+    /// The time that a group of processes has to end once it is asked, before it is killed.
+    pub grace: Duration,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            program: None,
+            write: Duration::from_secs(30),
+            // A minute, and the 30 s that Claude waits for its MCP servers.
+            start: Duration::from_secs(90),
+            grace: Duration::from_secs(5),
+        }
+    }
+}
+
+/// An agent of [`Process`], which its file in the folder of the runner holds too. It is known by its process and the
+/// moment it started, as the system gives a pid again.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Spawned {
+    /// The id of its conversation.
+    pub id: Uuid,
+    /// Its process, which leads its group: the group has the same id.
+    pub pid: u32,
+    /// When its process started, as `ps -o lstart=` says it.
+    pub started: String,
+    /// The name of its conversation.
+    pub conversation: String,
+    /// Its worktree.
+    pub worktree: PathBuf,
+}
+
+/// What finds an agent among those that this flow started.
+type Key = (u32, String);
+
+/// An agent that this flow started.
+#[derive(Debug)]
+struct Live {
+    spawned: Spawned,
+    cli: Cli,
+    /// One message at a time: two would mix their lines.
+    stdin: AsyncMutex<ChildStdin>,
+    state: Mutex<State>,
+    /// What its program says once it has begun.
+    init: watch::Sender<Option<Init>>,
+    /// Why it ended, once its group is gone.
+    ended: watch::Sender<Option<String>>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    /// Whether its turn ended, and no message was written since.
+    at_rest: bool,
+    /// What last went wrong, as its program says.
+    failed: Option<String>,
+    /// The end of what it wrote on its errors, as it wrote it: it is scrubbed when it is given.
+    stderr: VecDeque<u8>,
+}
+
+#[derive(Debug, Clone)]
+struct Init {
+    failed: Vec<(String, String)>,
+    key: Option<String>,
+}
+
+impl Process {
+    /// The runner whose folder is `folder`, which is created when it is not there. The agents get their tools of flow at
+    /// the URL `tools`, and tell the end of their turns at the URL `turns`, followed by `/` and the name of the
+    /// conversation. It makes the worktrees in `worktrees`, from the repositories of `repos`, each by its name on the
+    /// forge, such as `4thlabs/flow`, at its path.
+    ///
+    /// It first stops each agent that an earlier flow left, as its folder tells: once this is done, no agent of an earlier
+    /// flow runs.
+    ///
+    /// # Errors
+    ///
+    /// When the folder cannot be read or written, another flow has it, or an agent that an earlier flow left cannot be
+    /// stopped.
+    pub async fn new(
+        folder: PathBuf,
+        tools: impl Into<String>,
+        turns: impl Into<String>,
+        worktrees: PathBuf,
+        repos: BTreeMap<String, PathBuf>,
+    ) -> Result<Self, RunnerError> {
+        let urls = (tools.into(), turns.into());
+
+        Self::with(folder, urls, worktrees, repos, Options::default()).await
+    }
+
+    /// As [`Process::new`], with `options`, and the URLs `tools` and `turns` in `urls`.
+    ///
+    /// # Errors
+    ///
+    /// As [`Process::new`].
+    pub async fn with(
+        folder: PathBuf,
+        urls: (String, String),
+        worktrees: PathBuf,
+        repos: BTreeMap<String, PathBuf>,
+        options: Options,
+    ) -> Result<Self, RunnerError> {
+        let in_folder = |error: io::Error| no_answer(&folder, &error);
+
+        tokio::fs::create_dir_all(&folder)
+            .await
+            .map_err(in_folder)?;
+
+        let lock = tokio::fs::File::create(folder.join("lock"))
+            .await
+            .map_err(in_folder)?
+            .into_std()
+            .await;
+
+        match lock.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                return Err(RunnerError::Refused {
+                    code: "folder_taken".to_owned(),
+                    message: format!("another flow has {}", folder.display()),
+                });
+            }
+            Err(TryLockError::Error(error)) => return Err(in_folder(error)),
+        }
+
+        reap(&folder, options.grace).await?;
+
+        let (tools, turns) = urls;
+
+        Ok(Self(Arc::new(Inner {
+            folder,
+            tools,
+            turns,
+            worktrees,
+            repos,
+            options,
+            agents: Mutex::default(),
+            _lock: lock,
+        })))
+    }
+
+    /// Stops every agent that runs, and returns once each one has ended, or could not be stopped.
+    pub async fn close(&self) {
+        let running: Vec<Spawned> = self
+            .agents()
+            .values()
+            .filter(|live| live.is_running())
+            .map(|live| live.spawned.clone())
+            .collect();
+        let mut stops = tokio::task::JoinSet::new();
+
+        for spawned in running {
+            let process = self.clone();
+
+            stops.spawn(async move { (process.stop(&spawned).await, spawned) });
+        }
+
+        while let Some(stopped) = stops.join_next().await {
+            match stopped {
+                Ok((Ok(()), _)) => {}
+                Ok((Err(error), spawned)) => {
+                    let conversation = &spawned.conversation;
+
+                    tracing::error!("the agent of {conversation} may still run: {error}");
+                }
+                Err(error) => tracing::error!("a stop of an agent failed: {error}"),
+            }
+        }
+    }
+
+    fn agents(&self) -> MutexGuard<'_, BTreeMap<Key, Arc<Live>>> {
+        // The map is whole at each step, whatever panicked.
+        self.0.agents.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn live(&self, spawned: &Spawned) -> Option<Arc<Live>> {
+        self.agents().get(&key(spawned)).cloned()
+    }
+
+    /// Writes the first prompt to `live`, and waits until it has begun. Else says why.
+    async fn begun(&self, live: &Live, prompt: &str) -> Result<(), String> {
+        let message = dialect::of(live.cli).message(prompt);
+        let (mut init, mut ended) = (live.init.subscribe(), live.ended.subscribe());
+        let begins = async {
+            // One that ends at once may not read it: its end says why.
+            if let Err(error) = live.write(&message).await {
+                tracing::debug!("the first prompt did not reach the agent: {error}");
+            }
+
+            tokio::select! {
+                init = init.wait_for(Option::is_some) => Ok(init.map(|init| init.clone()).ok().flatten()),
+                why = ended.wait_for(Option::is_some) => Err(why.map(|why| why.clone()).ok().flatten()),
+            }
+        };
+        let limit = self.0.options.start;
+
+        let init = match timeout(limit, begins).await {
+            Err(_) => return Err(format!("it did not begin in {limit:?}")),
+            Ok(Err(why)) => {
+                let why = why.unwrap_or_default();
+
+                return Err(format!("it ended at once: {why}"));
+            }
+            Ok(Ok(init)) => init.expect("it waited for it"),
+        };
+
+        // It would have no tool to report with.
+        if let Some((_, status)) = init.failed.iter().find(|(name, _)| name == "flow") {
+            return Err(format!("its MCP server of flow did not start: {status}"));
+        }
+
+        // A program that is not in a terminal may take an API key where a terminal asks first.
+        let (conversation, key) = (&live.spawned.conversation, init.key.as_deref());
+
+        tracing::info!("the agent of {conversation} has begun, its key from {key:?}");
+        Ok(())
+    }
+}
+
+impl Runner for Process {
+    type Session = Spawned;
+
+    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, RunnerError> {
+        let refused = |message: String| RunnerError::Refused {
+            code: "no_worktree".to_owned(),
+            message,
+        };
+        let Some(path) = self.0.repos.get(repo) else {
+            return Err(refused(format!(
+                "flow knows no repository {repo} on this machine"
+            )));
+        };
+        let worktrees = &self.0.worktrees;
+
+        tokio::fs::create_dir_all(worktrees)
+            .await
+            .map_err(|error| refused(format!("{}: {error}", worktrees.display())))?;
+
+        let made = git::add_worktree(path, worktrees, name).await;
+
+        made.map_err(|GitError(why)| refused(why))
+    }
+
+    async fn remove_worktree(&self, worktree: &Path) -> Result<(), RunnerError> {
+        let removed = git::remove_worktree(worktree).await;
+
+        removed.map_err(|GitError(why)| RunnerError::Refused {
+            code: "worktree_stays".to_owned(),
+            message: why,
+        })
+    }
+
+    async fn start(&self, start: Start<'_>) -> Result<Spawned, RunnerError> {
+        let prompt = read_files(&start).await?;
+        let dialect = dialect::of(start.agent.cli);
+        let (program, args) = dialect.command(&start, &self.0.tools, &self.0.turns)?;
+        let program = self
+            .0
+            .options
+            .program
+            .clone()
+            .map_or(program, PathBuf::into_os_string);
+        let mut command = Command::new(&program);
+
+        // A group of its own, which its stop ends whole, with what it started. Its end is its stop: not a drop.
+        command
+            .args(args)
+            .current_dir(start.worktree)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .process_group(0);
+
+        // They would tie it to the terminal of Orca that flow was started from.
+        for name in CALLER {
+            command.env_remove(name);
+        }
+
+        let shown = Path::new(&program).display().to_string();
+        let mut child = command
+            .spawn()
+            .map_err(|error| RunnerError::Start(format!("{shown} did not start: {error}")))?;
+        let pid = child
+            .id()
+            .expect("a child that is not waited for has its id");
+        let pipes = (child.stdin.take(), child.stdout.take(), child.stderr.take());
+        let (Some(stdin), Some(stdout), Some(stderr)) = pipes else {
+            unreachable!("the three are piped");
+        };
+        let grace = self.0.options.grace;
+        let file = self.0.folder.join(format!("{}.json", start.id));
+
+        // Its file is there before any other step: after a crash of flow, the next one stops it.
+        let kept = async {
+            let started = start_time(pid).await.ok_or("it ended at once")?;
+            let spawned = Spawned {
+                id: start.id,
+                pid,
+                started,
+                conversation: start.conversation.to_owned(),
+                worktree: start.worktree.to_owned(),
+            };
+            let text = serde_json::to_vec(&spawned).expect("a session is JSON");
+
+            crate::run::replace(&file, text)
+                .await
+                .map_err(|error| format!("{}: {error}", file.display()))?;
+
+            Ok::<_, String>(spawned)
+        };
+        let spawned = match kept.await {
+            Ok(spawned) => spawned,
+            Err(why) => {
+                // Not waited for yet: its id is still its own.
+                end_group(pid, grace).await?;
+                let _ = child.wait().await;
+
+                return Err(RunnerError::Start(why));
+            }
+        };
+        let live = Arc::new(Live {
+            spawned: spawned.clone(),
+            cli: start.agent.cli,
+            stdin: AsyncMutex::new(stdin),
+            state: Mutex::default(),
+            init: watch::Sender::default(),
+            ended: watch::Sender::default(),
+        });
+        let readers = [
+            tokio::spawn(read_out(stdout, Arc::clone(&live))),
+            tokio::spawn(read_err(stderr, Arc::clone(&live))),
+        ];
+
+        tokio::spawn(wait(child, Arc::clone(&live), readers, file, grace));
+        self.agents().insert(key(&spawned), Arc::clone(&live));
+
+        let Err(why) = self.begun(&live, &prompt).await else {
+            return Ok(spawned);
+        };
+
+        // A start error says that the agent does not run.
+        match self.stop(&spawned).await {
+            Ok(()) => Err(RunnerError::Start(why)),
+            Err(error) => Err(RunnerError::NoAnswer(format!(
+                "the agent did not start: {why}; and it may still be there: {error}"
+            ))),
+        }
+    }
+
+    /// Only an agent of this flow: those of an earlier one were stopped when it started.
+    async fn find(
+        &self,
+        worktree: &Path,
+        conversation: &str,
+    ) -> Result<Option<Spawned>, RunnerError> {
+        let agents = self.agents();
+        let found = agents.values().find(|live| {
+            live.is_running()
+                && live.spawned.worktree == worktree
+                && live.spawned.conversation == conversation
+        });
+
+        Ok(found.map(|live| live.spawned.clone()))
+    }
+
+    async fn send(&self, spawned: &Spawned, text: &str) -> Result<(), RunnerError> {
+        let Some(live) = self.live(spawned).filter(|live| live.is_running()) else {
+            return Err(RunnerError::NoAnswer("the agent has ended".to_owned()));
+        };
+        let message = dialect::of(live.cli).message(text);
+        let limit = self.0.options.write;
+
+        live.state().at_rest = false;
+
+        match timeout(limit, live.write(&message)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(error)) => Err(RunnerError::NoAnswer(format!(
+                "the text did not reach the agent: {error}"
+            ))),
+            Err(_) => {
+                // Its input may hold half of the text, which would spoil the next one.
+                let stopped = match self.stop(spawned).await {
+                    Ok(()) => String::new(),
+                    Err(error) => format!(", and it may still run: {error}"),
+                };
+
+                Err(RunnerError::NoAnswer(format!(
+                    "the agent did not read the text in {limit:?}: it was stopped{stopped}"
+                )))
+            }
+        }
+    }
+
+    async fn is_running(&self, spawned: &Spawned) -> Result<bool, RunnerError> {
+        Ok(self.live(spawned).is_some_and(|live| live.is_running()))
+    }
+
+    async fn is_at_rest(&self, spawned: &Spawned) -> Result<bool, RunnerError> {
+        match self.live(spawned).filter(|live| live.is_running()) {
+            Some(live) => Ok(live.state().at_rest),
+            None => Err(RunnerError::NoAnswer("the agent has ended".to_owned())),
+        }
+    }
+
+    async fn ended(&self, spawned: &Spawned) -> Result<(), RunnerError> {
+        let Some(live) = self.live(spawned) else {
+            return Ok(());
+        };
+        let mut ended = live.ended.subscribe();
+
+        // The sender is in `live`, which this holds.
+        let _ = ended.wait_for(Option::is_some).await;
+        Ok(())
+    }
+
+    async fn stop(&self, spawned: &Spawned) -> Result<(), RunnerError> {
+        let Some(live) = self.live(spawned) else {
+            return Ok(());
+        };
+        let grace = self.0.options.grace;
+        let mut ended = live.ended.subscribe();
+
+        if live.is_running() {
+            end_group(spawned.pid, grace).await?;
+        }
+
+        // Its group is gone: what is left is to read its last lines, and to remove its file.
+        if timeout(grace * 2, ended.wait_for(Option::is_some))
+            .await
+            .is_err()
+        {
+            return Err(RunnerError::NoAnswer("the agent has not ended".to_owned()));
+        }
+
+        self.agents().remove(&key(spawned));
+        Ok(())
+    }
+
+    fn ends_with_flow(&self, _: &Spawned) -> bool {
+        true
+    }
+
+    async fn why_ended(&self, spawned: &Spawned) -> Option<String> {
+        self.live(spawned)?.ended.borrow().clone()
+    }
+
+    // Claude keeps the conversation in the same file, whatever runs it.
+    async fn read(
+        &self,
+        worktree: &Path,
+        id: Uuid,
+        reading: Reading,
+    ) -> Result<ConversationPart, RunnerError> {
+        transcript::read(worktree, id, reading).await
+    }
+}
+
+impl Live {
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn is_running(&self) -> bool {
+        self.ended.borrow().is_none()
+    }
+
+    async fn write(&self, message: &str) -> io::Result<()> {
+        let mut stdin = self.stdin.lock().await;
+
+        stdin.write_all(message.as_bytes()).await?;
+        stdin.flush().await
+    }
+
+    /// Why it ended, with `status`: what went wrong last, and the end of what it wrote on its errors, with no secret.
+    fn why(&self, status: io::Result<ExitStatus>) -> String {
+        let mut state = self.state();
+        let mut why = match status {
+            Ok(status) => match (status.code(), status.signal()) {
+                (Some(code), _) => format!("it exited with {code}"),
+                (None, Some(signal)) => format!("it was ended by the signal {signal}"),
+                (None, None) => "it ended".to_owned(),
+            },
+            Err(error) => format!("flow cannot tell how it ended: {error}"),
+        };
+
+        if let Some(failed) = state.failed.take() {
+            why = format!("{why}: {failed}");
+        }
+
+        let stderr = std::mem::take(&mut state.stderr);
+        let tail = tail(stderr);
+
+        if !tail.is_empty() {
+            why = format!("{why}; it wrote: {tail}");
+        }
+
+        scrubbed(&why)
+    }
+}
+
+/// The last lines of `bytes`, short.
+fn tail(mut bytes: VecDeque<u8>) -> String {
+    let text = String::from_utf8_lossy(bytes.make_contiguous()).into_owned();
+    let (lines, longest) = TAIL;
+    let last: Vec<&str> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let last = last[last.len().saturating_sub(lines)..].join(" / ");
+    let from = last.len().saturating_sub(longest);
+    let from = (from..=last.len())
+        .find(|at| last.is_char_boundary(*at))
+        .unwrap_or(last.len());
+
+    last[from..].to_owned()
+}
+
+/// `text` with no secret that the scrub of the logs knows.
+fn scrubbed(text: &str) -> String {
+    let mut scrubbed = Scrubbed::new(Vec::new());
+
+    scrubbed
+        .write_all(text.as_bytes())
+        .expect("a Vec takes every write");
+    String::from_utf8_lossy(&scrubbed.into_inner()).into_owned()
+}
+
+fn key(spawned: &Spawned) -> Key {
+    (spawned.pid, spawned.started.clone())
+}
+
+fn no_answer(folder: &Path, error: &io::Error) -> RunnerError {
+    RunnerError::NoAnswer(format!("{}: {error}", folder.display()))
+}
+
+/// The first prompt of `start`, once its files are checked.
+async fn read_files(start: &Start<'_>) -> Result<String, RunnerError> {
+    for file in start.system.into_iter().chain([start.prompt]) {
+        let refused = |why: String| RunnerError::Start(format!("{}: {why}", file.display()));
+
+        if !file.is_absolute() {
+            return Err(refused("the path is not absolute".to_owned()));
+        }
+
+        let text = tokio::fs::read_to_string(file)
+            .await
+            .map_err(|error| refused(error.to_string()))?;
+
+        if file != start.prompt {
+            continue;
+        }
+
+        // Its program would wait for ever for a first prompt.
+        if text.trim().is_empty() {
+            return Err(refused("the prompt has no text".to_owned()));
+        }
+
+        return Ok(text);
+    }
+
+    unreachable!("the prompt is the last file")
+}
+
+/// Reads the output of `live` until its end, whatever it writes: a line that is too long is left out. Closing it would
+/// stop the commands that its program runs in the background.
+async fn read_out(stdout: ChildStdout, live: Arc<Live>) {
+    let dialect = dialect::of(live.cli);
+
+    lines(BufReader::new(stdout), |line| match dialect.read(line) {
+        Event::Started { failed, key } => {
+            live.init.send_replace(Some(Init { failed, key }));
+        }
+        Event::TurnEnded(failed) => {
+            let mut state = live.state();
+
+            state.at_rest = true;
+
+            if failed.is_some() {
+                state.failed = failed;
+            }
+        }
+        Event::Failed(why) => live.state().failed = Some(why),
+        Event::Other => {}
+    })
+    .await;
+}
+
+/// Gives each line of `reader` to `each`, without its end, up to the end of `reader` or an error. A line over
+/// [`LONGEST_LINE`] is left out, and is never held whole.
+async fn lines(mut reader: impl AsyncBufRead + Unpin, mut each: impl FnMut(&[u8])) {
+    let mut line = Vec::new();
+    let mut is_too_long = false;
+
+    loop {
+        let (used, ends) = {
+            let read = match reader.fill_buf().await {
+                Ok([]) | Err(_) => return,
+                Ok(read) => read,
+            };
+            let end = read.iter().position(|byte| *byte == b'\n');
+            let part = &read[..end.unwrap_or(read.len())];
+
+            if line.len() + part.len() > LONGEST_LINE {
+                is_too_long = true;
+                line = Vec::new();
+            }
+
+            if !is_too_long {
+                line.extend_from_slice(part);
+            }
+
+            (part.len() + usize::from(end.is_some()), end.is_some())
+        };
+
+        reader.consume(used);
+
+        if !ends {
+            continue;
+        }
+
+        match std::mem::take(&mut is_too_long) {
+            true => tracing::warn!("an agent wrote a line over {LONGEST_LINE} bytes, left out"),
+            false => each(&line),
+        }
+
+        line.clear();
+    }
+}
+
+/// Keeps the end of what `live` writes on its errors, until its end.
+async fn read_err(mut stderr: ChildStderr, live: Arc<Live>) {
+    let mut read = vec![0; 8192];
+
+    while let Ok(count @ 1..) = stderr.read(&mut read).await {
+        let mut state = live.state();
+
+        state.stderr.extend(&read[..count]);
+
+        let over = state.stderr.len().saturating_sub(KEPT);
+
+        state.stderr.drain(..over);
+    }
+}
+
+/// Waits for the end of `child`, the process of `live`, then ends what is left of its group, such as a command that it
+/// left in the background, reads its last lines, and removes its file, once the group is gone. It then says why it
+/// ended.
+async fn wait(
+    mut child: Child,
+    live: Arc<Live>,
+    readers: [JoinHandle<()>; 2],
+    file: PathBuf,
+    grace: Duration,
+) {
+    let status = child.wait().await;
+    let conversation = &live.spawned.conversation;
+    let ended = end_group(live.spawned.pid, grace).await;
+
+    // A process that left the group may still hold the pipes.
+    for reader in readers {
+        let _ = timeout(grace, reader).await;
+    }
+
+    match ended {
+        Ok(()) => match tokio::fs::remove_file(&file).await {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                tracing::error!("{}: {error}", file.display());
+            }
+            _ => {}
+        },
+        // Its file stays, for the next flow to stop it.
+        Err(error) => {
+            tracing::error!("what the agent of {conversation} started may still run: {error}")
+        }
+    }
+
+    let why = live.why(status);
+
+    tracing::info!("the agent of {conversation} ended: {why}");
+    live.ended.send_replace(Some(why));
+}
+
+/// Stops each agent that an earlier flow left in `folder`, as its file tells, and removes the file. A process with the
+/// same pid that did not start at the same moment is another one, which is left alone.
+async fn reap(folder: &Path, grace: Duration) -> Result<(), RunnerError> {
+    let in_folder = |error: io::Error| no_answer(folder, &error);
+    let mut entries = tokio::fs::read_dir(folder).await.map_err(in_folder)?;
+
+    while let Some(entry) = entries.next_entry().await.map_err(in_folder)? {
+        let file = entry.path();
+
+        if file.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+
+        let text = tokio::fs::read(&file).await.map_err(in_folder)?;
+
+        match serde_json::from_slice::<Spawned>(&text) {
+            Ok(left) if start_time(left.pid).await.as_deref() == Some(&left.started) => {
+                let conversation = &left.conversation;
+
+                tracing::info!(
+                    "the agent of {conversation} was left by an earlier flow: it is stopped"
+                );
+                end_group(left.pid, grace).await?;
+            }
+            Ok(_) => {}
+            Err(error) => tracing::warn!("{}: {error}", file.display()),
+        }
+
+        tokio::fs::remove_file(&file).await.map_err(in_folder)?;
+    }
+
+    Ok(())
+}
+
+/// Ends the group of processes `group`: asks it, then kills what is left after `grace`. A process that left the group
+/// on purpose, as `setsid` and a daemon do, is out of its reach.
+///
+/// Once the leader of the group is waited for, the system may give its id to another process: only one that leads a new
+/// group of its own, within these few seconds, would get a signal of this.
+async fn end_group(group: u32, grace: Duration) -> Result<(), RunnerError> {
+    if !signal(group, "TERM").await || is_gone(group, grace).await {
+        return Ok(());
+    }
+
+    signal(group, "KILL").await;
+
+    match is_gone(group, grace).await {
+        true => Ok(()),
+        false => Err(RunnerError::NoAnswer(format!(
+            "the processes of the group {group} have not ended"
+        ))),
+    }
+}
+
+/// Whether the group `group` has no process within `limit`.
+async fn is_gone(group: u32, limit: Duration) -> bool {
+    let until = Instant::now() + limit;
+
+    loop {
+        if !signal(group, "0").await {
+            return true;
+        }
+
+        if Instant::now() >= until {
+            return false;
+        }
+
+        tokio::time::sleep(LOOK).await;
+    }
+}
+
+/// Sends `signal` to each process of the group `group`, and whether one got it.
+async fn signal(group: u32, signal: &str) -> bool {
+    let sent = Command::new("kill")
+        .args(["-s", signal, "--", &format!("-{group}")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .await;
+
+    sent.is_ok_and(|status| status.success())
+}
+
+/// When the process `pid` started, or `None` when there is none.
+async fn start_time(pid: u32) -> Option<String> {
+    let output = Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .await
+        .ok()?;
+    let started = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+
+    (output.status.success() && !started.is_empty()).then_some(started)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_line_too_long_is_left_out() {
+        let long = vec![b'x'; LONGEST_LINE + 1];
+        let text = [&b"one\n"[..], &long, b"\ntwo\nthree"].concat();
+        let mut read = Vec::new();
+
+        lines(BufReader::with_capacity(1024, &text[..]), |line| {
+            read.push(String::from_utf8_lossy(line).into_owned());
+        })
+        .await;
+
+        // The last one has no end: its program ended in the middle of it.
+        assert_eq!(read, ["one", "two"]);
+    }
+
+    #[test]
+    fn the_tail_is_short() {
+        let text: VecDeque<u8> = (1..=9)
+            .map(|n| format!("line {n}\n"))
+            .collect::<String>()
+            .into_bytes()
+            .into();
+
+        assert_eq!(tail(text), "line 5 / line 6 / line 7 / line 8 / line 9");
+        assert_eq!(tail("é".repeat(800).into_bytes().into()).len(), 1000);
+    }
+}

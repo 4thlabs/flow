@@ -1,9 +1,11 @@
-//! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, [`Pair`], which has two
-//! runners as one, how a conversation names itself in the calls of its agent, and how the file that Claude Code keeps
-//! of it is read.
+//! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, [`Process`], which runs them
+//! as processes of flow, [`Pair`], which has two runners as one, how a conversation names itself in the calls of its
+//! agent, and how the file that Claude Code keeps of it is read.
 
+mod dialect;
 mod orca;
 mod pair;
+mod process;
 mod transcript;
 
 use std::error::Error;
@@ -20,6 +22,7 @@ use crate::workflow::Agent;
 
 pub use orca::{Orca, Terminal};
 pub use pair::{Pair, Paired, Side};
+pub use process::{Options, Process, Spawned};
 
 /// Starts agents, talks to them and stops them. The rest of flow knows no other way to reach one.
 pub trait Runner: Clone + Send + Sync + 'static {

@@ -12,12 +12,15 @@ cel = { version = "0.16.1", default-features = false, features = ["json"] }
 flow-api = { path = "../api" }
 # The time flow writes each entry of the journal.
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+# What the process runner reads of the errors of its agents, with no secret: the writer that scrubs the logs of flow.
+quoll-redact = { workspace = true }
 # The form of a workflow file, and of the journal.
 serde = { version = "1", default-features = false, features = ["derive", "std"] }
 # The lines of the journal.
 serde_json = { version = "1", default-features = false, features = ["raw_value", "std"] }
-# The calls of `orca` and of git, with their time limit, and the files of a run.
-tokio = { version = "1", default-features = false, features = ["fs", "macros", "process", "rt", "sync", "time"] }
+# The calls of `orca` and of git, with their time limit, the files of a run, and the lines of the agents of the process
+# runner.
+tokio = { version = "1", default-features = false, features = ["fs", "io-util", "macros", "process", "rt", "sync", "time"] }
 # What goes wrong in a run with nobody to tell it to.
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 # A workflow file, with the place of each value.

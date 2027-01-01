@@ -16,7 +16,7 @@ use crate::runner::RunnerError;
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(60);
 
 /// What ties `orca` to the terminal that it is called from.
-const CALLER: [&str; 5] = [
+pub(crate) const CALLER: [&str; 5] = [
     "ORCA_TERMINAL_HANDLE",
     "ORCA_PANE_KEY",
     "ORCA_TAB_ID",

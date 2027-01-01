@@ -14,6 +14,8 @@ missing_docs = "warn"
 [workspace.dependencies]
 # The contract: its routes, the server's traits, and the client.
 quoll = { git = "https://github.com/4thlabs/quoll", tag = "v0.20.0" }
+# The writer that scrubs the secrets of the logs, alone, for the engine.
+quoll-redact = { git = "https://github.com/4thlabs/quoll", tag = "v0.20.0", default-features = false }
 
 # The config of `cargo quoll`, run from the root, its paths relative to it. It has no `api`: the UI calls the contract's
 # own client, and nothing reads an OpenAPI document. The page of `web/` is built by hand until it goes, as

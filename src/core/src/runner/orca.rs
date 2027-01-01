@@ -4,17 +4,18 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use flow_api::{CONVERSATION, ConversationPart, RUN};
+use flow_api::ConversationPart;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::{Runner, RunnerError, Start, encode_conversation, transcript};
+use super::dialect::claude;
+use super::{Runner, RunnerError, Start, transcript};
 use crate::conversation::Reading;
 use crate::git::{self, GitError};
 use crate::orca::{Program, TIMEOUT, find, flag, is_gone, text, value, yes};
-use crate::workflow::{Agent, Cli};
+use crate::workflow::Cli;
 
 /// The time that one wait for the end of an agent lasts, before the next one.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -24,10 +25,6 @@ const CREATE: Duration = Duration::from_secs(5 * 60);
 
 /// The longest before an agent has taken its first prompt.
 const START: Duration = Duration::from_secs(60);
-
-/// The longest that an agent waits for flow at the end of its turn. flow may be busy with the run, for some calls of Orca,
-/// and an answer that comes too late is lost.
-const HOOK: Duration = Duration::from_secs(600);
 
 /// The time between two looks at an agent that starts.
 const LOOK: Duration = Duration::from_millis(250);
@@ -442,45 +439,16 @@ async fn check_files(start: Start<'_>) -> Result<(), RunnerError> {
 /// command, while Orca still says that the agent runs. `orca agent launch` leaves such a shell. When `exec` itself fails,
 /// the shell stays too, hence `exit`.
 fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerError> {
-    let Agent {
-        cli, model, effort, ..
-    } = start.agent;
-    let program = match cli {
-        // Nobody is at its terminal, to allow a command or to answer a dialog: without these tools, it asks by its report.
-        // A rule in its prompt is not enough: the first real run opened a dialog, and flow took it for an agent at work.
-        Cli::Claude => {
-            "claude --permission-mode bypassPermissions --disallowedTools=AskUserQuestion,EnterPlanMode"
-        }
+    let program = match start.agent.cli {
+        Cli::Claude => claude::PROGRAM,
     };
-    let system = match start.system {
-        Some(system) => format!(" --append-system-prompt-file {}", quote(system)?),
-        None => String::new(),
-    };
-    // Alone: the other servers of the maintainer may hold the tools that answer an agent.
-    // The hook has its conversation in its URL.
-    let conversation = encode_conversation(start.conversation);
-    let headers = json!({RUN: start.run});
-    let named = json!({RUN: start.run, CONVERSATION: conversation});
-    let tools = json!({"mcpServers": {"flow": {"type": "http", "url": tools, "headers": named}}});
-    let hook = json!([{"hooks": [{
-        "type": "http",
-        "url": format!("{turns}/{conversation}"),
-        "headers": headers,
-        "timeout": HOOK.as_secs(),
-    }]}]);
-    let settings = json!({"hooks": {"Stop": hook, "StopFailure": hook}});
-    let settings = quote(settings.to_string())?;
-    let tools = quote(tools.to_string())?;
-    let (model, prompt) = (quote(model)?, quote(start.prompt)?);
-    // Claude keeps the conversation under this id, and takes it again from there.
-    let id = match start.resume {
-        true => format!("--resume {}", start.id),
-        false => format!("--session-id {}", start.id),
-    };
+    let options = claude::options(&start, tools, turns);
+    let options = options.iter().map(quote).collect::<Result<Vec<_>, _>>()?;
+    let prompt = quote(start.prompt)?;
 
     Ok(format!(
-        "exec {program} --model {model} --effort {effort}{system} --settings {settings} --strict-mcp-config \
-         --mcp-config {tools} {id} -- \"$(cat {prompt})\" || exit 127"
+        "exec {program} {} -- \"$(cat {prompt})\" || exit 127",
+        options.join(" ")
     ))
 }
 
