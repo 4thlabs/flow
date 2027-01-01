@@ -1,0 +1,1078 @@
+//! The file that Claude Code keeps of each conversation, read as a [`ConversationPart`], for any runner that starts it.
+//!
+//! The file holds a JSON object on each line, appended as the conversation goes, after a `--resume` and through a
+//! compaction too. Its form changes with the versions of Claude Code: only what a conversation shows is read, and a
+//! line or a field that is not known is skipped. No run depends on the chat, so nothing that a line holds fails a read.
+
+use std::env;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
+use flow_api::{
+    By, ConversationEntry, ConversationEvent, ConversationPart, Edited, EditedFile, Piece,
+};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+use super::RunnerError;
+use crate::journal::{moment, read_moment};
+
+/// What a part reads of the file at most, past its first line.
+const BUDGET: u64 = 256 * 1024;
+
+/// The longest line that is read: one that is longer is read through and skipped, never held whole.
+const LINE: usize = 16 * 1024 * 1024;
+
+/// The longest patch of an [`EditedFile`].
+const PATCH: usize = 64 * 1024;
+
+/// The marks of a line that the conversation does not show: the work of a subagent, a message of the program's own,
+/// the summary of a compaction, and what the program shows to the user alone.
+const HIDDEN: [&str; 4] = [
+    "isSidechain",
+    "isMeta",
+    "isCompactSummary",
+    "isVisibleInTranscriptOnly",
+];
+
+/// The conversation `id` of an agent in `worktree`, from the place `from`: 0, or the `next` of a part.
+///
+/// # Errors
+///
+/// A [`RunnerError::Refused`] `no_such_place` when `from` is not the start of a line of the file, and a
+/// [`RunnerError::NoAnswer`] when the file cannot be read. A file that is not there yet gives an empty part.
+pub(crate) async fn read(
+    worktree: &Path,
+    id: Uuid,
+    from: u64,
+) -> Result<ConversationPart, RunnerError> {
+    let worktree = worktree.to_owned();
+    let read = tokio::task::spawn_blocking(move || match config() {
+        Some(config) => read_in(&config, &worktree, id, from),
+        None => nothing_from(from),
+    });
+
+    read.await
+        .map_err(|error| RunnerError::NoAnswer(format!("the conversation was not read: {error}")))?
+}
+
+/// The folder of Claude Code: `CLAUDE_CONFIG_DIR`, else `.claude` in the home folder.
+fn config() -> Option<PathBuf> {
+    let config = env::var_os("CLAUDE_CONFIG_DIR").filter(|config| !config.is_empty());
+
+    config
+        .map(PathBuf::from)
+        .or_else(|| env::home_dir().map(|home| home.join(".claude")))
+}
+
+/// [`read`], in the folder of Claude Code `config`.
+fn read_in(
+    config: &Path,
+    worktree: &Path,
+    id: Uuid,
+    from: u64,
+) -> Result<ConversationPart, RunnerError> {
+    let Some(path) = find(config, worktree, id) else {
+        return nothing_from(from);
+    };
+
+    let file = match File::open(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return nothing_from(from),
+        file => file.map_err(|error| cannot_read(id, &error))?,
+    };
+
+    read_file(file, worktree, from).map_err(|error| match error {
+        Failed::Place => no_such_place(from),
+        Failed::Io(error) => cannot_read(id, &error),
+    })
+}
+
+/// The file of the conversation `id`, in the folder of its worktree, or in another one: Claude Code shortens a path
+/// that is too long to be a name, and the file is then found by its id alone.
+fn find(config: &Path, worktree: &Path, id: Uuid) -> Option<PathBuf> {
+    let projects = config.join("projects");
+    let name = format!("{id}.jsonl");
+    let path = projects.join(folder(worktree)).join(&name);
+
+    if path.is_file() {
+        return Some(path);
+    }
+
+    let folders = fs::read_dir(&projects).ok()?;
+
+    folders
+        .filter_map(Result::ok)
+        .map(|folder| folder.path().join(&name))
+        .find(|path| path.is_file())
+}
+
+/// The name of the folder of `worktree`: its absolute path with each character that is not an ASCII letter or digit
+/// written `-`, as Claude Code writes it, which counts in UTF-16, so that a character past it gives two.
+fn folder(worktree: &Path) -> String {
+    let path = worktree.to_string_lossy();
+    let mut name = String::with_capacity(path.len());
+
+    for character in path.chars() {
+        match character.is_ascii_alphanumeric() {
+            true => name.push(character),
+            false => name.extend(std::iter::repeat_n('-', character.len_utf16())),
+        }
+    }
+
+    name
+}
+
+/// The part of a file that is not there: an empty one from its start, which is its only place.
+fn nothing_from(from: u64) -> Result<ConversationPart, RunnerError> {
+    match from {
+        0 => Ok(ConversationPart::default()),
+        _ => Err(no_such_place(from)),
+    }
+}
+
+fn no_such_place(from: u64) -> RunnerError {
+    RunnerError::Refused {
+        code: "no_such_place".to_owned(),
+        message: format!("{from} is not the start of a line of the conversation: read from 0"),
+    }
+}
+
+fn cannot_read(id: Uuid, error: &io::Error) -> RunnerError {
+    RunnerError::NoAnswer(format!("the conversation {id} was not read: {error}"))
+}
+
+/// Why a file was not read.
+#[derive(Debug)]
+enum Failed {
+    /// The place to read from is not the start of a line.
+    Place,
+    Io(io::Error),
+}
+
+impl From<io::Error> for Failed {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// The part of `file` from `from`, in the conversation of an agent in `worktree`.
+fn read_file(mut file: File, worktree: &Path, from: u64) -> Result<ConversationPart, Failed> {
+    let len = file.metadata()?.len();
+
+    if from > len {
+        return Err(Failed::Place);
+    }
+
+    // A line ends just before the place to read from, unless it is the start of the file.
+    if let Some(before) = from.checked_sub(1) {
+        let mut byte = [0];
+
+        file.seek(SeekFrom::Start(before))?;
+        file.read_exact(&mut byte)?;
+
+        if byte != *b"\n" {
+            return Err(Failed::Place);
+        }
+    }
+
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    let mut line = Vec::new();
+    let mut part = ConversationPart {
+        next: from,
+        ..ConversationPart::default()
+    };
+
+    // A line that is not whole yet ends the part: it is read again, from its start, once it is.
+    while let Some(whole) = next_line(&mut reader, &mut line)? {
+        if part.next > from && part.next - from + whole.len > BUDGET {
+            part.more = true;
+            break;
+        }
+
+        if whole.is_held {
+            part.entries.extend(entries(&line, part.next, worktree));
+        }
+
+        part.next += whole.len;
+    }
+
+    Ok(part)
+}
+
+/// A whole line of the file.
+#[derive(Debug)]
+struct Whole {
+    /// Its length, with its `\n`.
+    len: u64,
+    /// Whether it is held, rather than too long.
+    is_held: bool,
+}
+
+/// Reads the next line into `line`, when it is whole, and holds it unless it is longer than [`LINE`]. `None` at the
+/// end of the file, or before a line that has no `\n` yet.
+fn next_line(reader: &mut impl BufRead, line: &mut Vec<u8>) -> io::Result<Option<Whole>> {
+    let mut whole = Whole {
+        len: 0,
+        is_held: true,
+    };
+
+    line.clear();
+
+    loop {
+        let read = reader.fill_buf()?;
+
+        if read.is_empty() {
+            return Ok(None);
+        }
+
+        let end = read.iter().position(|&byte| byte == b'\n');
+        let taken = end.map_or(read.len(), |end| end + 1);
+
+        if whole.is_held && line.len() + taken <= LINE {
+            line.extend_from_slice(&read[..taken]);
+        } else {
+            whole.is_held = false;
+            line.clear();
+        }
+
+        reader.consume(taken);
+        whole.len += taken as u64;
+
+        if end.is_some() {
+            return Ok(Some(whole));
+        }
+    }
+}
+
+/// The entries of the line at `place`, each at the place of the line and its index in it. A line holds fewer entries
+/// than bytes, so that no two share a place.
+fn entries(line: &[u8], place: u64, worktree: &Path) -> Vec<ConversationEntry> {
+    let Ok(line) = serde_json::from_slice::<Value>(line) else {
+        return Vec::new();
+    };
+
+    let at = text(&line, "timestamp").and_then(read_moment).map(moment);
+
+    (place..)
+        .zip(events(&line, worktree))
+        .map(|(place, what)| ConversationEntry {
+            place,
+            at: at.clone(),
+            what,
+        })
+        .collect()
+}
+
+/// What a line of the file shows.
+fn events(line: &Value, worktree: &Path) -> Vec<ConversationEvent> {
+    if HIDDEN
+        .iter()
+        .any(|mark| line.get(mark) == Some(&Value::Bool(true)))
+    {
+        return Vec::new();
+    }
+
+    match text(line, "type") {
+        Some("assistant") => said(line),
+        Some("user") => got(line, worktree),
+        Some("attachment") => queued(line).into_iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// What the model says in a line of its message: its texts and its tools, then the end of its turn.
+///
+/// The program writes each block of a message on a line of its own, each with the stop reason of the whole message.
+/// Its thinking comes first, and is left out: a line of thinking alone does not end the turn, the line after it does.
+fn said(line: &Value) -> Vec<ConversationEvent> {
+    let Some(message) = line.get("message") else {
+        return Vec::new();
+    };
+
+    let mut events = Vec::new();
+    let mut is_thought = false;
+
+    match message.get("content") {
+        Some(Value::String(said)) => events.push(ConversationEvent::Text { text: piece(said) }),
+        Some(Value::Array(blocks)) => {
+            is_thought = !blocks.is_empty()
+                && blocks.iter().all(|block| {
+                    matches!(text(block, "type"), Some("thinking" | "redacted_thinking"))
+                });
+
+            events.extend(blocks.iter().filter_map(block_said));
+        }
+        _ => {}
+    }
+
+    // A turn that pauses goes on without a message, and a tool is the model's own turn still.
+    let is_end =
+        text(message, "stop_reason").is_some_and(|stop| stop != "tool_use" && stop != "pause_turn");
+
+    if is_end && !is_thought {
+        events.push(ConversationEvent::End);
+    }
+
+    events
+}
+
+/// What a block of a message of the model says, when it is a text or a tool.
+fn block_said(block: &Value) -> Option<ConversationEvent> {
+    match text(block, "type")? {
+        "text" => Some(ConversationEvent::Text {
+            text: piece(text(block, "text")?),
+        }),
+        "tool_use" => Some(ConversationEvent::Tool {
+            id: text(block, "id")?.to_owned(),
+            name: text(block, "name")?.to_owned(),
+            input: Piece {
+                text: block
+                    .get("input")
+                    .map_or_else(|| "{}".to_owned(), Value::to_string),
+                left_out: 0,
+            },
+        }),
+        _ => None,
+    }
+}
+
+/// What the agent gets in a line: words, and what its tools give, with the files that they change.
+fn got(line: &Value, worktree: &Path) -> Vec<ConversationEvent> {
+    let content = line
+        .get("message")
+        .and_then(|message| message.get("content"));
+    let mut events = Vec::new();
+    let mut tool = None;
+
+    match content {
+        Some(Value::String(words)) => events.push(words_of(words)),
+        Some(Value::Array(blocks)) => {
+            for block in blocks {
+                match text(block, "type") {
+                    Some("text") => events.extend(text(block, "text").map(words_of)),
+                    Some("tool_result") => {
+                        let Some(id) = text(block, "tool_use_id") else {
+                            continue;
+                        };
+
+                        events.push(ConversationEvent::Result {
+                            tool: id.to_owned(),
+                            text: piece(&result_text(block.get("content"))),
+                            error: block.get("is_error") == Some(&Value::Bool(true)),
+                        });
+                        tool = Some(id);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        _ => {}
+    }
+
+    // What the line says of its tool: a line holds one result, whose tool made these changes.
+    let Some(tool) = tool else {
+        return events;
+    };
+
+    let result = line.get("toolUseResult").and_then(Value::as_object);
+    let files = result
+        .map(|result| edits(result, worktree))
+        .unwrap_or_default();
+
+    events.extend(files.into_iter().map(|file| ConversationEvent::Edit {
+        tool: tool.to_owned(),
+        file,
+    }));
+    events
+}
+
+/// Words that reached the agent while it worked, which the program keeps aside from its messages.
+fn queued(line: &Value) -> Option<ConversationEvent> {
+    let attachment = line.get("attachment")?;
+
+    if text(attachment, "type")? != "queued_command" || text(attachment, "commandMode")? != "prompt"
+    {
+        return None;
+    }
+
+    text(attachment, "prompt").map(words_of)
+}
+
+fn words_of(words: &str) -> ConversationEvent {
+    ConversationEvent::Words {
+        text: piece(words),
+        by: By::Flow,
+    }
+}
+
+/// What a tool gave: its text, or its blocks, each text as it is and each other one by its kind.
+fn result_text(content: Option<&Value>) -> String {
+    match content {
+        Some(Value::String(content)) => content.clone(),
+        Some(Value::Array(blocks)) => {
+            let blocks = blocks.iter().map(|block| match text(block, "type") {
+                Some("text") => text(block, "text").unwrap_or_default().to_owned(),
+                kind => format!("[{}]", kind.unwrap_or("?")),
+            });
+
+            blocks.collect::<Vec<_>>().join("\n")
+        }
+        _ => String::new(),
+    }
+}
+
+/// The files that the result of a tool changed: that of a tool that edits or writes a file, and those that a command
+/// changed.
+fn edits(result: &Map<String, Value>, worktree: &Path) -> Vec<EditedFile> {
+    let mut files = Vec::new();
+    let text_of = |key| result.get(key).and_then(Value::as_str);
+
+    if let Some(path) = text_of("filePath") {
+        let hunks = result.get("structuredPatch").and_then(Value::as_array);
+
+        match (text_of("type"), text_of("content"), hunks) {
+            (Some("create"), Some(content), _) => files.push(created(path, content, worktree)),
+            (_, _, Some(hunks)) if !hunks.is_empty() => {
+                files.push(edited(path, Edited::Changed, hunks, worktree));
+            }
+            _ => {}
+        }
+    }
+
+    let changed = result
+        .get("bashEditDiff")
+        .and_then(|diff| diff.get("files"));
+
+    for file in changed.and_then(Value::as_array).into_iter().flatten() {
+        let Some(path) = text(file, "filePath") else {
+            continue;
+        };
+
+        let is = |key| file.get(key) == Some(&Value::Bool(true));
+        let change = match (is("created"), is("deleted")) {
+            (true, _) => Edited::Added,
+            (_, true) => Edited::Removed,
+            _ => Edited::Changed,
+        };
+        let hunks = file.get("hunks").and_then(Value::as_array);
+        let hunks = hunks.map_or(&[][..], Vec::as_slice);
+
+        if !hunks.is_empty() || change != Edited::Changed {
+            files.push(edited(path, change, hunks, worktree));
+        }
+    }
+
+    files
+}
+
+/// A file that a tool made, with `content`: all its lines added.
+fn created(path: &str, content: &str, worktree: &Path) -> EditedFile {
+    // Its last line ends with a `\n` most of the time, which begins no other.
+    let lines: Vec<String> = match content.strip_suffix('\n').unwrap_or(content) {
+        _ if content.is_empty() => Vec::new(),
+        lines => lines.split('\n').map(|line| format!("+{line}")).collect(),
+    };
+    let count = lines.len();
+    let hunks = match count {
+        0 => Vec::new(),
+        _ => vec![Hunk {
+            old: (0, 0),
+            new: (1, count as u64),
+            lines: lines.iter().map(String::as_str).collect(),
+        }],
+    };
+
+    file(path, Edited::Added, &hunks, worktree)
+}
+
+/// A file that a tool changed, with the hunks that the program gives, in the form `{oldStart, oldLines, newStart,
+/// newLines, lines}`. A hunk of another form is left out.
+fn edited(path: &str, change: Edited, hunks: &[Value], worktree: &Path) -> EditedFile {
+    let hunks: Vec<Hunk<'_>> = hunks.iter().filter_map(Hunk::of).collect();
+
+    file(path, change, &hunks, worktree)
+}
+
+/// A hunk of a patch.
+#[derive(Debug)]
+struct Hunk<'a> {
+    /// Where it starts in the file before, and how many lines of it it holds.
+    old: (u64, u64),
+    /// The same, in the file after.
+    new: (u64, u64),
+    /// Its lines, each from ` `, `+` or `-`.
+    lines: Vec<&'a str>,
+}
+
+impl<'a> Hunk<'a> {
+    fn of(hunk: &'a Value) -> Option<Self> {
+        let number = |key| hunk.get(key).and_then(Value::as_u64);
+        let lines = hunk.get("lines")?.as_array()?;
+
+        Some(Self {
+            old: (number("oldStart")?, number("oldLines")?),
+            new: (number("newStart")?, number("newLines")?),
+            lines: lines.iter().filter_map(Value::as_str).collect(),
+        })
+    }
+}
+
+/// The change of the file at `path`, with its patch while it is within [`PATCH`].
+fn file(path: &str, change: Edited, hunks: &[Hunk<'_>], worktree: &Path) -> EditedFile {
+    let path = relative(path, worktree);
+    let (before, after) = match change {
+        Edited::Added => ("/dev/null".to_owned(), format!("b/{path}")),
+        Edited::Removed => (format!("a/{path}"), "/dev/null".to_owned()),
+        Edited::Changed => (format!("a/{path}"), format!("b/{path}")),
+    };
+    let mut patch = Some(format!(
+        "diff --git a/{path} b/{path}\n--- {before}\n+++ {after}\n"
+    ));
+    let (mut added, mut removed) = (0_u32, 0_u32);
+
+    for hunk in hunks {
+        let (old, new) = (hunk.old, hunk.new);
+
+        write(
+            &mut patch,
+            &format!("@@ -{},{} +{},{} @@", old.0, old.1, new.0, new.1),
+        );
+
+        for line in &hunk.lines {
+            match line.as_bytes().first() {
+                Some(b'+') => added = added.saturating_add(1),
+                Some(b'-') => removed = removed.saturating_add(1),
+                _ => {}
+            }
+
+            write(&mut patch, line);
+        }
+    }
+
+    EditedFile {
+        path,
+        change,
+        added,
+        removed,
+        patch,
+    }
+}
+
+/// Adds `line` to `patch`, which is left out once it is past [`PATCH`].
+fn write(patch: &mut Option<String>, line: &str) {
+    let Some(text) = patch else {
+        return;
+    };
+
+    if text.len() + line.len() + 1 > PATCH {
+        *patch = None;
+        return;
+    }
+
+    text.push_str(line);
+    text.push('\n');
+}
+
+/// `path` relative to `worktree` when it is in it, else as it is.
+fn relative(path: &str, worktree: &Path) -> String {
+    let relative = Path::new(path).strip_prefix(worktree).ok();
+    let relative = relative
+        .and_then(Path::to_str)
+        .filter(|relative| !relative.is_empty());
+
+    relative.unwrap_or(path).to_owned()
+}
+
+/// A text of the program, whole: the engine cuts it.
+fn piece(text: &str) -> Piece {
+    Piece {
+        text: text.to_owned(),
+        left_out: 0,
+    }
+}
+
+/// The text under `key`, when there is one.
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key).and_then(Value::as_str)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write as _;
+
+    use serde_json::json;
+    use tempfile::TempDir;
+
+    use super::*;
+
+    const WORKTREE: &str = "/home/a/.x/w-1";
+
+    /// A folder of Claude Code, with the file of one conversation of the agent in [`WORKTREE`].
+    struct Claude {
+        config: TempDir,
+        id: Uuid,
+    }
+
+    impl Claude {
+        fn new() -> Self {
+            let claude = Self {
+                config: tempfile::tempdir().expect("a folder"),
+                id: Uuid::new_v4(),
+            };
+
+            fs::create_dir_all(claude.file().parent().expect("a folder")).expect("a folder");
+            claude
+        }
+
+        fn file(&self) -> PathBuf {
+            let folder = self.config.path().join("projects/-home-a--x-w-1");
+
+            folder.join(format!("{}.jsonl", self.id))
+        }
+
+        /// Adds `text` to the file, as it is.
+        fn write(&self, text: &str) {
+            let file = File::options().create(true).append(true).open(self.file());
+
+            file.expect("the file")
+                .write_all(text.as_bytes())
+                .expect("it writes");
+        }
+
+        /// Adds each of `lines` to the file, on a line.
+        fn add(&self, lines: &[Value]) {
+            for line in lines {
+                self.write(&format!("{line}\n"));
+            }
+        }
+
+        fn read(&self, from: u64) -> Result<ConversationPart, RunnerError> {
+            read_in(self.config.path(), Path::new(WORKTREE), self.id, from)
+        }
+
+        /// What the conversation holds from `from`, and where it goes on.
+        fn what(&self, from: u64) -> (Vec<ConversationEvent>, u64) {
+            let part = self.read(from).expect("a part");
+
+            assert!(!part.more);
+            (
+                part.entries.into_iter().map(|entry| entry.what).collect(),
+                part.next,
+            )
+        }
+    }
+
+    fn assistant(content: Value, stop: Option<&str>) -> Value {
+        json!({
+            "type": "assistant",
+            "isSidechain": false,
+            "timestamp": "2026-12-23T10:04:05.123Z",
+            "uuid": "u-1",
+            "message": { "id": "m-1", "role": "assistant", "content": content, "stop_reason": stop },
+        })
+    }
+
+    fn user(content: Value) -> Value {
+        json!({
+            "type": "user",
+            "isSidechain": false,
+            "timestamp": "2026-12-23T10:04:06.5Z",
+            "message": { "role": "user", "content": content },
+        })
+    }
+
+    /// The line of the result of the tool `id`, with what the program says of it.
+    fn result(id: &str, text: &str, tool: Value) -> Value {
+        let mut line = user(json!([{ "type": "tool_result", "tool_use_id": id, "content": text }]));
+
+        line["toolUseResult"] = tool;
+        line
+    }
+
+    fn piece(text: &str) -> Piece {
+        super::piece(text)
+    }
+
+    fn said(text: &str) -> ConversationEvent {
+        ConversationEvent::Text { text: piece(text) }
+    }
+
+    fn words(text: &str) -> ConversationEvent {
+        ConversationEvent::Words {
+            text: piece(text),
+            by: By::Flow,
+        }
+    }
+
+    fn edit(
+        tool: &str,
+        path: &str,
+        change: Edited,
+        count: (u32, u32),
+        patch: &str,
+    ) -> ConversationEvent {
+        ConversationEvent::Edit {
+            tool: tool.to_owned(),
+            file: EditedFile {
+                path: path.to_owned(),
+                change,
+                added: count.0,
+                removed: count.1,
+                patch: Some(patch.to_owned()),
+            },
+        }
+    }
+
+    #[test]
+    fn the_folder_of_a_worktree_is_its_path_with_dashes() {
+        assert_eq!(folder(Path::new(WORKTREE)), "-home-a--x-w-1");
+        assert_eq!(folder(Path::new("/a/é/😀")), "-a-----");
+        assert_eq!(folder(Path::new("/a/😀b")), "-a---b");
+    }
+
+    #[test]
+    fn a_conversation_that_is_not_there_is_empty() {
+        let claude = Claude::new();
+
+        assert_eq!(claude.read(0), Ok(ConversationPart::default()));
+        assert!(
+            matches!(claude.read(1), Err(RunnerError::Refused { code, .. }) if code == "no_such_place")
+        );
+    }
+
+    #[test]
+    fn a_file_in_another_folder_is_found_by_its_id() {
+        let claude = Claude::new();
+        let folder = claude.config.path().join("projects/-home-a-short-1234");
+
+        fs::create_dir_all(&folder).expect("a folder");
+        fs::write(
+            folder.join(format!("{}.jsonl", claude.id)),
+            format!("{}\n", user(json!("Hi."))),
+        )
+        .expect("it writes");
+
+        let part =
+            read_in(claude.config.path(), Path::new("/elsewhere"), claude.id, 0).expect("a part");
+
+        assert_eq!(part.entries.len(), 1);
+    }
+
+    #[test]
+    fn a_text_a_tool_and_its_result_are_read_with_their_time() {
+        let claude = Claude::new();
+
+        claude.add(&[
+            user(json!("Write.")),
+            assistant(json!([{ "type": "thinking", "thinking": "Hm.", "signature": "s" }]), Some("tool_use")),
+            assistant(json!([{ "type": "text", "text": "I *look*." }]), Some("tool_use")),
+            assistant(
+                json!([{ "type": "tool_use", "id": "t-1", "name": "Bash", "input": { "command": "ls", "n": 1 } }]),
+                Some("tool_use"),
+            ),
+            result("t-1", "a.rs", json!({ "stdout": "a.rs", "stderr": "", "interrupted": false })),
+            user(json!([{
+                "type": "tool_result",
+                "tool_use_id": "t-2",
+                "is_error": true,
+                "content": [{ "type": "text", "text": "no" }, { "type": "image", "source": {} }, { "type": "text", "text": "way" }],
+            }])),
+            assistant(json!([{ "type": "thinking", "thinking": "Done." }]), Some("end_turn")),
+            assistant(json!([{ "type": "text", "text": "Done." }]), Some("end_turn")),
+        ]);
+
+        let part = claude.read(0).expect("a part");
+        let what: Vec<_> = part
+            .entries
+            .iter()
+            .map(|entry| entry.what.clone())
+            .collect();
+
+        assert_eq!(
+            what,
+            [
+                words("Write."),
+                said("I *look*."),
+                ConversationEvent::Tool {
+                    id: "t-1".to_owned(),
+                    name: "Bash".to_owned(),
+                    input: piece(r#"{"command":"ls","n":1}"#),
+                },
+                ConversationEvent::Result {
+                    tool: "t-1".to_owned(),
+                    text: piece("a.rs"),
+                    error: false,
+                },
+                ConversationEvent::Result {
+                    tool: "t-2".to_owned(),
+                    text: piece("no\n[image]\nway"),
+                    error: true,
+                },
+                said("Done."),
+                ConversationEvent::End,
+            ]
+        );
+        assert_eq!(part.entries[0].at.as_deref(), Some("2026-12-23T10:04:06Z"));
+        assert_eq!(part.entries[1].at.as_deref(), Some("2026-12-23T10:04:05Z"));
+
+        // Each entry is at the start of its line, and the next one of the same line after it.
+        let len = |line: &Value| format!("{line}\n").len() as u64;
+        let last = claude.file().metadata().expect("the file").len();
+        let end = &part.entries[5..];
+
+        assert_eq!(part.entries[0].place, 0);
+        assert_eq!(end[1].place, end[0].place + 1);
+        assert_eq!(
+            end[0].place
+                + len(&assistant(
+                    json!([{ "type": "text", "text": "Done." }]),
+                    Some("end_turn")
+                )),
+            last
+        );
+        assert_eq!((part.next, part.more), (last, false));
+    }
+
+    #[test]
+    fn the_changes_of_files_follow_their_result() {
+        let claude = Claude::new();
+        let edited = json!({
+            "filePath": "/home/a/.x/w-1/src/a.rs",
+            "oldString": "a",
+            "newString": "b",
+            "originalFile": "x\na\n",
+            "structuredPatch": [{ "oldStart": 1, "oldLines": 2, "newStart": 1, "newLines": 2, "lines": [" x", "-a", "+b"] }],
+            "userModified": false,
+        });
+        let created = json!({
+            "type": "create",
+            "filePath": "/home/a/.x/w-1/new.md",
+            "content": "# A\n\nB\n",
+            "structuredPatch": [],
+            "originalFile": null,
+        });
+        let command = json!({
+            "stdout": "",
+            "stderr": "",
+            "bashEditDiff": {
+                "files": [
+                    { "filePath": "/tmp/out.txt", "hunks": [{ "oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+o"] }], "created": true },
+                    { "filePath": "/home/a/.x/w-1/old.rs", "hunks": [{ "oldStart": 1, "oldLines": 1, "newStart": 0, "newLines": 0, "lines": ["-z"] }], "deleted": true },
+                    { "filePath": "/home/a/.x/w-1/same.rs", "hunks": [] },
+                ],
+                "changedFiles": [],
+                "moreFiles": 0,
+            },
+        });
+
+        claude.add(&[
+            result("t-1", "ok", edited),
+            result("t-2", "ok", created),
+            result("t-3", "ok", command),
+        ]);
+
+        let (what, _) = claude.what(0);
+        let result = |tool: &str| ConversationEvent::Result {
+            tool: tool.to_owned(),
+            text: piece("ok"),
+            error: false,
+        };
+
+        assert_eq!(
+            what,
+            [
+                result("t-1"),
+                edit(
+                    "t-1",
+                    "src/a.rs",
+                    Edited::Changed,
+                    (1, 1),
+                    "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n x\n-a\n+b\n",
+                ),
+                result("t-2"),
+                edit(
+                    "t-2",
+                    "new.md",
+                    Edited::Added,
+                    (3, 0),
+                    "diff --git a/new.md b/new.md\n--- /dev/null\n+++ b/new.md\n@@ -0,0 +1,3 @@\n+# A\n+\n+B\n",
+                ),
+                result("t-3"),
+                edit(
+                    "t-3",
+                    "/tmp/out.txt",
+                    Edited::Added,
+                    (1, 0),
+                    "diff --git a//tmp/out.txt b//tmp/out.txt\n--- /dev/null\n+++ b//tmp/out.txt\n@@ -0,0 +1,1 @@\n+o\n",
+                ),
+                edit(
+                    "t-3",
+                    "old.rs",
+                    Edited::Removed,
+                    (0, 1),
+                    "diff --git a/old.rs b/old.rs\n--- a/old.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-z\n",
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_patch_past_its_bound_is_left_out_and_counted() {
+        let lines: Vec<String> = (0..10_000).map(|n| format!("+line {n}")).collect();
+        let hunk = json!({ "oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": 10_000, "lines": lines });
+        let file = edited("/w/a.txt", Edited::Changed, &[hunk], Path::new("/w"));
+
+        assert_eq!((file.added, file.removed, file.patch), (10_000, 0, None));
+    }
+
+    #[test]
+    fn what_the_program_keeps_for_itself_is_left_out() {
+        let claude = Claude::new();
+        let mut meta = user(json!("<local-command-caveat>x</local-command-caveat>"));
+        let mut sidechain = assistant(
+            json!([{ "type": "text", "text": "Sub." }]),
+            Some("end_turn"),
+        );
+        let mut summary = user(json!("This session is being continued."));
+
+        meta["isMeta"] = json!(true);
+        sidechain["isSidechain"] = json!(true);
+        summary["isCompactSummary"] = json!(true);
+        claude.add(&[
+            json!({ "type": "queue-operation", "operation": "enqueue", "content": "x" }),
+            json!({ "type": "file-history-snapshot", "snapshot": {} }),
+            json!({ "type": "system", "subtype": "compact_boundary", "content": "Conversation compacted" }),
+            json!({ "type": "attachment", "attachment": { "type": "hook_success", "content": "x" } }),
+            json!({ "type": "attachment", "attachment": { "type": "queued_command", "commandMode": "task-notification", "prompt": "x" } }),
+            json!({ "type": "a-kind-to-come", "message": { "content": "x" } }),
+            json!({ "type": "assistant", "message": "not an object" }),
+            json!({ "type": "user", "message": { "content": 12 } }),
+            meta,
+            sidechain,
+            summary,
+            assistant(json!([{ "type": "redacted_thinking", "data": "x" }, { "type": "a_block_to_come" }]), None),
+        ]);
+
+        let (what, next) = claude.what(0);
+
+        assert_eq!(what, []);
+        assert_eq!(next, claude.file().metadata().expect("the file").len());
+    }
+
+    #[test]
+    fn words_at_rest_and_words_that_came_while_it_worked_are_read() {
+        let claude = Claude::new();
+
+        claude.add(&[
+            user(json!([{ "type": "text", "text": "Look." }, { "type": "image", "source": {} }])),
+            json!({
+                "type": "attachment",
+                "timestamp": "2026-12-23T10:04:07Z",
+                "attachment": { "type": "queued_command", "commandMode": "prompt", "prompt": "And this." },
+            }),
+        ]);
+
+        assert_eq!(claude.what(0).0, [words("Look."), words("And this.")]);
+    }
+
+    #[test]
+    fn a_half_written_line_is_read_again_once_whole() {
+        let claude = Claude::new();
+        let line = user(json!("Whole.")).to_string();
+        let (half, rest) = line.split_at(10);
+
+        claude.add(&[user(json!("First."))]);
+        claude.write(half);
+
+        let (what, next) = claude.what(0);
+
+        assert_eq!(what, [words("First.")]);
+
+        // Nothing is read twice, and nothing is missed.
+        assert_eq!(claude.what(next), (vec![], next));
+
+        claude.write(&format!("{rest}\n"));
+
+        let (what, last) = claude.what(next);
+
+        assert_eq!(what, [words("Whole.")]);
+        assert_eq!(last, next + line.len() as u64 + 1);
+    }
+
+    #[test]
+    fn a_line_that_does_not_parse_is_skipped() {
+        let claude = Claude::new();
+
+        claude.write("{\"type\": \"user\", \"message\n");
+        claude.write("\n");
+        claude.add(&[user(json!("After."))]);
+
+        assert_eq!(claude.what(0).0, [words("After.")]);
+    }
+
+    #[test]
+    fn a_place_that_is_no_line_start_is_refused() {
+        let claude = Claude::new();
+
+        claude.add(&[user(json!("A."))]);
+
+        let len = claude.file().metadata().expect("the file").len();
+
+        for from in [1, len - 1, len + 1] {
+            let refused = claude.read(from);
+
+            assert!(
+                matches!(refused, Err(RunnerError::Refused { ref code, .. }) if code == "no_such_place"),
+                "{from}"
+            );
+        }
+
+        assert_eq!(claude.what(len), (vec![], len));
+    }
+
+    #[test]
+    fn a_part_stops_at_its_budget() {
+        let claude = Claude::new();
+        let long = "x".repeat(100 * 1024);
+
+        claude.add(&[user(json!(long)), user(json!(long)), user(json!(long))]);
+
+        let first = claude.read(0).expect("a part");
+        let rest = claude.read(first.next).expect("a part");
+
+        assert_eq!((first.entries.len(), first.more), (2, true));
+        assert_eq!((rest.entries.len(), rest.more), (1, false));
+        assert_eq!(rest.next, claude.file().metadata().expect("the file").len());
+    }
+
+    #[test]
+    fn a_line_past_the_budget_is_read_whole_and_alone() {
+        let claude = Claude::new();
+        let long = "x".repeat(300 * 1024);
+
+        claude.add(&[user(json!(long)), user(json!("After."))]);
+
+        let first = claude.read(0).expect("a part");
+
+        assert_eq!((first.entries.len(), first.more), (1, true));
+        assert_eq!(claude.what(first.next).0, [words("After.")]);
+    }
+
+    #[test]
+    fn a_line_too_long_to_hold_is_skipped() {
+        let claude = Claude::new();
+
+        claude.write(&"x".repeat(LINE + 1));
+        claude.write("\n");
+        claude.add(&[user(json!("After."))]);
+
+        let first = claude.read(0).expect("a part");
+
+        assert_eq!(
+            (first.entries, first.next, first.more),
+            (vec![], LINE as u64 + 2, true)
+        );
+        assert_eq!(claude.what(first.next).0, [words("After.")]);
+    }
+}

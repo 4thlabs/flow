@@ -7,7 +7,10 @@ use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use flow_api::{Change, Outcome, Point, Report, Said};
+use flow_api::{
+    By, Change, ConversationEntry, ConversationEvent, ConversationPart, Outcome, Piece, Point,
+    Report, Said,
+};
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
@@ -65,6 +68,9 @@ about = "Something seen outside the task."
 keys = { text = "text: What was seen." }
 "#;
 
+/// The most entries that a part of a conversation of the [`Stage`] holds.
+const PART: usize = 3;
+
 /// A runner whose agents do nothing. An agent is its number, from 1.
 #[derive(Debug, Clone, Default)]
 struct Stage {
@@ -114,6 +120,10 @@ struct Scene {
     worktree: Option<PathBuf>,
     /// Whether the worktree holds changes.
     is_dirty: bool,
+    /// The conversation kept under each id, as its program keeps it: a process that goes on with one adds to it.
+    conversations: BTreeMap<Uuid, Vec<ConversationEvent>>,
+    /// The id of the conversation of each process.
+    kept: BTreeMap<u32, Uuid>,
 }
 
 impl Scene {
@@ -126,6 +136,11 @@ impl Scene {
 
         self.there.insert(session);
         self.names.insert(start.conversation.to_owned(), session);
+        self.kept.insert(session, start.id);
+        self.conversations
+            .entry(start.id)
+            .or_default()
+            .push(words(prompt));
 
         // A process that goes on with a conversation is told from one that begins it.
         let starts = match start.resume {
@@ -188,6 +203,24 @@ impl Stage {
     /// The id of the conversation of each start, and whether it went on with it.
     fn ids(&self) -> Vec<(Uuid, bool)> {
         self.scene.lock().expect("the scene").ids.clone()
+    }
+
+    /// The agent of the conversation `id` adds `events` to it.
+    fn say(&self, id: Uuid, events: impl IntoIterator<Item = ConversationEvent>) {
+        let mut scene = self.scene.lock().expect("the scene");
+
+        scene.conversations.entry(id).or_default().extend(events);
+    }
+}
+
+/// Words that an agent got from flow, as its program keeps them.
+fn words(text: &str) -> ConversationEvent {
+    ConversationEvent::Words {
+        text: Piece {
+            text: text.to_owned(),
+            left_out: 0,
+        },
+        by: By::Flow,
     }
 }
 
@@ -294,6 +327,11 @@ impl Runner for Stage {
 
             scene.at_rest.remove(session);
             scene.calls.push(format!("send {session} {text}"));
+
+            // As the program of the agent keeps what it gets.
+            let id = scene.kept[session];
+
+            scene.conversations.entry(id).or_default().push(words(text));
             scene.is_slow
         };
 
@@ -363,6 +401,43 @@ impl Runner for Stage {
         self.ends.notify_waiters();
         scene.calls.push(format!("stop {session}"));
         Ok(())
+    }
+
+    async fn read(
+        &self,
+        worktree: &Path,
+        id: Uuid,
+        from: u64,
+    ) -> Result<ConversationPart, RunnerError> {
+        let scene = self.scene.lock().expect("the scene");
+        let said = scene.conversations.get(&id).map_or(&[][..], Vec::as_slice);
+        let start = usize::try_from(from)
+            .ok()
+            .filter(|&start| start <= said.len());
+
+        assert!(worktree.is_absolute(), "{}", worktree.display());
+
+        let Some(start) = start else {
+            return Err(RunnerError::Refused {
+                code: "no_such_place".to_owned(),
+                message: format!("{from} is no place of {id}"),
+            });
+        };
+
+        let end = said.len().min(start + PART);
+        let entries = (from..).zip(&said[start..end]);
+
+        Ok(ConversationPart {
+            entries: entries
+                .map(|(place, what)| ConversationEntry {
+                    place,
+                    at: None,
+                    what: what.clone(),
+                })
+                .collect(),
+            next: end as u64,
+            more: end < said.len(),
+        })
     }
 }
 
@@ -549,6 +624,39 @@ async fn a_run_goes_to_its_end() {
     run.say("x").await.expect_err("it has ended");
     run.restart().await.expect_err("it has ended");
     run.stop().await.expect_err("it has ended");
+}
+
+// The made-up runner keeps a conversation as Claude does, for the tests that follow one.
+#[tokio::test]
+async fn the_stage_keeps_the_conversation_of_an_agent() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let _run = place.start(&stage).await.expect("it starts");
+    let (id, worktree) = (stage.ids()[0].0, place.path("worktree"));
+    let text = |text: &str| ConversationEvent::Text {
+        text: Piece {
+            text: text.to_owned(),
+            left_out: 0,
+        },
+    };
+
+    stage.say(id, [text("a"), text("b"), ConversationEvent::End]);
+    stage.send(&1, "Go on.").await.expect("it is sent");
+
+    let first = stage.read(&worktree, id, 0).await.expect("a part");
+    let places: Vec<u64> = first.entries.iter().map(|entry| entry.place).collect();
+
+    assert_eq!((places, first.next, first.more), (vec![0, 1, 2], 3, true));
+    assert_eq!(first.entries[0].what, words("Write #12 on issue-12."));
+
+    let rest = stage.read(&worktree, id, first.next).await.expect("a part");
+    let what: Vec<_> = rest.entries.into_iter().map(|entry| entry.what).collect();
+
+    assert_eq!(what, [ConversationEvent::End, words("Go on.")]);
+    assert_eq!((rest.next, rest.more), (5, false));
+
+    let error = stage.read(&worktree, id, 6).await.expect_err("no place");
+
+    assert!(matches!(error, RunnerError::Refused { code, .. } if code == "no_such_place"));
 }
 
 // Its prompt gives only what is new, as the agent knows the rest.

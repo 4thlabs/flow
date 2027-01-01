@@ -1,12 +1,14 @@
-//! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, and how a conversation
-//! names itself in the calls of its agent.
+//! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, how a conversation names
+//! itself in the calls of its agent, and how the file that Claude Code keeps of it is read.
 
 mod orca;
+mod transcript;
 
 use std::error::Error;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use flow_api::ConversationPart;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use uuid::Uuid;
@@ -123,6 +125,21 @@ pub trait Runner: Clone + Send + Sync + 'static {
     /// When the agent may still run.
     fn stop(&self, session: &Self::Session)
     -> impl Future<Output = Result<(), RunnerError>> + Send;
+
+    /// The conversation that the program of an agent in `worktree` keeps under `id`, from the place `from`: 0, or the
+    /// `next` of a part that it gave. It can be read once the agent has ended too, and the engine follows it as it
+    /// grows by reading it again from there. A conversation that the program has not written yet is an empty part.
+    ///
+    /// # Errors
+    ///
+    /// A [`RunnerError::Refused`] when `from` is no place of the conversation: it is read again from 0. Another one
+    /// when it cannot be read.
+    fn read(
+        &self,
+        worktree: &Path,
+        id: Uuid,
+        from: u64,
+    ) -> impl Future<Output = Result<ConversationPart, RunnerError>> + Send;
 }
 
 /// An agent to start.

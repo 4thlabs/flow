@@ -4,12 +4,13 @@ use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use flow_api::{CONVERSATION, RUN};
+use flow_api::{CONVERSATION, ConversationPart, RUN};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::timeout;
+use uuid::Uuid;
 
-use super::{Runner, RunnerError, Start, encode_conversation};
+use super::{Runner, RunnerError, Start, encode_conversation, transcript};
 use crate::git::{self, GitError};
 use crate::orca::{Program, TIMEOUT, find, flag, is_gone, text, value, yes};
 use crate::workflow::{Agent, Cli};
@@ -364,6 +365,15 @@ impl Runner for Orca {
                 .then_some(())
                 .ok_or_else(|| RunnerError::NoAnswer("the agent has not ended".to_owned())),
         }
+    }
+
+    async fn read(
+        &self,
+        worktree: &Path,
+        id: Uuid,
+        from: u64,
+    ) -> Result<ConversationPart, RunnerError> {
+        transcript::read(worktree, id, from).await
     }
 }
 
