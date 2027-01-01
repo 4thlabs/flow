@@ -1,7 +1,8 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, the places they take,
-//! what a card says a run does, and for how long.
+//! what a card says a run does, and for how long, its tone, the task asked that the map lights, and whether a workflow
+//! can show a run.
 
-use flow_api::{Run, Status};
+use flow_api::{Colour, Run, Status, Theme, WorkflowDetail};
 use jiff::Timestamp;
 
 /// The three groups of runs, in the order they show.
@@ -99,10 +100,44 @@ pub(crate) fn age(since: &str, now_ms: f64) -> Option<String> {
     })
 }
 
+/// The colour of the theme that tells what a run that does `status` is at: `working` while it works, `attention` while
+/// it waits for the user, and `quiet` otherwise.
+pub(crate) fn tone(status: &Status) -> fn(&Theme) -> Colour {
+    match (status, Group::of(status)) {
+        (Status::Working, _) => |theme| theme.working,
+        (_, Group::Waits) => |theme| theme.attention,
+        _ => |theme| theme.quiet,
+    }
+}
+
+/// The task that the agent of `run` asked, while the task asked works: none while the run does anything else.
+pub(crate) fn lit(run: &Run) -> Option<&str> {
+    run.asked
+        .as_deref()
+        .filter(|_| run.status == Status::Working)
+}
+
+/// Whether the map of `workflow` can show `run`: the state of the run is one of its states, and the task that it
+/// asked, if any, is one that the task of that state may ask. Else the workflow is older than its file.
+pub(crate) fn shows(workflow: &WorkflowDetail, run: &Run) -> bool {
+    let Some(state) = workflow.states.iter().find(|state| state.name == run.state) else {
+        return false;
+    };
+    let Some(asked) = &run.asked else {
+        return true;
+    };
+
+    workflow
+        .tasks
+        .iter()
+        .find(|task| Some(&task.name) == state.task.as_ref())
+        .is_some_and(|task| task.asks.iter().any(|ask| ask.task == *asked))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{run, runs};
+    use crate::scene::{run, runs, workflow};
 
     #[test]
     fn a_run_is_in_the_group_of_its_status() {
@@ -211,5 +246,57 @@ mod tests {
         for since in ["", "yesterday", "2026-12-23"] {
             assert_eq!(age(since, 0.0), None, "{since}");
         }
+    }
+
+    #[test]
+    fn a_run_takes_the_tone_of_what_it_does() {
+        let theme = Theme::default();
+        let tones: Vec<_> = runs().iter().map(|run| tone(&run.status)(&theme)).collect();
+
+        assert_eq!(
+            tones,
+            [
+                theme.quiet,
+                theme.working,
+                theme.attention,
+                theme.quiet,
+                theme.attention,
+                theme.quiet,
+            ]
+        );
+    }
+
+    #[test]
+    fn the_task_asked_is_lit_only_while_the_run_works() {
+        let asked = |status| Run {
+            asked: Some("advise".to_owned()),
+            ..run("flow-2", "#2", status)
+        };
+
+        assert_eq!(lit(&asked(Status::Working)), Some("advise"));
+        assert_eq!(lit(&asked(Status::Asking)), None);
+        assert_eq!(lit(&run("flow-2", "#2", Status::Working)), None);
+    }
+
+    /// The made-up run `flow-2` at `state`, having asked `asked`.
+    fn at(state: &str, asked: Option<&str>) -> Run {
+        Run {
+            state: state.to_owned(),
+            asked: asked.map(str::to_owned),
+            ..run("flow-2", "#2", Status::Working)
+        }
+    }
+
+    #[test]
+    fn a_workflow_shows_a_run_at_one_of_its_states() {
+        assert!(shows(&workflow(), &at("check", None)));
+        assert!(!shows(&workflow(), &at("gone", None)));
+    }
+
+    #[test]
+    fn a_workflow_shows_a_run_that_asked_a_task_that_its_state_may_ask() {
+        assert!(shows(&workflow(), &at("write", Some("search"))));
+        assert!(!shows(&workflow(), &at("write", Some("gone"))));
+        assert!(!shows(&workflow(), &at("check", Some("search"))));
     }
 }

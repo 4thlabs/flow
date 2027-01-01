@@ -4077,6 +4077,63 @@ async fn the_agent_that_asked_does_not_report_for_the_task_asked() {
     assert_eq!((run.state(), run.status()), ("Write", &Status::Working));
 }
 
+/// The task asked that the user sees of `run`.
+fn asked(run: &Run<Stage>) -> Option<String> {
+    run.detail("flow-1").run.asked
+}
+
+/// The run says the task asked while it is the task under way, once the run has acted on the report that asks, and no
+/// more once it has answered, the user sent the run to a state, or stopped it.
+#[tokio::test]
+async fn a_run_says_the_task_asked_until_its_answer() {
+    let (place, stage) = (team(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    assert_eq!(asked(&run), None);
+
+    // Until the run acts on the report, the agent of the state has the run.
+    let report = place.report("write", Outcome::NeedsAnswer, asks("advise"));
+    let writer = conversation(&run);
+
+    run.report(&writer, report)
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(asked(&run), None);
+    assert!(run.turns().end(&writer), "{writer} has reported");
+    sendable(run.advance())
+        .await
+        .unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(asked(&run).as_deref(), Some("advise"));
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(asked(&run), None);
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("read"),
+    )
+    .await;
+    assert_eq!(asked(&run).as_deref(), Some("read"));
+    run.restart_at("Write", "").await.expect("it goes on");
+    assert_eq!(asked(&run), None);
+
+    // A stop writes no report: the question stays the last one of the journal.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    assert_eq!(asked(&run).as_deref(), Some("advise"));
+    run.stop().await.expect("it stops");
+    assert_eq!(run.status(), &Status::Stopped);
+    assert_eq!(asked(&run), None);
+}
+
 #[tokio::test]
 async fn the_task_asked_asks_the_maintainer_and_has_the_run_after_a_stop() {
     let (place, stage) = (team(), Stage::default());

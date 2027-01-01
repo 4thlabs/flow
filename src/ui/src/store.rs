@@ -1,7 +1,7 @@
 //! The state of the UI that flow gives, and the run open in it. Its signal stays private: the views read and change it
 //! through these functions, which track it where they are read. A global is per surface, so each test has its own.
 
-use flow_api::{Parallel, Run};
+use flow_api::{Parallel, Run, WorkflowDetail};
 use nsh_core::prelude::*;
 
 /// Where the stream of the runs is. The UI's own: flow does not send it.
@@ -16,10 +16,12 @@ pub(crate) enum Feed {
     Lost(String),
 }
 
-/// The runs as flow gives them, its places, where their stream is, and the name of the run open.
+/// The runs as flow gives them, the workflows they follow, its places, where their stream is, and the name of the run
+/// open.
 #[derive(Debug, Clone, Default)]
 struct Store {
     runs: Vec<Run>,
+    workflows: Vec<WorkflowDetail>,
     parallel: Option<Parallel>,
     feed: Feed,
     opened: Option<String>,
@@ -32,6 +34,17 @@ fn store() -> Signal<Store> {
 /// The runs, in the order flow gives them.
 pub(crate) fn runs() -> Vec<Run> {
     store().with(|store| store.runs.clone())
+}
+
+/// The workflow named `name`, or none while flow has not given it.
+pub(crate) fn workflow(name: &str) -> Option<WorkflowDetail> {
+    store().with(|store| {
+        store
+            .workflows
+            .iter()
+            .find(|workflow| workflow.name == name)
+            .cloned()
+    })
 }
 
 /// The places of flow, or none while it has not said them.
@@ -78,6 +91,20 @@ pub(crate) fn set_run(name: &str, run: Option<Run>) {
             }
             (Err(at), Some(run)) => store.runs.insert(at, run),
             (Err(_), None) => {}
+        }
+    });
+}
+
+/// Sets a workflow as flow gives it: it replaces the one of its name, or is added.
+pub(crate) fn set_workflow(workflow: WorkflowDetail) {
+    store().update(|store| {
+        match store
+            .workflows
+            .iter_mut()
+            .find(|known| known.name == workflow.name)
+        {
+            Some(known) => *known = workflow,
+            None => store.workflows.push(workflow),
         }
     });
 }

@@ -186,86 +186,11 @@ pub fn lay_out(
     };
     let sizes = sizes(&measured, &ports_on);
     let lefts = lefts(&pairs, &faces, &place, &main, &order, &sizes, &stops);
-    let extents: Vec<(f32, f32)> = pairs
-        .iter()
-        .map(|pair| {
-            let ends = [pair.from, pair.to];
-            let left = ends.map(|state| lefts[state]);
-            let right = ends.map(|state| lefts[state] + sizes[state].width);
-
-            (left[0].min(left[1]), right[0].max(right[1]))
-        })
-        .collect();
-    let reach: Vec<(f32, f32)> = (0..count)
-        .map(|state| stops[state].reach(sizes[state].height))
-        .collect();
-    let block = |state: usize| {
-        (
-            lefts[state] - stops[state].extra(),
-            lefts[state] + sizes[state].width,
-        )
-    };
-
-    // The main row is centred on y 0 until the end, its faces half its height from it.
-    let half = main
-        .iter()
-        .map(|&state| sizes[state].height)
-        .fold(0.0, f32::max)
-        / 2.0;
-    let mut skyline = Skyline(
-        main.iter()
-            .flat_map(|&state| {
-                [
-                    (Side::Above, block(state), -half - reach[state].0),
-                    (Side::Below, block(state), reach[state].1 - half),
-                ]
-            })
-            .collect(),
-    );
-    let distances = distances(&place, &pairs, &sides, &extents, &mut skyline);
-
-    // Each station off the main line, with its stops, goes past every lane and every box of its side over its block.
-    let centres_y: Vec<f32> = (0..count)
-        .map(|state| {
-            let side = place[state].side();
-            let depth = LANE + skyline.over(side, block(state));
-
-            match side {
-                Side::Main => 0.0,
-                Side::Above => -half - depth - reach[state].1,
-                Side::Below => half + depth - reach[state].0,
-            }
-        })
-        .collect();
-    let lanes_y: Vec<f32> = sides
-        .iter()
-        .zip(&distances)
-        .map(|(side, &distance)| match side {
-            Side::Main => 0.0,
-            Side::Above => -half - distance,
-            Side::Below => half + distance,
-        })
-        .collect();
-    let top = (0..count)
-        .map(|state| centres_y[state] + reach[state].0)
-        .chain(lanes_y.iter().copied())
-        .fold(f32::INFINITY, f32::min);
-    let bottom = (0..count)
-        .map(|state| centres_y[state] + reach[state].1)
-        .chain(lanes_y.iter().copied())
-        .fold(f32::NEG_INFINITY, f32::max);
-    let middle = MARGIN - top;
-
-    let rects: Vec<Rect> = (0..count)
-        .map(|state| Rect {
-            top_left: Point {
-                x: lefts[state],
-                y: middle + centres_y[state] - sizes[state].height / 2.0,
-            },
-            size: sizes[state],
-        })
-        .collect();
-    let lane_ys: Vec<f32> = lanes_y.iter().map(|y| middle + y).collect();
+    let Rows {
+        rects,
+        lane_ys,
+        height,
+    } = rows(&place, &main, &pairs, &sides, &sizes, &lefts, &stops);
     let mut ports = ports(&pairs, &faces, &rects, &lane_ys, &stops);
 
     untangle(&mut ports, &pairs, &sides, &faces, &rects, &lane_ys);
@@ -313,7 +238,7 @@ pub fn lay_out(
     Ok(Map {
         size: Size {
             width: rects.iter().map(Rect::right).fold(0.0, f32::max) + MARGIN,
-            height: middle + bottom + MARGIN,
+            height,
         },
         radius: RADIUS,
         stations: workflow
@@ -329,6 +254,117 @@ pub fn lay_out(
         stops: placed_stops,
         words,
     })
+}
+
+/// Where the stations and the lanes of a map go up and down, and how high the map is.
+#[derive(Debug)]
+struct Rows {
+    /// The box of each station.
+    rects: Vec<Rect>,
+    /// The y of the lane of each line, or of the main line for a piece of it.
+    lane_ys: Vec<f32>,
+    /// The height of the map.
+    height: f32,
+}
+
+/// The rows of a map whose stations have these `sizes` and `lefts`: the main row, then the lanes of each side from
+/// the main line outward, then each station off it beyond the lanes and the boxes of its side over its block.
+fn rows(
+    place: &[Place],
+    main: &[usize],
+    pairs: &[Pair],
+    sides: &[Side],
+    sizes: &[Size],
+    lefts: &[f32],
+    stops: &[Stops],
+) -> Rows {
+    let count = place.len();
+    let extents: Vec<(f32, f32)> = pairs
+        .iter()
+        .map(|pair| {
+            let ends = [pair.from, pair.to];
+            let left = ends.map(|state| lefts[state]);
+            let right = ends.map(|state| lefts[state] + sizes[state].width);
+
+            (left[0].min(left[1]), right[0].max(right[1]))
+        })
+        .collect();
+    let reach: Vec<(f32, f32)> = (0..count)
+        .map(|state| stops[state].reach(sizes[state].height))
+        .collect();
+    let block = |state: usize| {
+        (
+            lefts[state] - stops[state].extra(),
+            lefts[state] + sizes[state].width,
+        )
+    };
+
+    // The main row is centred on y 0 until the end, its faces half its height from it.
+    let half = main
+        .iter()
+        .map(|&state| sizes[state].height)
+        .fold(0.0, f32::max)
+        / 2.0;
+    let mut skyline = Skyline(
+        main.iter()
+            .flat_map(|&state| {
+                [
+                    (Side::Above, block(state), -half - reach[state].0),
+                    (Side::Below, block(state), reach[state].1 - half),
+                ]
+            })
+            .collect(),
+    );
+    let distances = distances(place, pairs, sides, &extents, &mut skyline);
+
+    // Each station off the main line, with its stops, goes past every lane and every box of its side over its block.
+    let centres_y: Vec<f32> = (0..count)
+        .map(|state| {
+            let side = place[state].side();
+            let depth = LANE + skyline.over(side, block(state));
+
+            match side {
+                Side::Main => 0.0,
+                Side::Above => -half - depth - reach[state].1,
+                Side::Below => half + depth - reach[state].0,
+            }
+        })
+        .collect();
+    let lanes_y: Vec<f32> = sides
+        .iter()
+        .zip(&distances)
+        .map(|(side, &distance)| match side {
+            Side::Main => 0.0,
+            Side::Above => -half - distance,
+            Side::Below => half + distance,
+        })
+        .collect();
+    let top = (0..count)
+        .map(|state| centres_y[state] + reach[state].0)
+        .chain(lanes_y.iter().copied())
+        .fold(f32::INFINITY, f32::min);
+    let bottom = (0..count)
+        .map(|state| centres_y[state] + reach[state].1)
+        .chain(lanes_y.iter().copied())
+        .fold(f32::NEG_INFINITY, f32::max);
+    let middle = MARGIN - top;
+
+    let rects: Vec<Rect> = (0..count)
+        .map(|state| Rect {
+            top_left: Point {
+                x: lefts[state],
+                y: middle + centres_y[state] - sizes[state].height / 2.0,
+            },
+            size: sizes[state],
+        })
+        .collect();
+    let lane_ys: Vec<f32> = lanes_y.iter().map(|y| middle + y).collect();
+
+    Rows {
+        rects,
+        lane_ys,
+        height: middle + bottom + MARGIN,
+    }
 }
 
 /// What a detail gives the layout, once checked.

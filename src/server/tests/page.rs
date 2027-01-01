@@ -4,7 +4,7 @@
 use std::fs;
 use std::time::Duration;
 
-use flow_api::{ApiClient, Colour, Runs as _};
+use flow_api::{ApiClient, Colour, NewRun, Runs as _};
 use nsh_engine::{EngineConfig, Root};
 use nsh_testing::Headless;
 use tokio::runtime::Runtime;
@@ -156,6 +156,87 @@ fn a_change_of_flow_shows_live() -> Result<(), String> {
         !screen.texts().contains(&"flow-12")
     })?;
     page.wait_for("label:flow-11, In the queue")
+}
+
+#[test]
+fn an_open_run_shows_the_map_of_its_workflow() -> Result<(), String> {
+    let served = Served::start();
+
+    served.queue(12);
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("label:flow-12, In the queue")?;
+
+    for state in ["Write", "Read", "End"] {
+        page.wait_for(&format!("id:map >> text:/^{state}$/"))?;
+    }
+
+    Ok(())
+}
+
+#[test]
+fn the_map_reads_the_file_of_its_workflow_again_once_it_cannot_show_a_run() -> Result<(), String> {
+    let served = Served::start_with(|place| {
+        for worktree in ["thirteen", "fourteen"] {
+            fs::create_dir(place.path(worktree)).expect("a folder");
+            place.repository(worktree);
+        }
+    });
+    // A run in a worktree of its own, as flow takes one run in each.
+    let queue_in = |n: u32, worktree: &str| {
+        let run = NewRun {
+            worktree: Some(served.place.path(worktree).display().to_string()),
+            ..served.place.new_run(n)
+        };
+
+        served
+            .runtime
+            .block_on(async { served.ui.runs().start(run).await })
+            .map_err(|error| error.to_string())
+    };
+
+    served.queue(12);
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("label:flow-12, In the queue")?;
+    page.wait_for("id:map >> text:/^Read$/")?;
+
+    // A run put in the queue reads the file as it is now; the map still has the workflow as it was.
+    let file = served.place.path("workflows/small/workflow.toml");
+    let text = fs::read_to_string(&file).map_err(|error| error.to_string())?;
+
+    fs::write(&file, text.replace("Read", "Check")).map_err(|error| error.to_string())?;
+    queue_in(13, "thirteen")?;
+    queue_in(14, "fourteen")?;
+
+    // The stream is read in order: once flow-14 shows, the change of flow-13, which starts at a state that the map
+    // has, is read, and read no workflow.
+    page.wait_for("label:flow-14, In the queue")?;
+    assert!(page.shows("Read"), "the workflow was read again");
+    assert!(!page.shows("Check"), "the workflow was read again");
+
+    let run = served
+        .runtime
+        .block_on(async {
+            served
+                .ui
+                .runs()
+                .restart("flow-13".to_owned(), Some("Check".to_owned()), None)
+                .await
+        })
+        .map_err(|error| error.to_string())?;
+
+    assert_eq!(run.state, "Check");
+    page.wait_for("id:map >> text:/^Check$/")?;
+
+    assert!(!page.shows("Read"));
+    Ok(())
 }
 
 #[test]

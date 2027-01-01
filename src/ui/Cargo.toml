@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 # The runs that the frame shows, the theme it is drawn with, and the client of the contract that reads them.
 flow-api = { path = "../api", default-features = false, features = ["client"] }
+# The layout of a workflow as a metro map, which the map draws.
+flow-map = { path = "../map", default-features = false }
 # The stream of the changes, read one at a time.
 futures-util = { version = "0.3", default-features = false }
 # Since when a run is in its status, or at the task of its state, which its card counts from.

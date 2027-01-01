@@ -1,10 +1,10 @@
 //! The shell on made-up runs, on nsh's headless engine.
 
-use flow_api::{Colour, Parallel, Status, Theme};
+use flow_api::{Parallel, Status, Theme};
 use nsh_core::prelude::*;
 use nsh_testing::{Headless, WAIT};
 
-use crate::scene::{SceneProps, run, runs, start};
+use crate::scene::{SceneProps, packed, run, runs, start};
 use crate::store::Feed;
 
 /// The texts on the screen that are one of `among`, in the order they show.
@@ -154,13 +154,6 @@ fn a_run_that_waits_has_an_edge_in_attention_and_the_open_one_in_text() -> Resul
         (Some(packed(theme.selected)), packed(theme.text))
     );
     Ok(())
-}
-
-/// A colour as the screen gives it, `0xRRGGBBAA`.
-fn packed(colour: Colour) -> u32 {
-    let [red, green, blue] = colour.rgb();
-
-    u32::from_be_bytes([red, green, blue, u8::MAX])
 }
 
 #[test]

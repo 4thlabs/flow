@@ -1047,6 +1047,7 @@ name = "flow-ui"
 version = "0.1.0"
 dependencies = [
  "flow-api",
+ "flow-map",
  "futures-util",
  "jiff",
  "log",
