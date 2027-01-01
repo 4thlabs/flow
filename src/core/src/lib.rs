@@ -2,6 +2,7 @@
 
 pub mod channel;
 mod check;
+pub mod conversation;
 mod git;
 pub mod journal;
 mod news;
@@ -17,6 +18,7 @@ pub mod workflow;
 
 pub use channel::Channel;
 pub use check::{CheckError, Checked, Refused, check};
+pub use conversation::Following;
 pub use journal::Journal;
 pub use news::News;
 pub use problems::{Problem, Problems};

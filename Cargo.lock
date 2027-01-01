@@ -980,6 +980,7 @@ dependencies = [
  "flow-api",
  "flow-test",
  "jiff",
+ "quoll",
  "serde",
  "serde_json",
  "tempfile",

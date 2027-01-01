@@ -1,0 +1,328 @@
+//! The conversation of an agent as flow serves it, whatever runner gives it: made safe, with the words of the user
+//! told from flow's own, and followed as it grows.
+
+use std::io::Write as _;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use flow_api::{By, ConversationEntry, ConversationEvent, ConversationPart, EditedFile, Piece};
+use quoll::log::Scrubbed;
+use uuid::Uuid;
+
+use crate::journal::{Journal, MAINTAINER, What};
+use crate::run::{RunError, blocking, lock};
+use crate::runner::Runner;
+
+/// The longest text of an entry, in bytes.
+pub const TEXT: usize = 16 * 1024;
+
+/// The longest patch of an edit, in bytes.
+pub const PATCH: usize = 64 * 1024;
+
+/// The time between two reads of a conversation that is followed, once it has given what it holds.
+pub const AGAIN: Duration = Duration::from_millis(250);
+
+/// `part`, safe to serve. Each of its texts goes through the scrubber, which takes its secrets out, then is cut past
+/// [`TEXT`], at a character: the scrubber reads a secret whole, and a cut could leave a part of it that it would not
+/// see. A patch is left out past [`PATCH`] instead, as a part of a patch is not one. Words whose text, trimmed, is one
+/// of `words`, the user's, are theirs.
+pub(crate) fn safe(part: ConversationPart, words: &[String]) -> ConversationPart {
+    let entries = part.entries.into_iter().map(|entry| ConversationEntry {
+        what: safe_event(entry.what, words),
+        ..entry
+    });
+
+    ConversationPart {
+        entries: entries.collect(),
+        ..part
+    }
+}
+
+fn safe_event(event: ConversationEvent, words: &[String]) -> ConversationEvent {
+    match event {
+        ConversationEvent::Text { text } => ConversationEvent::Text { text: cut(text) },
+        ConversationEvent::Tool { id, name, input } => ConversationEvent::Tool {
+            id,
+            name,
+            input: cut(input),
+        },
+        ConversationEvent::Result { tool, text, error } => ConversationEvent::Result {
+            tool,
+            text: cut(text),
+            error,
+        },
+        ConversationEvent::Edit { tool, file } => ConversationEvent::Edit {
+            tool,
+            file: safe_file(file),
+        },
+        ConversationEvent::Words { text, by } => {
+            let is_users = words.iter().any(|words| *words == text.text.trim());
+
+            ConversationEvent::Words {
+                text: cut(text),
+                by: match is_users {
+                    true => By::User,
+                    false => by,
+                },
+            }
+        }
+        ConversationEvent::End => ConversationEvent::End,
+    }
+}
+
+fn safe_file(file: EditedFile) -> EditedFile {
+    let patch = file.patch.map(|patch| scrubbed(&patch));
+
+    EditedFile {
+        path: cut(Piece {
+            text: file.path,
+            left_out: 0,
+        })
+        .text,
+        patch: patch.filter(|patch| patch.len() <= PATCH),
+        ..file
+    }
+}
+
+/// `piece` scrubbed, then cut past [`TEXT`] at a character, with what the runner cut already.
+fn cut(piece: Piece) -> Piece {
+    let mut text = scrubbed(&piece.text);
+    let end = text.floor_char_boundary(TEXT);
+    let left_out = (text.len() - end) as u64;
+
+    text.truncate(end);
+
+    Piece {
+        text,
+        left_out: piece.left_out + left_out,
+    }
+}
+
+/// `text` with its secrets masked, as `quoll`'s scrubber masks those of a log.
+fn scrubbed(text: &str) -> String {
+    let mut scrubbed = Scrubbed::new(Vec::new());
+
+    scrubbed
+        .write_all(text.as_bytes())
+        .expect("a write to a vector takes every byte");
+
+    match String::from_utf8(scrubbed.into_inner()) {
+        Ok(text) => text,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    }
+}
+
+/// The part of the conversation `id` of an agent in `worktree` from `from`, as `runner` reads it, safe to serve, with
+/// the words of the user in `journal` told from flow's own.
+///
+/// # Errors
+///
+/// When the runner cannot read it.
+async fn part<R: Runner>(
+    runner: &R,
+    worktree: &Path,
+    id: Uuid,
+    journal: Arc<Mutex<Journal>>,
+    from: u64,
+) -> Result<ConversationPart, RunError> {
+    let part = runner.read(worktree, id, from).await;
+    let part = part.map_err(RunError::Runner)?;
+    let has_words = part
+        .entries
+        .iter()
+        .any(|entry| matches!(entry.what, ConversationEvent::Words { .. }));
+    let words = match has_words {
+        true => users_words(journal).await,
+        false => Vec::new(),
+    };
+
+    Ok(safe(part, &words))
+}
+
+/// The words of the user in `journal`, trimmed: their messages, their answers, and what they said with a restart.
+async fn users_words(journal: Arc<Mutex<Journal>>) -> Vec<String> {
+    let words = blocking(move || {
+        let journal = lock(&journal);
+        let entries = journal.entries().iter();
+        let by_user = entries.filter(|entry| entry.from == MAINTAINER);
+        let words = by_user.filter_map(|entry| match &entry.what {
+            What::Message { words, .. }
+            | What::Answer { words, .. }
+            | What::Restart { words, .. } => Some(words.trim().to_owned()),
+            What::Report { .. } | What::Lost { .. } => None,
+        });
+
+        Ok(words.filter(|words| !words.is_empty()).collect())
+    });
+
+    words
+        .await
+        .expect("a read of the journal does not panic, and the runtime runs while it is awaited")
+}
+
+/// The conversation `id` of a run, followed from a place: each part that [`Following::next`] gives goes on from the
+/// one before it, with no entry missed nor given twice.
+///
+/// It does nothing between two calls of [`Following::next`]: no task, no timer. With nobody reading, flow does no work
+/// for it.
+#[derive(Debug)]
+pub struct Following<R> {
+    runner: R,
+    worktree: PathBuf,
+    id: Uuid,
+    journal: Arc<Mutex<Journal>>,
+    /// Where the next part begins.
+    from: u64,
+    /// Whether the conversation gave all that it holds: the next read waits for [`AGAIN`] first.
+    is_read: bool,
+    /// Whether a read failed: the following is over.
+    is_over: bool,
+}
+
+impl<R: Runner> Following<R> {
+    pub(crate) fn new(
+        runner: R,
+        worktree: PathBuf,
+        id: Uuid,
+        journal: Arc<Mutex<Journal>>,
+        from: u64,
+    ) -> Self {
+        Self {
+            runner,
+            worktree,
+            id,
+            journal,
+            from,
+            is_read: false,
+            is_over: false,
+        }
+    }
+
+    /// The part from where it is, safe to serve, with no wait: it may hold no entry. It does not move on.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot read the conversation.
+    pub(crate) async fn read(&self) -> Result<ConversationPart, RunError> {
+        let journal = Arc::clone(&self.journal);
+
+        part(&self.runner, &self.worktree, self.id, journal, self.from).await
+    }
+
+    /// The next part that holds entries, safe to serve: at once while the conversation holds more than one part gave,
+    /// then once it grows, which it sees by reading it again every [`AGAIN`]. A part with no entry, such as one of lines
+    /// that the runner leaves out, is not given, but the next one goes on after it. `None` after an error, which ends
+    /// the following. It can be dropped at any time, and misses nothing: the next one goes on from the `next` of the
+    /// last part it gave.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot read the conversation: the following is then over.
+    pub async fn next(&mut self) -> Option<Result<ConversationPart, RunError>> {
+        while !self.is_over {
+            if self.is_read {
+                tokio::time::sleep(AGAIN).await;
+            }
+
+            let read = self.read().await;
+            let Ok(part) = read else {
+                self.is_over = true;
+
+                return Some(read);
+            };
+
+            // Only once nothing else is awaited: a call dropped before it gives the part again.
+            self.from = part.next;
+            self.is_read = !part.more;
+
+            if !part.entries.is_empty() {
+                return Some(Ok(part));
+            }
+        }
+
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use flow_api::Edited;
+
+    use super::*;
+
+    fn entry(what: ConversationEvent) -> ConversationPart {
+        ConversationPart {
+            entries: vec![ConversationEntry {
+                place: 0,
+                at: None,
+                what,
+            }],
+            next: 1,
+            more: false,
+        }
+    }
+
+    fn safe_one(what: ConversationEvent, words: &[String]) -> ConversationEvent {
+        let mut part = safe(entry(what), words);
+
+        part.entries.remove(0).what
+    }
+
+    #[test]
+    fn a_text_is_cut_with_what_the_runner_cut() {
+        let text = Piece {
+            text: "a".repeat(TEXT + 10),
+            left_out: 5,
+        };
+        let ConversationEvent::Text { text } = safe_one(ConversationEvent::Text { text }, &[])
+        else {
+            panic!("a text");
+        };
+
+        assert_eq!((text.text.len(), text.left_out), (TEXT, 15));
+    }
+
+    #[test]
+    fn a_patch_past_its_bound_is_left_out_and_a_secret_in_it_masked() {
+        let edit = |patch: String| ConversationEvent::Edit {
+            tool: "t".to_owned(),
+            file: EditedFile {
+                path: "a.env".to_owned(),
+                change: Edited::Changed,
+                added: 1,
+                removed: 0,
+                patch: Some(patch),
+            },
+        };
+        let patch = |what| match what {
+            ConversationEvent::Edit { file, .. } => file.patch,
+            what => panic!("{what:?}"),
+        };
+
+        assert_eq!(
+            patch(safe_one(edit("+password=hunter2\n".to_owned()), &[])).as_deref(),
+            Some("+password=REDACTED\n")
+        );
+        assert_eq!(patch(safe_one(edit("+a\n".repeat(PATCH)), &[])), None);
+    }
+
+    #[test]
+    fn only_the_words_of_the_user_are_theirs() {
+        let words = |text: &str| ConversationEvent::Words {
+            text: Piece {
+                text: text.to_owned(),
+                left_out: 0,
+            },
+            by: By::Flow,
+        };
+        let by = |what| match what {
+            ConversationEvent::Words { by, .. } => by,
+            what => panic!("{what:?}"),
+        };
+        let users = ["Look at x.".to_owned()];
+
+        assert_eq!(by(safe_one(words("\nLook at x. "), &users)), By::User);
+        assert_eq!(by(safe_one(words("Look at x. Then y."), &users)), By::Flow);
+    }
+}

@@ -7,16 +7,21 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-use flow_api::{Change, Entry, Parallel, RunDetail, WorkflowDetail, WorkflowSummary};
+use flow_api::{
+    Change, Conversation, ConversationPart, Entry, Parallel, RunDetail, WorkflowDetail,
+    WorkflowSummary,
+};
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, broadcast, watch};
+use uuid::Uuid;
 
+use crate::conversation::Following;
 use crate::journal::{self, Journal};
 use crate::news::News;
 use crate::run::{
-    JOURNAL, KEPT, Opening, Run, RunError, Status, absolute, blocking, clean_unread, in_file, lock,
-    new_folder_but, replace, was_over,
+    JOURNAL, KEPT, Opening, Run, RunError, Status, Talks, absolute, blocking, clean_unread,
+    in_file, lock, new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
 use crate::turns::{Turn, Turns};
@@ -63,14 +68,21 @@ struct Apart {
     journal: Arc<Mutex<Journal>>,
     /// Its view, which the run keeps as it is.
     view: Arc<Mutex<RunDetail>>,
+    /// Its conversations, which the run keeps as they are: a read of one must not wait for the turn of an agent, nor
+    /// keep a start from going on.
+    talks: Arc<Mutex<Talks>>,
 }
 
 impl Apart {
-    fn of<R: Runner>(run: &Run<R>, view: Arc<Mutex<RunDetail>>) -> Self {
+    fn of<R: Runner>(
+        run: &Run<R>,
+        (view, talks): (Arc<Mutex<RunDetail>>, Arc<Mutex<Talks>>),
+    ) -> Self {
         Self {
             turns: run.turns(),
             journal: run.shared_journal(),
             view,
+            talks,
         }
     }
 }
@@ -165,9 +177,10 @@ impl<R: Runner> Runs<R> {
         for (name, mut run) in opened {
             let (at_work, told) = (run.at_work(), mark(&run));
 
-            let view = run.tell_changes(runs.changes.clone(), name.clone());
+            let shown = run.tell_changes(runs.changes.clone(), name.clone());
 
-            runs.map_apart().insert(name.clone(), Apart::of(&run, view));
+            runs.map_apart()
+                .insert(name.clone(), Apart::of(&run, shown));
 
             let run = Arc::new(AsyncMutex::new(run));
 
@@ -214,9 +227,10 @@ impl<R: Runner> Runs<R> {
         };
         let (at_work, told) = (run.at_work(), mark(&run));
 
-        let view = run.tell_changes(self.changes.clone(), name.clone());
+        let shown = run.tell_changes(self.changes.clone(), name.clone());
 
-        self.map_apart().insert(name.clone(), Apart::of(&run, view));
+        self.map_apart()
+            .insert(name.clone(), Apart::of(&run, shown));
 
         let shared = Arc::new(AsyncMutex::new(run));
         let held = Arc::clone(&shared).lock_owned().await;
@@ -514,6 +528,69 @@ impl<R: Runner> Runs<R> {
         let journal = Arc::clone(&self.map_apart().get(name)?.journal);
 
         Some(copy(journal).await)
+    }
+
+    /// Each conversation that the run `name` began, in order, `None` when it is not in the list, without the lock of
+    /// the run, as `Apart` says.
+    pub fn conversations(&self, name: &str) -> Option<Vec<Conversation>> {
+        let apart = self.map_apart();
+
+        Some(lock(&apart.get(name)?.talks).conversations.clone())
+    }
+
+    /// A part of the conversation `id` of the run `name`, from `from`, safe to serve. `None` when the run is not in the
+    /// list.
+    ///
+    /// # Errors
+    ///
+    /// When the run began no conversation `id`, or the runner cannot read it.
+    pub async fn conversation(
+        &self,
+        name: &str,
+        id: &str,
+        from: u64,
+    ) -> Option<Result<ConversationPart, RunError>> {
+        let following = match self.follow(name, id, from)? {
+            Ok(following) => following,
+            Err(error) => return Some(Err(error)),
+        };
+
+        Some(following.read().await)
+    }
+
+    /// The conversation `id` of the run `name`, followed from `from`. `None` when the run is not in the list. The
+    /// runner is never asked for a conversation that the run did not begin.
+    ///
+    /// # Errors
+    ///
+    /// When the run began no conversation `id`, or has no worktree.
+    pub fn follow(
+        &self,
+        name: &str,
+        id: &str,
+        from: u64,
+    ) -> Option<Result<Following<R>, RunError>> {
+        let apart = self.map_apart();
+        let apart = apart.get(name)?;
+        let talks = lock(&apart.talks);
+        let began = talks.conversations.iter().find(|began| began.id == id);
+        let Some(id) = began.and_then(|began| began.id.parse::<Uuid>().ok()) else {
+            return Some(Err(RunError::NoConversation(id.to_owned())));
+        };
+
+        let Some(worktree) = talks.worktree.clone() else {
+            return Some(Err(RunError::NotNow("the run has no worktree".to_owned())));
+        };
+
+        let journal = Arc::clone(&apart.journal);
+
+        Some(Ok(Following::new(
+            self.runner.clone(),
+            worktree,
+            id,
+            journal,
+            from,
+        )))
     }
 
     /// The journal of the cleaned run `name`, `None` when there is none.

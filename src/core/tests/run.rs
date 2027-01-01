@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use flow_api::{
-    By, Change, ConversationEntry, ConversationEvent, ConversationPart, Outcome, Piece, Point,
-    Report, Said,
+    By, Change, ConversationEntry, ConversationEvent, ConversationPart, Edited, EditedFile,
+    Outcome, Piece, Point, Report, Said,
 };
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
@@ -4775,4 +4775,254 @@ async fn a_run_paused_with_an_answer_to_give_stays_paused_after_a_stop() {
     run.restart().await.expect("it restarts");
     assert_eq!(stage.calls().last().expect("a send"), ADVICE);
     assert_eq!(run.status(), &Status::Working);
+}
+
+fn piece(text: &str) -> Piece {
+    Piece {
+        text: text.to_owned(),
+        left_out: 0,
+    }
+}
+
+/// A conversation with a text, a tool, its result and the change of a file, then the end of the turn.
+fn work() -> Vec<ConversationEvent> {
+    let file = EditedFile {
+        path: "src/a.rs".to_owned(),
+        change: Edited::Changed,
+        added: 1,
+        removed: 1,
+        patch: Some("diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n-a\n+b\n".to_owned()),
+    };
+
+    vec![
+        ConversationEvent::Text {
+            text: piece("I *look*."),
+        },
+        ConversationEvent::Tool {
+            id: "t-1".to_owned(),
+            name: "Edit".to_owned(),
+            input: piece(r#"{"file_path":"src/a.rs"}"#),
+        },
+        ConversationEvent::Result {
+            tool: "t-1".to_owned(),
+            text: piece("done"),
+            error: false,
+        },
+        ConversationEvent::Edit {
+            tool: "t-1".to_owned(),
+            file,
+        },
+        ConversationEvent::End,
+    ]
+}
+
+/// The entries of `parts`, as `(place, what)`.
+fn entries_of(parts: &[ConversationPart]) -> Vec<(u64, ConversationEvent)> {
+    let entries = parts.iter().flat_map(|part| &part.entries);
+
+    entries
+        .map(|entry| (entry.place, entry.what.clone()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_conversation_is_followed_again_from_where_it_was_cut() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0;
+    let list = runs.conversations(&name).expect("the run");
+
+    assert_eq!(list.len(), 1);
+    assert_eq!(
+        (list[0].id.clone(), list[0].agent.as_str(), list[0].live),
+        (id.to_string(), "writer", true)
+    );
+    assert!(list[0].began.is_some());
+
+    // From now on the reads every 250 ms pass with no wait.
+    tokio::time::pause();
+    stage.say(id, work());
+
+    let follow = |from| {
+        let following = runs.follow(&name, &id.to_string(), from).expect("the run");
+
+        following.expect("its conversation")
+    };
+    let mut following = follow(0);
+    let first = following.next().await.expect("a part").expect("it reads");
+
+    // The stream is cut, and followed again from the last place it gave.
+    drop(following);
+
+    let mut following = follow(first.next);
+    let second = following.next().await.expect("a part").expect("it reads");
+    let mut whole = vec![(0, words("Write #12 on issue-12."))];
+
+    whole.extend((1..).zip(work()));
+    assert!(first.more);
+    assert_eq!(entries_of(&[first, second.clone()]), whole);
+
+    // Nothing more is there: the following waits.
+    let waited = tokio::time::timeout(Duration::from_secs(2), following.next()).await;
+
+    assert!(waited.is_err(), "{waited:?}");
+
+    stage.say(id, [ConversationEvent::End]);
+
+    let third = following.next().await.expect("a part").expect("it reads");
+
+    assert_eq!(entries_of(&[third]), [(6, ConversationEvent::End)]);
+}
+
+#[tokio::test]
+async fn the_words_of_the_user_are_in_the_conversation_once_as_theirs() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+
+    runs.run(&name)
+        .await
+        .expect("it is there")
+        .say("  Look at x.  ")
+        .await
+        .expect("it is said");
+
+    let part = runs.conversation(&name, &id, 0).await.expect("the run");
+    let by_user = ConversationEvent::Words {
+        text: piece("  Look at x.  "),
+        by: By::User,
+    };
+
+    assert_eq!(
+        entries_of(&[part.expect("it reads")]),
+        [(0, words("Write #12 on issue-12.")), (1, by_user)]
+    );
+}
+
+#[tokio::test]
+async fn a_conversation_is_served_with_no_secret_and_cut() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0;
+    let secret =
+        "url: https://ana:pw1@h.example/p password=hunter2 Authorization: Bearer abc.def.ghi";
+
+    stage.say(
+        id,
+        [
+            ConversationEvent::Result {
+                tool: "t-1".to_owned(),
+                text: piece(secret),
+                error: false,
+            },
+            ConversationEvent::Text {
+                text: piece(&"é".repeat(10_000)),
+            },
+        ],
+    );
+
+    let part = runs.conversation(&name, &id.to_string(), 1).await;
+    let part = part.expect("the run").expect("it reads");
+    let ConversationEvent::Result { text, .. } = &part.entries[0].what else {
+        panic!("{:?}", part.entries[0]);
+    };
+
+    for shown in ["ana", "pw1", "hunter2", "abc.def.ghi"] {
+        assert!(!text.text.contains(shown), "{}", text.text);
+    }
+
+    assert!(text.text.contains("password=REDACTED"), "{}", text.text);
+    assert!(text.text.contains("Bearer REDACTED"), "{}", text.text);
+
+    // A text is cut at a character.
+    let ConversationEvent::Text { text } = &part.entries[1].what else {
+        panic!("{:?}", part.entries[1]);
+    };
+
+    assert_eq!(
+        (text.text.len(), text.left_out),
+        (16 * 1024, 20_000 - 16 * 1024)
+    );
+}
+
+#[tokio::test]
+async fn each_task_of_a_stateless_agent_has_its_conversation() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+
+    {
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+        give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
+        give(&mut run, &place, "mend", Outcome::Done, vec![]).await;
+    }
+
+    let ids: Vec<String> = stage.ids().iter().map(|(id, _)| id.to_string()).collect();
+    let list = runs.conversations(&name).expect("the run");
+    let list: Vec<(&str, &str, bool)> = list
+        .iter()
+        .map(|talk| (talk.id.as_str(), talk.agent.as_str(), talk.live))
+        .collect();
+
+    assert_eq!(
+        list,
+        [
+            (ids[0].as_str(), "writer", true),
+            (ids[1].as_str(), "reader", false),
+            (ids[2].as_str(), "reader", true),
+        ]
+    );
+
+    // The conversation of a task that ended can still be read.
+    let ended = runs.conversation(&name, &ids[1], 0).await.expect("the run");
+
+    assert_eq!(
+        entries_of(&[ended.expect("it reads")]),
+        [(0, words("Read."))]
+    );
+
+    let unknown = runs
+        .conversation(&name, &Uuid::new_v4().to_string(), 0)
+        .await;
+
+    assert!(
+        matches!(unknown, Some(Err(RunError::NoConversation(_)))),
+        "{unknown:?}"
+    );
+    assert!(runs.conversation("nothing", &ids[0], 0).await.is_none());
+    assert!(matches!(
+        runs.follow(&name, "x", 0),
+        Some(Err(RunError::NoConversation(_)))
+    ));
+}
+
+// A run kept before flow kept each conversation that it began gives those that its kept agents go on with.
+#[tokio::test]
+async fn a_run_kept_before_the_list_gives_its_kept_conversations() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let run = place.start(&stage).await.expect("it starts");
+    let file = place.path("run").join("run.json");
+
+    drop(run);
+
+    let mut kept: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&file).expect("it is there")).expect("JSON");
+
+    kept.as_object_mut().expect("an object").remove("began");
+    fs::write(&file, kept.to_string()).expect("it writes");
+
+    let run = place.reopen(&stage).await;
+    let list = run.conversations();
+
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].id, stage.ids()[0].0.to_string());
+    assert_eq!(
+        (list[0].agent.as_str(), &list[0].began, list[0].live),
+        ("writer", &None, true)
+    );
 }

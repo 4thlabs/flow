@@ -11,8 +11,10 @@ pub struct Conversation {
     pub id: String,
     /// The agent that holds it.
     pub agent: String,
-    /// When it began, in UTC, RFC 3339, to the second, such as `2026-12-23T10:04:05Z`.
-    pub began: String,
+    /// When its agent started, in UTC, RFC 3339, to the second, such as `2026-12-23T10:04:05Z`. A run that began it
+    /// before flow kept the time has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub began: Option<String>,
     /// Whether the process of the agent still runs: the conversation may then grow.
     pub live: bool,
 }
