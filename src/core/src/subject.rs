@@ -32,22 +32,12 @@ impl TryFrom<String> for Subject {
     type Error = OpeningError;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        let text = text.trim();
-        let chars = text.chars().count();
-
-        if text.is_empty() {
-            return Err(OpeningError::EmptySubject);
+        match line(&text, Self::MAX) {
+            Ok(line) => Ok(Self(line.to_owned())),
+            Err(Line::Empty) => Err(OpeningError::EmptySubject),
+            Err(Line::Control) => Err(OpeningError::SubjectLines),
+            Err(Line::Long(chars)) => Err(OpeningError::LongSubject(chars)),
         }
-
-        if text.chars().any(char::is_control) {
-            return Err(OpeningError::SubjectLines);
-        }
-
-        if chars > Self::MAX {
-            return Err(OpeningError::LongSubject(chars));
-        }
-
-        Ok(Self(text.to_owned()))
     }
 }
 
@@ -98,22 +88,12 @@ impl TryFrom<String> for Title {
     type Error = OpeningError;
 
     fn try_from(text: String) -> Result<Self, Self::Error> {
-        let text = text.trim();
-        let chars = text.chars().count();
-
-        if text.is_empty() {
-            return Err(OpeningError::EmptyTitle);
+        match line(&text, Self::MAX) {
+            Ok(line) => Ok(Self(line.to_owned())),
+            Err(Line::Empty) => Err(OpeningError::EmptyTitle),
+            Err(Line::Control) => Err(OpeningError::TitleLines),
+            Err(Line::Long(chars)) => Err(OpeningError::LongTitle(chars)),
         }
-
-        if text.chars().any(char::is_control) {
-            return Err(OpeningError::TitleLines);
-        }
-
-        if chars > Self::MAX {
-            return Err(OpeningError::LongTitle(chars));
-        }
-
-        Ok(Self(text.to_owned()))
     }
 }
 
@@ -135,6 +115,38 @@ impl fmt::Display for Title {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// Which check of a line failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Line {
+    /// It has nothing but blanks.
+    Empty,
+    /// It has a line break, or another control character.
+    Control,
+    /// It has this many characters, more than allowed.
+    Long(usize),
+}
+
+/// `text`, trimmed, when it is one line of `max` characters at most, not blank: the rule of a subject and of a title,
+/// which each says in its own error.
+fn line(text: &str, max: usize) -> Result<&str, Line> {
+    let text = text.trim();
+    let chars = text.chars().count();
+
+    if text.is_empty() {
+        return Err(Line::Empty);
+    }
+
+    if text.chars().any(char::is_control) {
+        return Err(Line::Control);
+    }
+
+    if chars > max {
+        return Err(Line::Long(chars));
+    }
+
+    Ok(text)
 }
 
 /// What the maintainer asks of a run, as long as they want: an issue to read, such as `#12`, words of their own, or both.

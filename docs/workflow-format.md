@@ -407,8 +407,8 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
 
 ## The run
 
-A run takes one piece of work through a workflow, in a worktree for it alone. The maintainer gives it two texts, and
-a third one if they want:
+A run takes one piece of work through a workflow, in a worktree for it alone. Who starts the run gives it two texts,
+and a third one if they want:
 
 - **its subject, a short name**: one line of 40 characters at most, such as `#12` or `fix-login`. The name of the run,
   of its folder and of its branch come from it, such as `flow-12`, and the news show it. A longer one is refused: what to

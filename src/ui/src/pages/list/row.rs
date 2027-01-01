@@ -39,7 +39,7 @@ pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> imp
         .child(dynamic(move || {
             let (ink, filled) = run.with(|run| mark(&run.status));
 
-            dot(colour(ink), filled)
+            look::dot(colour(ink), filled).test_id("mark").mt(px(5.0))
         }))
         .child(
             view()
@@ -85,20 +85,4 @@ fn mark(status: &Status) -> (fn(&Theme) -> Colour, bool) {
         Status::Asking | Status::Paused { .. } => (|theme| theme.attention, false),
         Status::Ended | Status::Stopped => (|theme| theme.quiet, false),
     }
-}
-
-/// A dot of 10 points in `ink`, or a ring of it when it is not `filled`, on the first line of the row. Screen readers
-/// hear the status in the label of the row.
-fn dot(ink: AdaptiveColor, filled: bool) -> View {
-    view()
-        .test_id("mark")
-        .accessibility_elements_hidden(true)
-        .w(px(10.0))
-        .h(px(10.0))
-        .mt(px(5.0))
-        .flex_shrink(0.0)
-        .rounded_full()
-        .border(px(2.5))
-        .border_color(ink)
-        .style_with(move |style| if filled { style.bg(ink) } else { style })
 }

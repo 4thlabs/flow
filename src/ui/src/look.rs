@@ -1,5 +1,5 @@
 //! The look of nsh-base's components in flow, each written once from the theme: nsh gives them none. A part takes its
-//! buttons, its rows, its entries of a menu and its options from here, and only lays them out.
+//! buttons, its rows, its entries of a menu, its options and its dots from here, and only lays them out.
 
 use nsh_base::{ButtonElement, RadioElement, TabElement, button, radio, tab};
 use nsh_core::prelude::*;
@@ -68,6 +68,20 @@ pub(crate) fn entry(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(move || if selected() { text_ink } else { quiet }),
         )
+}
+
+/// A dot of 10 points in `ink`, or a ring of it when it is not `filled`: the mark of a status or of the stream. Screen
+/// readers do not hear it: the text beside it says what it marks.
+pub(crate) fn dot(ink: AdaptiveColor, filled: bool) -> View {
+    view()
+        .accessibility_elements_hidden(true)
+        .w(px(10.0))
+        .h(px(10.0))
+        .flex_shrink(0.0)
+        .rounded_full()
+        .border(px(2.5))
+        .border_color(ink)
+        .style_with(move |style| if filled { style.bg(ink) } else { style })
 }
 
 /// How many things wait for the user, `count`, in `attention`, in a ring of the same.

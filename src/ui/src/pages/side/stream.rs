@@ -2,6 +2,7 @@
 
 use nsh_core::prelude::*;
 
+use crate::look;
 use crate::store::{self, Feed};
 use crate::theme::colour;
 
@@ -36,7 +37,7 @@ pub(super) fn stream() -> impl IntoElement {
                             .flex_row()
                             .items_center()
                             .gap(px(7.0))
-                            .child(view().w(px(8.0)).h(px(8.0)).rounded_full().bg(dot))
+                            .child(look::dot(dot, true))
                             .child(text(said)),
                     ),
             )

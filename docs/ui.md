@@ -79,7 +79,7 @@ and scrolls on its own.
   | Arrived | `ended`, `stopped` |
 
   Each run is a light row, nsh's `button`, in `pages/list/row.rs`, on no ground of its own, with no edge. First the
-  mark of its status, drawn from the theme:
+  mark of its status, drawn from the theme, with the dot of `look.rs` that marks the connection too:
 
   | Status | Mark |
   | --- | --- |
@@ -103,11 +103,14 @@ and scrolls on its own.
   column at a time, and the menu does not push the runs down. The shell keeps which one, and tells it to the split view
   by its `column_visibility`: the runs first. A press on a run shows the open run alone, and a button `Runs`, at its
   top, goes back to the runs. A button `Menu`, at the top of the runs, shows the side bar, where a press on an entry of
-  the menu shows the runs again, the one already open too, as nsh's tab sends its press for it. A radio has no press of
-  its own, and checks as an arrow key moves the focus: checking a repository keeps the side bar. nsh shows the way back
-  on iOS alone: elsewhere it is the app's. On a wide window, every column shows. A column of the split view is given
-  once, so the shell makes it again as the section changes: a section with no column between the side bar and the detail
-  will leave it out.
+  the menu opens its section and shows it. nsh's tab sends its press for the entry already open too, which is the way
+  back to the runs, and for the entry that an arrow key moves the focus to, with nothing to tell the two apart: an
+  arrow key in the menu opens the next section, as a tab opens its panel, and the button `Menu` is the way back. A
+  radio has no press of its own, and checks as an arrow key moves the focus: checking a repository keeps the side bar.
+  nsh shows the way back on iOS alone: elsewhere it is the app's.
+- **On a regular window**, the shell gives the split view `automatic`: off iOS it shows every column, and on iOS it
+  follows what the user shows. iOS was not tried. A column of the split view is given once, so the shell makes it
+  again as the section changes: a section with no column between the side bar and the detail will leave it out.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
 
 ## The token and the stream

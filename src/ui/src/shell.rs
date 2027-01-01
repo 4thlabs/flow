@@ -25,7 +25,8 @@ pub(crate) fn shell() -> impl IntoElement {
     let typed = signal(String::new());
     let repo = signal(None::<String>);
     let section = signal(Section::Runs);
-    // The column the user is at on a compact window, where one shows: the runs first. A wide window shows them all.
+    // The column the user is at on a compact window, where one shows: the runs first. A regular window leaves the
+    // columns to the platform: every one, and on iOS what the user shows.
     let column = signal(ColumnVisibility::DoubleColumn);
     let compact = move || horizontal_size_class() == SizeClass::Compact;
 
@@ -52,7 +53,7 @@ pub(crate) fn shell() -> impl IntoElement {
                 Some(if compact() {
                     column.get()
                 } else {
-                    ColumnVisibility::All
+                    ColumnVisibility::Automatic
                 })
             })
             .on_column_visibility_change(move |shown: &ColumnVisibility| column.set(*shown))

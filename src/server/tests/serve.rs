@@ -561,7 +561,7 @@ async fn parts(flow: &Flow, caller: Caller<'_>, tool: &str, mut arguments: Value
     }
 }
 
-/// The lead of the issue lost its conversation, and its run has a journal over the 120 KiB of a prompt.
+/// A run keeps the title that who started it gave, trimmed, through a restart of flow.
 #[tokio::test]
 async fn a_run_keeps_the_title_it_was_given() {
     let place = Place::new();
@@ -589,6 +589,7 @@ async fn a_run_keeps_the_title_it_was_given() {
     assert_eq!(runs[0]["title"], "The login, fixed");
 }
 
+/// The lead of the issue lost its conversation, and its run has a journal over the 120 KiB of a prompt.
 #[tokio::test]
 async fn an_agent_reads_the_journal_of_its_own_run_in_parts() {
     let place = Place::new();

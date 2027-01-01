@@ -82,9 +82,10 @@ pub(crate) fn side(
         )
 }
 
-/// The menu, nsh-base's tabs: an entry for each section. A press on it opens its section, and shows the runs in
-/// `column`, on a compact window: nsh sends it for the entry already open too, and a radio has no press of its own, so
-/// this is the way back from the side bar.
+/// The menu, nsh-base's tabs: an entry for each section. A press on it opens its section, and shows it in `column`, on
+/// a compact window. nsh sends the press for the entry already open too, and for the one an arrow key moves the focus
+/// to, with nothing to tell them apart: on a compact window an arrow key opens the next section, as a tab opens its
+/// panel, and the button `Menu` is the way back. A radio has no press of its own, so this is the way from the side bar.
 fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl IntoElement {
     let list = tabs()
         .orientation(Axis::Vertical)
