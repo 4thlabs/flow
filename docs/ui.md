@@ -66,9 +66,9 @@ each second. Once it has, the UI follows the stream of the runs, `/api/events`. 
 and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer has
 it. A change of the places reads them. A read that fails reads everything again.
 
-The map of a run needs its workflow, `GET /api/workflows/{workflow}`. Each time the UI reads all the runs, it reads
-again each workflow that they follow, as its files may have changed. A run read alone, whose workflow the UI lacks, has
-it read too. A workflow that cannot be read is left as it was: a run whose workflow the UI never read has no map, and
+The map of a run needs its workflow, `GET /api/workflows/{workflow}`. The workflow of a run is read again whenever the
+run is, as its files may have changed: each time the UI reads all the runs, each workflow that they follow, and each
+time it reads a run alone, the workflow of that run. A workflow that cannot be read is left as it was: a run whose workflow the UI never read has no map, and
 neither the line of the stream nor the runs change.
 
 ## The window

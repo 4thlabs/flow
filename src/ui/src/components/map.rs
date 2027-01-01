@@ -34,9 +34,9 @@ const RING: f32 = 18.0;
 /// How long the ring takes to grow and fade, in milliseconds.
 const RING_MS: f32 = 1800.0;
 
-/// The map of `workflow`, at its full size, in the middle of a view that scrolls sideways when it is wider: the lines on
-/// a canvas that says the map in words, and the stations and the stops above it. When the workflow cannot be laid out,
-/// it says why. It is laid out again when the font of the UI changes, as its boxes are measured in it.
+/// The map of `workflow`, at its full size, in the middle of a view that scrolls sideways when it is wider: the lines
+/// on a canvas that says the map in words, and the stations and the stops above it. When the workflow cannot be laid
+/// out, it says why. It is laid out again when the font of the UI changes, as its boxes are measured in it.
 ///
 /// `run` gives the run on the map, read again as it changes: a train around the station of its state, in the tone of
 /// what it does, and the stop of the task that it asked lit, its tie flowing. `|| None` draws the map alone.

@@ -106,18 +106,15 @@ async fn read_all(api: &ApiClient) {
     }
 }
 
-/// Reads the run `name` again, which has left the list when flow does not find it, then its workflow if the store
-/// lacks it. A read of the run that fails reads everything again, so that no change is missed.
+/// Reads the run `name` again, which has left the list when flow does not find it, then its workflow, whose file may
+/// have changed since. A read of the run that fails reads everything again, so that no change is missed.
 async fn read_run(api: &ApiClient, name: String) {
     match api.runs().show(name.clone()).await {
         Ok(detail) => {
             let workflow = detail.run.workflow.clone();
 
             store::set_run(&name, Some(detail.run));
-
-            if store::workflow(&workflow).is_none() {
-                read_workflows(api, vec![workflow]).await;
-            }
+            read_workflows(api, vec![workflow]).await;
         }
         Err(error) if error.status().is_some_and(|status| status.as_u16() == 404) => {
             store::set_run(&name, None);

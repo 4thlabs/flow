@@ -178,6 +178,40 @@ fn an_open_run_shows_the_map_of_its_workflow() -> Result<(), String> {
 }
 
 #[test]
+fn the_map_follows_the_file_of_its_workflow_as_the_run_changes() -> Result<(), String> {
+    let served = Served::start();
+
+    served.queue(12);
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("label:flow-12, In the queue")?;
+    page.wait_for("id:map >> text:/^End$/")?;
+
+    // The run in the queue keeps the workflow that it read: only the map reads the file as it is now.
+    let file = served.place.path("workflows/small/workflow.toml");
+    let text = fs::read_to_string(&file).map_err(|error| error.to_string())?;
+
+    fs::write(&file, text.replace("End", "Done")).map_err(|error| error.to_string())?;
+    served
+        .runtime
+        .block_on(async {
+            served
+                .ui
+                .runs()
+                .restart("flow-12".to_owned(), Some("Read".to_owned()), None)
+                .await
+        })
+        .map_err(|error| error.to_string())?;
+    page.wait_for("id:map >> text:/^Done$/")?;
+
+    assert!(!page.shows("End"));
+    Ok(())
+}
+
+#[test]
 fn a_wrong_token_is_refused_and_another_is_given() -> Result<(), String> {
     let served = Served::start();
 

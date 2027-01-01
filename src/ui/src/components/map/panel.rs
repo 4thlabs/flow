@@ -8,8 +8,8 @@ use nsh_core::prelude::*;
 use crate::theme::colour;
 
 /// The state `state` of `workflow`: its name; its task and its agent, with how the agent runs, or that it ends the run;
-/// its ways out, in the order they are tried, each with its guard whole, or `otherwise`; and the tasks that its task may
-/// ask, with how many times and what each is for.
+/// its ways out, in the order they are tried, each with its guard whole, or `otherwise`; and the tasks that its task
+/// may ask, with how many times and what each is for.
 pub(super) fn panel(workflow: &WorkflowDetail, state: &WorkflowState) -> View {
     let task = workflow
         .tasks
@@ -20,7 +20,7 @@ pub(super) fn panel(workflow: &WorkflowDetail, state: &WorkflowState) -> View {
         .iter()
         .find(|agent| Some(&agent.name) == state.agent.as_ref());
     let does = match (&state.task, &state.agent) {
-        (Some(task), Some(agent)) => format!("Task {task} · agent {agent}"),
+        (Some(task), Some(agent)) => format!("Task {task}, agent {agent}"),
         _ => "A run ends here.".to_owned(),
     };
 
@@ -76,7 +76,7 @@ pub(super) fn panel(workflow: &WorkflowDetail, state: &WorkflowState) -> View {
         view()
             .gap(px(2.0))
             .child(text(format!(
-                "{} · {} · {}",
+                "{}, {}, {}",
                 agent.cli, agent.model, agent.effort
             )))
             .child(quiet(if agent.stateless {

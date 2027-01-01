@@ -230,8 +230,8 @@ fn a_press_on_a_station_shows_its_state() -> Result<(), String> {
     app.press("label:write")?;
 
     for shown in [
-        "text:Task write · agent agent",
-        "text:cli · model · high",
+        "text:Task write, agent agent",
+        "text:cli, model, high",
         "text:A new conversation for each task",
         "text:done",
         "text:to check",
@@ -280,14 +280,14 @@ fn a_press_on_another_station_shows_that_one() -> Result<(), String> {
 
     app.wait_for("label:write")?;
     app.press("label:write")?;
-    app.wait_for("id:panel >> text:Task write · agent agent")?;
+    app.wait_for("id:panel >> text:Task write, agent agent")?;
     app.press("label:check")?;
-    app.wait_for("id:panel >> text:Task check · agent agent")?;
+    app.wait_for("id:panel >> text:Task check, agent agent")?;
     app.wait_until("one panel", WAIT, |screen| {
         screen.count("id:panel").is_ok_and(|count| count == 1)
     })?;
 
-    assert!(!app.shows("Task write · agent agent"));
+    assert!(!app.shows("Task write, agent agent"));
     Ok(())
 }
 
