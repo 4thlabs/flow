@@ -1,0 +1,37 @@
+{
+  "opening": {
+    "workflow": "small",
+    "repo": "4thlabs/flow",
+    "subject": "#12",
+    "brief": "#12",
+    "worktree": "{place}/worktree",
+    "language": "French"
+  },
+  "worktree": "{place}/worktree",
+  "state": "Write",
+  "seen": 0,
+  "status": "working",
+  "since": {
+    "secs_since_epoch": 1798807221,
+    "nanos_since_epoch": 151900799
+  },
+  "queued": {
+    "secs_since_epoch": 1798807221,
+    "nanos_since_epoch": 125273813
+  },
+  "given": true,
+  "sessions": {
+    "writer": {
+      "name": "1-write",
+      "session": {
+        "handle": "{place}/worktree",
+        "pane": "pane",
+        "incarnation": "agent",
+        "worktree": "{place}/worktree"
+      }
+    }
+  },
+  "conversations": {},
+  "starting": null,
+  "earlier": []
+}

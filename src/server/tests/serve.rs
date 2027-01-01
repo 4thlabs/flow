@@ -2602,3 +2602,53 @@ async fn the_ui_opens_a_conversation_at_its_end_and_goes_back() {
 
     assert_eq!(refused.map_err(status), Err(Some(404)));
 }
+
+/// The file of a run whose agent of Orca is at work, as the flow of before the process runner wrote it, with its
+/// folder as `{place}`: it names no runner, and its session is Orca's alone.
+const KEPT_BEFORE: &str = include_str!("fixtures/run-before.json");
+
+#[tokio::test]
+async fn a_run_kept_before_the_process_runner_goes_on_with_its_agent_of_orca() {
+    for is_paused in [false, true] {
+        // Settings with no `[runner]`, as they were.
+        let place = Place::new();
+        let folder = place.path("runs/flow-12");
+        let kept = KEPT_BEFORE.replace("{place}", place.folder.path().to_str().expect("UTF-8"));
+        let mut kept: Value = serde_json::from_str(&kept).expect("JSON");
+
+        if is_paused {
+            kept["status"] = json!({"paused": {"why": "a limit of the API is reached"}});
+        }
+
+        fs::create_dir_all(&folder).expect("a folder");
+        fs::write(folder.join("run.json"), kept.to_string()).expect("it writes");
+        fs::write(folder.join("journal.jsonl"), "").expect("it writes");
+
+        let flow = place.serve().await;
+
+        // Its agent is still there: the words of the user reach it.
+        if is_paused {
+            let words = json!({"run": "flow-12", "body": "Go on."});
+            let said = flow.call(Caller::Maintainer, "runs_say", words).await;
+
+            assert_eq!(said.expect("it goes on")["status"], "working");
+        }
+
+        assert_eq!(flow.show().await["run"]["status"], "working", "{is_paused}");
+
+        let report = place.report("write", "done", json!([]));
+        let agent = Caller::Agent(Some(("flow-12", "1-write")));
+
+        flow.call(agent, "task_report", report)
+            .await
+            .expect("it is taken");
+
+        // It goes on to the next task once the agent has its answer, and keeps its runner from now on.
+        wait_for(&flow, "flow-12", "Read", "working").await;
+
+        let kept = fs::read_to_string(folder.join("run.json")).expect("the run");
+        let kept: Value = serde_json::from_str(&kept).expect("JSON");
+
+        assert_eq!(kept["runner"], "orca");
+    }
+}
