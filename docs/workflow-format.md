@@ -407,11 +407,12 @@ runs each agent in a terminal, in the worktree of its run, through the program `
   of the agent keeps under the id that flow gave, in parts: the one that begins at a place, the one that ends at a
   place, or the last one. It reads it once the agent has ended too, and a conversation that is not written yet is an
   empty part. The types are flow's own, in `src/api/src/conversation.rs`: a text of the model, a tool with its name and
-  what it was given, as its JSON text, any tool, known or not, what it gave back, the change of a file that it made, the
-  words that the agent got, and the end of a turn. Each entry has the time of the program, and a place, unique and
-  growing, for its order only. A part has `first`, the place where it begins, 0 when nothing is before it, and `next`,
-  where it ends. These and 0 are the only places to read from or before: another one is refused, and the client reads
-  from 0, or the last part again. The runner says `by: flow` of every word: the engine says which are the user's.
+  what it was given, as its JSON text in the order that the program keeps, any tool, known or not, what it gave back,
+  the change of a file that it made, the path of the other files that it changed, the words that the agent got, and the
+  end of a turn. Each entry has the time of the program, and a place, unique and growing, for its order only. A part has
+  `first`, the place where it begins, 0 when nothing is before it, and `next`, where it ends. These and 0 are the only
+  places to read from or before: another one is refused, and the client reads from 0, or the last part again. The runner
+  says `by: flow` of every word: the engine says which are the user's.
 - **Claude keeps each conversation in a file**, `<config>/projects/<folder>/<id>.jsonl`, where `<config>` is
   `CLAUDE_CONFIG_DIR`, else `~/.claude`, and `<folder>` is the real path of the worktree, its links resolved, with each
   character that is not an ASCII letter or digit written `-`. flow keeps that real path when the agent starts, so that a
@@ -433,8 +434,9 @@ runs each agent in a terminal, in the worktree of its run, through the program `
   is.
 - **The change of a file comes as a patch**, in the form of `git diff`: from a line `diff --git a/<path> b/<path>`,
   `--- /dev/null` for a new file, `+++ /dev/null` for one removed, then its hunks, with the counts of its lines added
-  and removed. Claude gives it for a tool that edits or writes a file, and for a command that changed files. Its path is
-  relative to the worktree when it is in it.
+  and removed. Claude gives it for a tool that edits or writes a file, and for a command that changed files, of which it
+  gives the change of 5 at most, counts the others, and names them all: these come as paths, after the changes. Its path
+  is relative to the worktree when it is in it.
 - **The maintainer opens each repository once in Claude Code**, to trust it: its worktrees are then trusted too. Else the
   agent does not start, and flow says what its terminal asks.
 
@@ -623,15 +625,17 @@ a browser, and needs no route.
   timer of its own. Each reader reads on its own: each reads the new bytes of the file and parses them, and, with no new
   bytes, costs one open and the read of one byte every 250 ms.
 - **What is cut says so.** Each text holds 16 KiB at most, cut at a character, and its `left_out` says how many bytes
-  were cut. A patch past 64 KiB is left out, and `added` and `removed` still count.
+  were cut. A patch past 64 KiB is left out, and `added` and `removed` still count. The other files that a tool changed,
+  whose change the program does not give, come in one `more_edits`, 100 paths at most, and its `left_out` counts those
+  that are not named.
 - **A conversation is served as it is, with nothing masked**, behind the token: the scrubber is for the logs alone, as
   on code it would change what the user reads, such as `let token = read_token(path)?;`. flow never logs the text of a
   conversation.
-- **The user's words are theirs**: words that an agent got are `by: user` when they are the words of the user, sent
-  with `runs_say`, as the journal holds them, or while they are being sent. So are words that end with them after a
-  blank line: a new conversation that begins with the user's words reads the prompt of its task first, in the same
-  message. Every other one, such as a prompt of flow, is `by: flow`. So the words of `runs_say` are in the
-  conversation once, as the user's.
+- **The user's words are theirs**: words that an agent got are `by: user` when they are the words of the user, sent with
+  `runs_say`, as the journal holds them, or while they are being sent, or when the runner gave no answer, as they may
+  have reached the agent. So are words that end with them after a blank line: a new conversation that begins with the
+  user's words reads the prompt of its task first, in the same message. Every other one, such as a prompt of flow, is
+  `by: flow`. So the words of `runs_say` are in the conversation once, as the user's.
 - **A run says since when it is in its status**, or, while it works, since it began the task of its state, in `since`, in
   RFC 3339 to the second, as the journal says its times.
 - **A run says the task that its agent asked**, in `asked`, while that task is the one under way: once flow has acted

@@ -18,6 +18,9 @@ pub const TEXT: usize = 16 * 1024;
 /// The longest patch of an edit, in bytes.
 pub const PATCH: usize = 64 * 1024;
 
+/// The most paths of a [`ConversationEvent::MoreEdits`].
+pub const PATHS: usize = 100;
+
 /// The time between two reads of a conversation that is followed, once it has given what it holds.
 pub const AGAIN: Duration = Duration::from_millis(250);
 
@@ -33,7 +36,8 @@ pub enum Reading {
 }
 
 /// `part` with its texts bounded, and the words of the user told from flow's own. Each text is cut past [`TEXT`], at a
-/// character. A patch is left out past [`PATCH`] instead, as a part of a patch is not one. Words whose text, trimmed,
+/// character. A patch is left out past [`PATCH`] instead, as a part of a patch is not one, and the paths of the other
+/// files that a tool changed are counted past [`PATHS`]. Words whose text, trimmed,
 /// is one of `words`, the user's, are theirs, and so are those that end with them after a blank line: the first message
 /// of a new conversation that goes on with the user's words.
 pub(crate) fn bound(part: ConversationPart, words: &[String]) -> ConversationPart {
@@ -65,6 +69,21 @@ fn bound_event(event: ConversationEvent, words: &[String]) -> ConversationEvent 
             tool,
             file: bound_file(file),
         },
+        ConversationEvent::MoreEdits {
+            tool,
+            mut paths,
+            left_out,
+        } => {
+            let past = paths.len().saturating_sub(PATHS) as u64;
+
+            paths.truncate(PATHS);
+
+            ConversationEvent::MoreEdits {
+                tool,
+                paths: paths.into_iter().map(bound_path).collect(),
+                left_out: left_out + past,
+            }
+        }
         ConversationEvent::Words { text, by } => {
             let said = text.text.trim();
             // A new conversation that begins with the user's words reads the prompt of its task first, then them.
@@ -89,14 +108,20 @@ fn bound_event(event: ConversationEvent, words: &[String]) -> ConversationEvent 
 
 fn bound_file(file: EditedFile) -> EditedFile {
     EditedFile {
-        path: cut(Piece {
-            text: file.path,
-            left_out: 0,
-        })
-        .text,
+        path: bound_path(file.path),
         patch: file.patch.filter(|patch| patch.len() <= PATCH),
         ..file
     }
+}
+
+/// `path` cut past [`TEXT`], which no path of a system reaches.
+fn bound_path(path: String) -> String {
+    let path = Piece {
+        text: path,
+        left_out: 0,
+    };
+
+    cut(path).text
 }
 
 /// `piece` cut past [`TEXT`] at a character, with what the runner cut already.
@@ -118,7 +143,7 @@ fn cut(piece: Piece) -> Piece {
 pub(crate) struct Voices {
     pub(crate) journal: Arc<Mutex<Journal>>,
     /// The words that the run sends to an agent, trimmed, from before the send until the journal holds them: the
-    /// agent may write them in its conversation before.
+    /// agent may write them in its conversation before. Those that may have reached it with no answer stay.
     pub(crate) saying: Arc<Mutex<Vec<String>>>,
 }
 
@@ -348,6 +373,18 @@ mod tests {
             Some("+a\n")
         );
         assert_eq!(patch(bound_one(edit("+a\n".repeat(PATCH)), &[])), None);
+    }
+
+    #[test]
+    fn the_paths_past_their_bound_are_counted() {
+        let edits = |count: usize, left_out| ConversationEvent::MoreEdits {
+            tool: "t".to_owned(),
+            paths: (0..count).map(|n| format!("{n}.rs")).collect(),
+            left_out,
+        };
+
+        assert_eq!(bound_one(edits(PATHS, 0), &[]), edits(PATHS, 0));
+        assert_eq!(bound_one(edits(PATHS + 20, 3), &[]), edits(PATHS, 23));
     }
 
     #[test]

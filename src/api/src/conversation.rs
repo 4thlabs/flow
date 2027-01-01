@@ -65,7 +65,7 @@ pub enum ConversationEvent {
         id: String,
         /// Its name, such as `Bash` or `mcp__flow__task_report`.
         name: String,
-        /// What it was given, as its JSON text.
+        /// What it was given, as its JSON text, with its keys in the order that the program keeps.
         input: Piece,
     },
     /// What a tool gave back.
@@ -84,6 +84,17 @@ pub enum ConversationEvent {
         tool: String,
         /// The change.
         file: EditedFile,
+    },
+    /// Other files that a tool changed, of which the program keeps the path alone: it gives the change of a few files
+    /// at most, when a command changes many. It comes after the changes that it gives, when there are others.
+    MoreEdits {
+        /// The id of the tool.
+        tool: String,
+        /// The path of each, as in an [`EditedFile`], 100 at most.
+        paths: Vec<String>,
+        /// How many more files the tool changed, that are not named in `paths`. Left out when there is none.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        left_out: u64,
     },
     /// Words that the agent got.
     Words {

@@ -105,6 +105,8 @@ struct Scene {
     running_fails: bool,
     /// The agents that cannot be stopped.
     stubborn: BTreeSet<u32>,
+    /// Why the next message fails, once its agent has it.
+    send_fails: Option<RunnerError>,
     /// Whether each start, each look at an agent at rest, and the end of each message waits for `goes_on`.
     is_slow: bool,
     /// Why the next starts fail, the first one first.
@@ -334,6 +336,11 @@ impl Runner for Stage {
             let id = scene.kept[session];
 
             scene.conversations.entry(id).or_default().push(words(text));
+
+            if let Some(error) = scene.send_fails.take() {
+                return Err(error);
+            }
+
             scene.is_slow
         };
 
@@ -5235,6 +5242,45 @@ async fn words_being_sent_are_the_users_already() {
     stage.goes_on.notify_one();
     said.await.expect("it ends").expect("it is said");
     assert_eq!(read().await, [(1, by_user)]);
+}
+
+// With no answer, they may have reached the agent. Refused, they did not: the same ones are then another's.
+#[tokio::test]
+async fn words_sent_with_no_answer_are_the_users() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let refused = RunnerError::Refused {
+        code: "no".to_owned(),
+        message: "no".to_owned(),
+    };
+
+    for (said, error) in [
+        ("Look at x.", RunnerError::NoAnswer("late".to_owned())),
+        ("Look at y.", refused),
+    ] {
+        stage.scene.lock().expect("the scene").send_fails = Some(error.clone());
+
+        let mut run = runs.run(&name).await.expect("it is there");
+        let failed = run.say(said).await.expect_err("it fails");
+
+        assert!(matches!(failed, RunError::Runner(failed) if failed == error));
+    }
+
+    let part = runs.conversation(&name, &id, Reading::From(1)).await;
+    let by = |text, by| ConversationEvent::Words {
+        text: piece(text),
+        by,
+    };
+
+    assert_eq!(
+        entries_of(&[part.expect("the run").expect("it reads")]),
+        [
+            (1, by("Look at x.", By::User)),
+            (2, by("Look at y.", By::Flow))
+        ]
+    );
 }
 
 // The program of the agent names its files after the real path of its worktree, which a link may no longer reach.

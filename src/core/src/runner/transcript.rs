@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 use flow_api::{
     By, ConversationEntry, ConversationEvent, ConversationPart, Edited, EditedFile, Piece,
 };
+use serde::Deserialize;
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -351,14 +353,14 @@ fn next_line(
 /// The entries of the line at `place`, each at the place of the line and its index in it. A line holds fewer entries
 /// than bytes, so that no two share a place.
 fn entries(line: &[u8], place: u64, worktree: &Path) -> Vec<ConversationEntry> {
-    let Ok(line) = serde_json::from_slice::<Value>(line) else {
+    let Ok(read) = serde_json::from_slice::<Value>(line) else {
         return Vec::new();
     };
 
-    let at = text(&line, "timestamp").and_then(read_moment).map(moment);
+    let at = text(&read, "timestamp").and_then(read_moment).map(moment);
 
     (place..)
-        .zip(events(&line, worktree))
+        .zip(events(&read, line, worktree))
         .map(|(place, what)| ConversationEntry {
             place,
             at: at.clone(),
@@ -367,14 +369,14 @@ fn entries(line: &[u8], place: u64, worktree: &Path) -> Vec<ConversationEntry> {
         .collect()
 }
 
-/// What a line of the file shows.
-fn events(line: &Value, worktree: &Path) -> Vec<ConversationEvent> {
+/// What a line of the file shows: `line`, read from `raw`.
+fn events(line: &Value, raw: &[u8], worktree: &Path) -> Vec<ConversationEvent> {
     if is_hidden(line) {
         return Vec::new();
     }
 
     match text(line, "type") {
-        Some("assistant") => said(line),
+        Some("assistant") => said(line, &inputs(raw)),
         Some("user") => got(line, worktree),
         Some("attachment") => queued(line).into_iter().collect(),
         _ => Vec::new(),
@@ -397,7 +399,7 @@ fn is_hidden(line: &Value) -> bool {
 ///
 /// The program writes each block of a message on a line of its own, each with the stop reason of the whole message.
 /// Its thinking comes first, and is left out: a line of thinking alone does not end the turn, the line after it does.
-fn said(line: &Value) -> Vec<ConversationEvent> {
+fn said(line: &Value, inputs: &[Option<&RawValue>]) -> Vec<ConversationEvent> {
     let Some(message) = line.get("message") else {
         return Vec::new();
     };
@@ -413,7 +415,10 @@ fn said(line: &Value) -> Vec<ConversationEvent> {
                     matches!(text(block, "type"), Some("thinking" | "redacted_thinking"))
                 });
 
-            events.extend(blocks.iter().filter_map(block_said));
+            let inputs = inputs.iter().copied().chain(std::iter::repeat(None));
+            let said = blocks.iter().zip(inputs);
+
+            events.extend(said.filter_map(|(block, input)| block_said(block, input)));
         }
         _ => {}
     }
@@ -429,8 +434,36 @@ fn said(line: &Value) -> Vec<ConversationEvent> {
     events
 }
 
-/// What a block of a message of the model says, when it is a text or a tool.
-fn block_said(block: &Value) -> Option<ConversationEvent> {
+/// What is given to the tool of each block of the message of a line, as the line has it: a [`Value`] holds its keys in
+/// another order, and a long input is cut, so that its first keys are those that are read. None for a message of
+/// another form.
+fn inputs(line: &[u8]) -> Vec<Option<&RawValue>> {
+    #[derive(Deserialize)]
+    struct Line<'a> {
+        #[serde(borrow)]
+        message: Message<'a>,
+    }
+
+    #[derive(Deserialize)]
+    struct Message<'a> {
+        #[serde(borrow)]
+        content: Vec<Block<'a>>,
+    }
+
+    #[derive(Deserialize)]
+    struct Block<'a> {
+        #[serde(borrow)]
+        input: Option<&'a RawValue>,
+    }
+
+    let line = serde_json::from_slice::<Line<'_>>(line);
+    let blocks = line.map_or_else(|_| Vec::new(), |line| line.message.content);
+
+    blocks.into_iter().map(|block| block.input).collect()
+}
+
+/// What a block of a message of the model says, when it is a text or a tool, which was given `input`.
+fn block_said(block: &Value, input: Option<&RawValue>) -> Option<ConversationEvent> {
     match text(block, "type")? {
         "text" => Some(ConversationEvent::Text {
             text: piece(text(block, "text")?),
@@ -439,9 +472,12 @@ fn block_said(block: &Value) -> Option<ConversationEvent> {
             id: text(block, "id")?.to_owned(),
             name: text(block, "name")?.to_owned(),
             input: Piece {
-                text: block
-                    .get("input")
-                    .map_or_else(|| "{}".to_owned(), Value::to_string),
+                text: match input {
+                    Some(input) => input.get().to_owned(),
+                    None => block
+                        .get("input")
+                        .map_or_else(|| "{}".to_owned(), Value::to_string),
+                },
                 left_out: 0,
             },
         }),
@@ -496,7 +532,40 @@ fn got(line: &Value, worktree: &Path) -> Vec<ConversationEvent> {
         tool: tool.to_owned(),
         file,
     }));
+    events.extend(result.and_then(|result| more_edits(tool, result, worktree)));
     events
+}
+
+/// The files that a command changed and whose change the program does not give: it gives those of a few, counts the
+/// others, and names them all. `None` when there is no other.
+fn more_edits(
+    tool: &str,
+    result: &Map<String, Value>,
+    worktree: &Path,
+) -> Option<ConversationEvent> {
+    let diff = result.get("bashEditDiff")?;
+    let list = |key| {
+        diff.get(key)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    let given: Vec<&str> = list("files")
+        .filter_map(|file| text(file, "filePath"))
+        .collect();
+    let others = list("changedFiles")
+        .filter_map(Value::as_str)
+        .filter(|path| !given.contains(path));
+    let paths: Vec<String> = others.map(|path| relative(path, worktree)).collect();
+
+    let counted = diff.get("moreFiles").and_then(Value::as_u64).unwrap_or(0);
+    let left_out = counted.saturating_sub(paths.len() as u64);
+
+    (!paths.is_empty() || left_out > 0).then(|| ConversationEvent::MoreEdits {
+        tool: tool.to_owned(),
+        paths,
+        left_out,
+    })
 }
 
 /// Words that reached the agent while it worked, which the program keeps aside from its messages.
@@ -1177,6 +1246,109 @@ mod tests {
                     "diff --git a/old.rs b/old.rs\n--- a/old.rs\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-z\n",
                 ),
             ]
+        );
+    }
+
+    #[test]
+    fn the_files_whose_change_is_not_given_are_named() {
+        let claude = Claude::new();
+        let path = |n: usize| format!("{WORKTREE}/{n}.rs");
+        let file = |n: usize| json!({ "filePath": path(n), "hunks": [{ "oldStart": 0, "oldLines": 0, "newStart": 1, "newLines": 1, "lines": ["+a"] }] });
+        let command = |given: usize, named: usize, more: u64| {
+            json!({ "bashEditDiff": {
+                "files": (0..given).map(file).collect::<Vec<_>>(),
+                "changedFiles": (0..named).map(path).collect::<Vec<_>>(),
+                "moreFiles": more,
+            } })
+        };
+
+        claude.add(&[
+            result("t-1", "ok", command(5, 7, 2)),
+            result("t-2", "ok", command(5, 5, 4)),
+            result("t-3", "ok", command(0, 2, 2)),
+            result("t-4", "ok", command(2, 2, 0)),
+        ]);
+
+        let (what, _) = claude.what(0);
+        let given = |tool: &str| {
+            let is_edit = |what: &&ConversationEvent| matches!(what, ConversationEvent::Edit { tool: of, .. } if of == tool);
+
+            what.iter().filter(is_edit).count()
+        };
+        let more: Vec<_> = what
+            .iter()
+            .filter(|what| matches!(what, ConversationEvent::MoreEdits { .. }))
+            .cloned()
+            .collect();
+        let others = |tool: &str, paths: &[&str], left_out| ConversationEvent::MoreEdits {
+            tool: tool.to_owned(),
+            paths: paths.iter().map(|&path| path.to_owned()).collect(),
+            left_out,
+        };
+
+        assert_eq!(["t-1", "t-2", "t-3", "t-4"].map(given), [5, 5, 0, 2]);
+        assert_eq!(
+            more,
+            [
+                others("t-1", &["5.rs", "6.rs"], 0),
+                others("t-2", &[], 4),
+                others("t-3", &["0.rs", "1.rs"], 0),
+            ]
+        );
+
+        // After the changes that are given.
+        assert_eq!(what[6], more[0]);
+    }
+
+    #[test]
+    fn what_a_tool_is_given_keeps_the_order_of_the_file() {
+        let claude = Claude::new();
+        let input = r#"{"file_path":"src/a.rs","content":"b","z":{"y":1,"x":2},"a":1.0}"#;
+        let tool = |block: &str| {
+            format!(
+                r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"I write."}},{block}]}}}}"#
+            ) + "\n"
+        };
+
+        claude.write(&tool(&format!(
+            r#"{{"type":"tool_use","id":"t-1","name":"Write","input":{input}}}"#
+        )));
+        claude.write(&tool(r#"{"type":"tool_use","id":"t-2","name":"Look"}"#));
+
+        // A block of another form does not hide the input of the others.
+        claude.write(&tool(
+            r#"12,{"type":"tool_use","id":"t-3","name":"Write","input":{"a":1}}"#,
+        ));
+
+        let (what, _) = claude.what(0);
+        let inputs: Vec<&str> = what
+            .iter()
+            .filter_map(|what| match what {
+                ConversationEvent::Tool { input, .. } => Some(input.text.as_str()),
+                _ => None,
+            })
+            .collect();
+
+        assert_eq!(inputs, [input, "{}", r#"{"a":1}"#]);
+
+        // A long one, once cut, still says its file.
+        let claude = Claude::new();
+        let content = "x".repeat(20 * 1024);
+
+        claude.write(&tool(&format!(
+            r#"{{"type":"tool_use","id":"t-1","name":"Write","input":{{"file_path":"src/a.rs","content":"{content}"}}}}"#
+        )));
+
+        let part = crate::conversation::bound(claude.read(0).expect("a part"), &[]);
+        let ConversationEvent::Tool { input, .. } = &part.entries[1].what else {
+            panic!("{:?}", part.entries[1]);
+        };
+
+        assert!(input.left_out > 0);
+        assert!(
+            input
+                .text
+                .starts_with(r#"{"file_path":"src/a.rs","content":"xx"#)
         );
     }
 

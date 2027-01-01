@@ -1016,8 +1016,17 @@ impl<R: Runner> Run<R> {
         };
 
         if let Err(error) = reached.await {
-            // They did not reach the agent.
-            self.unsay(&said);
+            // After another error, they may have reached the agent, which then writes them in its conversation: they are
+            // still the user's.
+            let is_lost = matches!(
+                error,
+                RunError::NotNow(_)
+                    | RunError::Runner(RunnerError::Refused { .. } | RunnerError::Start(_))
+            );
+
+            if is_lost {
+                self.unsay(&said);
+            }
 
             return Err(error);
         }
