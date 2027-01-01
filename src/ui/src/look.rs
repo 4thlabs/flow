@@ -14,6 +14,7 @@ mod finish;
 mod icon;
 mod row;
 mod sizes;
+mod space;
 mod surface;
 mod tabs;
 #[cfg(test)]
@@ -26,13 +27,20 @@ pub(crate) use diff::{diff, diff_head, diff_inset};
 pub(crate) use dress::dress;
 pub(crate) use field::{Step, area, choice, count, field, lines, step, stepper};
 pub(crate) use row::{entry, file, row};
-pub(crate) use surface::{badge, dot, lined, waits};
+pub(crate) use space::{MARGIN, NAMED, PARTS, ROW, SIDE, TOP, entry_inset};
+pub(crate) use surface::{
+    badge, dot, dot_by_name, floating, lined, lined_below, lined_right, panel, place, root, thread,
+    waits,
+};
 pub(crate) use tabs::{part, parts};
-pub(crate) use text::{aside, body, heading, markdown, note, title, words};
-
-/// The space at the left, at the right and below what a page shows. A part as wide as its column takes it back.
-pub(crate) const MARGIN: f32 = 28.0;
+pub(crate) use text::{
+    aside, code, heading, mark, markdown, name, note, plain, section, title, words,
+};
 
 /// The features of Overpass Mono that code goes without: `liga` joins `fi` and `ffi`, and `calt` joins `->`, each into
 /// one sign of one column, so that what follows on the line would leave its columns.
 pub(crate) const UNJOINED: &str = "'liga' off, 'calt' off";
+
+/// The feature of Inter that every text goes without: `calt` draws `->` as an arrow, and a text reads as it was
+/// written.
+pub(crate) const AS_WRITTEN: &str = "'calt' off";

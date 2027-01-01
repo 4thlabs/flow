@@ -44,7 +44,8 @@ pub(crate) fn area() -> Input {
 
 /// A choice among items, nsh-base's `select`, whose trigger is drawn as a field that says `said`, then a mark: its list
 /// on `panel`, over a shadow, with `selected` under the item that the pointer or the keys are on, and a mark at the end
-/// of the one chosen. A long name is cut in the trigger, which is one line high, and whole in the list. With a pointer the list opens beside the trigger, and on a touch screen from the bottom of the screen.
+/// of the one chosen. A long name is cut in the trigger, which is one line high, and whole in the list. With a pointer
+/// the list opens beside the trigger, and on a touch screen from the bottom of the screen.
 pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
     let sizes = sizes();
     let quiet = colour(|theme| theme.quiet);

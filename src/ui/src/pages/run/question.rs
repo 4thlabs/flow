@@ -10,7 +10,6 @@ use crate::look;
 use crate::pages::run::paused::Unsent;
 use crate::runs::{self, Reply};
 use crate::store;
-use crate::theme::colour;
 
 /// The width that the detail of a question takes at most, so that its lines stay easy to read.
 const DETAIL: f32 = 700.0;
@@ -105,7 +104,7 @@ fn asks(asking: Asking) -> impl IntoElement {
     look::waits()
         .test_id("question")
         .mt(px(12.0))
-        .gap(px(22.0))
+        .gap(px(look::PARTS))
         .children(questions.into_iter().enumerate().map(|(at, question)| {
             let button = (at == last).then(|| {
                 let send = send.clone();
@@ -140,16 +139,15 @@ fn one<Send: Fn() + 'static, Button: IntoElement>(
     let options = runs::options(question).to_vec();
 
     view()
-        .gap(px(14.0))
+        .gap(px(12.0))
         .child(
             view()
-                .gap(px(6.0))
+                .gap(px(look::NAMED))
                 .child(look::heading(asked.clone()))
-                .children(runs::detail(question).map(|detail| {
-                    text(detail.to_owned())
-                        .max_w(px(DETAIL))
-                        .text_color(colour(|theme| theme.quiet))
-                })),
+                .children(
+                    runs::detail(question)
+                        .map(|detail| look::aside(detail.to_owned()).max_w(px(DETAIL))),
+                ),
         )
         .children((!options.is_empty()).then(|| {
             radio_group()

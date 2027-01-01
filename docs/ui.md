@@ -42,6 +42,27 @@ each module of `look/` says from which files. They are under the Apache License 
   | an entry of the side bar | 28, 13, 9 | 44, 15, 12 |
   | a tab | 30, 13, 8 | 40, 13, 8 |
 
+- **The texts have roles**, each written once in `look/text.rs`, in the two sizes. None is bolder than 600, but what a
+  text in Markdown has in bold. A part says only the colour that a text takes by its state, such as `attention`.
+
+  | Role | With a pointer | On a touch screen | Weight |
+  | --- | --- | --- | --- |
+  | `look::title`, of a page and of the open run | 20 | 24 | 600 |
+  | `look::heading`, of a panel and of a kind of point | 17 | 20 | 600 |
+  | `look::section`, in `quiet`, such as `Repositories` | 12 | 13 | 600 |
+  | `look::name`, of a run, a workflow, a setting, a field | 13 | 15 | 500 |
+  | `look::plain`, in `text`, and `look::aside`, in `quiet` | 13 | 15 | 400 |
+  | `look::note`, in `quiet`, such as a time, and `look::code` | 12 | 13 | 400 |
+  | `look::mark`, the name `flow` | 15 | 15 | 600 |
+  | `look::markdown` and `look::words`, what agents and the user write | 15 | 15 | 400 |
+
+- **A text reads as it is written**: Inter draws `->` as an arrow, by its feature `calt`, which `look::root`, what the
+  whole window is in, turns off for every text.
+- **The surfaces**, in `look/surface.rs`: `look::panel`, in an edge of `line`, and `look::waits`, in one of
+  `attention`, for what waits for the user. `look::floating` puts a shadow under one that is over the page, a refusal
+  or the state of a station.
+- **The spaces** that several pages share have a name, in `look/space.rs`, such as `look::MARGIN`, the margin of a
+  page. In the side bar, the mark, the entries, the repositories and what is at the bottom start on one vertical.
 - **The glass of a button**, in `look/finish.rs`: a shade from its top to its bottom, with a light along its top, in a
   faint edge. The one of the main action is made of the colour of the action, `working` or `attention`, and the one of
   the others of `text` mixed into `ground`. Its corners are round.
@@ -86,21 +107,24 @@ Where nsh has no component that fits, the UI draws its own views, and says why:
   A `command` is a palette, a field over a list of its own that scrolls apart and whose Return chooses and Escape
   cancels, and it gives one look to the heading of every section: `Waits for you` could not be in `attention` and the
   others in `quiet`. It is for a palette that finds a run or a command, which is not here yet.
-- **The places** are a box for each place, filled for those taken: nsh's `progress` is one track that fills to a
-  share, with no box for each place, and the text `N of M` beside the boxes says the count to a screen reader.
+- **The places** are a box for each place, `look::place`, filled for those taken: nsh's `progress` is one track that
+  fills to a share, with no box for each place, and the text `N of M` beside the boxes says the count to a screen
+  reader.
 - **The dot** of a status and of the stream, `look::dot`, and **the badge** of the menu, `look::badge`, only mark:
   nsh has no badge and no status dot, and the text beside them says what they mark.
 - **The map** is drawn on nsh's `canvas`, from what `flow_map::lay_out` gives: nsh has no component for a metro map.
   Its stations are nsh's buttons, and the state that a station shows is nsh's `popover`.
-- **The titles and the texts** are nsh's `text`, and the rows of the workflows and of the settings are views over a
-  line: none takes a press.
+- **The titles and the texts** are nsh's `text`, in the roles of `look/text.rs`, and the rows of the workflows and of
+  the settings are views over a line: none takes a press.
 
 ## The frame
 
 The frame is nsh's `split_view`, in three columns: the side bar, about 224 points wide, the runs, about 300, and the
 open run, which takes the rest. While another section than `Runs` is open, it has two: the side bar, and the page of
 the section as its detail, with no column between them. Each column is a `nav_stack` of one `nav_page`, with no header,
-which fills the height and scrolls on its own.
+which fills the height and scrolls on its own. One line in `line` parts two columns: the one of the side bar is its own
+edge, and the one of the runs is the point that nsh leaves between them and the open run, where the ground of the shell
+shows.
 
 - **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
   - the mark `flow`;
@@ -146,7 +170,7 @@ which fills the height and scrolls on its own.
   | `working` | a dot in `working` |
   | `queued`, `waiting`, `ended`, `stopped` | a ring in `quiet` |
 
-  Then what it is called, its title, else its subject, in bold. Below, in `quiet`, its name, and at the right for how
+  Then what it is called, its title, else its subject, as a name. Below, in `quiet`, its name, and at the right for how
   long it is in its status, or, while it works, since it began the task of its state, from `since`: `now` under a
   minute, then `N min`, `N h` or `N d`, in whole units, counted again each minute. Then what it does, such as
   `Asks you a question`, `Paused: <why>` or `Ready to be merged: <link>`, in `attention` for a run that waits for the
@@ -154,10 +178,10 @@ which fills the height and scrolls on its own.
   ground `selected`, rounded, where the others take a veil under the pointer.
 - **The open run**: its heading, in `pages/run.rs`. First a small line in `quiet`, its repository and its subject, then
   its workflow, such as `4thlabs/flow #12, workflow review`. Then what the run is called, its title, else its subject,
-  big and bold. Then what it does and for how long, as its row counts it, such as `Asks you a question, for 6 min`, in
-  bold, in the tone of its status, as its mark: `attention` while it waits, `working` while it works, and `quiet`
-  otherwise. On a compact window, the button `Runs` is above it. With no run open, it says `Open a run to see it here.`
-  A run that leaves the list closes, and its story goes with it.
+  as the title of a page. Then what it does and for how long, as its row counts it, such as
+  `Asks you a question, for 6 min`, in the tone of its status, as its mark: `attention` while it waits, `working` while
+  it works, and `quiet` otherwise. On a compact window, the button `Runs` is above it. With no run open, it says
+  `Open a run to see it here.` A run that leaves the list closes, and its story goes with it.
 - **The map of the open run**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
   `pages/run/map.rs`. The map is made again only when the workflow of the open run changes or another
   run opens. It never widens its column: wider than it, on a compact window or for a long workflow, it scrolls sideways
@@ -170,16 +194,16 @@ which fills the height and scrolls on its own.
   reads of flow on its own, it reads only while someone can see the run. What each one shows is in [The tabs of a
   run](#the-tabs-of-a-run).
 - **The workflows**, `pages/workflows.rs`: the title `Workflows`, then each workflow that flow lists, in rows over a
-  line: its name in bold, then what it is for, in `quiet`, then why flow refuses it, in full, in `attention`, when it
-  does. `components/listed.rs` reads `GET /api/workflows` through the client as the page opens, once the stream is live,
-  and again only when the stream comes back live: a change of a run reads nothing. Before flow answers, it says so in
+  line: its name, then what it is for, in `quiet`, then why flow refuses it, in full, in `attention`, when it does.
+  `components/listed.rs` reads `GET /api/workflows` through the client as the page opens, once the stream is live, and
+  again only when the stream comes back live: a change of a run reads nothing. Before flow answers, it says so in
   `quiet`, and when the read fails, why, in `attention`, above the list of the last read that worked, which nsh's
   `resource` keeps.
 - **The start of a run**, `pages/start.rs`, which `New run` opens, in two columns as the workflows and the settings:
   below, in a section of its own. The run open stays the one open meanwhile: the entry `Runs` shows it again.
-- **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name in bold
-  and what it is in `quiet`, then what changes it. `Runs at once` is the count of flow between two buttons, `−` and `+`,
-  as `− 4 +`, in the frame of one field, with a line in `line` beside each button, and nothing to type. The count is
+- **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name and what
+  it is in `quiet`, then what changes it. `Runs at once` is the count of flow between two buttons, `−` and `+`, as
+  `− 4 +`, in the frame of one field, with a line in `line` beside each button, and nothing to type. The count is
   `store::parallel().count` alone, as the stream brings it. A press gives flow the next count, from the one that flow
   has, with `set_parallel`: 0 at least, and 16 at most, unless flow has more already, which `−` alone leaves. While
   flow's count is not the one of the settings, a button `Back to <default>` gives none, which `set_parallel` takes as
@@ -364,13 +388,13 @@ what the reports of the run told of it. It names no kind and no key: a workflow 
 
 - **A kind**: its name, then what it is in `quiet`, then its points, with a line in `line` under each one, or
   `None yet.` when no report told one.
-- **A point**: at the left, when it has any, the values of its keys of the form `high | low`, each in bold, the first
-  value of its key in `attention`, the second in `text`, the others in `quiet`. Then, as one text, its id in `quiet`,
-  the value of its key of the form `id`, such as `F6`, its first required text, and the ids that its keys `ref` and
-  `refs` name, in `quiet`. Then its other texts in `quiet`, each after the name of its key, the required ones first, and
-  what became of it, in `quiet` too. Each text wraps within its column, a path or a word longer than it too. A text of
-  more than 280 characters opens folded, under a small button in `quiet` that says
-  `<key>: press to show it.` On a narrow screen the levels come above the text.
+- **A point**: at the left, when it has any, the values of its keys of the form `high | low`, the first value of its key
+  in `attention`, the second in `text`, the others in `quiet`. Then, as one text, its id in `quiet`, the value of its
+  key of the form `id`, such as `F6`, its first required text, and the ids that its keys `ref` and `refs` name, in
+  `quiet`. Then its other texts in `quiet`, each after the name of its key, the required ones first, and what became of
+  it, in `quiet` too. Each text wraps within its column, a path or a word longer than it too. A text of more than 280
+  characters opens folded, under a small button in `quiet` that says `<key>: press to show it.` On a narrow screen the
+  levels come above the text.
 - **Its rule**, `points::fold`, with no view. Only a finished report counts, `done` or `nothing_to_do`, as only its
   points are in the memory of the run, by the same rule, `Outcome::is_finished`. A kind with a key of the form `id`
   shows each point once, by its id, at the place it was first told, as the last report that told it gives it: a point
@@ -473,11 +497,11 @@ map out again once the font is registered.
   flow toward the station.
 - **With less motion**, as the user asks the system, the train is at its station at once, nothing rings, and the wire
   stays still.
-- **A press on a station shows its state**, in a popover of nsh-base beside the station, which is a button named by
-  its state: its task and its agent, with how the agent runs, or that the state ends the run; its ways out, in the
-  order they are tried, each with its guard whole in Overpass Mono, or `otherwise`; and the tasks that its task may
-  ask, with how many times and what each is for. It is drawn in `panel`, its text in `text` and `quiet`. One state is
-  shown at a time, and the map keeps which: a second press on its station, Escape, or a press outside it closes it.
+- **A press on a station shows its state**, in a popover of nsh-base beside the station, which is a button named by its
+  state: its task and its agent, with how the agent runs, or that the state ends the run; its ways out, in the order
+  they are tried, each with its guard whole in Overpass Mono, or `otherwise`; and the tasks that its task may ask, with
+  how many times and what each is for. It is a `look::panel`, over the page, its text in `text` and `quiet`. One state
+  is shown at a time, and the map keeps which: a second press on its station, Escape, or a press outside it closes it.
   On a desktop, a press on another station shows that one; on a touch screen, it only closes the one shown.
 - **A screen reader reads it in words**, the words that `lay_out` gives, then where the run is: `<name> is at <state>,
   <what it does>`, and `, with <task>` while a stop is lit. The drawing is one image with them as its label. The
@@ -548,7 +572,8 @@ src/ui/
                       page that asks for the token
   src/components/     what two places share: the search, the workflows that flow lists, the refusals of flow, a region
                       that folds, the map of a workflow, and the state of the stream
-  src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
+  src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes,
+                      and the colours and the corners of its parts;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
                       station shows
@@ -559,7 +584,8 @@ src/ui/
                       `changes/`; `findings.rs`, the tab of the findings
   src/look.rs         the look of nsh's components, each written once from the theme, in `look/`: `sizes.rs`, the two
                       sizes; `finish.rs`, the glass, the veil, the ring and the shadow; then `button.rs`, `field.rs`,
-                      `choice.rs`, `row.rs`, `tabs.rs`, `text.rs`, `surface.rs`, `icon.rs` and `diff.rs`
+                      `choice.rs`, `row.rs`, `tabs.rs`, `text.rs`, `surface.rs`, `space.rs`, `icon.rs` and
+                      `diff.rs`; `dress.rs`, what nsh draws by itself
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
                       them, the runs that wait, the places taken, what a run is called, what its row says, its age,
                       the tone of a run, the task asked that the map lights, whether a workflow can show a run, what
@@ -600,8 +626,10 @@ Where a new part goes:
 - **What a part reads of flow on its own**, such as the changes of a run, stays with its view, in an nsh `resource`: it
   takes the client with `use_context::<Caller>()`, and reads nothing while nobody can see it. The tabs `Changes` and
   `Findings` do it by `pages/run/read.rs`, and draws what follows the value, not one drawing for each answer.
-- **A colour** comes only through `theme::colour`, such as `.bg(colour(|theme| theme.panel))`. A component writes no
-  colour, nor reads nsh's own theme.
+- **A page composes the styles of `look/`**: it lays out its parts, and says which colour of the theme one takes by its
+  state, such as `.text_color(colour(|theme| theme.attention))`. It works out no colour, and gives no size or weight of
+  a text, no corner and no height of a control. The map keeps its own, in `components/map/look.rs`. A colour comes only
+  through `theme::colour`, and nothing reads nsh's own theme.
 - **A test** goes beside what it tests: inline, or in `name/tests.rs` beside `name.rs`. A headless one mounts
   `scene::Scene`.
 

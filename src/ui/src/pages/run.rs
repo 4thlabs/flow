@@ -40,8 +40,6 @@ pub(crate) fn run(
     asking: Memo<Option<Asking>>,
     stuck: Memo<Option<Stuck>>,
 ) -> impl IntoElement {
-    let quiet = colour(|theme| theme.quiet);
-
     view()
         .flex_grow(1.0)
         .gap(px(6.0))
@@ -61,9 +59,7 @@ pub(crate) fn run(
                         .min_w(px(0.0))
                         .child(dynamic(move || match store::open_run() {
                             Some(run) => heading(&run).into_element(),
-                            None => text("Open a run to see it here.")
-                                .text_color(quiet)
-                                .into_element(),
+                            None => look::aside("Open a run to see it here.").into_element(),
                         })),
                 )
                 .child(end::end()),
@@ -89,16 +85,7 @@ fn heading(run: &Run) -> impl IntoElement {
     };
 
     view()
-        .child(
-            text(place)
-                .text_size(px(14.0))
-                .text_color(colour(|theme| theme.quiet)),
-        )
+        .child(look::aside(place))
         .child(look::title(called(run).to_owned()).mt(px(4.0)))
-        .child(
-            text(now)
-                .mt(px(6.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(ink),
-        )
+        .child(look::name(now).mt(px(look::NAMED)).text_color(ink))
 }

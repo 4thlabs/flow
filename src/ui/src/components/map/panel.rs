@@ -2,10 +2,9 @@
 //! tasks that its task may ask.
 
 use flow_api::{WorkflowDetail, WorkflowState};
-use nsh_core::element::FONT_MONO;
 use nsh_core::prelude::*;
 
-use crate::theme::colour;
+use crate::look;
 
 /// The state `state` of `workflow`: its name; its task and its agent, with how the agent runs, or that flow
 /// does it, or that it ends the run;
@@ -34,18 +33,12 @@ pub(super) fn panel(workflow: &WorkflowDetail, state: &WorkflowState) -> View {
                     .flex_row()
                     .flex_wrap()
                     .gap(px(6.0))
-                    .child(text(way.id.clone()).font_weight(FontWeight::BOLD))
-                    .child(quiet(format!("to {}", way.to))),
+                    .child(look::name(way.id.clone()))
+                    .child(look::aside(format!("to {}", way.to))),
             )
-            .child(
-                text(way.guard.clone().unwrap_or_else(|| "otherwise".to_owned()))
-                    .font_family(|| {
-                        let family = tokens().font(FONT_MONO).map(ToString::to_string);
-
-                        SharedString::from(family.unwrap_or_else(|| "monospace".to_owned()))
-                    })
-                    .text_size(px(13.0)),
-            )
+            .child(look::code(
+                way.guard.clone().unwrap_or_else(|| "otherwise".to_owned()),
+            ))
     });
     let asks = task
         .map_or(&[][..], |task| task.asks.as_slice())
@@ -69,43 +62,33 @@ pub(super) fn panel(workflow: &WorkflowDetail, state: &WorkflowState) -> View {
                         .flex_row()
                         .gap(px(6.0))
                         .label(times)
-                        .child(text(ask.task.clone()).font_weight(FontWeight::BOLD))
-                        .child(quiet(format!("×{}", ask.times))),
+                        .child(look::name(ask.task.clone()))
+                        .child(look::aside(format!("×{}", ask.times))),
                 )
-                .children(about.map(quiet))
+                .children(about.map(look::aside))
         });
     let runs = agent.map(|agent| {
         view()
             .gap(px(2.0))
-            .child(text(format!(
+            .child(look::plain(format!(
                 "{}, {}, {}",
                 agent.cli, agent.model, agent.effort
             )))
-            .child(quiet(if agent.stateless {
+            .child(look::aside(if agent.stateless {
                 "A new conversation for each task"
             } else {
                 "One conversation for all its tasks of the run"
             }))
     });
 
-    view()
+    look::floating(look::panel())
         .test_id("panel")
         .max_w(px(380.0))
-        .p(px(16.0))
-        .gap(px(14.0))
-        .rounded(px(12.0))
-        .bg(colour(|theme| theme.panel))
-        .text_color(colour(|theme| theme.text))
-        .text_size(px(15.0))
         .child(
             view()
                 .gap(px(4.0))
-                .child(
-                    text(state.name.clone())
-                        .text_size(px(18.0))
-                        .font_weight(FontWeight::EXTRA_BOLD),
-                )
-                .child(quiet(does))
+                .child(look::heading(state.name.clone()))
+                .child(look::aside(does))
                 .children(runs),
         )
         .children(part("Ways out, in the order they are tried", ways))
@@ -118,13 +101,8 @@ fn part(title: &str, items: impl Iterator<Item = View>) -> Option<View> {
 
     (!items.is_empty()).then(|| {
         view()
-            .gap(px(8.0))
-            .child(quiet(title.to_owned()).font_weight(FontWeight::BOLD))
+            .gap(px(look::NAMED))
+            .child(look::section(title.to_owned()))
             .children(items)
     })
-}
-
-/// `words` in `quiet`.
-fn quiet(words: impl Into<SharedString>) -> Text {
-    text(words.into()).text_color(colour(|theme| theme.quiet))
 }

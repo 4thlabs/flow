@@ -6,7 +6,6 @@ use nsh_core::prelude::*;
 use crate::act::{Caller, Sending};
 use crate::look::{self, Step};
 use crate::store::{self, Feed};
-use crate::theme::colour;
 use crate::{address, token};
 
 /// The page: `Runs at once`, then `The token`, which a window launched with its client does not show: it has no token
@@ -14,7 +13,7 @@ use crate::{address, token};
 pub(crate) fn settings() -> impl IntoElement {
     view()
         .max_w(px(720.0))
-        .gap(px(18.0))
+        .gap(px(look::PARTS))
         .child(look::title("Settings"))
         .child(
             view()
@@ -23,7 +22,7 @@ pub(crate) fn settings() -> impl IntoElement {
         )
 }
 
-/// A setting over a line: its `name` in bold and what it is, in `quiet`, then what changes it, `control`.
+/// A setting over a line: its `name` and what it is, in `quiet`, then what changes it, `control`.
 fn setting(name: &'static str, about: &'static str, control: impl IntoElement) -> View {
     look::lined()
         .flex_row()
@@ -36,8 +35,8 @@ fn setting(name: &'static str, about: &'static str, control: impl IntoElement) -
                 .basis(px(320.0))
                 .flex_grow(1.0)
                 .gap(px(4.0))
-                .child(text(name).font_weight(FontWeight::BOLD))
-                .child(text(about).text_color(colour(|theme| theme.quiet))),
+                .child(look::name(name))
+                .child(look::aside(about)),
         )
         .child(control)
 }
@@ -121,7 +120,7 @@ fn parallel() -> View {
         "How many runs work at the same time. The others wait in the queue.",
         view().child(control).child(when(
             move || store::parallel().is_none(),
-            move || text("Known once the stream is live.").text_color(colour(|theme| theme.quiet)),
+            move || look::aside("Known once the stream is live."),
         )),
     )
 }

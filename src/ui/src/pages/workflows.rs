@@ -11,10 +11,11 @@ use crate::theme::colour;
 pub(crate) fn workflows() -> impl IntoElement {
     view()
         .max_w(px(860.0))
-        .gap(px(18.0))
+        .gap(px(look::PARTS))
         .child(look::title("Workflows"))
         .child(
-            listed(|workflows| view().children(workflows.into_iter().map(workflow))).gap(px(18.0)),
+            listed(|workflows| view().children(workflows.into_iter().map(workflow)))
+                .gap(px(look::PARTS)),
         )
 }
 
@@ -23,19 +24,11 @@ pub(crate) fn workflows() -> impl IntoElement {
 fn workflow(workflow: WorkflowSummary) -> View {
     look::lined()
         .gap(px(4.0))
-        .child(
-            text(workflow.name)
-                .text_size(px(18.0))
-                .font_weight(FontWeight::BOLD),
-        )
-        .children(
-            workflow
-                .description
-                .map(|description| text(description).text_color(colour(|theme| theme.quiet))),
-        )
+        .child(look::name(workflow.name))
+        .children(workflow.description.map(look::aside))
         .children(
             workflow
                 .refused
-                .map(|why| text(why).text_color(colour(|theme| theme.attention))),
+                .map(|why| look::plain(why).text_color(colour(|theme| theme.attention))),
         )
 }

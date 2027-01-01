@@ -3,12 +3,15 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use flow_api::{Run, Status, Theme, WorkflowSummary};
+use flow_api::{Parallel, Run, Status, Theme, WorkflowSummary};
 use nsh_core::geometry::{Bounds, px, size};
 use nsh_core::platform::Idiom;
-use nsh_core::{EdgeInsets, MountBatch, MountItem, NodeId, Points, ViewProps, ViewStyle};
+use nsh_core::{
+    EdgeInsets, FontFeatureSettings, MountBatch, MountItem, NodeId, Points, ViewProps, ViewStyle,
+};
 use nsh_testing::Headless;
 
+use super::AS_WRITTEN;
 use crate::scene::{SceneProps, changes, config, packed, run, says, shown};
 use crate::store::Feed;
 
@@ -569,5 +572,157 @@ fn the_pointer_lights_the_name_of_a_tab_and_no_ground_of_the_open_one() -> Resul
     app.hover("role:tab[Story]")?;
     assert_eq!(ink(&app, "Story")?, packed(theme.text));
     assert_eq!(ground(&app, "Story")?, 0);
+    Ok(())
+}
+
+/// The fonts of a role, for a pointer and for a finger: their sizes, and their weight.
+type Role = ((f32, f32), u16);
+
+const TITLE: Role = ((20.0, 24.0), 600);
+const HEADING: Role = ((17.0, 20.0), 600);
+const SECTION: Role = ((12.0, 13.0), 600);
+const NAME: Role = ((13.0, 15.0), 500);
+const PLAIN: Role = ((13.0, 15.0), 400);
+const NOTE: Role = ((12.0, 13.0), 400);
+
+/// The scene with `flow-3` paused and open, which the other runs are beside.
+fn open_run(idiom: Idiom) -> Result<(Headless, Arc<Mutex<Given>>), String> {
+    let status = Status::Paused {
+        why: "the tests -> nothing".to_owned(),
+    };
+    let mut detail = shown(status, Vec::new());
+
+    detail.run.title = Some("From a -> b".to_owned());
+
+    let (mut app, given) = watched(
+        idiom,
+        WIDE,
+        SceneProps {
+            runs: vec![detail.run.clone()],
+            detail: Some(detail),
+            story: Some(vec![says(1, "write", "Done -> ended.")]),
+            parallel: Some(Parallel {
+                count: 3,
+                default: 3,
+            }),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    )?;
+
+    app.wait_for("text:Done -> ended.")?;
+    Ok((app, given))
+}
+
+#[test]
+fn each_text_has_the_size_and_the_weight_of_its_role() -> Result<(), String> {
+    for (idiom, is_touch) in [(Idiom::Desktop, false), (Idiom::Phone, true)] {
+        let (app, _) = open_run(idiom)?;
+
+        for (text, ((pointer, finger), weight)) in [
+            ("id:open >> text:From a -> b", TITLE),
+            ("id:paused >> text:Paused", HEADING),
+            ("text:Repositories", SECTION),
+            ("text:Waits for you", SECTION),
+            ("id:runs >> text:From a -> b", NAME),
+            ("id:paused >> text:the tests -> nothing", PLAIN),
+            ("text:Connection", PLAIN),
+            ("id:runs >> text:flow-3", NOTE),
+        ] {
+            let style = app.screen().span_style(text)?;
+            let size = if is_touch { finger } else { pointer };
+
+            assert_eq!(
+                (style.font_size.0, style.font_weight),
+                (size, weight),
+                "{text}"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+/// Inter draws `->` as an arrow, in what the user wrote too.
+#[test]
+fn a_text_reads_as_it_was_written() -> Result<(), String> {
+    let written = FontFeatureSettings::parse(AS_WRITTEN).expect("features in CSS");
+    let (mut app, _) = open_run(Idiom::Desktop)?;
+
+    for text in [
+        "id:open >> text:From a -> b",
+        "id:runs >> text:From a -> b",
+        "id:paused >> text:the tests -> nothing",
+        "text:Done -> ended.",
+    ] {
+        let style = app.screen().span_style(text)?;
+
+        assert_eq!(style.font_feature_settings, written, "{text}");
+    }
+
+    // A refusal and the list of a choice are over the page.
+    app.press("role:button[Restart its task]")?;
+    app.wait_for("text:Dismiss")?;
+    assert_eq!(
+        app.screen()
+            .span_style("text:Dismiss")?
+            .font_feature_settings,
+        written
+    );
+
+    let (mut app, _) = new_run(Idiom::Desktop, WIDE, "acme/web")?;
+
+    app.press("role:combobox[Repository]")?;
+    app.wait_for("text:Another repository")?;
+    assert_eq!(
+        app.screen()
+            .span_style("text:Another repository")?
+            .font_feature_settings,
+        written
+    );
+    Ok(())
+}
+
+#[test]
+fn what_the_side_bar_shows_starts_on_one_vertical() -> Result<(), String> {
+    for idiom in DEVICES {
+        let (app, _) = open_run(idiom)?;
+        let start = |selector: &str| bounds(&app, selector).map(|bounds| bounds.origin.x.0);
+        let first = start("role:tab[Runs] >> id:icon")?;
+
+        // A repository is named as the mark, below it.
+        for text in [
+            "flow >> nth=0",
+            "Repositories",
+            "All",
+            "Places",
+            "Connection",
+        ] {
+            assert_eq!(start(&format!("id:side >> text:{text}"))?, first, "{text}");
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn one_line_parts_the_runs_from_the_open_run() -> Result<(), String> {
+    let (app, given) = open_run(Idiom::Desktop)?;
+    let (runs, open) = (bounds(&app, "id:runs")?, bounds(&app, "id:open")?);
+
+    // The point between them shows the ground below, in `line`: the runs have no line of their own beside it.
+    assert_eq!((open.origin.x - runs.right()).0, 1.0);
+
+    let given = given.lock().expect("no panic with them");
+    let lined = app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .filter(|node| node.bounds.right() == runs.right())
+        .filter_map(|node| given.styles.get(&node.id))
+        .filter(|style| style.borders.widths.right.0 > 0.0)
+        .count();
+
+    assert_eq!(lined, 0);
     Ok(())
 }

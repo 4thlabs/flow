@@ -75,8 +75,10 @@ pub(super) struct Sizes {
     pub(super) title: f32,
     /// The title of a panel.
     pub(super) heading: f32,
-    /// The text beside a title.
+    /// The name of a thing, and the text beside it.
     pub(super) body: f32,
+    /// The title of a section, such as a group of a list.
+    pub(super) section: f32,
     /// What is smaller still.
     pub(super) note: f32,
     /// The space inside a surface.
@@ -104,6 +106,7 @@ const POINTER: Sizes = Sizes {
     title: 20.0,
     heading: 17.0,
     body: 13.0,
+    section: 12.0,
     note: 12.0,
     surface: 14.0,
     corner: 10.0,
@@ -128,6 +131,7 @@ const TOUCH: Sizes = Sizes {
     title: 24.0,
     heading: 20.0,
     body: 15.0,
+    section: 13.0,
     note: 13.0,
     surface: 16.0,
     corner: 16.0,

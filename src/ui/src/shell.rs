@@ -127,7 +127,7 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
                 view()
                     .flex_grow(1.0)
                     .px(px(look::MARGIN))
-                    .pt(px(20.0))
+                    .pt(px(look::TOP))
                     .pb(px(look::MARGIN))
                     .gap(px(12.0))
                     .child(when(cut, stream))
@@ -141,13 +141,11 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
                 colour(|theme| theme.ground),
                 view()
                     .flex_grow(1.0)
-                    .border_r_1()
-                    .border_r_color(colour(|theme| theme.line))
-                    .gap(px(18.0))
-                    .px(px(12.0))
-                    .pt(px(18.0))
-                    .pb(px(28.0))
-                    .child(when(cut, || view().px(px(12.0)).child(stream())))
+                    .gap(px(look::PARTS))
+                    .px(px(look::SIDE))
+                    .pt(px(look::TOP))
+                    .pb(px(look::MARGIN))
+                    .child(when(cut, || view().px(px(look::ROW)).child(stream())))
                     .child(when(compact, move || {
                         look::way("Menu").on_press(move |_: &()| column.set(ColumnVisibility::All))
                     }))
@@ -158,9 +156,9 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         }
     });
 
-    view()
-        .flex_1()
-        .bg(colour(|theme| theme.ground))
+    look::root()
+        // nsh leaves a point between the runs and the open run, where this shows: the one line between them.
+        .bg(colour(|theme| theme.line))
         .child(frame)
         .child(refusals())
 }

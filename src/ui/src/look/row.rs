@@ -8,7 +8,8 @@ use nsh_core::prelude::*;
 
 use super::finish::{PRESSED, pointed, ring, veil};
 use super::icon::drawn;
-use super::sizes::{CORNER, sizes};
+use super::sizes::{CORNER, EDGE, sizes};
+use super::space::ROW;
 use super::text::note;
 use crate::theme::colour;
 
@@ -21,7 +22,7 @@ pub(crate) fn row(selected: impl Fn() -> bool + Clone + 'static) -> ButtonElemen
     button()
         .selected(selected)
         .min_h(px(sizes().option.height))
-        .px(px(12.0))
+        .px(px(ROW - EDGE))
         .py(px(10.0))
         .rounded(px(CORNER))
         .border_1()

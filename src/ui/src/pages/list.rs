@@ -5,6 +5,7 @@ mod row;
 use nsh_base::ColumnVisibility;
 use nsh_core::prelude::*;
 
+use crate::look;
 use crate::runs::{Group, grouped};
 use crate::store::{self, Feed};
 use crate::theme::colour;
@@ -18,15 +19,14 @@ pub(crate) fn list(
     repo: Signal<Option<String>>,
     column: Signal<ColumnVisibility>,
 ) -> View {
-    let quiet = colour(|theme| theme.quiet);
     let attention = colour(|theme| theme.attention);
     let groups = move || repo.with(|repo| grouped(&store::runs(), &search.get(), repo.as_deref()));
 
     view()
-        .gap(px(18.0))
+        .gap(px(look::PARTS))
         .child(when(
             move || store::feed() == Feed::Live && store::runs().is_empty(),
-            move || text("No run yet.").mx(px(12.0)).text_color(quiet),
+            move || look::aside("No run yet.").mx(px(look::ROW)),
         ))
         .child(each(
             groups,
@@ -34,21 +34,16 @@ pub(crate) fn list(
             move |shown, _| {
                 let group = shown.with_untracked(|(group, _)| *group);
                 let rows = move || shown.with(|(_, runs)| runs.clone());
+                let heading = look::section(group.heading())
+                    .mx(px(look::ROW))
+                    .mb(px(look::NAMED));
 
                 view()
                     .gap(px(2.0))
-                    .child(
-                        text(group.heading())
-                            .mx(px(12.0))
-                            .mb(px(6.0))
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(if group == Group::Waits {
-                                attention
-                            } else {
-                                quiet
-                            }),
-                    )
+                    .child(match group {
+                        Group::Waits => heading.text_color(attention),
+                        _ => heading,
+                    })
                     .child(each(
                         rows,
                         |run| run.name.clone(),

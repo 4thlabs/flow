@@ -37,8 +37,8 @@ pub(super) fn story() -> AnyElement {
     view()
         .test_id("story")
         .px(px(look::MARGIN))
-        .pt(px(20.0))
-        .pb(px(32.0))
+        .pt(px(look::TOP))
+        .pb(px(look::MARGIN))
         .max_w(px(760.0 + 2.0 * look::MARGIN))
         .child(each(
             newest,
@@ -82,8 +82,8 @@ fn one(entry: Entry) -> impl IntoElement {
             view()
                 .w(px(14.0))
                 .items_center()
-                .child(look::dot(colour(|theme| theme.working), false).mt(px(5.0)))
-                .child(view().flex_1().w(px(3.0)).bg(colour(|theme| theme.line))),
+                .child(look::dot_by_name(colour(|theme| theme.working), false))
+                .child(look::thread().flex_1()),
         )
         .child(
             view()
@@ -96,11 +96,7 @@ fn one(entry: Entry) -> impl IntoElement {
                         .flex_row()
                         .justify_between()
                         .gap(px(12.0))
-                        .child(
-                            text(runs::who(&entry.from).to_owned())
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(colour(|theme| theme.text)),
-                        )
+                        .child(look::name(runs::who(&entry.from).to_owned()))
                         .child(look::note(move || {
                             at.as_deref()
                                 .and_then(|at| runs::when(at, clock::now_ms()))
@@ -132,18 +128,13 @@ fn one(entry: Entry) -> impl IntoElement {
                     .self_start()
                 }))
                 .children(points.into_iter().map(|point| {
-                    view()
-                        .gap(px(2.0))
-                        .child(
-                            text(point.kind)
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(colour(|theme| theme.text)),
-                        )
-                        .children(point.keys.into_iter().filter_map(|(key, said)| {
+                    view().gap(px(2.0)).child(look::name(point.kind)).children(
+                        point.keys.into_iter().filter_map(|(key, said)| {
                             let said = one_text(&said);
 
                             (!said.is_empty()).then(|| look::aside(format!("{key}: {said}")))
-                        }))
+                        }),
+                    )
                 })),
         )
 }

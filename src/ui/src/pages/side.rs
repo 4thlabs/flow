@@ -4,15 +4,14 @@
 mod places;
 
 use nsh_base::{ColumnVisibility, radio_group, tabs};
-use nsh_core::LineHeight;
 use nsh_core::geometry::Axis;
+use nsh_core::platform::SizeClass;
 use nsh_core::prelude::*;
 
 use crate::components::stream;
 use crate::look;
 use crate::runs::{repositories, waiting};
 use crate::store;
-use crate::theme::colour;
 
 use places::places;
 
@@ -86,21 +85,18 @@ pub(crate) fn side(
     repo: Signal<Option<String>>,
     column: Signal<ColumnVisibility>,
 ) -> View {
-    view()
+    look::lined_right()
+        // Alone in the window, it has no other column to be parted from.
+        .style_with(|style| match horizontal_size_class() {
+            SizeClass::Compact => style.border_r(px(0.0)),
+            _ => style,
+        })
         .flex_grow(1.0)
-        .gap(px(20.0))
-        .px(px(12.0))
-        .pt(px(20.0))
+        .gap(px(look::PARTS))
+        .px(px(look::SIDE))
+        .pt(px(look::TOP))
         .pb(px(16.0))
-        .border_r_1()
-        .border_r_color(colour(|theme| theme.line))
-        .child(
-            text("flow")
-                .px(px(12.0))
-                .text_size(px(26.0))
-                .line_height(LineHeight::Multiple(1.0))
-                .font_weight(FontWeight::EXTRA_BOLD),
-        )
+        .child(look::mark().mx(px(look::entry_inset())))
         .child(
             look::action(
                 |theme| theme.working,
@@ -112,15 +108,11 @@ pub(crate) fn side(
         .child(menu(section, column))
         .child(filters(repo, section))
         .child(
-            view()
+            look::lined()
                 .mt(auto())
                 .gap(px(8.0))
-                .px(px(12.0))
-                .pt(px(14.0))
-                .border_t_1()
-                .border_t_color(colour(|theme| theme.line))
-                .text_size(px(14.0))
-                .text_color(colour(|theme| theme.quiet))
+                .px(px(look::entry_inset()))
+                .pb(px(0.0))
                 .child(places())
                 .child(stream()),
         )
@@ -163,12 +155,9 @@ fn filters(repo: Signal<Option<String>>, section: Signal<Section>) -> impl IntoE
     view()
         .gap(px(2.0))
         .child(
-            text("Repositories")
-                .mx(px(12.0))
-                .mb(px(6.0))
-                .text_size(px(13.0))
-                .font_weight(FontWeight::BOLD)
-                .text_color(colour(|theme| theme.quiet)),
+            look::section("Repositories")
+                .mx(px(look::entry_inset()))
+                .mb(px(look::NAMED)),
         )
         .child(
             radio_group()
