@@ -48,6 +48,10 @@ pub(crate) async fn add_worktree(
     worktrees: &Path,
     name: &str,
 ) -> Result<PathBuf, GitError> {
+    // git reads a relative path from the repository, and flow from its own folder.
+    let (repo, worktrees) = (absolute(repo)?, absolute(worktrees)?);
+    let repo = repo.as_path();
+
     fetch(repo).await?;
 
     let main = origin_main(repo).await?;
@@ -103,6 +107,8 @@ pub(crate) async fn add_worktree(
 /// work is lost: a worktree with changes in no commit stays, and that is the error, while a branch that is not merged
 /// stays, as no failure. A worktree that is gone from the disk is removed already.
 pub(crate) async fn remove_worktree(worktree: &Path) -> Result<(), GitError> {
+    let worktree = absolute(worktree)?;
+    let worktree = worktree.as_path();
     let is_there = tokio::fs::try_exists(worktree)
         .await
         .map_err(|error| failed(worktree, &["worktree", "remove"], &error.to_string()))?;
@@ -192,6 +198,11 @@ async fn run(worktree: &Path, args: &[&str]) -> Result<Output, GitError> {
         .map_err(|error| failed(worktree, args, &error.to_string()))
 }
 
+/// `path`, from the folder of flow when it is relative.
+fn absolute(path: &Path) -> Result<PathBuf, GitError> {
+    std::path::absolute(path).map_err(|error| GitError(format!("{}: {error}", path.display())))
+}
+
 fn failed(worktree: &Path, args: &[&str], why: &str) -> GitError {
     let args = args.join(" ");
 
@@ -264,6 +275,14 @@ mod tests {
         );
     }
 
+    /// `path`, relative to the folder of the test.
+    fn relative(path: &Path) -> PathBuf {
+        let here = std::env::current_dir().expect("a folder");
+        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+
+        up.join(path.strip_prefix("/").expect("an absolute path"))
+    }
+
     fn has_branch(place: &Place, name: &str) -> bool {
         !sh(&place.path("repo"), &["branch", "--list", name]).is_empty()
     }
@@ -289,6 +308,28 @@ mod tests {
             .expect("git runs");
 
         assert!(!upstream.status.success(), "{upstream:?}");
+    }
+
+    #[tokio::test]
+    async fn a_worktree_of_relative_paths_is_where_it_says() {
+        let place = Place::new();
+        let worktrees = relative(&place.path("worktrees"));
+        let added = add_worktree(&relative(&place.path("repo")), &worktrees, "flow-12").await;
+        let worktree = added.unwrap_or_else(|GitError(why)| panic!("{why}"));
+
+        assert!(worktree.is_absolute(), "{}", worktree.display());
+        assert_eq!(
+            worktree.canonicalize().expect("it is there"),
+            place
+                .path("worktrees/flow-12")
+                .canonicalize()
+                .expect("it is there")
+        );
+
+        remove_worktree(&relative(&worktree))
+            .await
+            .expect("it is removed");
+        assert!(!place.path("worktrees/flow-12").exists());
     }
 
     #[tokio::test]

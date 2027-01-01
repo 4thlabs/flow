@@ -261,14 +261,26 @@ impl UiSettings {
 }
 
 impl RunnerSettings {
-    /// The problems of the table, whose paths start from `folder`, which they are made to.
+    /// The problems of the table, whose paths start from `folder`, which they are made to, and then from the folder of
+    /// flow when `folder` is relative: git reads a relative path from another folder.
     fn check(&mut self, folder: &Path) -> Vec<String> {
         let mut problems = Vec::new();
+        let mut absolute = |key: &str, path: &Path| match std::path::absolute(folder.join(path)) {
+            Ok(path) => path,
+            Err(error) => {
+                problems.push(format!("`{key}`, {}: {error}", path.display()));
+                path.to_owned()
+            }
+        };
 
         self.worktrees = self
             .worktrees
             .take()
-            .map(|worktrees| folder.join(worktrees));
+            .map(|worktrees| absolute("runner.worktrees", &worktrees));
+
+        for (repo, path) in &mut self.repos {
+            *path = absolute(&format!("runner.repos.\"{repo}\""), path);
+        }
 
         if self.kind == RunnerKind::Process && self.worktrees.is_none() {
             problems.push(
@@ -276,9 +288,7 @@ impl RunnerSettings {
             );
         }
 
-        for (repo, path) in &mut self.repos {
-            *path = folder.join(&*path);
-
+        for (repo, path) in &self.repos {
             // Only the folder of git: a call of git could be long, and would take the start of flow with it.
             if !path.join(".git").exists() {
                 problems.push(format!(
@@ -361,6 +371,30 @@ orca      = 'orca'
             settings.runner.repos,
             BTreeMap::from([("4thlabs/flow".to_owned(), repo)])
         );
+    }
+
+    #[test]
+    fn the_paths_of_the_runner_are_absolute_from_a_relative_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+
+        std::fs::create_dir_all(folder.path().join("repos/flow/.git")).expect("a folder");
+
+        let text = "[runner]\nkind = 'process'\nworktrees = 'worktrees'\n\n[runner.repos]\n'4thlabs/flow' = 'repos/flow'\n";
+        let file = folder.path().join("flow.toml");
+
+        std::fs::write(&file, format!("{SETTINGS}{text}")).expect("it writes");
+
+        // As `flow serve flow.toml` gives it: the file from the folder of flow.
+        let here = std::env::current_dir().expect("a folder");
+        let up: PathBuf = here.components().skip(1).map(|_| "..").collect();
+        let relative = up.join(file.strip_prefix("/").expect("an absolute path"));
+        let settings = Settings::read(&relative).expect("they are right");
+        let worktrees = settings.runner.worktrees.expect("a folder");
+        let repo = &settings.runner.repos["4thlabs/flow"];
+
+        assert!(worktrees.is_absolute(), "{}", worktrees.display());
+        assert!(repo.is_absolute(), "{}", repo.display());
+        assert!(repo.join(".git").is_dir());
     }
 
     #[test]
