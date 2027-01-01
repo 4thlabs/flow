@@ -25,13 +25,17 @@ use quoll::{Authenticate, Bearer, Error, Response, client, server};
 use crate::act::Caller;
 use crate::components::map;
 use crate::fonts;
-use crate::live::Reader;
+use crate::live::{self, Reader};
 use crate::look;
 use crate::pages;
 use crate::points::fold;
 use crate::shell::{At, shell};
 use crate::store::{self, Feed};
 use crate::theme::colour;
+
+mod places;
+
+pub(crate) use places::Places;
 
 /// A colour of the theme as the screen gives it, `0xRRGGBBAA`.
 pub(crate) fn packed(colour: Colour) -> u32 {
@@ -472,6 +476,9 @@ pub(crate) struct SceneProps {
     /// The address of the flow that the client calls when there is no made-up one: by default one where nothing
     /// answers, so that a call fails as when flow cannot be reached.
     pub(crate) address: Option<String>,
+    /// A made-up flow whose stream the scene follows, as the app does, in place of the others: the store is given the
+    /// rest of these props, and then what that flow answers.
+    pub(crate) follows: Option<Places>,
     /// Whether the made-up flow refuses each call that lists them, in order: past the last, it lists them.
     pub(crate) refuses: Vec<bool>,
     /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the focus,
@@ -553,22 +560,28 @@ impl Component for Scene {
         let address = props.address;
 
         look::dress(props.theme);
-        provide_context(Caller::here(
-            if props.listed.is_some() || !props.branch.is_empty() {
-                made_up(
-                    props.listed.unwrap_or_default(),
-                    props.refuses,
-                    props.branch,
-                    props.calls,
-                )
-            } else {
-                client::builder()
-                    .build::<Api>(address.as_deref().unwrap_or("http://127.0.0.1:9"))
-                    .expect("an address")
-            },
-        ));
 
-        provide_context(Reader::idle());
+        let followed = props.follows.map(|flow| flow.client());
+
+        provide_context(Caller::here(if let Some(api) = &followed {
+            api.clone()
+        } else if props.listed.is_some() || !props.branch.is_empty() {
+            made_up(
+                props.listed.unwrap_or_default(),
+                props.refuses,
+                props.branch,
+                props.calls,
+            )
+        } else {
+            client::builder()
+                .build::<Api>(address.as_deref().unwrap_or("http://127.0.0.1:9"))
+                .expect("an address")
+        }));
+
+        match followed {
+            Some(api) => live::follow(api),
+            None => provide_context(Reader::idle()),
+        }
 
         let content = if let Some(workflow) = props.alone {
             map(&workflow, || None).into_element()

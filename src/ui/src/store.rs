@@ -36,9 +36,12 @@ struct Workflows(Vec<WorkflowDetail>);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Places(Option<Parallel>);
 
-/// How many times the stream told the places.
+/// The changes of the places that the user asked flow for: how many, and whether the last one is on its way.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct PlacesTold(u64);
+struct Changes {
+    asked: u64,
+    is_under_way: bool,
+}
 
 /// Where the stream is.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -263,23 +266,39 @@ pub(crate) fn set_workflow(workflow: WorkflowDetail) {
     write(Workflows(workflows));
 }
 
-/// How many times the stream told the places: a change of them keeps it as it is asked, for [`answer_parallel`].
-pub(crate) fn places_told() -> u64 {
-    global::<PlacesTold>().with_untracked(|told| told.0)
-}
-
-/// Sets the places of flow, as the stream tells them.
+/// Sets the places of flow.
 pub(crate) fn set_parallel(parallel: Parallel) {
-    write(PlacesTold(places_told() + 1));
     write(Places(Some(parallel)));
 }
 
-/// Sets the places that flow answered to a change of them, so that the next change starts from there. `told` is how
-/// many times the stream had told them when it was asked: once it has told them again, be they the same, it said newer
-/// ones, which stay.
-pub(crate) fn answer_parallel(told: u64, parallel: Parallel) {
-    if places_told() == told {
-        write(Places(Some(parallel)));
+/// How many changes of the places the user asked flow for, none while one is on its way.
+pub(crate) fn changes() -> Option<u64> {
+    global::<Changes>().with(|changes| (!changes.is_under_way).then_some(changes.asked))
+}
+
+/// Says that a change of the places leaves for flow: one at a time.
+pub(crate) fn start_change() {
+    global::<Changes>().update(|changes| {
+        changes.asked += 1;
+        changes.is_under_way = true;
+    });
+}
+
+/// Says that no change of the places is on its way any more, be it taken, refused, or left with no answer.
+pub(crate) fn end_change() {
+    let changes = global::<Changes>().get_untracked();
+
+    write(Changes {
+        is_under_way: false,
+        ..changes
+    });
+}
+
+/// Sets the places that a read of flow gave. `since` is what [`changes`] said as the read began: when a change was on
+/// its way meanwhile, flow may have read them before it, and they are left out. They are read again once it has ended.
+pub(crate) fn read_parallel(since: Option<u64>, parallel: Parallel) {
+    if since.is_some() && since == untracked(changes) {
+        set_parallel(parallel);
     }
 }
 
@@ -328,32 +347,36 @@ mod tests {
     }
 
     #[test]
-    fn the_answer_to_a_change_of_the_places_gives_way_to_what_the_stream_said_since() {
+    fn a_read_that_a_change_of_the_places_crosses_is_left_out() {
         let count = |count| Parallel { count, default: 2 };
         let runtime = Runtime::default();
         let _entered = runtime.enter();
 
         let (owner, ()) = create_root(|| {
-            set_parallel(count(4));
+            let before = changes();
 
-            answer_parallel(places_told(), count(5));
-            assert_eq!(parallel(), Some(count(5)));
-
-            // The stream has told 7 since the change was asked from 5.
-            let told = places_told();
-
-            set_parallel(count(7));
-            answer_parallel(told, count(6));
-            assert_eq!(parallel(), Some(count(7)));
-
-            // It has told 4 again since the change was asked from 4: someone else set it back.
-            set_parallel(count(4));
-
-            let told = places_told();
-
-            set_parallel(count(4));
-            answer_parallel(told, count(5));
+            read_parallel(before, count(4));
             assert_eq!(parallel(), Some(count(4)));
+
+            // The read began before the change, and ends while it is on its way, then after it.
+            start_change();
+
+            read_parallel(before, count(5));
+            assert_eq!(parallel(), Some(count(4)));
+
+            // This one began while the change was on its way.
+            let during = changes();
+
+            read_parallel(during, count(5));
+            assert_eq!(parallel(), Some(count(4)));
+
+            end_change();
+            read_parallel(before, count(5));
+            read_parallel(during, count(5));
+            assert_eq!(parallel(), Some(count(4)));
+
+            read_parallel(changes(), count(5));
+            assert_eq!(parallel(), Some(count(5)));
         });
 
         owner.dispose();

@@ -48,24 +48,33 @@ const MOST: u32 = 16;
 
 /// `Runs at once`: flow's count, as the stream or the answer to a press brings it, between a button `−` and a button
 /// `+`, then a button back to the one of the settings while flow's is another. A press gives flow the next count, from
-/// the one that it has. They take nothing while a call is on its way, nor while the stream is not live.
+/// the one that it has. They take nothing while a call is on its way, be it from this page before it was closed, nor
+/// while the stream is not live.
 fn parallel() -> View {
     let caller = use_context::<Caller>();
     let sending = signal(Sending::Not);
     let closed = {
         let has_caller = caller.is_some();
 
-        move || !has_caller || store::feed() != Feed::Live || sending.get() == Sending::Going
+        move || !has_caller || store::feed() != Feed::Live || store::changes().is_none()
     };
     let give = move |count: Option<u32>| {
-        let told = store::places_told();
+        // A press that comes before the buttons are closed finds the last one on its way.
+        if untracked(store::changes).is_none() {
+            return;
+        }
 
         if let Some(caller) = &caller {
+            store::start_change();
             caller.call(sending, move |api| async move {
-                let now = api.runs().set_parallel(count).await?;
+                let answer = api.runs().set_parallel(count).await;
 
-                store::answer_parallel(told, now);
-                Ok(Sending::Sent)
+                if let Ok(now) = &answer {
+                    store::set_parallel(*now);
+                }
+
+                store::end_change();
+                answer.map(|_| Sending::Sent)
             });
         }
     };

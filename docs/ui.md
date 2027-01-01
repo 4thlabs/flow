@@ -212,14 +212,15 @@ leaves between them and the open run, where the ground of the shell shows.
 - **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name and what
   it is in `quiet`, then what changes it. `Runs at once` is the count of flow between two buttons, `−` and `+`, as
   `− 4 +`, in the frame of one field, with a line in `line` beside each button, and nothing to type. The count is
-  `store::parallel().count` alone, as the stream brings it, or the answer of flow to a press, unless the stream has told
-  the count again since that press, be it the same. A press gives flow the next count, from the one that flow has, with
-  `set_parallel`: 0 at least, and 16 at most, unless flow has more already, which `−` alone leaves. While flow's count
-  is not the one of the settings, a button `Back to <default>` gives none, which `set_parallel` takes as the count of
-  the settings. The three take nothing while a call is on its way, nor while the stream is not live; before flow
-  answers, the count says it is known once the stream is live. `The token` says that the page keeps it, and a button
-  `Forget the token` forgets it from nsh's storage, so that the page asks for it again. A window launched with its
-  client has no token of its own, and shows no `The token`.
+  `store::parallel().count` alone, as the stream brings it, or the answer of flow to a press. A read of the count that a
+  press crosses may be from before it: it is left out, and flow is read again once the press has ended, be it taken,
+  refused or left with no answer. A press gives flow the next count, from the one that flow has, with `set_parallel`: 0
+  at least, and 16 at most, unless flow has more already, which `−` alone leaves. While flow's count is not the one of
+  the settings, a button `Back to <default>` gives none, which `set_parallel` takes as the count of the settings. The
+  three take nothing while a call is on its way, the page closed and open again too, nor while the stream is not live;
+  before flow answers, the count says it is known once the stream is live. `The token` says that the page keeps it, and
+  a button `Forget the token` forgets it from nsh's storage, so that the page asks for it again. A window launched with
+  its client has no token of its own, and shows no `The token`.
 - **A refusal of flow**, when a call of the user fails, shows in nsh's `toast_stack`, at the bottom right, as flow says
   it, in a panel in an edge of `attention`, 360 points wide, or less on a narrower window, which keeps the same space on
   its two sides, until its button `Dismiss`, a swipe or Escape takes it away. A refused token asks for another one
@@ -683,10 +684,12 @@ states in a row. Given the workflows `listed`, its client calls a made-up flow t
 with no port, where any other route is not found, and which refuses a call whose turn in `refuses` is `true`, and lists
 them at the others and past the last. Given a `branch`, the changes of each read in order, that flow gives them too, and
 `calls` keeps the name of each route called. Else it calls `address`, by default one where nothing answers, so that a
-call fails as when flow cannot be reached. `scene::start` mounts it in a page of a browser, 960 points high,
-and as wide as the test says: 1440 for a desktop, 480 for a phone. The test presses, types and reads what is on the
-screen. Every made-up run comes from the one function `scene::run`, the run open as flow shows it from `scene::shown`,
-and every entry of its journal from `scene::entry`. `tests/app.rs` mounts the root itself, with no flow to call.
+call fails as when flow cannot be reached. Given a flow that it `follows`, `scene::Places`, it follows its stream as the
+app does, and that flow holds each call about its places until the test answers it. `scene::start` mounts it in a page
+of a browser, 960 points high, and as wide as the test says: 1440 for a desktop, 480 for a phone. The test presses,
+types and reads what is on the screen. Every made-up run comes from the one function `scene::run`, the run open as flow
+shows it from `scene::shown`, and every entry of its journal from `scene::entry`. `tests/app.rs` mounts the root itself,
+with no flow to call.
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
 runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440
