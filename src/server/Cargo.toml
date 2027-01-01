@@ -44,6 +44,10 @@ name = "remote"
 [[test]]
 name = "signal"
 
+# A flow told to stop while an agent starts, which serves until its runs are closed.
+[[test]]
+name = "close"
+
 [dependencies]
 anyhow = "1"
 axum = { version = "0.8", default-features = false }

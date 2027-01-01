@@ -4,7 +4,9 @@
 use std::fs::{File, TryLockError};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{Context, bail};
 use axum::Router;
@@ -21,6 +23,10 @@ use crate::{App, RunnerKind, Runners, Settings};
 
 /// The file of the folder of the runs that the flow which has them holds locked.
 const LOCK: &str = "flow.lock";
+
+/// How long flow still serves, once it is told to stop, while its runs close: an agent that starts then needs its tools.
+/// It is longer than a start of an agent takes.
+const CLOSE: Duration = Duration::from_secs(120);
 
 /// flow, with its runs open and the addresses that it listens on, until it serves them.
 #[derive(Debug)]
@@ -148,10 +154,12 @@ impl Flow {
             .build::<Api>(&served)?)
     }
 
-    /// Serves the runs until flow is told to stop, then closes them, and only then lets another flow have them. The
-    /// agents of Orca go on without it, and it finds them again at its next start. Those of the process runner end
-    /// with it, and it takes each one on again at its next start, with a message that says that its turn was cut. Ctrl-C and `SIGTERM` stop it, and so does
-    /// `stop` when it is given, once it is `true` or its sender is dropped, as when the window of the process closes.
+    /// Serves the runs until flow is told to stop, then closes them, and only then lets another flow have them. It still
+    /// serves while they close, for up to [`CLOSE`]: an agent that starts then reaches its tools, and its start is not
+    /// lost. The agents of Orca go on without it, and it finds them again at its next start. Those of the process
+    /// runner end with it, and it takes each one on again at its next start, with a message that says that its turn
+    /// was cut. Ctrl-C and `SIGTERM` stop it, and so does `stop` when it is given, once it is `true` or its sender is
+    /// dropped, as when the window of the process closes.
     ///
     /// # Errors
     ///
@@ -168,23 +176,21 @@ impl Flow {
             page,
             lock,
         } = self;
-        // quoll waits on a stop in the place of the signals: they are waited for here too, from now on.
-        let stop = match stop {
-            Some(stop) => Some(or_signalled(stop)?),
-            None => None,
-        };
+        // Kept to the end: with no `stop`, the signals alone stop flow.
+        let (_no_stop, never) = watch::channel(false);
+        // quoll waits on its own stop in the place of the signals: they are waited for here, from now on.
+        let mut stop = or_signalled(stop.unwrap_or(never))?;
+        // The servers stop once the runs are closed, not when flow is told to stop.
+        let (down, is_down) = watch::channel(false);
         let server = || {
             let server = match &page {
                 Some(page) => crate::server().page(page),
                 None => crate::server(),
             };
-            let Some(mut stop) = stop.clone() else {
-                return server;
-            };
+            let mut is_down = is_down.clone();
 
             server.shutdown(async move {
-                // A sender dropped stops it too: an error of the wait is a stop.
-                let _ = stop.wait_for(|stop| *stop).await;
+                let _ = is_down.wait_for(|down| *down).await;
             })
         };
 
@@ -208,11 +214,37 @@ impl Flow {
         }
 
         tracing::info!("the tools of flow are at {url}{}", crate::MAINTAINER);
-        let served = tokio::try_join!(server().serve_on(listener, router), ui);
+
+        let mut servers = pin!(async { tokio::try_join!(server().serve_on(listener, router), ui) });
+        let mut closing = pin!(runs.close());
+        // Until flow is told to stop, or an address fails.
+        let failed = tokio::select! {
+            served = &mut servers => Some(served),
+            // A sender dropped stops it too: an error of the wait is a stop.
+            _ = stop.wait_for(|stop| *stop) => None,
+        };
+        let is_closed = match failed {
+            Some(_) => false,
+            None => tokio::time::timeout(CLOSE, &mut closing).await.is_ok(),
+        };
+
+        if !is_closed && failed.is_none() {
+            tracing::warn!("the runs did not close in {CLOSE:?}: flow no longer serves them");
+        }
+
+        down.send_replace(true);
+
+        let served = match failed {
+            Some(served) => served,
+            None => servers.await,
+        };
 
         // Closed even when an address failed, and only then given to another flow. No run goes on once its agents are
         // stopped.
-        runs.close().await;
+        if !is_closed {
+            closing.await;
+        }
+
         process.close().await;
         drop(lock);
         served?;

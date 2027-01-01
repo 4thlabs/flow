@@ -551,7 +551,8 @@ address, for a UI on another machine, which serves the routes of `Api` alone, be
 serves them the same way, and shows them in a window, until it is closed: it is a flow too, and holds the runs.
 
 **One flow at a time has the runs of a folder**: two would start the same agents. flow locks the file `flow.lock` of
-that folder before anything else, before it listens, and holds it until it has closed its runs. A second flow on the
+that folder before anything else, before it listens, and holds it until it has closed its runs. Told to stop, it still
+serves while they close, for 2 min at most: an agent that starts then reaches its tools, and its start is not lost. A second flow on the
 same runs stops there, with its reason, `another flow has the runs of <folder>: stop it first`, and changes no file of
 theirs. `flow.lock` is a file, and flow takes only the folders that hold a `run.json` for runs.
 

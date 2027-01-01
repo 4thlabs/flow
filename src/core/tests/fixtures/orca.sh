@@ -1,6 +1,7 @@
 #!/bin/sh
 # An `orca` for the tests. A terminal is the folder of its worktree: each call adds its arguments to `calls` there, and
 # prints the file `<command>.json` of that folder, if there is one. With no terminal, the folder is the one of the program.
+# With a pipe `held` in its folder, `terminal create` waits on it, as a start that takes long.
 
 folder=$(dirname "$0")
 
@@ -19,6 +20,12 @@ if [ ! -d "$folder" ]; then
 fi
 
 printf '%s\n' "$@" >> "$folder/calls"
+
+# A start held until the test lets it go: it says `started` on the pipe `held`, then reads a line from it.
+if [ "$1 $2" = "terminal create" ] && [ -p "$folder/held" ]; then
+  echo started > "$folder/held"
+  read -r _ < "$folder/held"
+fi
 
 if [ -f "$folder/$1-$2.json" ]; then
   cat "$folder/$1-$2.json"
