@@ -70,8 +70,8 @@ async fn share(worktree: &Path, branch: &str) -> Result<(String, bool), SourceEr
     Ok((base, pushed))
 }
 
-/// `text` with `origin` in place of `remote`, when it is a URL: as it is, or with no user and no password, as git writes
-/// it. The path of a folder stays: it says nothing that a worktree does not.
+/// `text` with `origin` in place of `remote`, when it is a URL: as it is, with no user and no password, or with no path,
+/// as git writes it. The path of a folder stays: it says nothing that a worktree does not.
 fn without_url(text: &str, remote: &str) -> String {
     let (scheme, rest) = match remote.split_once("://") {
         Some((scheme, rest)) => (format!("{scheme}://"), rest),
@@ -82,7 +82,13 @@ fn without_url(text: &str, remote: &str) -> String {
     let host = rest[..end].rfind('@').map_or(0, |at| at + 1);
     let bare = format!("{scheme}{}", &rest[host..]);
 
-    text.replace(remote, "origin").replace(&bare, "origin")
+    let text = text.replace(remote, "origin").replace(&bare, "origin");
+
+    // git asks for the password of a user with no path, and the user may be a token.
+    match !scheme.is_empty() && host > 0 {
+        true => text.replace(&format!("{scheme}{}", &rest[..end]), "origin"),
+        false => text,
+    }
 }
 
 /// The default branch of `origin`, which origin says: what a clone keeps of it may be old.
@@ -227,7 +233,8 @@ async fn call(worktree: &Path, args: &[&str]) -> Result<Ran, GitError> {
     }
 }
 
-/// The end of all that git printed, its errors last: it tells the conflicts of a rebase on its standard output.
+/// The end of what git printed, then of what [`run`] kept of its errors, the first ones: it tells the conflicts of a
+/// rebase on its standard output.
 fn message(ran: &Ran) -> String {
     let printed = String::from_utf8_lossy(&ran.read.bytes);
 
@@ -261,6 +268,13 @@ mod tests {
             );
         }
 
+        assert_eq!(
+            without_url(
+                "fatal: could not read Password for 'https://secret@example.com': terminal prompts disabled",
+                "https://secret@example.com/o/r.git"
+            ),
+            "fatal: could not read Password for 'origin': terminal prompts disabled"
+        );
         assert_eq!(
             without_url("To /tmp/o: rejected", "/tmp/o"),
             "To /tmp/o: rejected"
