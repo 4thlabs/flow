@@ -1,4 +1,4 @@
-//! Where the stream of the runs is.
+//! Where the stream of the runs is, as the side bar says it, and on a compact window the column open.
 
 use nsh_core::prelude::*;
 
@@ -7,7 +7,7 @@ use crate::store::{self, Feed};
 use crate::theme::colour;
 
 /// `Connection`, then a dot and `Live`, `Connecting…` or `Not live`, and below, why it is not, in full.
-pub(super) fn stream() -> impl IntoElement {
+pub(crate) fn stream() -> impl IntoElement {
     let (quiet, working) = (colour(|theme| theme.quiet), colour(|theme| theme.working));
     let attention = colour(|theme| theme.attention);
 
@@ -19,7 +19,7 @@ pub(super) fn stream() -> impl IntoElement {
             Feed::Lost(_) => ("Not live", attention),
         };
         let why = match feed {
-            Feed::Lost(why) => Some(text(why).text_color(attention)),
+            Feed::Lost(why) => Some(look::aside(why).text_color(attention)),
             Feed::Live | Feed::Connecting => None,
         };
 
@@ -31,14 +31,14 @@ pub(super) fn stream() -> impl IntoElement {
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
-                    .child(text("Connection"))
+                    .child(look::aside("Connection"))
                     .child(
                         view()
                             .flex_row()
                             .items_center()
                             .gap(px(7.0))
                             .child(look::dot(dot, true))
-                            .child(text(said)),
+                            .child(look::aside(said)),
                     ),
             )
             .children(why)

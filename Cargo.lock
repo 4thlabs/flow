@@ -1049,6 +1049,7 @@ dependencies = [
  "axum",
  "flow-api",
  "flow-map",
+ "futures-channel",
  "futures-util",
  "jiff",
  "log",
@@ -1057,6 +1058,7 @@ dependencies = [
  "nsh-engine",
  "nsh-testing",
  "quoll",
+ "skrifa",
  "url",
  "wasm-bindgen",
 ]

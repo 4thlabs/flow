@@ -18,7 +18,7 @@ fn shown() -> Signal<Shown> {
     global::<Shown>()
 }
 
-/// Shows `why` flow refused a call, as it says it.
+/// Shows `why` flow refused a call, as it says it, or why nothing was sent.
 pub(crate) fn refused(why: String) {
     shown().update(|shown| {
         shown.refusals.push((shown.next, why));

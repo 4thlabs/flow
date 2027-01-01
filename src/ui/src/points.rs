@@ -1,6 +1,6 @@
-//! The rule of the UI on the points of a run, with no view: what the tab of the findings shows of each kind of point
-//! that the workflow declares, from the finished reports of the journal. It names no kind and no key: all comes from
-//! the kinds, as flow gives them.
+//! The rules of the UI on the points of a run, with no view: what the tab of the findings shows of each kind of point
+//! that the workflow declares, from the finished reports of the journal, and what a value of a point says as one text.
+//! They name no kind and no key: all comes from the kinds, as flow gives them.
 
 use flow_api::{Entry, Form, Point, Said, What, WorkflowKey, WorkflowPoint};
 
@@ -140,8 +140,16 @@ fn shown(kind: &WorkflowPoint, point: &Point, id: Option<&str>, became: Vec<Stri
     }
 }
 
+/// What `said`, the value of a key, says as one text: a list is its texts, joined.
+pub(crate) fn one_text(said: &Said) -> String {
+    match said {
+        Said::Text(text) => text.clone(),
+        Said::Texts(texts) => texts.join(", "),
+    }
+}
+
 /// The texts that `point` gives, each with its key, the required ones first, then the others, each group in the order
-/// of the keys. A list of texts is one text, its texts joined.
+/// of the keys.
 fn texts<'a>(kind: &'a WorkflowPoint, point: &Point) -> Vec<(&'a WorkflowKey, String)> {
     let mut keys: Vec<&WorkflowKey> = kind
         .keys
@@ -152,12 +160,9 @@ fn texts<'a>(kind: &'a WorkflowPoint, point: &Point) -> Vec<(&'a WorkflowKey, St
     keys.sort_by_key(|key| !key.required);
     keys.into_iter()
         .filter_map(|key| {
-            let text = match point.keys.get(&key.name)? {
-                Said::Text(text) => text.clone(),
-                Said::Texts(texts) => texts.join(", "),
-            };
+            let said = point.keys.get(&key.name)?;
 
-            Some((key, text))
+            Some((key, one_text(said)))
         })
         .collect()
 }

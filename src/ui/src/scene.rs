@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use axum::routing::get;
 use flow_api::{
     Api, ApiClient, ChangedFile, Changes, Colour, Entry, FileChange, Form, Outcome, Page,
-    PageServices, Parallel, Point, Report, Run, Said, Status, Theme, What, WorkflowAsk,
+    PageServices, Parallel, Point, Report, Run, RunDetail, Said, Status, Theme, What, WorkflowAsk,
     WorkflowDetail, WorkflowKey, WorkflowPoint, WorkflowState, WorkflowSummary, WorkflowTask,
     WorkflowTransition, WorkflowsServer,
 };
@@ -24,9 +24,10 @@ use quoll::{Authenticate, Bearer, Error, Response, client, server};
 use crate::act::Caller;
 use crate::components::map;
 use crate::fonts;
+use crate::live::Reader;
 use crate::pages;
 use crate::points::fold;
-use crate::shell::shell;
+use crate::shell::{At, shell};
 use crate::store::{self, Feed};
 
 /// A colour of the theme as the screen gives it, `0xRRGGBBAA`.
@@ -372,14 +373,73 @@ pub(crate) fn reports() -> Vec<Entry> {
     ]
 }
 
+/// The run `flow-3`, open, as flow shows it while it does `status`, with `points` in its last report.
+pub(crate) fn shown(status: Status, points: Vec<Point>) -> RunDetail {
+    RunDetail {
+        run: run("flow-3", "#3", status),
+        last_report: Some(Report {
+            task: "write".to_owned(),
+            outcome: Outcome::NeedsDecision,
+            head: "3e03".to_owned(),
+            summary: "It asks.".to_owned(),
+            points,
+        }),
+        worktree: None,
+        folder: "runs/flow-3".to_owned(),
+    }
+}
+
+/// A question that asks `text`, with its detail, and `options`.
+pub(crate) fn question(text: &str, options: &[&str]) -> Point {
+    let options = options.iter().map(|option| (*option).to_owned()).collect();
+
+    Point::new(
+        "question",
+        [
+            ("text", Said::from(text)),
+            ("detail", Said::Text(format!("Why it asks: {text}"))),
+            ("options", Said::Texts(options)),
+        ],
+    )
+}
+
+/// The entry `n` of a made-up journal that says `text`, at a minute of its own: the user's words when it is from
+/// `maintainer`, else the report of the task `from`, done, whose summary is `text`.
+pub(crate) fn says(n: i64, from: &str, text: &str) -> Entry {
+    let mut entry = entry(n, Outcome::Done, Vec::new());
+
+    entry.from = from.to_owned();
+    entry.at = Some(format!("2026-12-23T10:{:02}:05Z", n % 60));
+
+    match &mut entry.what {
+        What::Report { report, .. } if from != "maintainer" => {
+            report.task = from.to_owned();
+            report.summary = text.to_owned();
+        }
+        what => {
+            *what = What::Message {
+                to: "write".to_owned(),
+                words: text.to_owned(),
+            }
+        }
+    }
+
+    entry
+}
+
 /// What the store is given, as the stream would give it: by default, no run, no place, and a stream not answered.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SceneProps {
     pub(crate) runs: Vec<Run>,
     pub(crate) parallel: Option<Parallel>,
     pub(crate) feed: Feed,
+    /// The run open, as flow shows it: it joins the runs.
+    pub(crate) detail: Option<RunDetail>,
+    /// The entries of its journal read, in order.
+    pub(crate) story: Option<Vec<Entry>>,
     /// The runs that the button `Change the runs` gives the store, as the stream would, one after the other at each
-    /// press: no button without them. The test thread cannot reach the engine's signals, so a press is its way in.
+    /// press, and the run open among them as flow would show it again: no button without them. The test thread cannot
+    /// reach the engine's signals, so a press is its way in.
     pub(crate) then: Vec<Vec<Run>>,
     /// The workflows of the runs, as flow gives them.
     pub(crate) workflows: Vec<WorkflowDetail>,
@@ -394,8 +454,8 @@ pub(crate) struct SceneProps {
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
     pub(crate) fonts: bool,
-    /// What flow lists of its workflows, for the page of the workflows. Given, or with a `branch`, the client calls a
-    /// made-up flow that serves them alone, by the routes of `Workflows`; else `address`.
+    /// What flow lists of its workflows, for the page of the workflows and the start of a run. Given, or with a
+    /// `branch`, the client calls a made-up flow that serves them alone, by the routes of `Workflows`; else `address`.
     pub(crate) listed: Option<Vec<WorkflowSummary>>,
     /// What the made-up flow gives of the changes of any run, one for each call, in order, then the last one again.
     pub(crate) branch: Vec<Changes>,
@@ -483,6 +543,8 @@ impl Component for Scene {
             },
         ));
 
+        provide_context(Reader::idle());
+
         let content = if let Some(workflow) = props.alone {
             map(&workflow, || None).into_element()
         } else if !props.changes.is_empty() {
@@ -497,6 +559,16 @@ impl Component for Scene {
         } else {
             store::set_runs(props.runs);
 
+            if let Some(detail) = props.detail.clone() {
+                store::set_run(&detail.run.name, Some(detail.run.clone()));
+                store::open(detail.run.name.clone());
+                store::set_detail(detail);
+            }
+
+            if let (Some(run), Some(story)) = (untracked(store::open_run), props.story) {
+                store::keep_story(&run.name, story);
+            }
+
             for workflow in props.workflows {
                 store::set_workflow(workflow);
             }
@@ -506,11 +578,11 @@ impl Component for Scene {
             }
 
             store::set_feed(props.feed);
-            shell().into_element()
+            shell(At::first()).into_element()
         };
         // How many changes were given.
         let given = signal(0);
-        let then = props.then;
+        let (then, shown) = (props.then, props.detail);
         let changes = (!then.is_empty()).then(|| {
             button()
                 .accessibility_label("Change the runs")
@@ -518,7 +590,7 @@ impl Component for Scene {
                     let next = given.get_untracked();
 
                     if let Some(runs) = then.get(next) {
-                        store::set_runs(runs.clone());
+                        change_runs(runs, shown.as_ref());
                         given.set(next + 1);
                     }
                 })
@@ -573,6 +645,23 @@ fn read_again<T: Clone + PartialEq + 'static>(
                 .child(text("Read again")),
         )
         .into_element()
+}
+
+/// Gives the store `then` as the stream would: the runs, and the run open among them as flow would show it again, as
+/// `shown` when it was open before another one.
+fn change_runs(then: &[Run], shown: Option<&RunDetail>) {
+    store::set_runs(then.to_vec());
+
+    // The stream reads the run open again at each change of it.
+    let Some(mut detail) = store::open_detail().or_else(|| shown.cloned()) else {
+        return;
+    };
+    let Some(run) = then.iter().find(|run| run.name == detail.run.name) else {
+        return;
+    };
+
+    detail.run = run.clone();
+    store::set_detail(detail);
 }
 
 /// The made-up flow of a scene: it lists the workflows it is given, unless `refuses` says it refuses the call, and

@@ -46,6 +46,11 @@ fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Re
 
     window.wait_for("text:Not live")?;
 
+    // What the user does meanwhile stays once flow answers.
+    window.press("role:button[New run]")?;
+    window.wait_for("id:start")?;
+    window.type_text("label:Issue or short name", "#77")?;
+
     let settings = fs::read_to_string(place.path("flow.toml")).expect("the settings");
 
     fs::write(
@@ -59,13 +64,19 @@ fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Re
 
     let _flow = runtime.block_on(place.serve());
 
-    window.wait_for("label:Find a run")?;
     window.wait_until("the window is live", WAIT, |screen| {
         !screen
             .texts()
             .iter()
             .any(|text| text.starts_with("Not live") || text.starts_with("Connecting"))
     })?;
+    assert_eq!(
+        window.screen().input_text("label:Issue or short name")?,
+        Some("#77")
+    );
+    window.press("role:tab[Runs]")?;
+    window.wait_for("label:Find a run")?;
+
     // A launched window has its token: it never asks for one.
     assert!(
         !window
@@ -77,7 +88,7 @@ fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Re
 
     // Nor has it a token of its own to forget.
     window.press("role:tab[Settings]")?;
-    window.wait_for("role:spinbutton[Runs at once]")?;
+    window.wait_for("role:button[One more run at once]")?;
 
     assert!(!window.shows("The token"));
     assert!(!window.shows("Forget the token"));

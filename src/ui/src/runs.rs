@@ -1,11 +1,15 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, their repositories, the
 //! places they take, what a row says a run does, and for how long, its tone, the task asked that the map lights,
-//! whether a workflow can show a run, and what the changes of a file count.
+//! whether a workflow can show a run, what the changes of a file count, the questions of a run and their answer, what
+//! cleaning it removes, what its story says of each entry of its journal, and the run that the user starts.
 
 use std::collections::BTreeMap;
 
-use flow_api::{Colour, Run, Status, Theme, WorkflowDetail};
+use flow_api::{
+    Colour, NewRun, Outcome, Point, Run, RunDetail, Status, Theme, What, WorkflowDetail,
+};
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 
 /// The three groups of runs, in the order they show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -209,10 +213,249 @@ pub(crate) fn counts(added: u32, removed: u32) -> String {
         .join(" ")
 }
 
+/// The kind of point that asks the user, flow's own, and its keys: what it asks, what explains it, and the choices.
+const QUESTION: &str = "question";
+const ASKED: &str = "text";
+const DETAIL: &str = "detail";
+const OPTIONS: &str = "options";
+
+/// What a question asks, which stands on its own.
+pub(crate) fn asked(question: &Point) -> &str {
+    question.text(ASKED).unwrap_or_default()
+}
+
+/// What explains a question, when it says it.
+pub(crate) fn detail(question: &Point) -> Option<&str> {
+    question.text(DETAIL)
+}
+
+/// The choices of a question, the recommended one first: none when it gives none.
+pub(crate) fn options(question: &Point) -> &[String] {
+    question.texts(OPTIONS)
+}
+
+/// The questions of `detail`: the points `question` of its last report, in their order, while its run asks. None once
+/// it asks no more.
+pub(crate) fn questions(detail: &RunDetail) -> Vec<Point> {
+    if detail.run.status != Status::Asking {
+        return Vec::new();
+    }
+
+    let points = detail.last_report.iter().flat_map(|report| &report.points);
+
+    points
+        .filter(|point| point.kind == QUESTION)
+        .cloned()
+        .collect()
+}
+
+/// What cleaning `detail` removes, as the route `clean` does it, said before it is done.
+pub(crate) fn cleaning(detail: &RunDetail) -> String {
+    let worktree = match &detail.worktree {
+        Some(worktree) => format!(
+            "The worktree of the run, {worktree}, is removed if flow made it, without force: one with changes in no \
+             commit stays, and the run with it."
+        ),
+        None => "The run has no worktree left.".to_owned(),
+    };
+
+    format!("{worktree} The run leaves every list, and its journal is kept.")
+}
+
+/// What the user gives to one question: the option chosen, and the words typed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Reply {
+    pub(crate) chosen: Option<String>,
+    pub(crate) typed: String,
+}
+
+impl Reply {
+    /// Its answer: the words typed, as they are, unless they are only blanks; else the option chosen.
+    fn answer(&self) -> Option<&str> {
+        match self.typed.trim().is_empty() {
+            false => Some(&self.typed),
+            true => self.chosen.as_deref(),
+        }
+    }
+}
+
+/// The words that answer `questions` with `replies`, one each, in order: one question takes its answer as it is;
+/// several, each its question, a line break and its answer, with a blank line between two. Nothing while a question
+/// has no answer.
+pub(crate) fn answer(questions: &[Point], replies: &[Reply]) -> Option<String> {
+    let answers: Vec<&str> = replies.iter().map(Reply::answer).collect::<Option<_>>()?;
+
+    if answers.is_empty() || answers.len() != questions.len() {
+        return None;
+    }
+
+    if let [one] = answers.as_slice() {
+        return Some((*one).to_owned());
+    }
+
+    let each: Vec<String> = questions
+        .iter()
+        .zip(answers)
+        .map(|(question, answer)| format!("{}\n{answer}", asked(question)))
+        .collect();
+
+    Some(each.join("\n\n"))
+}
+
+/// Who the user's words are from, as the journal names them.
+const USER: &str = "maintainer";
+
+/// How many characters of a text the story shows, at most, before it is folded.
+const FOLD: usize = 600;
+
+/// How many lines of a text the story shows, at most, before it is folded.
+const FOLD_LINES: usize = 8;
+
+/// Who an entry of a journal is from, as the story says it: `You` for the user's words, else the agent, as flow names
+/// it.
+pub(crate) fn who(from: &str) -> &str {
+    match from {
+        USER => "You",
+        agent => agent,
+    }
+}
+
+/// When `at` was, the time flow wrote an entry, at `now_ms`, in milliseconds since the epoch: its hour, with its day
+/// when it is not the day of `now_ms`, and its year when it is not its year, in UTC, which it says. `None` when `at`
+/// is not a time.
+pub(crate) fn when(at: &str, now_ms: f64) -> Option<String> {
+    let at = at
+        .parse::<Timestamp>()
+        .ok()?
+        .to_zoned_datetime(TimeZone::UTC);
+    let now = Timestamp::from_millisecond(now_ms as i64)
+        .ok()?
+        .to_zoned_datetime(TimeZone::UTC);
+    let format = match (at.date() == now.date(), at.year() == now.year()) {
+        (true, _) => "%H:%M UTC",
+        (false, true) => "%b %-d, %H:%M UTC",
+        (false, false) => "%b %-d %Y, %H:%M UTC",
+    };
+
+    Some(at.strftime(format).to_string())
+}
+
+/// What an entry of a journal is, as the story says it under who it is from, and its text: the summary of a report, the
+/// user's words, or why a conversation was lost.
+pub(crate) fn said(what: &What) -> (String, &str) {
+    match what {
+        What::Report { report, answers } => {
+            let ended = ended(report.outcome);
+            let line = match answers {
+                Some(asker) => format!("{}, {ended}, to the question of {asker}", report.task),
+                None => format!("{}, {ended}", report.task),
+            };
+
+            (line, &report.summary)
+        }
+        What::Message { to, words } => (format!("To {to}"), words),
+        What::Answer { answers, words } => (format!("The answer to {answers}"), words),
+        What::Restart { state, words } => (format!("Sent to {state}"), words),
+        What::Lost { why } => ("A conversation was lost".to_owned(), why),
+    }
+}
+
+/// Whether the text of an entry is Markdown: the summary of an agent's report is. The user's words and flow's own are
+/// shown as they were written, each line on its own, as an answer puts each question on a line of its own.
+pub(crate) fn in_markdown(what: &What) -> bool {
+    matches!(what, What::Report { .. })
+}
+
+/// How a task ended, as the story says it.
+fn ended(outcome: Outcome) -> &'static str {
+    match outcome {
+        Outcome::Done => "done",
+        Outcome::NothingToDo => "nothing to do",
+        Outcome::NeedsDecision => "asks you",
+        Outcome::NeedsAnswer => "asks another task",
+        Outcome::Failed => "failed",
+    }
+}
+
+/// The beginning of `text` that the story shows while it is folded, with `…` where it is cut: none when it is short
+/// enough to show whole. It is cut at the end of a line that keeps half of what fits at least, else of a word, so that
+/// a short first line is not all that shows. `…` takes the place of a final `.`, `,`, `;` or `:`, which would read
+/// `.…`; a final `!` or `?` stays.
+pub(crate) fn beginning(text: &str) -> Option<String> {
+    let text = text.trim_end();
+    let chars = text.char_indices().nth(FOLD).map(|(at, _)| at);
+    let lines = text
+        .match_indices('\n')
+        .nth(FOLD_LINES - 1)
+        .map(|(at, _)| at);
+    let end = chars.into_iter().chain(lines).min()?;
+    let kept = &text[..end];
+    let cut = match text[end..].starts_with('\n') {
+        true => kept,
+        false => kept
+            .rfind('\n')
+            .filter(|at| at * 2 >= kept.len())
+            .or_else(|| kept.rfind(char::is_whitespace))
+            .map_or(kept, |at| &kept[..at]),
+    };
+
+    Some(format!(
+        "{}…",
+        cut.trim_end().trim_end_matches(['.', ',', ';', ':'])
+    ))
+}
+
+/// The run that what the user typed, `typed`, starts: each of its words with no blank around it, and the subject as the
+/// brief when the brief is empty, as the issue is then what to do, and no title when it is empty. None while the
+/// workflow, the repository or the subject is missing.
+pub(crate) fn new_run(typed: &NewRun) -> Option<NewRun> {
+    let [workflow, repo, subject, brief] =
+        [&typed.workflow, &typed.repo, &typed.subject, &typed.brief].map(|typed| typed.trim());
+
+    if [workflow, repo, subject]
+        .iter()
+        .any(|typed| typed.is_empty())
+    {
+        return None;
+    }
+
+    let title = typed.title.as_deref().map(str::trim);
+
+    Some(NewRun {
+        workflow: workflow.to_owned(),
+        repo: repo.to_owned(),
+        subject: subject.to_owned(),
+        title: title.filter(|title| !title.is_empty()).map(str::to_owned),
+        brief: match brief {
+            "" => subject,
+            brief => brief,
+        }
+        .to_owned(),
+        worktree: None,
+    })
+}
+
+/// Forgets of what the user typed, `typed`, once flow has taken `run`, each word that is still what was sent: what the
+/// user typed meanwhile stays.
+pub(crate) fn forget_started(typed: &mut NewRun, run: &NewRun) {
+    for (field, sent) in [
+        (&mut typed.subject, &run.subject),
+        (&mut typed.brief, &run.brief),
+    ] {
+        if field.trim() == sent.as_str() {
+            field.clear();
+        }
+    }
+
+    if typed.title.as_deref().map(str::trim) == run.title.as_deref() {
+        typed.title = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{run, runs, workflow};
+    use crate::scene::{question, run, runs, says, shown, workflow};
 
     #[test]
     fn a_run_is_in_the_group_of_its_status() {
@@ -456,5 +699,288 @@ mod tests {
         assert_eq!(counts(3, 1), "+3 \u{2212}1");
         assert_eq!(counts(0, 7), "\u{2212}7");
         assert_eq!(counts(0, 0), "");
+    }
+
+    #[test]
+    fn the_questions_are_those_of_the_last_report_while_the_run_asks() {
+        let points = vec![
+            question("Which one?", &["a", "b"]),
+            Point::new("finding", [("text", "x".into())]),
+            question("Why?", &[]),
+        ];
+        let mut detail = shown(Status::Asking, points);
+        let shown = questions(&detail);
+        let asks: Vec<&str> = shown.iter().map(asked).collect();
+
+        assert_eq!(asks, ["Which one?", "Why?"]);
+
+        detail.run.status = Status::Working;
+        assert_eq!(questions(&detail), []);
+    }
+
+    /// What the user typed to start a run.
+    fn typed(workflow: &str, repo: &str, subject: &str, brief: &str) -> NewRun {
+        NewRun {
+            workflow: workflow.to_owned(),
+            repo: repo.to_owned(),
+            subject: subject.to_owned(),
+            title: None,
+            brief: brief.to_owned(),
+            worktree: None,
+        }
+    }
+
+    #[test]
+    fn a_run_starts_with_the_words_typed_and_the_subject_as_the_brief_left_empty() {
+        assert_eq!(
+            new_run(&typed(
+                " team ",
+                "4thlabs/flow\n",
+                " #12 ",
+                " Only the UI. "
+            )),
+            Some(typed("team", "4thlabs/flow", "#12", "Only the UI."))
+        );
+        assert_eq!(
+            new_run(&typed("team", "4thlabs/flow", "#12", "  \n ")),
+            Some(typed("team", "4thlabs/flow", "#12", "#12"))
+        );
+    }
+
+    #[test]
+    fn once_a_run_is_started_only_the_words_that_were_sent_go() {
+        let sent = typed("team", "4thlabs/flow", "#12", "Only the UI.");
+        let mut same = typed("team", "4thlabs/flow", " #12 ", "Only the UI.\n");
+
+        forget_started(&mut same, &sent);
+        assert_eq!(same, typed("team", "4thlabs/flow", "", ""));
+
+        // Typed while flow took the run: the new words stay.
+        let mut changed = typed("team", "4thlabs/flow", "#13", "Only the UI.");
+
+        forget_started(&mut changed, &sent);
+        assert_eq!(changed, typed("team", "4thlabs/flow", "#13", ""));
+    }
+
+    #[test]
+    fn nothing_starts_without_a_workflow_a_repository_and_a_subject() {
+        assert_eq!(new_run(&typed("", "4thlabs/flow", "#12", "")), None);
+        assert_eq!(new_run(&typed("team", " ", "#12", "Do it.")), None);
+        assert_eq!(new_run(&typed("team", "4thlabs/flow", "", "Do it.")), None);
+    }
+
+    #[test]
+    fn a_title_is_given_when_it_is_typed_and_goes_once_it_was_sent() {
+        let titled = |title: &str| NewRun {
+            title: Some(title.to_owned()),
+            ..typed("team", "4thlabs/flow", "#12", "#12")
+        };
+
+        assert_eq!(new_run(&titled(" The map ")), Some(titled("The map")));
+        assert_eq!(
+            new_run(&titled("  ")),
+            Some(typed("team", "4thlabs/flow", "#12", "#12"))
+        );
+
+        let mut same = titled(" The map ");
+        let mut changed = titled("The map of a run");
+
+        forget_started(&mut same, &titled("The map"));
+        forget_started(&mut changed, &titled("The map"));
+        assert_eq!(same.title, None);
+        assert_eq!(changed.title.as_deref(), Some("The map of a run"));
+    }
+
+    #[test]
+    fn the_user_is_you_and_an_agent_is_as_flow_names_it() {
+        assert_eq!(who("maintainer"), "You");
+        assert_eq!(who("write"), "write");
+    }
+
+    #[test]
+    fn an_entry_says_its_hour_then_its_day_and_year_when_they_are_not_now() {
+        let now = after("2026-12-23T18:00:00Z", 0.0);
+
+        assert_eq!(
+            when("2026-12-23T09:04:05Z", now).as_deref(),
+            Some("09:04 UTC")
+        );
+        assert_eq!(
+            when("2026-12-22T23:59:00Z", now).as_deref(),
+            Some("Dec 22, 23:59 UTC")
+        );
+        assert_eq!(
+            when("2025-03-07T10:00:00Z", now).as_deref(),
+            Some("Mar 7 2025, 10:00 UTC")
+        );
+        assert_eq!(when("yesterday", now), None);
+    }
+
+    #[test]
+    fn an_entry_says_what_it_is_and_its_text() {
+        let mut asked = says(3, "write", "It asks.");
+
+        assert_eq!(said(&asked.what), ("write, done".to_owned(), "It asks."));
+
+        if let What::Report { report, answers } = &mut asked.what {
+            report.outcome = Outcome::NeedsDecision;
+            *answers = Some("lead".to_owned());
+        }
+
+        assert_eq!(
+            said(&asked.what).0,
+            "write, asks you, to the question of lead"
+        );
+        assert_eq!(
+            said(&says(4, "maintainer", "Go on.").what),
+            ("To write".to_owned(), "Go on.")
+        );
+        assert_eq!(
+            said(&What::Lost {
+                why: "It had none.".to_owned()
+            }),
+            ("A conversation was lost".to_owned(), "It had none.")
+        );
+    }
+
+    #[test]
+    fn only_the_summary_of_a_report_is_markdown() {
+        assert!(in_markdown(&says(3, "write", "It is **so**.").what));
+        assert!(!in_markdown(&says(4, "maintainer", "Which one? a").what));
+        assert!(!in_markdown(&What::Lost {
+            why: "the agent was cut".to_owned()
+        }));
+    }
+
+    #[test]
+    fn a_short_text_is_not_folded() {
+        assert_eq!(beginning("It is so.\n\nAnd so.\n"), None);
+        assert_eq!(beginning(&"word ".repeat(120)), None);
+    }
+
+    #[test]
+    fn a_long_text_is_folded_at_the_end_of_a_line() {
+        let lines: Vec<String> = (1..=12).map(|n| format!("Line {n}.")).collect();
+        let text = lines.join("\n");
+
+        assert_eq!(
+            beginning(&text),
+            Some(format!("{}\nLine 8…", lines[..7].join("\n")))
+        );
+
+        let long = format!("{}\n{}", "a".repeat(400), "b".repeat(400));
+
+        assert_eq!(beginning(&long), Some(format!("{}…", "a".repeat(400))));
+    }
+
+    #[test]
+    fn a_short_first_line_is_not_all_that_a_long_text_shows() {
+        let folded = beginning(&format!("Summary\n\n{}", "word ".repeat(150))).expect("it is long");
+
+        assert!(folded.starts_with("Summary\n\nword word"), "{folded}");
+        assert!(folded.ends_with("word…"), "{folded}");
+        assert!(folded.chars().count() > FOLD / 2, "{folded}");
+
+        // Past the half, the end of a line is still the cut.
+        let past = "a".repeat(310);
+
+        assert_eq!(
+            beginning(&format!("{past}\n{}", "word ".repeat(150))),
+            Some(format!("{past}…"))
+        );
+    }
+
+    #[test]
+    fn the_cut_ends_with_no_stop_before_its_mark() {
+        let text = |last: &str| {
+            format!(
+                "{}The end{last}\n{}",
+                "Go on.\n".repeat(7),
+                "More.\n".repeat(4)
+            )
+        };
+
+        assert_eq!(
+            beginning(&text(".")),
+            Some(format!("{}The end…", "Go on.\n".repeat(7)))
+        );
+        assert_eq!(
+            beginning(&text(":")),
+            Some(format!("{}The end…", "Go on.\n".repeat(7)))
+        );
+        assert_eq!(
+            beginning(&text("?")),
+            Some(format!("{}The end?…", "Go on.\n".repeat(7)))
+        );
+    }
+
+    #[test]
+    fn a_long_line_is_folded_at_the_end_of_a_word() {
+        let text = "word ".repeat(200);
+        let folded = beginning(&text).expect("it is long");
+
+        assert!(folded.ends_with("word…"), "{folded}");
+        assert!(folded.chars().count() <= FOLD + 1, "{folded}");
+    }
+
+    #[test]
+    fn cleaning_says_what_it_removes() {
+        let mut detail = shown(Status::Stopped, Vec::new());
+
+        assert_eq!(
+            cleaning(&detail),
+            "The run has no worktree left. The run leaves every list, and its journal is kept."
+        );
+
+        detail.worktree = Some("/work/flow-3".to_owned());
+        assert_eq!(
+            cleaning(&detail),
+            "The worktree of the run, /work/flow-3, is removed if flow made it, without force: one with changes in no \
+             commit stays, and the run with it. The run leaves every list, and its journal is kept."
+        );
+    }
+
+    #[test]
+    fn an_answer_is_the_words_typed_else_the_option_chosen() {
+        let asked = [question("Which one?", &["a", "b"])];
+        let reply = |chosen: Option<&str>, typed: &str| Reply {
+            chosen: chosen.map(str::to_owned),
+            typed: typed.to_owned(),
+        };
+
+        assert_eq!(
+            answer(&asked, &[reply(Some("a"), "")]).as_deref(),
+            Some("a")
+        );
+        assert_eq!(
+            answer(&asked, &[reply(Some("a"), " c ")]).as_deref(),
+            Some(" c ")
+        );
+        assert_eq!(
+            answer(&asked, &[reply(Some("b"), " \n ")]).as_deref(),
+            Some("b")
+        );
+        assert_eq!(answer(&asked, &[reply(None, "  ")]), None);
+        assert_eq!(answer(&asked, &[]), None);
+        assert_eq!(answer(&[], &[]), None);
+    }
+
+    #[test]
+    fn several_questions_are_answered_together_each_under_its_question() {
+        let asked = [question("Which one?", &["a", "b"]), question("Why?", &[])];
+        let chosen = Reply {
+            chosen: Some("a".to_owned()),
+            typed: String::new(),
+        };
+        let typed = Reply {
+            chosen: None,
+            typed: "Because.".to_owned(),
+        };
+
+        assert_eq!(
+            answer(&asked, &[chosen.clone(), typed]).as_deref(),
+            Some("Which one?\na\n\nWhy?\nBecause.")
+        );
+        assert_eq!(answer(&asked, &[chosen, Reply::default()]), None);
     }
 }

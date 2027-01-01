@@ -7,8 +7,8 @@ use std::time::Duration;
 use flow_api::{ApiClient, Colour, NewRun, Runs as _};
 use nsh_engine::geometry::{point, px, size};
 use nsh_engine::{EngineConfig, Idiom, Root};
-use nsh_testing::Headless;
-use serde_json::json;
+use nsh_testing::{DialogAnswer, Headless};
+use serde_json::{Value, json};
 use tokio::runtime::Runtime;
 
 use place::{Caller, Flow, Place};
@@ -55,6 +55,100 @@ impl Served {
             flow,
             ui,
         }
+    }
+
+    /// A flow where one run takes a place, with `flow-12` at work, its agent at the task `write`.
+    fn working() -> Self {
+        Self::working_with(|_| {})
+    }
+
+    /// The same, in a place that `prepare` changes first.
+    fn working_with(prepare: impl FnOnce(&Place)) -> Self {
+        let served = Self::start_with(prepare);
+
+        served
+            .runtime
+            .block_on(async { served.ui.runs().set_parallel(Some(1)).await })
+            .expect("it takes a place");
+        served.queue(12);
+        served
+    }
+
+    /// The agent of `flow-12`, at the task `write`, asks the user `points`, with `summary`, then ends its turn to wait
+    /// for the answer: flow gives it the answer only then.
+    fn ask(&self, summary: &str, points: Value) {
+        let mut report = self.place.report("write", "needs_decision", points);
+
+        report["body"]["summary"] = json!(summary);
+
+        let agent = Caller::Agent(Some(("flow-12", "1-write")));
+        let over = json!({
+            "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "I asked.",
+            "background_tasks": [], "session_crons": [],
+        });
+
+        self.runtime.block_on(async {
+            self.flow
+                .call(agent, "task_report", report)
+                .await
+                .expect("it asks");
+            assert_eq!(self.flow.turn("flow-12", "1-write", over).await.0, 200);
+        });
+    }
+
+    /// The user answers the agent of `flow-12` with `words`, as the page would.
+    fn answer(&self, words: &str) {
+        self.runtime
+            .block_on(async {
+                self.ui
+                    .runs()
+                    .say("flow-12".to_owned(), words.to_owned())
+                    .await
+            })
+            .expect("it is answered");
+    }
+
+    /// The agent of `flow-12`, at the task `write`, is cut by a limit: the run is paused.
+    fn cut(&self) {
+        let cut = json!({
+            "hook_event_name": "StopFailure", "error": "rate_limit", "error_details": "429 Too Many Requests",
+        });
+
+        let (status, _) = self
+            .runtime
+            .block_on(self.flow.turn("flow-12", "1-write", cut));
+
+        assert_eq!(status, 200);
+    }
+
+    /// What the made-up `orca` was asked to do in the worktree of the run, such as the words sent to its agent.
+    fn calls(&self) -> String {
+        fs::read_to_string(self.place.path("worktree/calls")).expect("the calls of orca")
+    }
+
+    /// How many terminals the made-up `orca` was asked to create in the worktree of the run.
+    fn created(&self) -> usize {
+        let calls = self.calls();
+
+        calls.lines().filter(|line| *line == "create").count()
+    }
+
+    /// The first line of the last entry of the journal of `flow-12`.
+    fn last_said(&self) -> String {
+        let part = self
+            .runtime
+            .block_on(async {
+                self.ui
+                    .runs()
+                    .journal("flow-12".to_owned(), None, None, Vec::new())
+                    .await
+            })
+            .expect("its journal");
+
+        part.index
+            .last()
+            .map(|line| line.first.clone())
+            .unwrap_or_default()
     }
 
     /// Puts the run `flow-<n>` in the queue.
@@ -319,6 +413,7 @@ fn the_tab_of_the_changes_shows_what_the_branch_changes() -> Result<(), String> 
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
     page.press("label:flow-12, In the queue")?;
+    page.press("role:tab[Changes]")?;
     page.wait_for("text:fn added() {}")?;
     page.wait_for("label:added.rs")?;
     page.wait_for("text:notes.md")?;
@@ -388,6 +483,7 @@ fn a_patch_that_the_user_reads_stays_at_its_place_as_the_changes_are_read_again(
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
     page.press("label:flow-12, In the queue")?;
+    page.press("role:tab[Changes]")?;
     page.wait_for("text:+600: press to show it.")?;
     page.press("text:+600: press to show it.")?;
     page.wait_for("text:line 1")?;
@@ -476,159 +572,39 @@ fn the_tab_of_the_findings_shows_the_points_of_the_reports() -> Result<(), Strin
 fn the_settings_change_the_runs_at_once_of_flow_and_go_back_to_the_default() -> Result<(), String> {
     let served = Served::start();
     let mut page = served.open();
+    // What the page shows, which the stream brings, and what flow has.
+    let is = |page: &mut Headless, at_once: u32| {
+        page.wait_until("the count of flow", WAIT, |screen| {
+            screen.match_texts("id:count") == Ok(vec![at_once.to_string()])
+        })?;
+        assert_eq!(count(&served)?, at_once);
+        Ok::<_, String>(())
+    };
 
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
     page.press("role:tab[Settings]")?;
     // The flow of the test takes no place: 0, where its settings say 1.
     page.wait_for("text:Back to 1")?;
+    is(&mut page, 0)?;
 
-    assert_eq!(
-        page.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("0")
-    );
-
-    page.press("text:Back to 1")?;
-    // The stream brings the count that flow took, and the way back goes.
-    page.wait_until("the count of the settings", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
-    })?;
+    press(&mut page, "Back to 1")?;
+    is(&mut page, 1)?;
     page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
 
-    assert_eq!(count(&served)?, 1);
+    press(&mut page, "One more run at once")?;
+    is(&mut page, 2)?;
+    press(&mut page, "One run less at once")?;
+    is(&mut page, 1)?;
 
-    // A step of the buttons is sent at once.
-    page.press("text:+")?;
-    page.wait_for("text:Back to 1")?;
-    page.wait_until("the count of the page", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("2"))
-    })?;
-
-    assert_eq!(count(&served)?, 2);
-    Ok(())
-}
-
-#[test]
-fn a_count_typed_while_the_runs_change_is_sent_whole_once_it_is_given() -> Result<(), String> {
-    let served = Served::start();
-    let mut page = served.open();
-
-    give(&mut page, &served.flow.token)?;
-    live(&mut page)?;
-    page.press("role:tab[Settings]")?;
-    page.wait_for("role:spinbutton[Runs at once]")?;
-    page.clear("role:spinbutton[Runs at once]")?;
-    page.type_text("role:spinbutton[Runs at once]", "1")?;
-    // A run comes by the stream between two digits: the side bar counts it.
-    served.queue(13);
-    page.wait_until("the run in the side bar", WAIT, |screen| {
-        screen.match_texts("role:radio[All]") == Ok(vec!["All1".to_owned()])
-    })?;
-
-    // Nothing is sent while the count is typed.
-    assert_eq!(count(&served)?, 0);
-
-    page.type_text("role:spinbutton[Runs at once]", "2")?;
-    page.submit("role:spinbutton[Runs at once]")?;
-    page.wait_until("the count sent", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("12"))
-            && screen.shows("Back to 1")
-    })?;
-
-    assert_eq!(count(&served)?, 12);
-    Ok(())
-}
-
-#[test]
-fn a_step_made_while_the_field_has_the_focus_is_sent_on_return() -> Result<(), String> {
-    let served = Served::start();
-    let mut page = served.open();
-
-    give(&mut page, &served.flow.token)?;
-    live(&mut page)?;
-    page.press("role:tab[Settings]")?;
-    page.wait_for("text:Back to 1")?;
-    // Typing nothing gives the field the focus.
-    page.type_text("role:spinbutton[Runs at once]", "")?;
-    // The buttons never take the focus: the field keeps it, and shows the step before it is sent.
-    page.press("text:+")?;
-    page.wait_until("the count stepped", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
-    })?;
-
-    assert_eq!(count(&served)?, 0);
-
-    page.submit("role:spinbutton[Runs at once]")?;
-    // flow takes 1, its default: the way back goes.
-    page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
-
-    assert_eq!(count(&served)?, 1);
-    Ok(())
-}
-
-#[test]
-fn a_field_left_with_nothing_to_send_shows_the_count_that_flow_took_meanwhile() -> Result<(), String>
-{
-    let served = Served::start();
-    let mut page = served.open();
-
-    give(&mut page, &served.flow.token)?;
-    live(&mut page)?;
-    page.press("role:tab[Settings]")?;
-    page.wait_for("text:Back to 1")?;
-    // Typing nothing gives the field the focus.
-    page.type_text("role:spinbutton[Runs at once]", "")?;
-    // flow takes its default from elsewhere while the field has the focus: the way back goes, and the field keeps 0.
+    // A count given elsewhere shows too, and a step is from it.
     served
         .runtime
-        .block_on(async { served.ui.runs().set_parallel(None).await })
+        .block_on(async { served.ui.runs().set_parallel(Some(20)).await })
         .map_err(|error| error.to_string())?;
-    page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
-
-    assert_eq!(
-        page.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("0")
-    );
-
-    // Tab leaves the field with no edit.
-    page.press_key("tab")?;
-    page.wait_until("the count of flow", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
-    })
-}
-
-#[test]
-fn a_count_of_flow_past_the_most_of_the_field_stays_as_the_field_is_left() -> Result<(), String> {
-    let served = Served::start();
-    let mut page = served.open();
-
-    give(&mut page, &served.flow.token)?;
-    live(&mut page)?;
-    page.press("role:tab[Settings]")?;
-    page.wait_for("text:Back to 1")?;
-    set(&served, 20)?;
-    page.wait_until("the count of flow", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("20"))
-    })?;
-    // Typing nothing gives the field the focus, and Tab leaves it with no edit.
-    page.type_text("role:spinbutton[Runs at once]", "")?;
-    page.press_key("tab")?;
-
-    assert_eq!(
-        page.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("20")
-    );
-    assert_eq!(count(&served)?, 20);
-    Ok(())
-}
-
-/// Sets the count of runs at once of `served` to `count`, from outside the page.
-fn set(served: &Served, count: u32) -> Result<(), String> {
-    served
-        .runtime
-        .block_on(async { served.ui.runs().set_parallel(Some(count)).await })
-        .map(|_| ())
-        .map_err(|error| error.to_string())
+    is(&mut page, 20)?;
+    press(&mut page, "One run less at once")?;
+    is(&mut page, 19)
 }
 
 /// The count of runs at once of `served`, as flow says it.
@@ -666,4 +642,420 @@ fn the_page_is_drawn_with_the_theme_of_flow() -> Result<(), String> {
         Some(u32::from_be_bytes([red, green, blue, u8::MAX]))
     );
     Ok(())
+}
+
+/// A page, given the token and live, with `flow-12` open once it is at work.
+fn open_flow_12(served: &Served) -> Result<Headless, String> {
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.wait_for("label:flow-12, Write, at work")?;
+    page.press("label:flow-12, Write, at work")?;
+    page.wait_for("text:4thlabs/flow #12, workflow small")?;
+    Ok(page)
+}
+
+/// Waits until the button `name` takes a press, then presses it.
+fn press(page: &mut Headless, name: &str) -> Result<(), String> {
+    let button = format!("role:button[{name}]");
+
+    page.wait_until(&format!("{name} takes a press"), WAIT, |screen| {
+        screen.enabled(&button).unwrap_or(false)
+    })?;
+    page.press(&button)
+}
+
+#[test]
+fn a_question_is_answered_from_the_page_and_the_run_goes_on() -> Result<(), String> {
+    let served = Served::working();
+    let mut page = open_flow_12(&served)?;
+
+    served.ask("It asks.", json!([
+        {"kind": "question", "text": "Which one?", "detail": "Both compile.", "options": ["a", "b"]},
+    ]));
+    page.wait_for("label:flow-12, Asks you a question")?;
+    page.wait_for("text:Which one?")?;
+    page.wait_for("text:Both compile.")?;
+
+    page.press("role:radio[b]")?;
+    press(&mut page, "Send the answer")?;
+
+    // The stream moves the run, not the answer of the call.
+    page.wait_for("label:flow-12, Write, at work")?;
+    page.wait_for_gone("text:Which one?", WAIT)?;
+    assert_eq!(served.last_said(), "b");
+    Ok(())
+}
+
+#[test]
+fn two_pages_on_a_run_show_the_same_whoever_answers() -> Result<(), String> {
+    let served = Served::working();
+    let mut one = open_flow_12(&served)?;
+    let mut other = open_flow_12(&served)?;
+
+    served.ask(
+        "It asks.",
+        json!([
+            {"kind": "question", "text": "Which one?", "options": ["a", "b"]},
+            {"kind": "question", "text": "Why?", "options": []},
+        ]),
+    );
+
+    for page in [&mut one, &mut other] {
+        page.wait_for("text:Which one?")?;
+        page.wait_for("text:Why?")?;
+    }
+
+    other.press("role:radio[a]")?;
+    other.type_text("id:words-1", "Both compile.")?;
+    press(&mut other, "Send the answer")?;
+
+    for page in [&mut one, &mut other] {
+        page.wait_for("label:flow-12, Write, at work")?;
+        page.wait_for_gone("text:Which one?", WAIT)?;
+    }
+
+    assert!(
+        served
+            .calls()
+            .contains("Which one?\na\n\nWhy?\nBoth compile."),
+        "{}",
+        served.calls()
+    );
+
+    // The other page answers the next one.
+    served.ask(
+        "It asks.",
+        json!([{"kind": "question", "text": "And then?", "options": []}]),
+    );
+
+    for page in [&mut one, &mut other] {
+        page.wait_for("text:And then?")?;
+    }
+
+    one.type_text("id:words-0", "Merge it.")?;
+    press(&mut one, "Send the answer")?;
+
+    for page in [&mut one, &mut other] {
+        page.wait_for("label:flow-12, Write, at work")?;
+        page.wait_for_gone("text:And then?", WAIT)?;
+    }
+
+    assert!(served.calls().contains("Merge it."), "{}", served.calls());
+    Ok(())
+}
+
+#[test]
+fn a_paused_run_restarts_then_stops_from_the_page() -> Result<(), String> {
+    let served = Served::working();
+    let mut page = open_flow_12(&served)?;
+
+    page.answer_dialogs_myself();
+    served.cut();
+    page.wait_for("text:Paused")?;
+    page.wait_for("text:the agent of write was cut: rate_limit: 429 Too Many Requests")?;
+
+    press(&mut page, "Restart its task")?;
+    page.wait_for("label:flow-12, Write, at work")?;
+    page.wait_for_gone("text:Paused", WAIT)?;
+
+    press(&mut page, "Stop")?;
+
+    let asked = page
+        .pending_dialog()
+        .and_then(|dialog| dialog.title.clone());
+
+    assert_eq!(asked.as_deref(), Some("Stop flow-12 for good?"));
+    page.answer_dialog(DialogAnswer::Press("Stop it for good".to_owned()))?;
+    page.wait_for("label:flow-12, Stopped")?;
+    page.wait_for("role:button[Clean]")
+}
+
+#[test]
+fn a_restart_that_fails_twice_the_same_way_can_be_tried_again() -> Result<(), String> {
+    let served = Served::working();
+    let mut page = open_flow_12(&served)?;
+    let refusal = served.place.path("worktree/terminal-create.json");
+
+    served.cut();
+    page.wait_for("text:Paused")?;
+    fs::write(&refusal, REFUSAL).map_err(|error| error.to_string())?;
+
+    // The first failure changes why the run is paused, the second changes nothing of it.
+    for tried in 1..=2 {
+        let before = served.created();
+
+        press(&mut page, "Restart its task")?;
+        page.wait_until("the start that fails", WAIT, |_| {
+            served.created() == before + 1
+        })?;
+        page.wait_until("the button takes a press again", WAIT, |screen| {
+            screen.enabled("role:button[Restart its task]") == Ok(true)
+                && screen
+                    .texts()
+                    .iter()
+                    .any(|text| text.contains("no room for a terminal"))
+        })
+        .map_err(|error| format!("try {tried}: {error}"))?;
+    }
+
+    fs::remove_file(&refusal).map_err(|error| error.to_string())?;
+    press(&mut page, "Restart its task")?;
+    page.wait_for("label:flow-12, Write, at work")?;
+    page.wait_for_gone("text:Paused", WAIT)
+}
+
+/// What the made-up `orca` says when it refuses a command.
+const REFUSAL: &str =
+    r#"{"ok": false, "error": {"code": "no_room", "message": "no room for a terminal"}}"#;
+
+#[test]
+fn an_answer_that_flow_cannot_deliver_is_in_the_words_for_the_agent() -> Result<(), String> {
+    // The agent keeps its conversation: once it has ended, flow starts it again with the answer.
+    let served = Served::working_with(|place| {
+        let file = place.path("workflows/small/workflow.toml");
+        let text = fs::read_to_string(&file).expect("the workflow");
+
+        fs::write(
+            &file,
+            text.replace("effort = \"high\"", "effort = \"high\", stateless = false"),
+        )
+        .expect("it writes");
+    });
+    let mut page = open_flow_12(&served)?;
+
+    served.ask(
+        "It asks.",
+        json!([
+            {"kind": "question", "text": "Which one?", "options": ["a", "b"]},
+            {"kind": "question", "text": "Why?", "options": []},
+        ]),
+    );
+    page.wait_for("text:Which one?")?;
+
+    for (command, says) in [
+        (
+            "terminal-show",
+            r#"{"ok": true, "result": {"terminal": {"connected": false, "preview": ""}}}"#,
+        ),
+        ("terminal-create", REFUSAL),
+    ] {
+        fs::write(served.place.path(&format!("worktree/{command}.json")), says)
+            .map_err(|error| error.to_string())?;
+    }
+
+    page.press("role:radio[a]")?;
+    page.type_text("id:words-1", "A long answer.")?;
+    press(&mut page, "Send the answer")?;
+    page.wait_for("text:Paused")?;
+
+    // Whichever comes first, the refusal of the call or the pause.
+    page.wait_until("the answer in the words for the agent", WAIT, |screen| {
+        screen.input_text("id:words") == Ok(Some("Which one?\na\n\nWhy?\nA long answer."))
+    })
+}
+
+#[test]
+fn the_words_for_an_agent_go_once_flow_takes_them() -> Result<(), String> {
+    let served = Served::working();
+    let mut page = open_flow_12(&served)?;
+    let refusal = served.place.path("worktree/terminal-send.json");
+
+    served.ask("It asks.", open_question());
+    page.wait_for("text:Which one?")?;
+    fs::write(&refusal, REFUSAL).map_err(|error| error.to_string())?;
+    page.type_text("id:words-0", "The first.")?;
+    press(&mut page, "Send the answer")?;
+    page.wait_for("role:alert")?;
+    page.press("text:Dismiss")?;
+
+    // Taken the second time: the pause that comes later has nothing of it.
+    fs::remove_file(&refusal).map_err(|error| error.to_string())?;
+    press(&mut page, "Send the answer")?;
+    page.wait_for("label:flow-12, Write, at work")?;
+    served.cut();
+    page.wait_for("text:Paused")?;
+    assert_eq!(page.screen().input_text("id:words")?, Some(""));
+
+    // Nor has the next pause the words sent from this one.
+    page.type_text("id:words", "Go on.")?;
+    press(&mut page, "Send to its agent")?;
+    page.wait_for("label:flow-12, Write, at work")?;
+    served.cut();
+    page.wait_for("text:Paused")?;
+    assert_eq!(page.screen().input_text("id:words")?, Some(""));
+
+    // Words typed and not sent stay, whatever answer flow takes meanwhile.
+    page.type_text("id:words", "A note.")?;
+    served.ask(
+        "It asks again.",
+        json!([{"kind": "question", "text": "And then?", "options": []}]),
+    );
+    page.wait_for("text:And then?")?;
+    page.type_text("id:words-0", "The second.")?;
+    press(&mut page, "Send the answer")?;
+    page.wait_for("label:flow-12, Write, at work")?;
+    served.cut();
+    page.wait_for("text:Paused")?;
+    assert_eq!(page.screen().input_text("id:words")?, Some("A note."));
+    Ok(())
+}
+
+#[test]
+fn a_stopped_run_is_cleaned_from_the_page_and_leaves_the_list() -> Result<(), String> {
+    let served = Served::start();
+
+    served.queue(12);
+    served
+        .runtime
+        .block_on(async { served.ui.runs().stop("flow-12".to_owned()).await })
+        .map_err(|error| error.to_string())?;
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.answer_dialogs_myself();
+    page.press("label:flow-12, Stopped")?;
+    press(&mut page, "Clean")?;
+
+    let removes = page
+        .pending_dialog()
+        .and_then(|dialog| dialog.message.clone());
+
+    assert!(
+        removes.as_deref().is_some_and(
+            |removes| removes.ends_with("The run leaves every list, and its journal is kept.")
+        ),
+        "{removes:?}"
+    );
+    page.answer_dialog(DialogAnswer::Press("Clean it".to_owned()))?;
+    page.wait_until("the row of flow-12 gone", WAIT, |screen| {
+        !screen.texts().contains(&"flow-12")
+    })?;
+    page.wait_for("text:Open a run to see it here.")
+}
+
+/// A question with no options, which the user answers in words.
+fn open_question() -> Value {
+    json!([{"kind": "question", "text": "Which one?", "options": []}])
+}
+
+/// Where the text `text` is among the texts of the page.
+fn at(page: &Headless, text: &str) -> Option<usize> {
+    page.screen()
+        .texts()
+        .iter()
+        .position(|shown| *shown == text)
+}
+
+#[test]
+fn the_story_shows_the_newest_first_and_follows_live() -> Result<(), String> {
+    let served = Served::working();
+    let mut page = open_flow_12(&served)?;
+
+    served.ask("I ask which one.", open_question());
+    page.wait_for("text:I ask which one.")?;
+    page.wait_for("text:write, asks you")?;
+
+    served.answer("Take the second.");
+    page.wait_for("text:Take the second.")?;
+    page.wait_for("text:You")?;
+
+    served.ask("I ask again.", open_question());
+    page.wait_for("text:I ask again.")?;
+
+    let order = [
+        at(&page, "I ask again."),
+        at(&page, "Take the second."),
+        at(&page, "I ask which one."),
+    ];
+
+    assert!(order.iter().all(Option::is_some), "{order:?}");
+    assert!(order.is_sorted(), "{order:?}");
+    Ok(())
+}
+
+#[test]
+fn older_entries_read_the_beginning_of_a_long_journal() -> Result<(), String> {
+    let served = Served::working();
+
+    // Twenty-two entries: a question and its answer, eleven times.
+    for n in 1..=11 {
+        served.ask(&format!("Question {n} is asked."), open_question());
+        served.answer(&format!("Answer {n} is given."));
+    }
+
+    let mut page = open_flow_12(&served)?;
+
+    // The last twenty are read: the first question and its answer are not.
+    page.wait_for("text:Answer 11 is given.")?;
+    page.wait_for("text:Question 2 is asked.")?;
+    assert!(!page.shows("Question 1 is asked."));
+    assert!(!page.shows("Answer 1 is given."));
+
+    press(&mut page, "Older entries")?;
+    page.wait_for("text:Question 1 is asked.")?;
+    page.wait_for("text:Answer 1 is given.")?;
+    page.wait_for_gone("role:button[Older entries]", WAIT)?;
+    assert!(at(&page, "Answer 1 is given.") < at(&page, "Question 1 is asked."));
+    Ok(())
+}
+
+#[test]
+fn the_story_of_a_cleaned_run_goes_with_it() -> Result<(), String> {
+    let served = Served::working();
+    let mut page = open_flow_12(&served)?;
+
+    served.ask("The run asks.", open_question());
+    page.wait_for("text:The run asks.")?;
+
+    served
+        .runtime
+        .block_on(async {
+            served.ui.runs().stop("flow-12".to_owned()).await?;
+            served.ui.runs().clean("flow-12".to_owned()).await
+        })
+        .map_err(|error| error.to_string())?;
+    page.wait_for("text:Open a run to see it here.")?;
+    assert!(!page.shows("The run asks."));
+    Ok(())
+}
+
+#[test]
+fn a_run_started_from_the_page_comes_in_the_list() -> Result<(), String> {
+    let served = Served::start();
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("role:button[New run]")?;
+
+    // No run is known yet: the repository is written.
+    page.wait_for("role:radio[small]")?;
+    page.press("role:radio[small]")?;
+    page.type_text("label:Repository", "4thlabs/flow")?;
+    page.type_text("label:Issue or short name", "#7")?;
+    page.type_text("label:Title", &"long ".repeat(21))?;
+    press(&mut page, "Start the run")?;
+
+    // How long a title is, flow says: its refusal is a toast, and what is typed stays.
+    says(&mut page, "422 Unprocessable Entity: ")?;
+    page.press("role:button[Dismiss]")?;
+    page.clear("label:Title")?;
+    page.type_text("label:Title", "The map")?;
+    press(&mut page, "Start the run")?;
+
+    // The answer of flow opens nothing: the run comes in the list by the stream.
+    page.wait_for("role:button[The run is started]")?;
+    page.wait_for("text:Leave it empty to take the issue as it is")?;
+    page.press("role:tab[Runs]")?;
+    page.wait_for("label:flow-7, In the queue")?;
+    page.wait_for("text:The map")?;
+    page.wait_for("text:Open a run to see it here.")?;
+
+    // Back on the page, it still says what became of the run.
+    page.press("role:button[New run]")?;
+    page.wait_for("role:button[The run is started]")
 }

@@ -4,11 +4,14 @@ use nsh_core::prelude::*;
 
 use super::changes::changes;
 use super::findings::findings;
+use super::story::story;
 use crate::{look, store};
 
 /// A tab of the open run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tab {
+    /// What its journal tells, entry by entry.
+    Story,
     /// What its branch changes.
     Changes,
     /// What its reports told, point by point.
@@ -16,10 +19,15 @@ enum Tab {
 }
 
 /// The tabs, in their order, each with its name.
-const TABS: [(Tab, &str); 2] = [(Tab::Changes, "Changes"), (Tab::Findings, "Findings")];
+const TABS: [(Tab, &str); 3] = [
+    (Tab::Story, "Story"),
+    (Tab::Changes, "Changes"),
+    (Tab::Findings, "Findings"),
+];
 
 /// The tabs, then the open one, down to the bottom of the column: nothing while no run is open. Another run keeps the
-/// tab that is open. Only that one is made, once for a run, and it reads flow only while `is_seen`.
+/// tab that is open. Only that one is made, once for a run, and what it reads of flow on its own, it reads only while
+/// `is_seen`.
 pub(super) fn tabs(is_seen: Memo<bool>) -> impl IntoElement {
     let open = signal(TABS[0].0);
     let name = computed(|| store::open_run().map(|run| run.name));
@@ -49,6 +57,7 @@ pub(super) fn tabs(is_seen: Memo<bool>) -> impl IntoElement {
                     name.with(|_| ());
                     untracked(move || {
                         store::open_run().map(|run| match tab {
+                            Tab::Story => story(),
                             Tab::Changes => changes(run, is_seen),
                             Tab::Findings => findings(run, is_seen),
                         })

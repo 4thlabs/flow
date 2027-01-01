@@ -117,8 +117,6 @@ fn of_kind(kind: ReadSignal<Told>) -> impl IntoElement {
 /// A point: its levels at the left, in their colours, when it has any, then its title and its other texts, and what
 /// became of it. On a narrow screen its levels come above its text. Each text wraps within its column.
 fn of_point(point: ReadSignal<Kept>) -> impl IntoElement {
-    let quiet = colour(|theme| theme.quiet);
-
     view()
         .flex_row()
         .flex_wrap()
@@ -144,10 +142,7 @@ fn of_point(point: ReadSignal<Kept>) -> impl IntoElement {
                 .child(dynamic(move || {
                     let became = point.with(|(_, point)| point.became.clone());
 
-                    became
-                        .into_iter()
-                        .map(|became| text(became).text_size(px(look::TAB_TEXT)).text_color(quiet))
-                        .collect::<Vec<_>>()
+                    became.into_iter().map(look::aside).collect::<Vec<_>>()
                 })),
         )
 }
@@ -200,22 +195,13 @@ fn title(point: &Shown) -> Option<Text> {
 
 /// Another text of a point, after the name of its key, in `quiet`: folded when it is long as it is first shown.
 fn other(said: ReadSignal<(String, String)>) -> AnyElement {
-    let quiet = colour(|theme| theme.quiet);
     let (key, is_long) =
         said.with_untracked(|(key, text)| (key.clone(), text.chars().count() > LONG));
     let words = move || said.with(|(_, text)| text.clone());
 
     match is_long {
-        true => folded(
-            move || key.clone(),
-            text(words).text_size(px(look::TAB_TEXT)).text_color(quiet),
-            Fold::Line,
-        )
-        .into_element(),
-        false => text(move || format!("{key}: {}", words()))
-            .text_size(px(look::TAB_TEXT))
-            .text_color(quiet)
-            .into_element(),
+        true => folded(move || key.clone(), look::aside(words), Fold::Line).into_element(),
+        false => look::aside(move || format!("{key}: {}", words())).into_element(),
     }
 }
 

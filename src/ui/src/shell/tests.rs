@@ -2,13 +2,16 @@
 
 use std::time::{Duration, SystemTime};
 
-use flow_api::{Colour, FileChange, Parallel, Run, Status, Theme, WorkflowSummary};
+use flow_api::{Colour, FileChange, Parallel, Run, RunDetail, Status, Theme, WorkflowSummary};
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use nsh_core::time::Clock;
 use nsh_testing::{Headless, WAIT};
 
-use crate::scene::{Calls, SceneProps, adding, changes, config, file, packed, run, runs, start};
+use crate::look;
+use crate::scene::{
+    Calls, SceneProps, adding, changes, config, file, packed, run, runs, shown as detail_of, start,
+};
 use crate::store::Feed;
 
 /// The texts on the screen that are one of `among`, in the order they show.
@@ -110,7 +113,7 @@ fn a_press_opens_a_run() -> Result<(), String> {
 
     // Its tabs, the first one open.
     app.wait_for("text:Changes")?;
-    assert!(app.screen().selected("label:Changes")?);
+    assert!(app.screen().selected("role:tab[Story]")?);
     Ok(())
 }
 
@@ -184,6 +187,51 @@ fn the_heading_of_the_open_run_says_where_it_is_what_it_is_called_and_what_it_do
     app.press("label:flow-2, write, at work")?;
     app.wait_for("text:4thlabs/flow #2, workflow review")?;
     app.wait_for("text:The runs as light rows")?;
+    Ok(())
+}
+
+/// The heading gets narrower than what it takes beside `Stop`, on a phone and on a window of three narrow columns.
+#[test]
+fn the_heading_of_the_open_run_stays_in_its_column() -> Result<(), String> {
+    for width in [390.0, 700.0] {
+        let detail = detail_of(Status::Working, Vec::new());
+        let title =
+            "A title long enough to take the whole width of its column, and more than a line";
+        let run = Run {
+            title: Some(title.to_owned()),
+            ..detail.run.clone()
+        };
+        let mut app = start(
+            width,
+            SceneProps {
+                detail: Some(RunDetail { run, ..detail }),
+                feed: Feed::Live,
+                ..SceneProps::default()
+            },
+        );
+
+        if width < 600.0 {
+            app.wait_for("label:flow-3, write, at work")?;
+            app.press("label:flow-3, write, at work")?;
+        }
+
+        app.wait_for("role:button[Stop]")?;
+
+        let column = app.screen().layout("id:open")?.ok_or("no column")?.bounds;
+
+        for part in ["text:4thlabs/flow #3, workflow review", "role:button[Stop]"] {
+            let at = app.screen().layout(part)?.ok_or(part)?.bounds;
+            let (left, right) = (at.origin.x.0, at.origin.x.0 + at.size.width.0);
+            let end = column.origin.x.0 + column.size.width.0 - look::MARGIN;
+
+            assert!(left >= column.origin.x.0, "{part} in {width}: {at:?}");
+            assert!(
+                right <= end + 0.5,
+                "{part} in {width}: {at:?}, of {column:?}"
+            );
+        }
+    }
+
     Ok(())
 }
 
@@ -391,6 +439,9 @@ const NARROW: f32 = 480.0;
 const BACK: &str = "role:button[Runs]";
 const RUNS: &str = "role:tab[Runs]";
 
+/// The button that opens the start of a run.
+const NEW: &str = "role:button[New run]";
+
 /// What the open run `flow-3` says of itself.
 const ASKING: &str = "4thlabs/flow #3, workflow review";
 
@@ -474,7 +525,8 @@ fn on_a_narrow_window_an_arrow_in_the_repositories_keeps_the_side_bar() -> Resul
     app.wait_for("text:Menu")?;
     app.press("text:Menu")?;
     app.wait_for("role:radio[All]")?;
-    // Tab goes to the menu, then to the repositories, at the one checked.
+    // Tab goes to New run, to the menu, then to the repositories, at the one checked.
+    app.press_key("tab")?;
     app.press_key("tab")?;
     app.press_key("tab")?;
     app.press_key("down")?;
@@ -866,7 +918,8 @@ fn on_a_narrow_window_an_arrow_in_the_menu_opens_the_next_section() -> Result<()
     app.wait_for("text:Menu")?;
     app.press("text:Menu")?;
     app.wait_for(RUNS)?;
-    // Tab goes to the menu, at the entry open.
+    // Tab goes to New run, then to the menu, at the entry open.
+    app.press_key("tab")?;
     app.press_key("tab")?;
     app.press_key("down")?;
     app.wait_for("text:One review, for a small change.")?;
@@ -896,6 +949,63 @@ fn the_menu_has_the_runs_the_workflows_and_the_settings() -> Result<(), String> 
     Ok(())
 }
 
+#[test]
+fn new_run_opens_the_start_of_a_run_and_keeps_the_run_open() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("label:flow-3, Asks you a question")?;
+    app.press("label:flow-3, Asks you a question")?;
+    app.wait_for(&format!("text:{ASKING}"))?;
+    app.press(NEW)?;
+    app.wait_for("text:Issue or short name")?;
+
+    // Two columns, and no entry of the menu is open: the start of a run is none of them.
+    assert_eq!(columns(&app), [true, false, false]);
+    assert!(!app.shows(ASKING));
+
+    for entry in [RUNS, "role:tab[Workflows]", "role:tab[Settings]"] {
+        assert!(!app.screen().selected(entry)?, "{entry}");
+    }
+
+    app.press(RUNS)?;
+    app.wait_for(&format!("text:{ASKING}"))
+}
+
+#[test]
+fn on_a_narrow_window_the_start_of_a_run_shows_alone_and_menu_goes_back() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Menu")?;
+    app.press("text:Menu")?;
+    app.wait_for(NEW)?;
+    app.press(NEW)?;
+    app.wait_for("text:Issue or short name")?;
+
+    assert!(!app.shows("flow"));
+
+    app.press("role:button[Menu]")?;
+    app.wait_for(NEW)?;
+
+    assert!(!app.shows("Issue or short name"));
+    Ok(())
+}
+
 /// The scene on the settings, with `parallel`, whose client calls `address` when it is given.
 fn settings(width: f32, parallel: Parallel, address: Option<&str>) -> Result<Headless, String> {
     let mut app = start(
@@ -916,8 +1026,17 @@ fn settings(width: f32, parallel: Parallel, address: Option<&str>) -> Result<Hea
 
     app.wait_for("role:tab[Settings]")?;
     app.press("role:tab[Settings]")?;
-    app.wait_for("role:spinbutton[Runs at once]")?;
+    app.wait_for("text:Runs at once")?;
     Ok(app)
+}
+
+/// The buttons of the count of runs at once.
+const LESS: &str = "role:button[One run less at once]";
+const MORE: &str = "role:button[One more run at once]";
+
+/// The count of runs at once that the settings show.
+fn at_once(app: &Headless) -> Result<Vec<String>, String> {
+    app.screen().match_texts("id:count")
 }
 
 #[test]
@@ -932,10 +1051,7 @@ fn the_settings_show_the_count_of_runs_at_once_and_the_way_back_to_the_default()
         None,
     )?;
 
-    assert_eq!(
-        app.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("3")
-    );
+    assert_eq!(at_once(&app)?, ["3"]);
     assert!(app.shows("Back to 2"));
     assert!(!app.shows("Waits for you"));
     assert!(app.shows("Forget the token"));
@@ -978,10 +1094,7 @@ fn a_refusal_of_flow_is_a_toast_until_it_is_dismissed() -> Result<(), String> {
     })?;
 
     // The count stays: only the stream changes it.
-    assert_eq!(
-        app.screen().input_text("role:spinbutton[Runs at once]")?,
-        Some("3")
-    );
+    assert_eq!(at_once(&app)?, ["3"]);
     Ok(())
 }
 
@@ -1003,29 +1116,6 @@ fn on_a_narrow_window_the_settings_show_alone_and_menu_goes_back() -> Result<(),
     app.wait_for("role:tab[Settings]")?;
 
     assert!(!app.shows("Runs at once"));
-    Ok(())
-}
-
-#[test]
-fn a_field_is_framed_as_every_field_is() -> Result<(), String> {
-    let theme = Theme::default();
-    let app = settings(
-        WIDE,
-        Parallel {
-            count: 1,
-            default: 1,
-        },
-        None,
-    )?;
-    let frame = |selector: &str| {
-        let style = app.screen().view_style(selector)?;
-        let style = style.ok_or_else(|| format!("no {selector}"))?;
-
-        Ok::<_, String>((style.background_color, style.border_colors[0]))
-    };
-    let framed = (Some(packed(theme.ground)), packed(theme.edge));
-
-    assert_eq!(frame("role:spinbutton[Runs at once]")?, framed);
     Ok(())
 }
 
@@ -1148,7 +1238,7 @@ fn each_entry_of_the_menu_draws_its_icon() -> Result<(), String> {
 }
 
 #[test]
-fn a_count_that_flow_refuses_gives_way_to_the_count_of_flow() -> Result<(), String> {
+fn a_step_that_flow_refuses_changes_nothing_shown() -> Result<(), String> {
     let mut app = settings(
         WIDE,
         Parallel {
@@ -1158,19 +1248,38 @@ fn a_count_that_flow_refuses_gives_way_to_the_count_of_flow() -> Result<(), Stri
         None,
     )?;
 
-    // A step made without the focus is sent at once, and nothing answers the client of the scene.
-    app.press("text:+")?;
-    app.wait_for("role:button[Dismiss]")?;
-    app.wait_until("the count of flow", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("3"))
+    // Nothing answers the client of the scene, and the toast says why.
+    app.press(MORE)?;
+    app.wait_for("text:the call `runs_set_parallel` got no response")?;
+    app.wait_until("a step takes a press again", WAIT, |screen| {
+        screen.enabled(MORE) == Ok(true)
     })?;
 
-    // The toast says why.
-    app.wait_for("text:the call `runs_set_parallel` got no response")
+    assert_eq!(at_once(&app)?, ["3"]);
+    Ok(())
 }
 
 #[test]
-fn a_count_typed_when_the_stream_is_lost_is_dropped() -> Result<(), String> {
+fn a_step_stays_from_0_to_16_unless_flow_has_more() -> Result<(), String> {
+    for (count, less, more) in [
+        (0, false, true),
+        (1, true, true),
+        (15, true, true),
+        (16, true, false),
+        (20, true, false),
+    ] {
+        let app = settings(WIDE, Parallel { count, default: 1 }, None)?;
+
+        assert_eq!(at_once(&app)?, [count.to_string()]);
+        assert_eq!(app.screen().enabled(LESS)?, less, "{count}");
+        assert_eq!(app.screen().enabled(MORE)?, more, "{count}");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn no_count_is_given_while_the_stream_is_lost() -> Result<(), String> {
     let mut app = start(
         WIDE,
         SceneProps {
@@ -1187,17 +1296,17 @@ fn a_count_typed_when_the_stream_is_lost_is_dropped() -> Result<(), String> {
 
     app.wait_for("role:tab[Settings]")?;
     app.press("role:tab[Settings]")?;
-    app.wait_for("role:spinbutton[Runs at once]")?;
-    app.clear("role:spinbutton[Runs at once]")?;
-    app.type_text("role:spinbutton[Runs at once]", "5")?;
-    // nsh takes the focus off the field that the cut disables.
-    app.press("label:Change the stream")?;
-    app.wait_until("the count of flow", WAIT, |screen| {
-        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("3"))
-    })?;
+    app.wait_for(MORE)?;
+    assert!(app.screen().enabled(MORE)?);
 
-    // A call would fail, as nothing answers the client of the scene.
-    assert!(!app.shows("Dismiss"));
+    app.press("label:Change the stream")?;
+    app.wait_for("text:Not live")?;
+
+    for button in [LESS, MORE, "role:button[Back to 2]"] {
+        assert!(!app.screen().enabled(button)?, "{button}");
+    }
+
+    assert_eq!(at_once(&app)?, ["3"]);
     Ok(())
 }
 
@@ -1241,8 +1350,8 @@ fn a_read_of_the_workflows_that_fails_shows_over_the_old_list() -> Result<(), St
 }
 
 /// A made-up flow over HTTP, on a free port: it answers each `PUT /api/parallel` with the count asked, or its default
-/// 2 for none, and keeps the counts asked, in order, an empty one for none. It holds its first answer until `release` is sent, so that what comes meanwhile finds the
-/// call on its way.
+/// 2 for none, and keeps the counts asked, in order, an empty one for none. It holds its first answer until `release`
+/// is sent, so that the test sees the call on its way.
 struct Held {
     address: String,
     asked: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
@@ -1327,7 +1436,7 @@ impl Held {
 }
 
 #[test]
-fn a_step_made_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
+fn the_buttons_take_nothing_while_a_call_is_on_its_way() -> Result<(), String> {
     let flow = Held::start();
     let mut app = settings(
         WIDE,
@@ -1338,51 +1447,22 @@ fn a_step_made_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), Strin
         Some(&flow.address),
     )?;
 
-    app.press("text:+")?;
-    app.wait_until("the first call", WAIT, |_| flow.asked() == ["5"])?;
-    // The first call is held: the second step finds it on its way.
-    app.press("text:+")?;
+    app.press(MORE)?;
+    app.wait_until("the call", WAIT, |_| flow.asked() == ["5"])?;
+
+    for button in [LESS, MORE, "role:button[Back to 2]"] {
+        assert!(!app.screen().enabled(button)?, "{button}");
+    }
+
     flow.release.send(()).map_err(|error| error.to_string())?;
-    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "6"])
-}
+    app.wait_until("a step takes a press again", WAIT, |screen| {
+        screen.enabled(LESS) == Ok(true)
+    })?;
 
-#[test]
-fn a_step_back_to_flows_count_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
-    let flow = Held::start();
-    let mut app = settings(
-        WIDE,
-        Parallel {
-            count: 3,
-            default: 2,
-        },
-        Some(&flow.address),
-    )?;
-
-    app.press("text:+")?;
-    app.wait_until("the first call", WAIT, |_| flow.asked() == ["4"])?;
-    // flow still has 3 as the second step gives it: the call on its way gives 4.
-    app.press("text:−")?;
-    flow.release.send(()).map_err(|error| error.to_string())?;
-    app.wait_until("the second call", WAIT, |_| flow.asked() == ["4", "3"])
-}
-
-#[test]
-fn the_way_back_while_a_call_is_on_its_way_is_sent_after_it() -> Result<(), String> {
-    let flow = Held::start();
-    let mut app = settings(
-        WIDE,
-        Parallel {
-            count: 3,
-            default: 2,
-        },
-        Some(&flow.address),
-    )?;
-
-    app.press("text:+")?;
-    app.wait_until("the first call", WAIT, |_| flow.asked() == ["4"])?;
-    app.press("text:Back to 2")?;
-    flow.release.send(()).map_err(|error| error.to_string())?;
-    app.wait_until("the way back", WAIT, |_| flow.asked() == ["4", ""])
+    // The scene has no stream: the count is the one that it gave, whatever the call answered, and a step is from it.
+    assert_eq!(at_once(&app)?, ["4"]);
+    app.press(LESS)?;
+    app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "3"])
 }
 
 /// The wait after which the tab of the changes reads them again, while its run is at work.
@@ -1424,6 +1504,7 @@ fn on_the_changes(width: f32, calls: &Calls) -> Result<Headless, String> {
     app.pause_clock()?;
     app.wait_for(WORKING)?;
     app.press(WORKING)?;
+    app.press("role:tab[Changes]")?;
     app.wait_for("label:read-1.rs")?;
     app.press("label:new.rs")?;
     app.wait_for("text:fn new() {}")?;
@@ -1498,6 +1579,24 @@ fn a_window_that_gets_narrow_on_the_list_stops_the_reads() -> Result<(), String>
     Ok(())
 }
 
+/// The open run goes as another section opens, with its tabs: they read nothing, on a wide window too.
+#[test]
+fn another_section_stops_the_reads() -> Result<(), String> {
+    let calls = Calls::default();
+    let mut app = on_the_changes(WIDE, &calls)?;
+
+    for (entry, title) in [
+        ("role:tab[Settings]", "text:Runs at once"),
+        ("role:button[New run]", "text:What to do"),
+    ] {
+        app.press(entry)?;
+        app.wait_for(title)?;
+        asks_nothing(&mut app, &calls)?;
+    }
+
+    Ok(())
+}
+
 /// A page in a hidden tab of the browser, or a window minimized, has no one on it. One that lost the focus still shows.
 #[test]
 fn a_page_in_the_background_stops_the_reads() -> Result<(), String> {
@@ -1538,5 +1637,80 @@ fn on_a_narrow_window_the_findings_are_read_only_while_the_run_shows() -> Result
 
     app.press(WORKING)?;
     assert_eq!(calls.of(WORKFLOW), before + 2);
+    Ok(())
+}
+
+/// How many times the screen says that the stream is not live, and why.
+fn cuts(app: &Headless) -> (usize, usize) {
+    let texts = app.screen().texts();
+    let count = |said: &str| texts.iter().filter(|text| **text == said).count();
+
+    (count("Not live"), count("the test cut it"))
+}
+
+#[test]
+fn on_a_narrow_window_the_open_column_says_that_the_stream_is_lost() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            cuts: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Menu")?;
+    assert!(!app.shows("Connection"), "nothing to say while it is live");
+
+    // The runs, then the run open.
+    app.press("label:Change the stream")?;
+    app.wait_for("text:Not live")?;
+    assert_eq!(cuts(&app), (1, 1));
+    app.press("label:flow-3, Asks you a question")?;
+    app.wait_for(&format!("text:{ASKING}"))?;
+    assert_eq!(cuts(&app), (1, 1));
+
+    // The side bar says it already: once.
+    app.press(BACK)?;
+    app.press("role:button[Menu]")?;
+    app.wait_for(RUNS)?;
+    assert_eq!(cuts(&app), (1, 1));
+
+    // The page of each other section.
+    for section in ["role:tab[Workflows]", "role:tab[Settings]", NEW] {
+        app.press(section)?;
+        app.wait_for("role:button[Menu]")?;
+        assert_eq!(cuts(&app), (1, 1), "{section}");
+        app.press("role:button[Menu]")?;
+        app.wait_for(RUNS)?;
+    }
+
+    // Live again, no column says it.
+    app.press(RUNS)?;
+    app.wait_for("text:Not live")?;
+    app.press("label:Change the stream")?;
+    app.wait_for_gone("text:Not live", WAIT)?;
+    assert!(!app.shows("Connection"));
+    Ok(())
+}
+
+#[test]
+fn on_a_wide_window_the_side_bar_alone_says_that_the_stream_is_lost() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            cuts: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Live")?;
+    app.press("label:Change the stream")?;
+    app.wait_for("text:Not live")?;
+    assert_eq!(cuts(&app), (1, 1));
     Ok(())
 }
