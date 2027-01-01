@@ -172,8 +172,9 @@ back from there. These routes are no tools of your session: a conversation would
 conversations are not served.
 
 The tools of your session are routes too, under `/api`, for a UI that calls them over HTTP with the same token, and
-follows the changes of the runs at `/api/events`. They answer your machine only, and a page of their own origin: a page
-of any site, open in your browser, can send to 127.0.0.1, but has no token. `origins = ["http://127.0.0.1:8790"]` in the
+follows the changes of the runs at `/api/events`, and reads what the branch of a run changes at
+`/api/runs/{run}/changes`. They answer your machine only, and a page of their own origin: a page of any site, open in
+your browser, can send to 127.0.0.1, but has no token. `origins = ["http://127.0.0.1:8790"]` in the
 settings names the pages of other origins that may call them too, such as the page of a server of development. The tools of the agents and their hooks
 take no token, and are no routes. [The tools](docs/workflow-format.md#the-tools) says each route.
 

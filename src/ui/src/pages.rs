@@ -10,6 +10,8 @@ mod workflows;
 
 pub(crate) use list::list;
 pub(crate) use run::run;
+#[cfg(test)]
+pub(crate) use run::{changes, findings};
 pub(crate) use settings::settings;
 pub(crate) use side::{Section, side};
 pub(crate) use token::token;

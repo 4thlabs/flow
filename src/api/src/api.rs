@@ -5,8 +5,8 @@
 use quoll::Events;
 
 use crate::{
-    Change, Conversation, ConversationPart, JournalPart, NewRun, Parallel, Report, Run, RunDetail,
-    Theme, WorkflowDetail, WorkflowSummary,
+    Change, Changes, Conversation, ConversationPart, JournalPart, NewRun, Parallel, Report, Run,
+    RunDetail, Theme, WorkflowDetail, WorkflowSummary,
 };
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
@@ -90,6 +90,9 @@ quoll::api! {
         /// maintainer is never removed. A run that flow could not read is cleaned too, from the worktree that its file
         /// names. Gives the folder where its journal is kept.
         POST "/runs/{run}/clean" => clean(run: String) -> String;
+        /// What the branch of a run changes against main, read from git in its worktree, for the UI: no tool. A run
+        /// with no worktree, or whose worktree is gone, and a repository with no main, are refused.
+        GET "/runs/{run}/changes" => changes(run: String) -> Changes;
         /// Each change of the runs from now on, for the UI: no tool. It carries no state: subscribe, then read what is
         /// needed. The stream ends when the client is too late for the changes that flow keeps, or flow stops: the
         /// client then reads everything again.

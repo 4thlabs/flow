@@ -4,7 +4,7 @@
 
 use nsh_base::{ColumnVisibility, nav_page, nav_stack, split_view};
 use nsh_core::element::NavStack;
-use nsh_core::platform::SizeClass;
+use nsh_core::platform::{Lifecycle, SizeClass};
 use nsh_core::prelude::*;
 
 use crate::components::{refusals, search};
@@ -30,6 +30,13 @@ pub(crate) fn shell() -> impl IntoElement {
     // columns to the platform: every one, and on iOS what the user shows.
     let column = signal(ColumnVisibility::DoubleColumn);
     let compact = move || horizontal_size_class() == SizeClass::Compact;
+    // Whether someone can see the column of the open run. nsh keeps a column that does not show, with what the user
+    // opened in it: what reads flow there stops meanwhile. A window without the focus still shows it.
+    let is_seen = computed(move || {
+        let is_shown = !compact() || column.get() == ColumnVisibility::DetailOnly;
+
+        is_shown && lifecycle() != Lifecycle::Background
+    });
 
     // A repository that no run has any more is chosen no more, so that it does not come back with a run of it.
     effect(move || {
@@ -57,7 +64,7 @@ pub(crate) fn shell() -> impl IntoElement {
             }
         };
         let detail = match shown {
-            Section::Runs => run().into_element(),
+            Section::Runs => run(is_seen).into_element(),
             Section::Workflows => workflows().into_element(),
             Section::Settings => settings().into_element(),
         };
@@ -83,9 +90,9 @@ pub(crate) fn shell() -> impl IntoElement {
                 colour(|theme| theme.ground),
                 view()
                     .flex_grow(1.0)
-                    .px(px(28.0))
+                    .px(px(look::MARGIN))
                     .pt(px(20.0))
-                    .pb(px(28.0))
+                    .pb(px(look::MARGIN))
                     .gap(px(12.0))
                     .child(when(compact, back))
                     .child(detail),

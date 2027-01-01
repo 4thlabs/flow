@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use flow_api::{
-    Change, Conversation, ConversationPart, Entry, Parallel, RunDetail, WorkflowDetail,
+    Change, Changes, Conversation, ConversationPart, Entry, Parallel, RunDetail, WorkflowDetail,
     WorkflowSummary,
 };
 use serde::Deserialize;
@@ -16,6 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, broadcast, watch};
 use uuid::Uuid;
 
+use crate::changes::{self, ChangesError};
 use crate::conversation::{Following, Reading, Voices};
 use crate::journal::{self, Journal};
 use crate::news::News;
@@ -523,6 +524,20 @@ impl<R: Runner> Runs<R> {
             Some(entries) => Some(Ok(entries)),
             None => self.cleaned_journal(name).await,
         }
+    }
+
+    /// What the branch of the run `name` changes against main, read from git in its worktree, `None` when the run is not
+    /// in the list. It takes no lock of the run, as `Apart` says: a read never waits for an agent.
+    ///
+    /// # Errors
+    ///
+    /// When the run has no worktree, its worktree is gone, its repository has no main, or git fails.
+    pub async fn changes_of(&self, name: &str) -> Option<Result<Changes, ChangesError>> {
+        let Some(worktree) = self.detail(name)?.worktree else {
+            return Some(Err(ChangesError::NoWorktree));
+        };
+
+        Some(changes::read(Path::new(&worktree)).await)
     }
 
     /// Every entry of the journal of the run `name`, in order, `None` when it is not in the list, without the lock of the

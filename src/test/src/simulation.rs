@@ -7,9 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 use std::{fmt, thread};
 
-use flow_api::{Entry, Outcome, Point, Report, Said, What};
+use flow_api::{Entry, Form, Outcome, Point, Report, Said, What};
 use flow_core::journal::reports;
-use flow_core::workflow::{Facts, Form, Kind, Loaded, Memory, Points, QUESTION, Workflow};
+use flow_core::workflow::{Facts, Kind, Loaded, Memory, Points, QUESTION, Workflow};
 use flow_core::{CheckError, check};
 
 use crate::made_up::{MARKER, answer, push, question, report, run, step, words};

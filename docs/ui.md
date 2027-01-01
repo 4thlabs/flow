@@ -7,8 +7,8 @@ and it draws every colour from the theme of flow, which flow gives.
 ## The look
 
 The user validated this mock-up. It shows the whole UI, on made-up runs: the side bar on the left, then the runs, then
-the open run. The frame of `flow-ui` draws its columns, its side bar, its list of the runs and the heading of the open
-run.
+the open run. `flow-ui` draws its columns, its side bar, its list of the runs, and of the open run its heading, its map
+and two of its tabs, `Changes` and `Findings`.
 
 ![The mock-up, with a run at work open](ui/work.png)
 
@@ -37,16 +37,18 @@ tried, and why it does not fit.
 | the menu | `tabs` | `tabs` and `tab`, dressed by `look::entry` |
 | the repositories | `radio_group` | `radio_group` and `radio`, dressed by `look::filter` |
 | a run, a way to a column, an action | `button` | `button`, dressed by `look::row`, `look::way`, `look::quiet` |
+| a file in the list of the changes | `button` | `button`, dressed by `look::file`, on `look::row` |
 | the search, the token | `input` | `input`, dressed by `look::field` |
 | the runs at once | `number_input` | `number_input`, dressed by `look::count`, its field framed as `look::field` |
 | a refusal of flow | `toast_stack` | `toast_stack` and `toast`, in `components/refusals.rs` |
 | a station of the map, the state it shows | `button`, `popover` | `button` and `popover`, in `components/map.rs` |
-| the tabs of a run | `tabs` | not here yet |
+| the tabs of a run | `tabs` | `tabs` and `tab`, dressed by `look::parts` and `look::part` |
 | the workflow of a new run, a set of options | `radio_group` or `toggle_group` | not here yet |
 | the repository of a new run | `select` | not here yet |
 | to stop or clean a run | `alert_dialog` | not here yet |
 | a text in Markdown | `text_view` | not here yet |
-| the changes of a file | `diff_view` | not here yet |
+| the changes of a file | `diff_view` | `diff_view`, dressed by `look::diff`, `look::diff_inset` and `look::diff_head`, in `pages/run/changes/patch.rs` |
+| a long patch, a long text | `collapsible` | `collapsible`, in `components/folded.rs`, its button dressed by `look::fold` |
 | find a run or a command | `command` | not used: the search is an `input` above the list |
 
 Where nsh has no component that fits, the UI draws its own views, and says why:
@@ -125,10 +127,15 @@ which fills the height and scrolls on its own.
   `quiet` otherwise. On a compact window, the button `Runs` is above it. With no run open, it says
   `Open a run to see it here.` A run that leaves the list closes.
 - **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
-  `pages/run/map.rs`, as in the mock-up. The open run is its heading, then its map. The map is made again only when
+  `pages/run/map.rs`, as in the mock-up, then its tabs. The map is made again only when
   the workflow of the open run changes or another run opens. It never widens its column: wider than it, on a compact
   window or for a long workflow, it scrolls sideways within it, below the heading and the button `Runs`. The map of a
   workflow alone, with no run, is the same component, with no train.
+- **The tabs of the open run**, below its map, in `pages/run/tabs.rs`, while a run is open: `Changes`, the first one
+  open, and `Findings`. Each name is in `quiet`, the open one in `text` over a line in `working`, and a line in `line`
+  is under the row. They take the whole width of the column, past the margins of a page, `look::MARGIN`, and go down to
+  its bottom. Another run keeps the tab that is open. Only the open tab is made, once for a run, and it reads flow only
+  while someone can see the run. What each one shows is in [The tabs of a run](#the-tabs-of-a-run).
 - **The workflows**, `pages/workflows.rs`: the title `Workflows`, then each workflow that flow lists, in rows over a
   line: its name in bold, then what it is for, in `quiet`, then why flow refuses it, in full, in `attention`, when it
   does. The page reads `GET /api/workflows` through the client as it opens, once the stream is live, and again only when
@@ -182,6 +189,87 @@ which fills the height and scrolls on its own.
   that goes where it is placed, and nsh has nothing that moves a side bar made once into the split view made again;
   and a tab focuses through its own `ElementRef`, which an app cannot reach to give it the focus back.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
+
+## The tabs of a run
+
+A tab reads flow on its own, beside what the stream feeds, by `pages/run/read.rs`, while someone can see the run: as it
+shows, then again at each change of its run that the stream tells, a report, a state or a status, which `store::told`
+counts. It is drawn once, when its first read ends, and follows the next ones: what the user opened in it stays open, at
+its place. A read that fails keeps what the last one gave, with why above it in `attention`, such as the 409 of a run
+with no worktree, until one works. A 401 forgets the token, as every other read does.
+
+With nobody on the run, its tab reads nothing of flow, and flow calls no git for it. So it is while a compact window
+shows another column, as nsh keeps the one of the run, and while nsh's `lifecycle()` is `Background`: the page is in a
+hidden tab of the browser, or the window is minimized. A window that only lost the focus still shows, and reads. The
+shell alone knows it, in one value, `is_seen`, that goes down to the read, whose source is then none: that holds for a
+change that the stream tells as for a wait, and drops the read on its way. The view stays, with what the user opened in
+it, and reads at once when the run is seen again.
+
+### The changes
+
+The tab `Changes` shows what the branch of the run changes against main, as `GET /api/runs/{run}/changes` gives it, on
+`well`. flow reads it from git, in the worktree of the run, from the commit where the branch left `origin/HEAD`, or
+`origin/main` when the repository has no `origin/HEAD`, or one that names a branch that is gone.
+
+- **The files**, on the left, each a `look::file`, on the row of the list of the runs, `look::row`: its path, then its
+  counts in `quiet`, `+N −M`, each left out when it is 0. A press opens a file, whose row takes the ground `selected`.
+  The first one is open at first. The file open stays open while the branch changes it, whether the user pressed it or
+  not: a new file that comes before it does not take its place. Once the branch changes it no more, the first one opens.
+  A file that the worktree also changes in no commit says `Not committed` under its path. The paths that only the
+  worktree changes come below the files, under `Not committed`. When flow left files out of its answer, the list ends
+  with `And at least N more files.`, even when the answer holds none of them. A branch that changes nothing, with none
+  left out, says `No change against main yet.`
+- **The file open**, on the right: its patch in nsh's `diff_view`, one column, in Overpass Mono, its lines added on
+  `added` and its lines removed on `removed`, `+` and `−` before them, its line numbers in `quiet`. nsh's syntax colours
+  and its own tints are off: every colour is flow's. It is as tall as its lines, and at most as the window, in which a
+  longer one scrolls. No letters are joined in it, as Overpass Mono would join `fi` or `->` into one sign of one
+  column: each character takes its own.
+  - A binary file says `A binary file: no lines to show.`
+  - A file that flow folded, with no patch, says `Too large to show: +N −M.`
+  - A file with no line changed, a rename with no edit, a change of mode alone or a file added empty, says
+    `No line changes.`, with a patch or with none, as past the bound of the patches.
+  - A patch of more than 400 lines added and removed opens folded, under a button that says `+N −M: press to show it.`
+- **What stays when it is read again**: the pane of the file open is made again only when another file opens, or when
+  it shows something else, such as a file now too large. The same `diff_view` follows its patch, and nsh keeps where it
+  is scrolled: an answer that leaves the file alone moves nothing, and one that changes it gives the new patch at the
+  same offset, as far as it goes. A patch that the user unfolded stays so, and one that grows past 400 lines while it
+  shows does not fold.
+- **In a tab narrower than 600 points** the files come above the file.
+
+The route bounds its answer, as it travels whole and the UI parses all of it: 500 entries at most in each list, a
+binary file named only, a file over 64 KiB of patch or 2,000 lines folded with its counts, and 1 MiB of patches in all.
+[The tools](workflow-format.md#the-tools) says why.
+
+The stream does not say when an agent commits, which it does during its turn, with no report: so while the run is at
+work, the tab reads the changes again every 10 seconds too, as long as someone can see it, unless a read is still under
+way: a new read would drop it, and one longer than the wait would never end.
+
+### The findings
+
+The tab `Findings` shows each kind of point that the workflow of the run declares, in the order of their names, with
+what the reports of the run told of it. It names no kind and no key: a workflow with other kinds shows them the same.
+
+- **A kind**: its name, then what it is in `quiet`, then its points, with a line in `line` under each one, or
+  `None yet.` when no report told one.
+- **A point**: at the left, when it has any, the values of its keys of the form `high | low`, each in bold, the first
+  value of its key in `attention`, the second in `text`, the others in `quiet`. Then, as one text, its id in `quiet`,
+  the value of its key of the form `id`, such as `F6`, its first required text, and the ids that its keys `ref` and
+  `refs` name, in `quiet`. Then its other texts in `quiet`, each after the name of its key, the required ones first, and
+  what became of it, in `quiet` too. Each text wraps within its column, a path or a word longer than it too. A text of
+  more than 280 characters opens folded, under a button in `quiet`, at the size of the texts beside it, that says
+  `<key>: press to show it.` On a narrow screen the levels come above the text.
+- **Its rule**, `points::fold`, with no view. Only a finished report counts, `done` or `nothing_to_do`, as only its
+  points are in the memory of the run, by the same rule, `Outcome::is_finished`. A kind with a key of the form `id`
+  shows each point once, by its id, at the place it was first told, as the last report that told it gives it: a point
+  found again. A kind with none shows each of its points. What became of a point with an id is each point of a report
+  after the last one that told it whose key `ref <kind>` or `refs <kind>` names it, as its kind, then its first
+  required text: a point found again is open again, and what came before it no longer says what became of it.
+- **What it reads**: the workflow, `GET /api/workflows/{workflow}`, then the journal of the run, part by part until its
+  `next` is none, with the kinds of the workflow as `points`: only the reports that hold one of them, with those points
+  only. It does not take the workflow of the store, which is read again only once it cannot show the run, and may lack
+  a kind that its file now declares. The points change only by a report, which the stream tells: no poll.
+- **What stays when it is read again**: a point is kept by its kind and its id, or its place when it has none, so a text
+  that the user unfolded stays so.
 
 ## The token and the stream
 
@@ -265,7 +353,7 @@ Every colour of the UI has a name. A component reads a colour by its name, and n
 | `ground` | `#17181b` | behind everything, and in a field |
 | `well` | `#101113` | the terminal and the changes |
 | `panel` | `#1f2024` | the repository checked, a refusal, a question |
-| `selected` | `#33353b` | the run and the entry open, a row under the pointer |
+| `selected` | `#33353b` | the run, the file and the entry open, a row under the pointer |
 | `line` | `#33353b` | what separates two parts |
 | `edge` | `#5b5e68` | the edge of a field or of a button |
 | `text` | `#f4f2ee` | the text, and a station |
@@ -315,22 +403,28 @@ src/ui/
                       `run.rs`, the open run; `workflows.rs`, the workflows;
                       `settings.rs`, the settings;
                       `token.rs`, the page that asks for the token
-  src/components/     what two places share: the search, the refusals of flow, and the map of a workflow
+  src/components/     what two places share: the search, the refusals of flow, a region that folds, and the map of a
+                      workflow
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
                       station shows
-  src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow
+  src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow; `tabs.rs`, its
+                      tabs and the one open; `read.rs`, what a tab reads of the run, and how it follows it;
+                      `changes.rs`, the tab of the changes, with the patch of a file in `changes/`; `findings.rs`,
+                      the tab of the findings
   src/look.rs         the look of nsh's components, each written once from the theme
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
                       them, the runs that wait, the places taken, what a run is called, what its row says, its age,
-                      the tone of a run, the task asked that the map lights, and whether a workflow can show a run
-  src/store.rs        what the stream feeds, the runs and their workflows, and the run open, read and changed
-                      through its functions
+                      the tone of a run, the task asked that the map lights, whether a workflow can show a run, and
+                      what the changes of a file count
+  src/points.rs       the rule on the points of a run, with no view: what the tab of the findings shows of each kind
+  src/store.rs        what the stream feeds, the runs, how many changes of each one it told, and their workflows, and
+                      the run open, read and changed through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name
   src/fonts.rs        the fonts, registered as the UI starts
-  src/scene.rs        what the tests mount: made-up runs and workflows, a made-up flow, and the shell on them, or a
-                      map alone
+  src/scene.rs        what the tests mount: made-up runs, workflows, changes, kinds of points and reports, a made-up
+                      flow, and the shell on them, or a map or a tab alone
 ```
 
 Where a new part goes:
@@ -340,10 +434,13 @@ Where a new part goes:
 - **What two places share** goes in `components/`, declared in `components.rs`.
 - **A rule with no view** goes in `runs.rs`, with its tests.
 - **State that the stream feeds** goes in `store.rs`, and `live.rs` alone sets it from flow. Its signals stay
-  private: the views read and change it through its functions. Each part, the runs, their workflows, the places, the
-  stream and the run open, is a signal of its own, written only when its value changes: what reads the places does not
-  run again at a change of a run. What a view alone keeps, such as the text of the search, stays with the view that
-  makes it.
+  private: the views read and change it through its functions. Each part, the runs, the changes told of each, their
+  workflows, the places, the stream and the run open, is a signal of its own, written only when its value changes: what
+  reads the places does not run again at a change of a run. What a view alone keeps, such as the text of the search,
+  stays with the view that makes it.
+- **What a part reads of flow on its own**, such as the changes of a run, stays with its view, in an nsh `resource`: it
+  takes the client with `use_context::<Caller>()`, and reads nothing while nobody can see it. A tab of the open run does
+  it by `pages/run/read.rs`, and draws what follows the value, not one drawing for each answer.
 - **A colour** comes only through `theme::colour`, such as `.bg(colour(|theme| theme.panel))`. A component writes no
   colour, nor reads nsh's own theme.
 - **A test** goes beside what it tests: inline, or in `name/tests.rs` beside `name.rs`. A headless one mounts
@@ -362,21 +459,25 @@ cargo test -p flow-ui
 then draws the shell. Given changes of the runs, `then`, it draws a button `Change the runs` too, which gives them to
 the store as the stream would, the next one at each press. Given `cuts`, it draws a button `Change the stream`, which
 never takes the focus, and cuts the stream at one press and gives it back at the next. Given a workflow `alone`, it
-draws its map in place of the shell. Given `fonts`, it draws a button `Register the fonts`, which registers the fonts of
-the UI as the app does at its start. The made-up workflows are `scene::workflow`, which the made-up runs follow, and
-`scene::row`, states in a row. Given the workflows `listed`, its client calls a made-up flow that lists them, served in
-the process with no port, where any other route is not found, and which refuses a call whose turn in `refuses` is
-`true`, and lists them at the others and past the last. Else it calls `address`, by default one where nothing answers,
-so that a call fails as when flow cannot be reached. `scene::start` mounts it in a page of a browser, as high as the
-mock-up, 960, and as wide as the test says: 1440 for the mock-up, 480 for a phone. The test presses, types and reads
-what is on the screen. Every made-up run comes from the one function `scene::run`. `tests/app.rs` mounts the root
-itself, with no flow to call.
+draws its map in place of the shell. Given the `changes` of a branch, or `points`, kinds of points and the entries of a
+journal, one for each read, it draws the tab of the changes or the one of the findings alone on the first ones, in a
+scroll view, and a button `Read again` gives the next ones at each press, as another read would. Given `fonts`, it draws
+a button `Register the fonts`, which registers the fonts of the UI as the app does at its start. The made-up workflows
+are `scene::workflow`, which the made-up runs follow, and `scene::row`, states in a row. Given the workflows `listed`,
+its client calls a made-up flow that lists them, served in the process with no port, where any other route is not found,
+and which refuses a call whose turn in `refuses` is `true`, and lists them at the others and past the last. Given a
+`branch`, the changes of each read in order, that flow gives them too, and `calls` keeps the name of each route called.
+Else it calls `address`, by default one where nothing answers, so that a call fails as when flow cannot be reached.
+`scene::start` mounts it in a page of a browser, as high as the mock-up, 960, and as wide as the test says: 1440 for the
+mock-up, 480 for a phone. The test presses, types and reads what is on the screen. Every made-up run comes from the one
+function `scene::run`. `tests/app.rs` mounts the root itself, with no flow to call.
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
 runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440
 wide, where every column shows, and waits for `Live` in its side bar. It types the token, wrong then right, sees the
-runs, a change that flow makes, the theme of the settings, the count of runs at once that the settings change, and a
-count typed while the runs change:
+runs, a change that flow makes, the theme of the settings, the count of runs at once that the settings change, a count
+typed while the runs change, the changes of a run, on a worktree with commits and on a run with none, a commit made
+while a long patch is open and scrolled, and the points of a report:
 
 ```bash
 cargo test -p flow-server --test page
@@ -413,6 +514,8 @@ cargo quoll dev
 Building the page takes, beside Rust:
 
 - the target `wasm32-unknown-unknown`, from `rustup target add wasm32-unknown-unknown`;
+- clang and `llvm-ar`, from LLVM, which build and archive a library in C, `zstd-sys`, for wasm: nsh-base's feature
+  `editor`, for `diff_view`, pulls it in. On Ubuntu, `apt-get install clang llvm`;
 - the `wasm-bindgen` CLI 0.2.130, the version that `src/ui/Cargo.toml` pins with `=`, which nsh runs on the page;
 - nsh's CLI 0.12.0, from its [release](https://github.com/longbridge/nsh/releases/tag/v0.12.0);
 - `jq`, which reads the version below.

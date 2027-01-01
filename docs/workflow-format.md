@@ -549,6 +549,7 @@ The tools of the user are the routes of `Api`, which are served under `/api` too
 | `GET /api/runs/{run}/conversations/{id}?from` | none: a part of a conversation, for a UI |
 | `GET /api/runs/{run}/conversations/{id}/back?before` | none: a part of a conversation read from its end, for a UI |
 | `GET /api/runs/{run}/conversations/{id}/events?from` | none: a conversation followed live, as server-sent events of parts, for a UI |
+| `GET /api/runs/{run}/changes` | none: what the branch of a run changes against main, as `Changes`, for a UI |
 | `GET /api/theme` | none: the theme of the settings, for a UI, in the group `Look` |
 | `GET /api/workflows`, `GET /api/workflows/{workflow}` | `workflows_list`, `workflows_show` |
 
@@ -636,6 +637,32 @@ a browser, and needs no route.
   have reached the agent. So are words that end with them after a blank line: a new conversation that begins with the
   user's words reads the prompt of its task first, in the same message. Every other one, such as a prompt of flow, is
   `by: flow`. So the words of `runs_say` are in the conversation once, as the user's.
+- **`/api/runs/{run}/changes` says what the branch of a run changes**, for a UI: no tool, as an agent reads its own
+  worktree. flow reads it from git, in the worktree of the run, without the lock of the run: a read never waits for an
+  agent, and git takes no optional lock, so a `status` never holds the index while an agent commits. Its base is the
+  last commit that `HEAD` shares with `refs/remotes/origin/HEAD`, or with `refs/remotes/origin/main` when the repository
+  has no `origin/HEAD`, as the user's clone may not, or one that names a branch that is gone, as when the remote renamed
+  its default branch. flow does not fetch for it, and every read of one answer is of the same two commits, `base` and
+  `head`, even when the agent commits meanwhile. `files` are what the commits change, each with its patch, and
+  `uncommitted` the paths that the worktree holds in no commit, tracked or not, with no patch. Every path is from the
+  top of the repository, also when the worktree is a folder below it. A changed submodule is in them as any other path,
+  whatever the settings of git or the `.gitmodules` of the repository say to ignore. The client gives the name of the
+  run only: no path, nothing of its own reaches git. A run with no worktree, one whose worktree is gone and a repository
+  with neither ref are a 409, as a 404 is a run that left the list.
+- **Its answer is bounded**, as it travels whole as JSON and the UI parses all of it: 500 entries at most in each list,
+  `left_out` counting the rest, at least, as a cut read cannot count what it did not read. A binary file is named only.
+  A file whose patch is over 64 KiB, or over 2,000 lines added and removed, is folded, with its counts and no patch: no
+  screen reads more. The patches of one answer total 1 MiB at most: flow stops git at that size, as one minified line
+  can be many MiB, and the file whose patch was cut and those after it are folded. A file folded by its lines, such as
+  a lock file, is left out of that read, with a pathspec of git's own path, from the top of the repository, so it spends
+  none of it; but one whose path is a folder of another path is not, as its pathspec would leave out that path too, and
+  none is left out when their pathspecs would be over 16 KiB, so that the command line stays bounded. One over 64 KiB
+  in fewer lines still spends it. The lists stop at 4 MiB of git's output.
+- **A patch shows under its own file only**: each piece of the read of the patch goes to the file whose paths its line
+  `diff --git a/<old> b/<new>` names, as git writes them, and a piece that names no file of the list is dropped. Past
+  git's rename limit, a read that leaves out the folded files may pair as a rename two files that the list names apart:
+  when a complete piece names no file of the list, or a file that expected a piece before the cut of the read got none,
+  flow reads the patch once more with no file left out, as the list saw them. A file that still has none is folded.
 - **A run says since when it is in its status**, or, while it works, since it began the task of its state, in `since`, in
   RFC 3339 to the second, as the journal says its times.
 - **A run says the task that its agent asked**, in `asked`, while that task is the one under way: once flow has acted
@@ -664,8 +691,9 @@ a browser, and needs no route.
   and say that its tools take the token. The agents get those of `Agents` at `/agent/mcp`, which name their two tools.
 - **`workflows_list` reads the files at each call.** It gives, for a workflow that flow takes, its description and its
   numbers of states, of agents and of tasks asked, and a workflow that flow refuses too, with its problems.
-  `workflows_show` gives one, with its states and their guards, its tasks with the tasks that each may ask, and its
-  agents: what the page draws.
+  `workflows_show` gives one, with its states and their guards, its tasks with the tasks that each may ask, its
+  agents, and its kinds of points, each with its keys, their forms and whether a point must give them, with no
+  `question`: what the page draws, and what the UI reads the points of a run by.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: the agents take no token, and an agent can run any command, so it could
   read the token in the MCP settings of the user's session: those of flow hold only its hash.

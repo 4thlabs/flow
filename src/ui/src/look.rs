@@ -1,13 +1,16 @@
 //! The look of nsh-base's components in flow, each written once from the theme: nsh gives them none. A part takes its
-//! titles, its buttons, its rows, its entries of a menu, its options and its dots from here, and only lays them out.
+//! titles, its buttons, its rows, its entries of a menu, its tabs, its options and its dots from here, and only lays
+//! them out.
 
+use nsh_base::text_view::PartStyle;
 use nsh_base::{
-    ButtonElement, Input, NumberInputElement, RadioElement, TabElement, button, input,
-    number_input, radio, tab,
+    ButtonElement, DiffViewStyles, Input, NumberInputElement, RadioElement, TabElement,
+    TabsElement, button, input, number_input, radio, tab, tabs,
 };
-use nsh_core::LineHeight;
 use nsh_core::element::{ImageSrc, StyleRefinement};
+use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
+use nsh_core::{EdgeInsets, LineHeight};
 
 use crate::theme::colour;
 
@@ -16,6 +19,12 @@ const CORNER: f32 = 10.0;
 
 /// The height of what takes a press, which a finger reaches.
 const PRESS: f32 = 44.0;
+
+/// The space at the left, at the right and below what a page shows. A part as wide as its column takes it back.
+pub(crate) const MARGIN: f32 = 28.0;
+
+/// The size of the texts of a tab of the open run that are beside its titles: its rows, and what it says in `quiet`.
+pub(crate) const TAB_TEXT: f32 = 14.0;
 
 /// The title of a page, or of the run open: `words`, big and bold.
 pub(crate) fn title(words: impl IntoReactive<SharedString>) -> Text {
@@ -136,6 +145,38 @@ pub(crate) fn row(selected: impl Fn() -> bool + 'static) -> ButtonElement {
         .active(|style| style.opacity(0.85))
 }
 
+/// The row of a file in a list, a [`row`] named by its `path`, which it says, then its `counts` in `quiet` at its end,
+/// and under them, in `quiet` too, a `note` when it has one.
+pub(crate) fn file(
+    path: String,
+    counts: impl Fn() -> String + 'static,
+    note: impl Fn() -> Option<&'static str> + 'static,
+    selected: impl Fn() -> bool + 'static,
+) -> ButtonElement {
+    let quiet = colour(|theme| theme.quiet);
+
+    row(selected)
+        .accessibility_label(path.clone())
+        .gap(px(2.0))
+        .text_size(px(TAB_TEXT))
+        .child(
+            view()
+                .flex_row()
+                .justify_between()
+                .gap(px(10.0))
+                .child(text(path).flex_1().min_w(px(0.0)))
+                .child(
+                    text(counts)
+                        .whitespace_nowrap()
+                        .flex_shrink(0.0)
+                        .text_color(quiet),
+                ),
+        )
+        .child(dynamic(move || {
+            note().map(|note| text(note).text_size(px(13.0)).text_color(quiet))
+        }))
+}
+
 /// An entry of a menu, nsh-base's `tab`, which says `label` after its icon, a line along `icon`, an SVG path in a box
 /// of 18 points: in `quiet`, and once it is the `selected` one, in `text`, on `selected`. What follows the label, such
 /// as a badge, is the caller's child.
@@ -178,6 +219,127 @@ pub(crate) fn entry(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(ink),
         )
+}
+
+/// A row of tabs, nsh-base's `tabs`, named `label`, each one a [`part`]: over a line in `line`, with a line in
+/// `working` under the open one.
+pub(crate) fn parts(label: &'static str) -> TabsElement {
+    let working = colour(|theme| theme.working);
+
+    tabs()
+        .orientation(Axis::Horizontal)
+        .accessibility_label(label)
+        .flex_row()
+        .flex_wrap()
+        .gap_x(px(24.0))
+        .px(px(MARGIN))
+        .border_b_1()
+        .border_b_color(colour(|theme| theme.line))
+        .indicator_style(move |style| style.bottom(px(0.0)).h(px(3.0)).bg(working))
+}
+
+/// A tab of [`parts`], nsh-base's `tab`, named `label`: in `quiet`, and once it is the `selected` one, in `text`.
+pub(crate) fn part(
+    label: &'static str,
+    selected: impl Fn() -> bool + Copy + 'static,
+) -> TabElement {
+    let (quiet, text_ink) = (colour(|theme| theme.quiet), colour(|theme| theme.text));
+
+    tab()
+        .selected(selected)
+        .accessibility_label(label)
+        .min_h(px(46.0))
+        .justify_center()
+        .active(|style| style.opacity(0.85))
+        .child(
+            text(label)
+                .font_weight(FontWeight::BOLD)
+                .text_color(move || if selected() { text_ink } else { quiet }),
+        )
+}
+
+/// Where a region folds, which gives the look of the button that shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fold {
+    /// A pane of its own, such as the changes of a file: the button is padded, in bold.
+    Pane,
+    /// A text among others, in a column: the button is a line in `quiet`, at the size of the texts beside it.
+    Line,
+}
+
+/// The button that shows a folded region, and folds it again: `label`, in the look of `fold`.
+pub(crate) fn fold(label: impl IntoReactive<SharedString>, fold: Fold) -> ButtonElement {
+    let button = button().active(|style| style.opacity(0.85));
+    let label = text(label);
+
+    match fold {
+        Fold::Pane => button
+            .px(px(20.0))
+            .py(px(14.0))
+            .child(label.font_weight(FontWeight::BOLD)),
+        Fold::Line => button.child(
+            label
+                .text_size(px(TAB_TEXT))
+                .text_color(colour(|theme| theme.quiet)),
+        ),
+    }
+}
+
+/// The features of Overpass Mono that code goes without: `liga` joins `fi` and `ffi`, and `calt` joins `->`, each into
+/// one sign of one column, so that what follows on the line would leave its columns.
+pub(crate) const UNJOINED: &str = "'liga' off, 'calt' off";
+
+/// The styles of the parts of nsh-base's `diff_view`, which draws them in its own colours otherwise: on `well`, its
+/// text in `text`, its line numbers in `quiet`, the lines added on `added`, and the lines removed on `removed`.
+pub(crate) fn diff() -> DiffViewStyles {
+    let part = |style: StyleRefinement| Some(PartStyle(style.into()));
+    let (well, text_ink, quiet) = (
+        colour(|theme| theme.well),
+        colour(|theme| theme.text),
+        colour(|theme| theme.quiet),
+    );
+    let mut styles = DiffViewStyles::default();
+
+    styles.side = part(
+        StyleRefinement::default()
+            .bg(well)
+            .text_color(text_ink)
+            .font_feature_settings(UNJOINED),
+    );
+    styles.gutter = part(StyleRefinement::default().bg(well));
+    styles.line_number = part(StyleRefinement::default().text_color(quiet));
+    styles.line_added = part(StyleRefinement::default().bg(colour(|theme| theme.added)));
+    styles.line_deleted = part(StyleRefinement::default().bg(colour(|theme| theme.removed)));
+    styles.indicator_added = part(StyleRefinement::default().text_color(text_ink));
+    styles.indicator_deleted = part(StyleRefinement::default().text_color(text_ink));
+    styles.separator = part(
+        StyleRefinement::default()
+            .bg(colour(|theme| theme.panel))
+            .text_color(quiet)
+            // It quotes a line of the file, outside of the side.
+            .font_feature_settings(UNJOINED),
+    );
+    styles.line_selected = part(StyleRefinement::default().bg(colour(|theme| theme.selected)));
+    styles
+}
+
+/// The space above the first line of a `diff_view`, and below its last one.
+pub(crate) fn diff_inset() -> EdgeInsets {
+    EdgeInsets {
+        top: px(14.0),
+        bottom: px(24.0),
+        ..EdgeInsets::default()
+    }
+}
+
+/// The head of a piece of a `diff_view` whose patch has several, which nsh draws in its own colours otherwise: `path`,
+/// in `quiet`, on `panel`. It is in no side of the diff, so it takes [`UNJOINED`] itself.
+pub(crate) fn diff_head(path: SharedString) -> Text {
+    text(path)
+        .px(px(12.0))
+        .bg(colour(|theme| theme.panel))
+        .text_color(colour(|theme| theme.quiet))
+        .font_feature_settings(UNJOINED)
 }
 
 /// A row of a page over a line, such as a workflow or a setting: what it holds is the caller's.

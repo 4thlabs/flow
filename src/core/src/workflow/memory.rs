@@ -13,7 +13,7 @@ use serde::Serialize;
 use super::Workflow;
 use super::expression::{ALL, LAST};
 use super::values::At;
-use crate::journal::{Entry, MAINTAINER, What, is_finished};
+use crate::journal::{Entry, MAINTAINER, What};
 
 /// The memory of a run of a workflow: `all` and `last`, as CEL reads them, and the last reports that led the run a
 /// step. It holds only what it took of the journal, entry by entry: [`Memory::follow`] takes the entries that came since,
@@ -105,7 +105,7 @@ impl Remembered<'_> {
 /// maintainer. `None` for a report that a guard does not see.
 fn remembered(entry: &Entry) -> Option<Remembered<'_>> {
     match &entry.what {
-        What::Report { report, answers } if is_finished(report.outcome) => {
+        What::Report { report, answers } if report.outcome.is_finished() => {
             Some(Remembered::Report(Numbered {
                 n: entry.n,
                 report,

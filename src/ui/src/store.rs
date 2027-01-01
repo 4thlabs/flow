@@ -3,6 +3,8 @@
 //! value changes, so that what reads a part runs again only when that part does: a change of a run moves neither the
 //! places, nor the stream, nor the workflows. A global is per surface, so each test has its own.
 
+use std::collections::BTreeMap;
+
 use flow_api::{Parallel, Run, WorkflowDetail};
 use nsh_core::prelude::*;
 
@@ -21,6 +23,10 @@ pub(crate) enum Feed {
 /// The runs, in the order flow gives them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Runs(Vec<Run>);
+
+/// How many changes of each run of the runs the stream told, by its name.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Told(BTreeMap<String, u64>);
 
 /// The workflows that the runs follow, as flow gives them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -81,6 +87,12 @@ pub(crate) fn open_run() -> Option<Run> {
     global::<Opened>().with(|opened| opened.run.clone())
 }
 
+/// How many changes of the run `name` the stream told: what a part reads of the run itself, beyond what the stream
+/// feeds, is read again once it grows.
+pub(crate) fn told(name: &str) -> u64 {
+    global::<Told>().with(|told| told.0.get(name).copied().unwrap_or_default())
+}
+
 /// Opens the run named `name`. Opening only reads, so it works while the stream is lost.
 pub(crate) fn open(name: String) {
     opened(Some(name));
@@ -95,17 +107,39 @@ fn opened(name: Option<String>) {
     write(Opened { name, run });
 }
 
-/// Sets the runs, as flow gives them.
+/// Sets the runs, as flow gives them. Each one may have changed while the stream was lost, so each is told changed.
 pub(crate) fn set_runs(runs: Vec<Run>) {
+    let before = global::<Told>().with_untracked(|told| told.0.clone());
+    // A run that left loses its count: the same name, come back, is another run.
+    let told = runs.iter().map(|run| {
+        let count = before.get(&run.name).copied().unwrap_or_default();
+
+        (run.name.clone(), count + 1)
+    });
+
+    write(Told(told.collect()));
+    hold(runs);
+}
+
+/// Holds `runs`, and the run open as it is among them.
+fn hold(runs: Vec<Run>) {
     write(Runs(runs));
     opened(global::<Opened>().with_untracked(|opened| opened.name.clone()));
 }
 
-/// Sets the run `name` as flow gives it, in the order of the names, as flow gives the runs: `None` takes it out of the
-/// runs.
+/// Sets the run `name` as flow gives it, in the order of the names, as flow gives the runs, and tells it alone changed:
+/// `None` takes it out of the runs.
 pub(crate) fn set_run(name: &str, run: Option<Run>) {
     let mut runs = global::<Runs>().with_untracked(|runs| runs.0.clone());
+    let mut told = global::<Told>().with_untracked(|told| told.0.clone());
     let found = runs.binary_search_by(|known| known.name.as_str().cmp(name));
+
+    match &run {
+        Some(_) => *told.entry(name.to_owned()).or_default() += 1,
+        None => {
+            told.remove(name);
+        }
+    }
 
     match (found, run) {
         (Ok(at), Some(run)) => runs[at] = run,
@@ -116,7 +150,8 @@ pub(crate) fn set_run(name: &str, run: Option<Run>) {
         (Err(_), None) => return,
     }
 
-    set_runs(runs);
+    write(Told(told));
+    hold(runs);
 }
 
 /// Sets a workflow as flow gives it: it replaces the one of its name, or is added.
@@ -142,4 +177,44 @@ pub(crate) fn set_parallel(parallel: Parallel) {
 /// Sets where the stream of the runs is.
 pub(crate) fn set_feed(feed: Feed) {
     write(Stream(feed));
+}
+
+#[cfg(test)]
+mod tests {
+    use flow_api::Status;
+    use nsh_core::element::{Runtime, create_root};
+
+    use super::*;
+    use crate::scene::run;
+
+    #[test]
+    fn the_changes_of_each_run_are_counted() {
+        let runtime = Runtime::default();
+        let _entered = runtime.enter();
+        let (owner, ()) = create_root(|| {
+            let counts = || (told("flow-1"), told("flow-2"), told("flow-3"));
+            let runs = |names: &[&str]| -> Vec<Run> {
+                names
+                    .iter()
+                    .map(|name| run(name, "#1", Status::Working))
+                    .collect()
+            };
+
+            set_runs(runs(&["flow-1", "flow-2"]));
+            assert_eq!(counts(), (1, 1, 0));
+
+            set_run("flow-2", runs(&["flow-2"]).pop());
+            set_run("flow-3", runs(&["flow-3"]).pop());
+            assert_eq!(counts(), (1, 2, 1));
+
+            // A run that leaves loses its count: the same name, come back, is another run.
+            set_run("flow-3", None);
+            assert_eq!(counts(), (1, 2, 0));
+
+            set_runs(runs(&["flow-2", "flow-3"]));
+            assert_eq!(counts(), (0, 3, 1));
+        });
+
+        owner.dispose();
+    }
 }

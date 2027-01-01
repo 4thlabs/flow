@@ -98,6 +98,7 @@ function skipping(task: string | undefined): WorkflowDetail {
     tasks: [{ ...named("advise"), agent: "sage" }, named("middle"), named("start")],
     agents: [],
     lets: [],
+    points: [],
   };
 }
 
@@ -130,6 +131,7 @@ function column(task: string | undefined): WorkflowDetail {
     tasks: [{ ...named("advise"), agent: "sage" }, named("down"), named("start"), named("up")],
     agents: [],
     lets: [],
+    points: [],
   };
 }
 

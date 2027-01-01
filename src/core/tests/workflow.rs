@@ -2,9 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use flow_api::{WorkflowAgent, WorkflowAsk, WorkflowTask};
+use flow_api::{Form, WorkflowAgent, WorkflowAsk, WorkflowKey, WorkflowPoint, WorkflowTask};
 use flow_core::Workflow;
-use flow_core::workflow::Form;
 use workflows::{POINTS, TRANSLATION, parse};
 
 #[path = "fixtures/workflows.rs"]
@@ -827,6 +826,53 @@ fn with_answer(keys: &str) -> String {
         "{TRANSLATION}{}\n[points.answer]\nabout = \"x\"\n{keys}",
         kind_with_id("finding")
     )
+}
+
+/// What the page draws of the kinds of points: each with its keys and their forms, by name, and no `question`.
+#[test]
+fn the_detail_of_a_workflow_gives_its_kinds_of_points() {
+    let detail = parse(&with_answer(
+        "keys.fixes = \"ref finding: The finding.\"\nkeys.level = \"high | low?: How much.\"\n",
+    ))
+    .detail("translation");
+    let key = |name: &str, about: &str, required: bool, form: Form| WorkflowKey {
+        name: name.to_owned(),
+        about: about.to_owned(),
+        required,
+        form,
+    };
+
+    assert_eq!(
+        detail.points,
+        [
+            WorkflowPoint {
+                name: "answer".to_owned(),
+                about: "x".to_owned(),
+                keys: vec![
+                    key(
+                        "fixes",
+                        "The finding.",
+                        true,
+                        Form::Ref("finding".to_owned())
+                    ),
+                    key(
+                        "level",
+                        "How much.",
+                        false,
+                        Form::OneOf(vec!["high".to_owned(), "low".to_owned()])
+                    ),
+                ],
+            },
+            WorkflowPoint {
+                name: "finding".to_owned(),
+                about: "x".to_owned(),
+                keys: vec![
+                    key("id", "Its name.", true, Form::Id),
+                    key("text", "x", true, Form::Text),
+                ],
+            },
+        ]
+    );
 }
 
 #[test]

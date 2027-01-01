@@ -29,6 +29,7 @@ export const reviewed: WorkflowDetail = {
     { name: "general", cli: "claude", model: "sonnet", effort: "medium", stateless: true },
   ],
   lets: [{ name: "highs", expression: "report.points.filter(p, p.severity == 'high')" }],
+  points: [],
 };
 
 /**
@@ -73,4 +74,5 @@ export const asking: WorkflowDetail = {
     { name: "sage", cli: "claude", model: "opus", effort: "high", stateless: true },
   ],
   lets: [{ name: "highs", expression: "report.points.filter(p, p.severity == 'high')" }],
+  points: [],
 };

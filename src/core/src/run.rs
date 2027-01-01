@@ -17,7 +17,7 @@ use uuid::Uuid;
 
 use crate::check::{CheckError, Checked, Refused, check};
 use crate::git::{self, GitError};
-use crate::journal::{Entry, Journal, What, asked, is_finished, moment, read_moment};
+use crate::journal::{Entry, Journal, What, asked, moment, read_moment};
 use crate::news::News;
 use crate::runner::{Runner, RunnerError, Start};
 use crate::subject::{Brief, Subject, Title};
@@ -755,7 +755,7 @@ impl<R: Runner> Run<R> {
         };
 
         // The end of a task that was asked is the answer to the agent that asked.
-        let answers = (task != of_state && is_finished(report.outcome)).then_some(asker);
+        let answers = (task != of_state && report.outcome.is_finished()).then_some(asker);
 
         self.push(agent, What::Report { report, answers }).await?;
         self.looks = 0;

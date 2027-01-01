@@ -1,6 +1,6 @@
 //! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, their repositories, the
-//! places they take, what a row says a run does, and for how long, its tone, the task asked that the map lights, and
-//! whether a workflow can show a run.
+//! places they take, what a row says a run does, and for how long, its tone, the task asked that the map lights,
+//! whether a workflow can show a run, and what the changes of a file count.
 
 use std::collections::BTreeMap;
 
@@ -195,6 +195,18 @@ pub(crate) fn shows(workflow: &WorkflowDetail, run: &Run) -> bool {
         .iter()
         .find(|task| Some(&task.name) == state.task.as_ref())
         .is_some_and(|task| task.asks.iter().any(|ask| ask.task == *asked))
+}
+
+/// The lines that a file adds and removes, as `+N −M`, each count left out when it is 0.
+pub(crate) fn counts(added: u32, removed: u32) -> String {
+    let added = (added > 0).then(|| format!("+{added}"));
+    let removed = (removed > 0).then(|| format!("\u{2212}{removed}"));
+
+    [added, removed]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 #[cfg(test)]
@@ -436,5 +448,13 @@ mod tests {
         assert!(shows(&workflow(), &at("write", Some("search"))));
         assert!(!shows(&workflow(), &at("write", Some("gone"))));
         assert!(!shows(&workflow(), &at("check", Some("search"))));
+    }
+
+    #[test]
+    fn the_counts_of_a_file_leave_out_what_is_0() {
+        assert_eq!(counts(184, 0), "+184");
+        assert_eq!(counts(3, 1), "+3 \u{2212}1");
+        assert_eq!(counts(0, 7), "\u{2212}7");
+        assert_eq!(counts(0, 0), "");
     }
 }

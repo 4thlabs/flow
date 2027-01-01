@@ -5,12 +5,13 @@ use std::fs;
 use std::time::Duration;
 
 use flow_api::{ApiClient, Colour, NewRun, Runs as _};
-use nsh_engine::geometry::{px, size};
+use nsh_engine::geometry::{point, px, size};
 use nsh_engine::{EngineConfig, Idiom, Root};
 use nsh_testing::Headless;
+use serde_json::json;
 use tokio::runtime::Runtime;
 
-use place::{Flow, Place};
+use place::{Caller, Flow, Place};
 
 #[expect(
     dead_code,
@@ -261,6 +262,214 @@ fn a_wrong_token_is_refused_and_another_is_given() -> Result<(), String> {
     live(&mut page)?;
     page.wait_for("label:flow-12, In the queue")?;
     page.wait_for_gone("text:refused the token", WAIT)
+}
+
+/// Commits the file `name` of the worktree of the place, with `text` in it.
+fn commit_file(place: &Place, name: &str, text: &str) {
+    let git = |args: &[&str]| place.git_in("worktree", args);
+
+    fs::write(place.path("worktree").join(name), text).expect("it writes");
+    git(&["add", name]);
+    git(&[
+        "-c",
+        "user.name=x",
+        "-c",
+        "user.email=x@example.com",
+        "commit",
+        "--quiet",
+        "--message=a file",
+    ]);
+}
+
+/// The tab of the changes of the open run reads them from git, in its worktree, against main, and again at a change of
+/// the run. Another run, whose branch changes the same files, opens at its first one, and a run with no worktree says
+/// why it has none.
+#[test]
+fn the_tab_of_the_changes_shows_what_the_branch_changes() -> Result<(), String> {
+    let served = Served::start_with(|place| {
+        place.git_in(
+            "worktree",
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+        commit_file(place, "added.rs", "fn added() {}\n");
+        fs::write(place.path("worktree/notes.md"), "notes\n").expect("it writes");
+
+        let other = place.path("other").display().to_string();
+
+        place.git_in(
+            "worktree",
+            &["worktree", "add", "--quiet", "-b", "other", &other],
+        );
+    });
+    let (mut elsewhere, mut beside) = (served.place.new_run(13), served.place.new_run(14));
+
+    elsewhere.worktree = None;
+    beside.worktree = Some(served.place.path("other").display().to_string());
+    served.queue(12);
+
+    for run in [elsewhere, beside] {
+        served
+            .runtime
+            .block_on(async { served.ui.runs().start(run).await })
+            .map_err(|error| error.to_string())?;
+    }
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("label:flow-12, In the queue")?;
+    page.wait_for("text:fn added() {}")?;
+    page.wait_for("label:added.rs")?;
+    page.wait_for("text:notes.md")?;
+
+    // The tab is as wide as its column, and both its panes reach the bottom of the window.
+    for (pane, left) in [
+        ("id:changes", 524.0),
+        ("id:files", 524.0),
+        ("id:file", 744.0),
+    ] {
+        let at = page.screen().layout(pane)?.ok_or(pane)?.bounds;
+
+        assert!((at.origin.x.0 - left).abs() < 2.0, "{pane}: {at:?}");
+        assert_eq!(at.origin.y.0 + at.size.height.0, 960.0, "{pane}: {at:?}");
+    }
+
+    // A commit changes nothing that flow tells; the stop of the run does, and the tab reads the changes again.
+    commit_file(&served.place, "second.rs", "fn second() {}\n");
+    served
+        .place
+        .git_in("other", &["merge", "--quiet", "--ff-only", "issue-12"]);
+    served
+        .runtime
+        .block_on(async { served.ui.runs().stop("flow-12".to_owned()).await })
+        .map_err(|error| error.to_string())?;
+    page.wait_for("label:flow-12, Stopped")?;
+    page.wait_for("label:second.rs")?;
+    page.press("label:second.rs")?;
+    page.wait_for("text:fn second() {}")?;
+
+    // The same files, in another run: it opens at its first one.
+    page.press("label:flow-14, In the queue")?;
+    page.wait_for("text:fn added() {}")?;
+    assert!(!page.shows("fn second() {}"));
+
+    page.press("label:flow-13, In the queue")?;
+    says(&mut page, "409 Conflict: the run has no worktree")
+}
+
+/// A commit while the user reads a long patch, halfway down, leaves it open, at its place. A read that fails says why
+/// above what the last one gave, and the next one that works takes the reason away.
+#[test]
+fn a_patch_that_the_user_reads_stays_at_its_place_as_the_changes_are_read_again()
+-> Result<(), String> {
+    let served = Served::start_with(|place| {
+        place.git_in(
+            "worktree",
+            &["update-ref", "refs/remotes/origin/main", "HEAD"],
+        );
+
+        let lines: String = (1..=600).map(|n| format!("line {n}\n")).collect();
+
+        commit_file(place, "long.txt", &lines);
+    });
+    // Where the top of a line in the middle of the patch is in the window.
+    let top = |page: &Headless| -> Result<f32, String> {
+        let layout = page.screen().layout("text:line 300")?;
+
+        Ok(layout.ok_or("no line 300")?.bounds.origin.y.0)
+    };
+    let main = "refs/remotes/origin/main";
+
+    served.queue(12);
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("label:flow-12, In the queue")?;
+    page.wait_for("text:+600: press to show it.")?;
+    page.press("text:+600: press to show it.")?;
+    page.wait_for("text:line 1")?;
+    page.wheel("id:patch", point(px(0.0), px(5_800.0)))?;
+    page.wait_for("text:line 300")?;
+
+    let before = top(&page)?;
+
+    // A new file, the first one of the list. flow tells the start of the run, and the tab reads the changes again.
+    commit_file(&served.place, "a first one.txt", "first\n");
+    served
+        .runtime
+        .block_on(async { served.ui.runs().set_parallel(Some(1)).await })
+        .map_err(|error| error.to_string())?;
+    page.wait_for("label:a first one.txt")?;
+    assert_eq!(top(&page)?, before);
+    assert!(page.shows("+600: press to fold it."));
+
+    // With no main, the changes cannot be read.
+    served.place.git_in("worktree", &["update-ref", "-d", main]);
+
+    served
+        .runtime
+        .block_on(async {
+            let runs = served.ui.runs();
+
+            runs.restart("flow-12".to_owned(), Some("Write".to_owned()), None)
+                .await
+        })
+        .map_err(|error| error.to_string())?;
+    says(&mut page, "409 Conflict: the repository")?;
+    assert!(page.shows("line 300"));
+    assert!(page.shows("a first one.txt"));
+
+    served
+        .place
+        .git_in("worktree", &["update-ref", main, "HEAD~2"]);
+    served
+        .runtime
+        .block_on(async { served.ui.runs().stop("flow-12".to_owned()).await })
+        .map_err(|error| error.to_string())?;
+    page.wait_until("no reason any more", WAIT, |screen| {
+        !screen
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("409 Conflict"))
+    })?;
+    assert!(page.shows("line 300"));
+    Ok(())
+}
+
+/// The tab of the findings shows the points of a report that flow took, under the kind that the workflow declares.
+#[test]
+fn the_tab_of_the_findings_shows_the_points_of_the_reports() -> Result<(), String> {
+    let served = Served::start();
+    let agent = Caller::Agent(Some(("flow-12", "1-write")));
+
+    served.queue(12);
+    served.runtime.block_on(async {
+        served
+            .ui
+            .runs()
+            .set_parallel(Some(1))
+            .await
+            .map_err(|error| error.to_string())?;
+
+        while served.flow.show().await["run"]["status"] == "queued" {}
+
+        let points = json!([{"kind": "finding", "text": "A press is lost."}]);
+        let done = served.place.report("write", "done", points);
+
+        served.flow.call(agent, "task_report", done).await.map(drop)
+    })?;
+
+    let mut page = served.open();
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("label:flow-12, Read, at work")?;
+    page.press("label:Findings")?;
+    page.wait_for("text:F1  A press is lost.")?;
+    page.wait_for("text:Something to fix.")
 }
 
 #[test]

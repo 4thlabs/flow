@@ -173,7 +173,7 @@ pub(crate) fn refusal(error: &quoll::Error) {
 
 /// Whether flow refused the token of a page: the user gives another one. A window that was launched with its client
 /// has no other token to give, so it calls again.
-fn is_refused(error: &quoll::Error) -> bool {
+pub(crate) fn is_refused(error: &quoll::Error) -> bool {
     !address::launched() && error.status().is_some_and(|status| status.as_u16() == 401)
 }
 
