@@ -1639,3 +1639,78 @@ fn on_a_narrow_window_the_findings_are_read_only_while_the_run_shows() -> Result
     assert_eq!(calls.of(WORKFLOW), before + 2);
     Ok(())
 }
+
+/// How many times the screen says that the stream is not live, and why.
+fn cuts(app: &Headless) -> (usize, usize) {
+    let texts = app.screen().texts();
+    let count = |said: &str| texts.iter().filter(|text| **text == said).count();
+
+    (count("Not live"), count("the test cut it"))
+}
+
+#[test]
+fn on_a_narrow_window_the_open_column_says_that_the_stream_is_lost() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            cuts: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Menu")?;
+    assert!(!app.shows("Connection"), "nothing to say while it is live");
+
+    // The runs, then the run open.
+    app.press("label:Change the stream")?;
+    app.wait_for("text:Not live")?;
+    assert_eq!(cuts(&app), (1, 1));
+    app.press("label:flow-3, Asks you a question")?;
+    app.wait_for(&format!("text:{ASKING}"))?;
+    assert_eq!(cuts(&app), (1, 1));
+
+    // The side bar says it already: once.
+    app.press(BACK)?;
+    app.press("role:button[Menu]")?;
+    app.wait_for(RUNS)?;
+    assert_eq!(cuts(&app), (1, 1));
+
+    // The page of each other section.
+    for section in ["role:tab[Workflows]", "role:tab[Settings]", NEW] {
+        app.press(section)?;
+        app.wait_for("role:button[Menu]")?;
+        assert_eq!(cuts(&app), (1, 1), "{section}");
+        app.press("role:button[Menu]")?;
+        app.wait_for(RUNS)?;
+    }
+
+    // Live again, no column says it.
+    app.press(RUNS)?;
+    app.wait_for("text:Not live")?;
+    app.press("label:Change the stream")?;
+    app.wait_for_gone("text:Not live", WAIT)?;
+    assert!(!app.shows("Connection"));
+    Ok(())
+}
+
+#[test]
+fn on_a_wide_window_the_side_bar_alone_says_that_the_stream_is_lost() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            cuts: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Live")?;
+    app.press("label:Change the stream")?;
+    app.wait_for("text:Not live")?;
+    assert_eq!(cuts(&app), (1, 1));
+    Ok(())
+}

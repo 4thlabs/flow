@@ -176,6 +176,10 @@ which fills the height and scrolls on its own.
   next section, as a tab opens its panel, and the button `Menu` is the way back. A radio has no press of its own, and
   checks as an arrow key moves the focus: checking a repository opens the runs, and keeps the side bar. nsh shows the
   way back on iOS alone: elsewhere it is the app's.
+- **On a compact window while the stream is not live**, the column open says it at its top, the runs, the run open and
+  the page of each other section, as the side bar does at its bottom, with the same view, `components/stream.rs`:
+  `Connecting…`, or `Not live`, with why below it, in full. Once the stream is live, nothing shows there. On a regular
+  window, the side bar alone says it, as it always shows.
 - **On a regular window**, the shell gives the split view `automatic`: off iOS it shows every column, and on iOS it
   follows what the user shows. iOS was not tried. A column of the split view is given once, so the shell makes it
   again as the section changes: a section with no column between the side bar and the detail leaves it out. The side
@@ -509,13 +513,12 @@ src/ui/
   src/kept.rs         what the user does about each thing of a run, kept while another section or another run is open
   src/shell.rs        the shell, with no logic of a page: nsh's split view, its three columns and the column shown on
                       a compact window
-  src/pages/          the panes, one file each: `side.rs`, the side bar, with its places and its state of the stream
-                      in `side/`; `list.rs`, the runs in their groups, with the row of a run in `list/`;
-                      `run.rs`, the open run; `workflows.rs`, the workflows;
-                      `settings.rs`, the settings; `start.rs`, the page that starts a run;
-                      `token.rs`, the page that asks for the token
+  src/pages/          the panes, one file each: `side.rs`, the side bar, with its places in `side/`; `list.rs`, the runs
+                      in their groups, with the row of a run in `list/`; `run.rs`, the open run; `workflows.rs`, the
+                      workflows; `settings.rs`, the settings; `start.rs`, the page that starts a run; `token.rs`, the
+                      page that asks for the token
   src/components/     what two places share: the search, the workflows that flow lists, the refusals of flow, a region
-                      that folds, and the map of a workflow
+                      that folds, the map of a workflow, and the state of the stream
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a

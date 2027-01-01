@@ -2,20 +2,19 @@
 //! repositories of the runs, which filter them, and at its bottom the places taken and the state of the stream.
 
 mod places;
-mod stream;
 
 use nsh_base::{ColumnVisibility, radio_group, tabs};
 use nsh_core::LineHeight;
 use nsh_core::geometry::Axis;
 use nsh_core::prelude::*;
 
+use crate::components::stream;
 use crate::look;
 use crate::runs::{repositories, waiting};
 use crate::store;
 use crate::theme::colour;
 
 use places::places;
-use stream::stream;
 
 /// A section of the page, which an entry of the menu opens, but the start of a run, which has a button of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -175,8 +175,8 @@ pub(crate) fn count(words: impl IntoReactive<SharedString>) -> Text {
         .font_weight(FontWeight::BOLD)
 }
 
-/// What a tab of the open run says aside, `words`, such as what an entry of its story is: smaller than the text beside
-/// it, in `quiet`.
+/// What is said aside, `words`, such as what an entry of a story is, or where the stream is: smaller than the text
+/// beside it, in `quiet`.
 pub(crate) fn aside(words: impl IntoReactive<SharedString>) -> Text {
     text(words)
         .text_size(px(TAB_TEXT))

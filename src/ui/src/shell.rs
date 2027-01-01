@@ -7,14 +7,14 @@ use nsh_core::element::NavStack;
 use nsh_core::platform::{Lifecycle, SizeClass};
 use nsh_core::prelude::*;
 
-use crate::components::{refusals, search};
+use crate::components::{refusals, search, stream};
 use crate::kept::Kept;
 use crate::look;
 use crate::pages::{
     Draft, Section, asking, form, list, run, settings, side, start, stuck, workflows,
 };
 use crate::runs::holds;
-use crate::store;
+use crate::store::{self, Feed};
 use crate::theme::colour;
 
 /// The width of the side bar, and the one of the runs, those of the mock-up. The open run takes the rest.
@@ -68,6 +68,10 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
 
         is_shown && lifecycle() != Lifecycle::Background
     });
+
+    // On a compact window, the side bar, which says where the stream is, is a column away: the one open says it too
+    // while the stream is not live.
+    let cut = move || compact() && store::feed() != Feed::Live;
 
     // A repository that no run has any more is chosen no more, so that it does not come back with a run of it.
     effect(move || {
@@ -126,6 +130,7 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
                     .pt(px(20.0))
                     .pb(px(look::MARGIN))
                     .gap(px(12.0))
+                    .child(when(cut, stream))
                     .child(when(compact, back))
                     .child(detail),
             ));
@@ -142,6 +147,7 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
                     .px(px(12.0))
                     .pt(px(18.0))
                     .pb(px(28.0))
+                    .child(when(cut, || view().px(px(12.0)).child(stream())))
                     .child(when(compact, move || {
                         look::way("Menu").on_press(move |_: &()| column.set(ColumnVisibility::All))
                     }))
