@@ -6,19 +6,8 @@ and it draws every colour from the theme of flow, which flow gives.
 
 ## The look
 
-The user validated this mock-up. It shows the whole UI, on made-up runs: the side bar on the left, then the runs, then
-the open run. `flow-ui` draws its columns, its side bar, its list of the runs, and of the open run its heading, its
-questions, its map and its tabs, `Story`, `Changes` and `Findings`.
-
-![The mock-up, with a run at work open](ui/work.png)
-
-![The mock-up, with a run that asks a question open](ui/asks.png)
-
-![The mock-up, with the changes of a run open](ui/changes.png)
-
-![The mock-up, with the workflows open](ui/flows.png)
-
-![The mock-up, with a new run open](ui/new.png)
+The side bar is on the left, then the runs, then the open run: its heading, its questions, its map and its tabs,
+`Story`, `Changes` and `Findings`.
 
 The type is Overpass, and Overpass Mono for what is monospaced. Both are variable fonts, in the binary, under the SIL
 Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers them as it starts, and nsh's tokens
@@ -87,12 +76,12 @@ which fills the height and scrolls on its own.
     `Settings`. The section open is the user's own, `shell::At`, and the column of the runs shows while it is `Runs`.
     `Runs` has a badge in `attention`: how many runs wait for the user, whatever the repository chosen, while there are.
     An entry says its name in `quiet`, and once open, in `text`, on `selected`, after its icon, in the same ink: nsh's
-    `svg`, a line along a path of the mock-up, in a box of 18 points, whose `currentColor` is the ink of the entry;
+    `svg`, a line along a path, in a box of 18 points, whose `currentColor` is the ink of the entry;
   - `Repositories`, nsh's `radio_group`, upright: `All`, then each repository of the runs with its number of runs, in
     the order of what shows of them. A repository shows by the last part of its name, such as `flow` for `4thlabs/flow`,
     unless another one of the runs ends with the same, and then both by their whole names. The one checked is the
-    shell's own, and keeps its runs only, with the search: `All` gives them all back. Checking one opens the runs, as
-    the mock-up does, whatever the section open. A repository that no run has any more is checked no more, and `All` is:
+    shell's own, and keeps its runs only, with the search: `All` gives them all back. Checking one opens the runs,
+    whatever the section open. A repository that no run has any more is checked no more, and `All` is:
     a run of it that comes back does not bring it back. An option says its name in `quiet`, and once checked, in `text`,
     on `panel`;
   - at its bottom, over a line, in `quiet`: `Places`, then a box for each place, filled in `working` for each run that
@@ -136,7 +125,7 @@ which fills the height and scrolls on its own.
   otherwise. On a compact window, the button `Runs` is above it. With no run open, it says `Open a run to see it here.`
   A run that leaves the list closes, and its story goes with it.
 - **The map of the open run**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
-  `pages/run/map.rs`, as in the mock-up. The map is made again only when the workflow of the open run changes or another
+  `pages/run/map.rs`. The map is made again only when the workflow of the open run changes or another
   run opens. It never widens its column: wider than it, on a compact window or for a long workflow, it scrolls sideways
   within it, below the heading and the button `Runs`. The map of a workflow alone, with no run, is the same component,
   with no train.
@@ -599,8 +588,8 @@ states in a row. Given the workflows `listed`, its client calls a made-up flow t
 with no port, where any other route is not found, and which refuses a call whose turn in `refuses` is `true`, and lists
 them at the others and past the last. Given a `branch`, the changes of each read in order, that flow gives them too, and
 `calls` keeps the name of each route called. Else it calls `address`, by default one where nothing answers, so that a
-call fails as when flow cannot be reached. `scene::start` mounts it in a page of a browser, as high as the mock-up, 960,
-and as wide as the test says: 1440 for the mock-up, 480 for a phone. The test presses, types and reads what is on the
+call fails as when flow cannot be reached. `scene::start` mounts it in a page of a browser, 960 points high,
+and as wide as the test says: 1440 for a desktop, 480 for a phone. The test presses, types and reads what is on the
 screen. Every made-up run comes from the one function `scene::run`, the run open as flow shows it from `scene::shown`,
 and every entry of its journal from `scene::entry`. `tests/app.rs` mounts the root itself, with no flow to call.
 
