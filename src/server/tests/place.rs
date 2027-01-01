@@ -169,6 +169,8 @@ impl Place {
         let mut program = tokio::process::Command::new(env!("CARGO_BIN_EXE_flow"))
             .arg("serve")
             .arg(self.path("flow.toml"))
+            // Claude Code's files of the test, never the user's.
+            .env("CLAUDE_CONFIG_DIR", self.path("claude"))
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .spawn()

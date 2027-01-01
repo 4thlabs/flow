@@ -163,6 +163,13 @@ and restart the paused runs. An agent that keeps its conversation goes on with i
 With `page` in its settings, flow also serves a page at its address, such as <http://127.0.0.1:4170>: it draws each
 workflow, with the guards of its ways out, and the tasks that its tasks may ask: who asks them and how many times.
 
+A UI also reads the conversation of each agent of a run, live: what the model writes, each tool that it uses with what it
+was given and what came back, each file that it changes, the words that it gets, yours and flow's apart, and the end of
+each turn. Each conversation of a run is listed, those whose task ended too: an agent that does not keep its conversation
+has one for each task. A long text or result comes cut, and says how much was left out, and a secret that flow's logs
+would mask is masked there too. These routes are no tools of your session: a conversation would fill its context. A
+cleaned run's conversations are not served.
+
 The tools of your session are routes too, under `/api`, for a UI that calls them over HTTP with the same token, and
 follows the changes of the runs at `/api/events`. They answer your machine only, and a page of their own origin: a page
 of any site, open in your browser, can send to 127.0.0.1, but has no token. `origins = ["http://127.0.0.1:8790"]` in the

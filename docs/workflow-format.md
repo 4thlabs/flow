@@ -366,7 +366,7 @@ What the maintainer said: {{all.maintainer}}
 ## The agents
 
 flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs, whether it is at
-rest and when it ends, stop it. It makes the worktrees too. `Orca` is its one runner, which runs each agent in a
+rest and when it ends, stop it, and read its conversation. It makes the worktrees too. `Orca` is its one runner, which runs each agent in a
 terminal, in the worktree of its run, through the program `orca`. Each choice here was tried in Orca 1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
@@ -402,6 +402,31 @@ terminal, in the worktree of its run, through the program `orca`. Each choice he
 - **An agent asks for no permission**: flow starts it with `--permission-mode bypassPermissions`, as nobody is at its
   terminal to allow a command. So it can run anything that the user of flow can. It has no dialog and no plan mode
   either, which would wait for somebody: it asks by its report.
+- **A runner reads the conversation of an agent**, with `Runner::read(worktree, id, from)`: the one that the program of
+  the agent keeps under the id that flow gave, in parts, from a place. It reads it once the agent has ended too, and a
+  conversation that is not written yet is an empty part. The types are flow's own, in `src/api/src/conversation.rs`:
+  a text of the model, a tool with its name and what it was given, as its JSON text, any tool, known or not, what it
+  gave back, the change of a file that it made, the words that the agent got, and the end of a turn. Each entry has
+  the time of the program, and a place, unique and growing, for its order only. A part has `next`, the one place to go
+  on from besides 0: another place is refused, and the client reads from 0. The runner says `by: flow` of every
+  word: the engine says which are the user's.
+- **Claude keeps each conversation in a file**, `<config>/projects/<folder>/<id>.jsonl`, where `<config>` is
+  `CLAUDE_CONFIG_DIR`, else `~/.claude`, and `<folder>` is the path of the worktree with each character that is not
+  an ASCII letter or digit written `-`. A name past 200 characters is cut by Claude, which adds a hash: flow then looks
+  for the file in the folders whose name begins the same. The reading of that file is in `src/core/src/runner/transcript.rs`,
+  apart from Orca, for any runner that starts Claude. It holds a JSON object on each line, appended as the
+  conversation goes, after a resume and through a compaction too, with no line written twice. flow takes the messages
+  of the user and of the model, and leaves out the rest: the lines of the program's own, the thinking of the model,
+  the summary of a compaction, the messages of the program such as the notice that a command ended, and the work of a
+  subagent, which is in a file of its own: its tool call and its result are in the conversation. Its format changes
+  with the versions of Claude: a line or a field that flow does not know is skipped, and nothing in a line fails a run.
+  A place is the offset of a line in the file and the index of the entry in it. A part reads at most 256 KiB, past
+  its first line, which it reads whole, and never splits a line: one that is half written is read again once it is
+  whole. A line over 16 MiB is skipped.
+- **The change of a file comes as a patch**, in the form of `git diff`: from a line `diff --git a/<path> b/<path>`,
+  `--- /dev/null` for a new file, `+++ /dev/null` for one removed, then its hunks, with the counts of its lines added
+  and removed. Claude gives it for a tool that edits or writes a file, and for a command that changed files. Its path is
+  relative to the worktree when it is in it.
 - **The maintainer opens each repository once in Claude Code**, to trust it: its worktrees are then trusted too. Else the
   agent does not start, and flow says what its terminal asks.
 
@@ -510,6 +535,9 @@ The tools of the user are the routes of `Api`, which are served under `/api` too
 | `POST /api/runs/{run}/say`, `/restart?state`, `/stop`, `/clean` | `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
 | `GET /api/parallel`, `PUT /api/parallel?count` | `runs_parallel`, `runs_set_parallel` |
 | `GET /api/events` | none: the changes of the runs, as server-sent events of `Change`, for a UI |
+| `GET /api/runs/{run}/conversations` | none: the conversations of a run, for a UI |
+| `GET /api/runs/{run}/conversations/{id}?from` | none: a part of a conversation, for a UI |
+| `GET /api/runs/{run}/conversations/{id}/events?from` | none: a conversation followed live, as server-sent events of parts, for a UI |
 | `GET /api/theme` | none: the theme of the settings, for a UI, in the group `Look` |
 | `GET /api/workflows`, `GET /api/workflows/{workflow}` | `workflows_list`, `workflows_show` |
 
@@ -559,6 +587,35 @@ a browser, and needs no route.
   answers: a client that reads everything once it is answered misses none. The stream ends when the client is late by
   more than the 256 changes that flow keeps, or when flow stops: the client follows it again, and reads everything
   again.
+- **The conversations of a run are for a UI, and no tool**: a long conversation would fill the context of a session.
+  `conversations` lists each conversation that the run began, in order, of every agent, those whose task ended too: an
+  agent that does not keep its conversation has one for each task. Each has its `id`, its `agent`, `began`, when its
+  agent started, and `live`, while the process of its agent runs. flow keeps that list in `run.json`, with the worktree
+  of each agent, and answers it with no call to the runner: a run that forgot its worktree, as removed by hand, still
+  serves its conversations. A run kept by an older flow lists those that its kept agents go on with, with no time. A
+  cleaned run is in no list, and its conversations are not served. An id that the run did not begin is a 404, and the
+  runner is never asked for it.
+- **A conversation is read in parts**, from `from`, 0 when it is left out. A `from` that is not 0 nor a `next` that
+  flow gave is a 422, which says to read from 0. A part reads at most 256 KiB of the file and never splits an entry;
+  `more` says that more is there already, from `next`. The stream gives what is after `from`, in parts, at once, then
+  each new part as the conversation grows: each event is a part with entries, never an empty one, with its `next`. A
+  client whose stream was cut opens it again from the last `next` that it got, and neither misses an entry nor gets
+  one twice. A read that fails after the answer ends the stream with its problem.
+- **flow sees that a file grew by reading it again**, every 250 ms, and at once while `more` says that more is there.
+  With nobody reading, flow does nothing: a stream reads only while its client takes its events, with no task and no
+  timer of its own. Each reader reads on its own: each reads the new bytes of the file and parses them, and, with no
+  new bytes, costs one open and one seek every 250 ms.
+- **What is cut says so.** Each text holds 16 KiB at most, cut at a character, and its `left_out` says how many bytes
+  were cut. A patch past 64 KiB is left out, and `added` and `removed` still count. `more` says that a part stopped at
+  its budget.
+- **Every text of a conversation goes through the scrubber of the logs** before it leaves flow, then is cut, so that
+  a cut never leaves part of a secret that the scrubber would not see: a password in a URL, the value of a sensitive
+  name such as `password=` or `token:`, and a `Bearer` token come as `REDACTED`. A secret under a name that the
+  scrubber does not know, such as `GITHUB_TOKEN=...`, or a bare token, is not masked. No text of a conversation is
+  logged.
+- **The user's words are theirs**: words that an agent got are `by: user` when they are the words of the user, sent
+  with `runs_say`, as the journal holds them, or while they are being sent; every other one, such as a prompt of flow,
+  is `by: flow`. So the words of `runs_say` are in the conversation once, as the user's.
 - **A run says since when it is in its status**, or, while it works, since it began the task of its state, in `since`, in
   RFC 3339 to the second, as the journal says its times.
 - **A run says the task that its agent asked**, in `asked`, while that task is the one under way: once flow has acted

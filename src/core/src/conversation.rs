@@ -223,6 +223,21 @@ impl<R: Runner> Following<R> {
         .await
     }
 
+    /// One read from where it is, with no wait: the part, when it holds entries. It moves on past it either way, as
+    /// [`Following::next`] does.
+    ///
+    /// # Errors
+    ///
+    /// When the runner cannot read the conversation, such as from a place that is none: it does not move on.
+    pub async fn step(&mut self) -> Result<Option<ConversationPart>, RunError> {
+        let part = self.read().await?;
+
+        // Only once nothing else is awaited: a call dropped before it gives the part again.
+        self.from = part.next;
+        self.is_read = !part.more;
+        Ok(Some(part).filter(|part| !part.entries.is_empty()))
+    }
+
     /// The next part that holds entries, safe to serve: at once while the conversation holds more than one part gave,
     /// then once it grows, which it sees by reading it again every [`AGAIN`]. A part with no entry, such as one of lines
     /// that the runner leaves out, is not given, but the next one goes on after it. `None` after an error, which ends
@@ -238,19 +253,14 @@ impl<R: Runner> Following<R> {
                 tokio::time::sleep(AGAIN).await;
             }
 
-            let read = self.read().await;
-            let Ok(part) = read else {
-                self.is_over = true;
+            match self.step().await {
+                Ok(Some(part)) => return Some(Ok(part)),
+                Ok(None) => {}
+                Err(error) => {
+                    self.is_over = true;
 
-                return Some(read);
-            };
-
-            // Only once nothing else is awaited: a call dropped before it gives the part again.
-            self.from = part.next;
-            self.is_read = !part.more;
-
-            if !part.entries.is_empty() {
-                return Some(Ok(part));
+                    return Some(Err(error));
+                }
             }
         }
 

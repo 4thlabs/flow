@@ -1,10 +1,14 @@
 //! What the maintainer does.
 
-use flow_api::{Change, JournalPart, NewRun, Parallel, Run as RunView, RunDetail, RunsServer};
+use flow_api::{
+    Change, Conversation, ConversationPart, JournalPart, NewRun, Parallel, Run as RunView,
+    RunDetail, RunsServer,
+};
 use flow_core::channel::ChannelError;
-use flow_core::run::Opening;
+use flow_core::run::{Opening, RunError};
+use flow_core::runner::RunnerError;
 use flow_core::{Brief, Channel, OpeningError, Subject, Title};
-use futures_util::stream;
+use futures_util::{StreamExt, stream};
 use http::StatusCode;
 use quoll::{Error, Events, Response, Result};
 
@@ -170,5 +174,58 @@ impl RunsServer for App {
         });
 
         Ok(Response::new(Events::new(changes)))
+    }
+
+    async fn conversations(&self, _: &User, name: String) -> Result<Response<Vec<Conversation>>> {
+        let conversations = self.runs.conversations(&name);
+
+        Ok(Response::new(conversations.ok_or_else(|| no_run(&name))?))
+    }
+
+    async fn conversation(
+        &self,
+        _: &User,
+        name: String,
+        id: String,
+        from: Option<u64>,
+    ) -> Result<Response<ConversationPart>> {
+        let part = self.runs.conversation(&name, &id, from.unwrap_or(0)).await;
+        let part = part.ok_or_else(|| no_run(&name))?;
+
+        Ok(Response::new(part.map_err(unread)?))
+    }
+
+    async fn follow(
+        &self,
+        _: &User,
+        name: String,
+        id: String,
+        from: Option<u64>,
+    ) -> Result<Response<Events<ConversationPart>>> {
+        let following = self.runs.follow(&name, &id, from.unwrap_or(0));
+        let mut following = following.ok_or_else(|| no_run(&name))?.map_err(unread)?;
+
+        // The first read is before the 200, so that a place that is none is refused as a part would be. After it, a
+        // failure ends the stream with its problem.
+        let first = following.step().await.map_err(unread)?;
+        let rest = stream::unfold(following, async |mut following| {
+            let part = following.next().await?;
+
+            Some((part.map_err(unread), following))
+        });
+        let parts = stream::iter(first.map(Ok)).chain(rest);
+
+        Ok(Response::new(Events::try_new(parts)))
+    }
+}
+
+/// The answer to a conversation that was not read. It holds no text of the conversation.
+fn unread(error: RunError) -> Error {
+    match &error {
+        RunError::NoConversation(_) => Error::not_found(error.to_string()),
+        RunError::Runner(RunnerError::Refused { code, .. }) if code == "no_such_place" => {
+            Error::new(StatusCode::UNPROCESSABLE_ENTITY, error.to_string())
+        }
+        _ => refused(error),
     }
 }

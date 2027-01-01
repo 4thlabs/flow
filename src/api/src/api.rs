@@ -5,8 +5,8 @@
 use quoll::Events;
 
 use crate::{
-    Change, JournalPart, NewRun, Parallel, Report, Run, RunDetail, Theme, WorkflowDetail,
-    WorkflowSummary,
+    Change, Conversation, ConversationPart, JournalPart, NewRun, Parallel, Report, Run, RunDetail,
+    Theme, WorkflowDetail, WorkflowSummary,
 };
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
@@ -94,6 +94,26 @@ quoll::api! {
         /// needed. The stream ends when the client is too late for the changes that flow keeps, or flow stops: the
         /// client then reads everything again.
         GET "/events" => events() -> Events<Change>;
+        /// Every conversation that a run began, in order, for the UI: no tool, as a conversation would fill the context
+        /// of a session. Each is of one agent, those whose task ended too: an agent that does not keep its conversation
+        /// has one for each task. `live` says that the process of its agent still runs, so that it may grow. A cleaned
+        /// run is in no list, and its conversations are not served.
+        GET "/runs/{run}/conversations" => conversations(run: String) -> Vec<Conversation>;
+        /// A part of a conversation of a run, for the UI: no tool, as a conversation would fill the context of a
+        /// session. It starts at `from`, 0 when it is left out: 0, or a `next` that flow gave, else it is refused, and
+        /// the client reads from 0. A part reads at most 256 KiB of the file that the program of the agent keeps, and
+        /// never splits an entry; `more` says that more is there already, from `next`. A text holds 16 KiB at most,
+        /// and its `left_out` says how many bytes were cut; a patch past 64 KiB is left out, and `added` and `removed`
+        /// still count. Every text goes through the scrubber of flow's logs first.
+        GET "/runs/{run}/conversations/{id}?from={from}"
+            => conversation(run: String, id: String, from: Option<u64>) -> ConversationPart;
+        /// A conversation of a run followed live, for the UI: no tool, as a conversation would fill the context of a
+        /// session. It gives what is after `from`, 0 when it is left out, in parts, at once, then each new part as the
+        /// conversation grows. Each event is a part with entries, never an empty one, with its `next`. A client whose
+        /// stream was cut opens it again with the last `next` it got: it neither misses an entry nor gets one twice. A
+        /// failed read ends the stream with its problem.
+        GET "/runs/{run}/conversations/{id}/events?from={from}"
+            => follow(run: String, id: String, from: Option<u64>) -> Events<ConversationPart>;
     }
 
     /// What the window and the page look like, for the UI: no tool.
