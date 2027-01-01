@@ -1,6 +1,6 @@
 //! A run: a workflow that goes from its first state to its end, on one subject, with its agents.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fmt;
 use std::fs::{self, File};
@@ -57,6 +57,12 @@ pub struct Run<R: Runner> {
     /// [`crate::Runs`] reads them to tell the user's words in a conversation. Words that the journal could not take stay:
     /// they reached the agent.
     saying: Arc<Mutex<Vec<String>>>,
+    /// The conversations that were there when the run was opened, by name. The agent of one that has ended since ended
+    /// with flow, when its runner says that its agents end with flow.
+    opened_with: BTreeSet<String>,
+    /// The conversations whose agent asked, then ended with flow, and that wait for the words of the user: nothing
+    /// watches their end, which is past.
+    waiting: BTreeSet<String>,
 }
 
 /// How the file of a run holds it while a start or an answer is under way.
@@ -355,6 +361,8 @@ impl<R: Runner> Run<R> {
             told: None,
             holding: None,
             saying: Arc::default(),
+            opened_with: BTreeSet::new(),
+            waiting: BTreeSet::new(),
         };
 
         run.save().await?;
@@ -391,6 +399,12 @@ impl<R: Runner> Run<R> {
         let runner = runner
             .of_kind(kept.runner.as_deref())
             .map_err(RunError::Runner)?;
+
+        // Kept with no name, it has the first runner, which it now names: the order of the runners may change.
+        if kept.runner.is_none() {
+            kept.runner = runner.kind().map(str::to_owned);
+        }
+
         let is_over = matches!(kept.status, Status::Ended | Status::Stopped);
         // One that is over needs it only to go on, and the maintainer can still clean it.
         let loaded = match load(&workflows, &kept.opening.workflow).await {
@@ -464,6 +478,8 @@ impl<R: Runner> Run<R> {
             kept.put(Status::Working);
         }
 
+        let kept_names = kept.sessions.values().map(|talk| talk.name.clone());
+        let kept_names = kept_names.collect();
         let mut run = Self {
             runner,
             workflows,
@@ -479,6 +495,8 @@ impl<R: Runner> Run<R> {
             told: None,
             holding: None,
             saying: Arc::default(),
+            opened_with: kept_names,
+            waiting: BTreeSet::new(),
         };
 
         // The report of an agent of a paused run starts it again, and flow stopped before it kept that.
@@ -502,6 +520,11 @@ impl<R: Runner> Run<R> {
 
         run.tell();
         Ok(run)
+    }
+
+    /// The runner of its agents.
+    pub(crate) fn runner(&self) -> &R {
+        &self.runner
     }
 
     /// Where the run is.
@@ -864,11 +887,7 @@ impl<R: Runner> Run<R> {
         // Its task starts again in a new conversation, which reads the answer in the memory: at once when it ended with
         // flow, else at a restart.
         if !is_there && self.resumable(&asker).is_none() {
-            let ended_with_flow = self
-                .kept
-                .sessions
-                .get(&asker)
-                .is_some_and(|talk| self.runner.ends_with_flow(&talk.session));
+            let ended_with_flow = self.ended_with_flow(&asker);
             let why = self.why_ended(&asker).await;
 
             self.kept.sessions.remove(&asker);
@@ -1021,7 +1040,8 @@ impl<R: Runner> Run<R> {
         let reached = async {
             if is_there {
                 self.reach(&task, &agent, true, Some(words)).await
-            } else if self.resumable(&agent).is_some() || is_answer {
+            } else if self.resumable(&agent).is_some() || is_answer && self.ended_with_flow(&agent)
+            {
                 // A stateless one that asked, then ended, as at a stop of flow, starts its task again, and reads what it
                 // asked, then the words.
                 let why = format!(
@@ -1083,8 +1103,8 @@ impl<R: Runner> Run<R> {
 
     /// Sees whether the agent is still there, and pauses the run when it is not, with why it ended when the runner knows
     /// it. The first times after [`Run::open`], asks an agent at rest for its report, as the end of its turn came while
-    /// flow was not there, and takes on again one that ended with flow, as its turn was cut. One that asked, and ended
-    /// with flow, waits for the answer.
+    /// flow was not there. One that ended with flow is taken on again, as its turn was cut, or waits for the answer when
+    /// it asked.
     ///
     /// # Errors
     ///
@@ -1101,27 +1121,21 @@ impl<R: Runner> Run<R> {
             return self.ask_if_stopped(&task, &agent).await;
         }
 
-        let ended = self
-            .kept
-            .sessions
-            .get(&agent)
-            .map(|talk| talk.session.clone());
-        let ended_with_flow = ended
-            .as_ref()
-            .is_some_and(|session| self.runner.ends_with_flow(session));
+        let ended_with_flow = self.ended_with_flow(&agent);
 
-        // It asked, and its turn ended: the words of the user take it on again, as `say` does.
-        if self.kept.status == Status::Asking && (ended.is_none() || ended_with_flow) {
-            if self.kept.sessions.remove(&agent).is_some() {
+        // It asked, and its turn ended: the words of the user take it on again, as `say` does, with its session.
+        if self.kept.status == Status::Asking && ended_with_flow {
+            let talk = &self.kept.sessions[&agent];
+
+            if self.waiting.insert(talk.name.clone()) {
                 self.tell();
-                self.save().await?;
             }
 
             return Ok(());
         }
 
-        // The first looks after flow started again: its agent ended with flow, in the middle of its turn.
-        if self.looks > 0 && ended_with_flow {
+        // It ended with flow, in the middle of its turn.
+        if ended_with_flow {
             let why = format!(
                 "flow stopped while the agent of {task}, which had ended with flow, started again: it may be there, \
                  unknown to flow: restart its task"
@@ -1157,6 +1171,14 @@ impl<R: Runner> Run<R> {
             "The agent of this task asked the user, then ended before their answer:\n\n{asked}\n\nThe answer of the \
              user:\n\n{words}\n\nGo on with your task."
         )
+    }
+
+    /// Whether `agent`, which has ended, ended with flow: its conversation was there when the run was opened, and its
+    /// runner has its agents end with flow. One that ends while flow runs pauses its run, as for any runner.
+    fn ended_with_flow(&self, agent: &str) -> bool {
+        self.kept.sessions.get(agent).is_some_and(|talk| {
+            self.opened_with.contains(&talk.name) && self.runner.ends_with_flow(&talk.session)
+        })
     }
 
     /// What the runner knows of why `agent`, which has ended, has ended, after `: `, or nothing.
@@ -1952,9 +1974,11 @@ impl<R: Runner> Run<R> {
 
     /// Tells who is at work.
     fn tell(&self) {
-        let session = self
-            .under_way()
-            .and_then(|(_, agent)| Some(self.kept.sessions.get(&agent)?.session.clone()));
+        let session = self.under_way().and_then(|(_, agent)| {
+            let talk = self.kept.sessions.get(&agent)?;
+
+            (!self.waiting.contains(&talk.name)).then(|| talk.session.clone())
+        });
 
         self.at_work.send_replace(session);
     }

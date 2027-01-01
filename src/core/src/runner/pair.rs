@@ -40,8 +40,8 @@ pub struct Pair<A, B> {
 /// its runner when the order of the two has changed.
 ///
 /// It is kept as `{"runner": name, "session": session}`. A session kept with no name, before flow had two runners, is
-/// one of the first runner, and is kept as it was: a session of its own that has exactly these two keys, the first a
-/// text, would be taken for a name and a session.
+/// one of the runner of its run, which the pair is bound to, or else of the first runner, and is kept as it was: a
+/// session of its own that has exactly these two keys, the first a text, would be taken for a name and a session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paired {
     runner: Option<String>,
@@ -105,12 +105,35 @@ impl<A: Runner, B: Runner> Pair<A, B> {
     fn open(&self, paired: &Paired) -> Result<Opened<A::Session, B::Session>, RunnerError> {
         let side = match &paired.runner {
             Some(kind) => self.side(kind)?,
-            None => Side::First,
+            None => self.bound.unwrap_or(Side::First),
         };
 
         match side {
             Side::First => read(self.name(side), &paired.session).map(Opened::First),
             Side::Second => read(self.name(side), &paired.session).map(Opened::Second),
+        }
+    }
+}
+
+impl<A: Runner, B: Runner> Pair<A, B> {
+    /// The agent that a cut start of `conversation` in `worktree` left, as the runner of `side` finds it.
+    async fn find_on(
+        &self,
+        side: Side,
+        worktree: &Path,
+        conversation: &str,
+    ) -> Result<Option<Paired>, RunnerError> {
+        let kind = self.name(side);
+
+        match side {
+            Side::First => match self.first.1.find(worktree, conversation).await? {
+                Some(session) => pair(kind, &self.first.1, session).await.map(Some),
+                None => Ok(None),
+            },
+            Side::Second => match self.second.1.find(worktree, conversation).await? {
+                Some(session) => pair(kind, &self.second.1, session).await.map(Some),
+                None => Ok(None),
+            },
         }
     }
 }
@@ -182,22 +205,42 @@ impl<A: Runner, B: Runner> Runner for Pair<A, B> {
         worktree: &Path,
         conversation: &str,
     ) -> Result<Option<Paired>, RunnerError> {
-        let first = match self.first.1.find(worktree, conversation).await {
-            Ok(Some(session)) => {
-                return pair(&self.first.0, &self.first.1, session).await.map(Some);
+        let Some(bound) = self.bound else {
+            let first = self.find_on(Side::First, worktree, conversation).await;
+
+            if let Ok(Some(found)) = first {
+                return Ok(Some(found));
             }
-            found => found.map(drop),
-        };
-        let second = match self.second.1.find(worktree, conversation).await {
-            Ok(Some(session)) => {
-                return pair(&self.second.0, &self.second.1, session)
-                    .await
-                    .map(Some);
-            }
-            found => found.map(drop),
+
+            let second = self.find_on(Side::Second, worktree, conversation).await;
+
+            return match second {
+                Ok(Some(found)) => Ok(Some(found)),
+                second => first.and(second),
+            };
         };
 
-        first.and(second).map(|()| None)
+        if let Some(found) = self.find_on(bound, worktree, conversation).await? {
+            return Ok(Some(found));
+        }
+
+        // The runner of the run has answered: the other one may have nothing of it, and must not keep it from going on.
+        let other = match bound {
+            Side::First => Side::Second,
+            Side::Second => Side::First,
+        };
+
+        match self.find_on(other, worktree, conversation).await {
+            Ok(found) => Ok(found),
+            Err(error) => {
+                let kind = self.name(other);
+
+                tracing::warn!(
+                    "the runner {kind:?} cannot say whether {conversation} runs: {error}"
+                );
+                Ok(None)
+            }
+        }
     }
 
     async fn send(&self, session: &Paired, text: &str) -> Result<(), RunnerError> {
@@ -618,5 +661,33 @@ mod tests {
         pair.find(Path::new("/w"), "1-write")
             .await
             .expect_err("one cannot say");
+    }
+
+    #[tokio::test]
+    async fn a_pair_bound_to_a_runner_asks_it_first() {
+        let failing = Fake {
+            found: Some(Err(RunnerError::NoAnswer("busy".to_owned()))),
+            ..Fake::default()
+        };
+        let pair = Pair::new(
+            ("one".to_owned(), failing.clone()),
+            ("two".to_owned(), Fake::default()),
+            Side::First,
+        );
+
+        // The runner of the run finds none: the other one, which cannot say, does not keep it from going on.
+        let bound = pair.of_kind(Some("two")).expect("it has it");
+        let found = bound.find(Path::new("/w"), "1-write").await;
+
+        assert_eq!(found, Ok(None));
+        assert_eq!(failing.calls(), ["find"]);
+
+        // The runner of the run cannot say.
+        let bound = pair.of_kind(Some("one")).expect("it has it");
+
+        bound
+            .find(Path::new("/w"), "1-write")
+            .await
+            .expect_err("it cannot say");
     }
 }

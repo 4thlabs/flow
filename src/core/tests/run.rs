@@ -5427,7 +5427,8 @@ async fn a_run_kept_with_no_runner_has_the_first() {
     give(&mut run, &place, "write", Outcome::Done, vec![]).await;
     assert_eq!(one.calls(), ["start 2 [4thlabs/flow #12 read] Read."]);
     assert_eq!(two.calls(), Vec::<String>::new());
-    assert!(run_json(&place).get("runner").is_none());
+    // It names it now.
+    assert_eq!(run_json(&place)["runner"], "one");
 }
 
 #[tokio::test]
@@ -5635,4 +5636,110 @@ async fn the_task_that_asked_and_ended_with_flow_starts_again_with_the_answer() 
         "{calls:?}"
     );
     assert_eq!(run.conversation(), Some("3-write"));
+}
+
+#[tokio::test]
+async fn a_run_kept_with_no_runner_names_the_first_once_opened() {
+    let (place, one, two) = (Place::new(), Stage::default(), Stage::default());
+    let run = place.start(&one).await.expect("it starts");
+
+    drop(run);
+
+    let mut run = place.reopen(&pair(&one, &two, Side::Second)).await;
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!(run_json(&place)["runner"], "one");
+    drop(run);
+
+    // The first runner is now the other one: the run keeps its own.
+    let swapped = Pair::new(
+        ("two".to_owned(), two.clone()),
+        ("one".to_owned(), one.clone()),
+        Side::First,
+    );
+    let mut run = place.reopen(&swapped).await;
+
+    one.calls();
+    give(&mut run, &place, "read", Outcome::Done, vec![finding()]).await;
+    assert_eq!(one.calls(), ["stop 2", "send 1 Mend 1."]);
+    assert_eq!(two.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_agent_that_asked_and_ends_while_flow_runs_pauses_its_run() {
+    let (place, stage) = (Place::new(), Stage::ending_with_flow());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(
+        &mut run,
+        &place,
+        "read",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    stage.crash(2);
+    run.look().await.expect("it looks");
+    assert_eq!(
+        run.status(),
+        &paused(
+            "the agent of read ended with no report: it exited with 1: the limit of use is reached"
+        )
+    );
+}
+
+#[tokio::test]
+async fn the_words_to_a_stateless_agent_that_asked_and_ended_are_refused() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(
+        &mut run,
+        &place,
+        "read",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    stage.calls();
+    stage.crash(2);
+    run.say("a").await.expect_err("its agent has ended");
+    assert_eq!(stage.calls(), Vec::<String>::new());
+    assert_eq!(run.status(), &Status::Asking);
+}
+
+/// A stateless agent that asked a task ends while flow runs: its run is paused at the answer, as for any runner.
+#[tokio::test]
+async fn the_task_that_asked_and_ends_while_flow_runs_is_paused_at_the_answer() {
+    let (place, stage) = (team(), Stage::ending_with_flow());
+    let workflow = place.path("workflow").join("workflow.toml");
+    let stateless = TEAM.replace(
+        r#"writer = { cli = "claude", model = "opus", effort = "high", stateless = false,"#,
+        r#"writer = { cli = "claude", model = "opus", effort = "high","#,
+    );
+
+    assert_ne!(stateless, TEAM);
+    fs::write(workflow, stateless).expect("it writes");
+
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    stage.crash(1);
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(
+        run.status(),
+        &paused(
+            "the agent of write ended before the answer to its question: it exited with 1: the limit of use is \
+             reached: restart its task"
+        )
+    );
 }

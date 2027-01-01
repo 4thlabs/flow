@@ -178,7 +178,7 @@ impl<R: Runner> Runs<R> {
         };
 
         for (name, mut run) in opened {
-            let (at_work, told) = (run.at_work(), mark(&run));
+            let (at_work, told, runner) = (run.at_work(), mark(&run), run.runner().clone());
 
             let shown = run.tell_changes(runs.changes.clone(), name.clone());
 
@@ -187,7 +187,7 @@ impl<R: Runner> Runs<R> {
 
             let run = Arc::new(AsyncMutex::new(run));
 
-            runs.watch(&name, &run, at_work, told);
+            runs.watch(&name, &run, runner, at_work, told);
             runs.map().insert(name, run);
         }
 
@@ -228,7 +228,7 @@ impl<R: Runner> Runs<R> {
                 return Err(error);
             }
         };
-        let (at_work, told) = (run.at_work(), mark(&run));
+        let (at_work, told, runner) = (run.at_work(), mark(&run), run.runner().clone());
 
         let shown = run.tell_changes(self.changes.clone(), name.clone());
 
@@ -238,7 +238,7 @@ impl<R: Runner> Runs<R> {
         let shared = Arc::new(AsyncMutex::new(run));
         let held = Arc::clone(&shared).lock_owned().await;
 
-        self.watch(&name, &shared, at_work, told);
+        self.watch(&name, &shared, runner, at_work, told);
         self.map().insert(name.clone(), shared);
         self.changed(&name);
         self.moved.notify_one();
@@ -720,15 +720,16 @@ impl<R: Runner> Runs<R> {
 
     /// Has the run `name` go on alone, until it is dropped: it acts on a report that flow had no time to act on, asks an agent
     /// that stopped meanwhile for its report, sees each agent that ends, and tells its news, after what the maintainer knows
-    /// from `told`.
+    /// from `told`. It sees the agents end with `runner`, the one of the run.
     fn watch(
         &self,
         name: &str,
         run: &Shared<R>,
+        runner: R,
         mut at_work: watch::Receiver<Option<R::Session>>,
         mut told: Mark,
     ) {
-        let (name, runner, run) = (name.to_owned(), self.runner.clone(), Arc::downgrade(run));
+        let (name, run) = (name.to_owned(), Arc::downgrade(run));
         let (news, moved) = (self.news.clone(), Arc::clone(&self.moved));
 
         tokio::spawn(async move {
