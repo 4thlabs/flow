@@ -16,6 +16,9 @@ use crate::workflow::{QUESTION, TO, Workflow};
 /// The name that an entry of the maintainer is from.
 pub const MAINTAINER: &str = "maintainer";
 
+/// The name that the report of a task with no agent is from: flow does it itself.
+pub(crate) const FLOW: &str = "flow";
+
 /// The most bytes of JSON that a [`JournalPart`] holds, unless its one item is over it alone: the answer of a tool has
 /// a limit too.
 pub const BUDGET: usize = 32 * 1024;

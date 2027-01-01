@@ -26,30 +26,61 @@ impl SourceControl for Git {
             SourceError::Refused,
         )
         .await?;
-        let base = default_branch(worktree).await?;
+        let remote = remote.trim();
 
-        if branch == base {
-            return Err(SourceError::Refused(format!(
-                "{} is on `{base}`, the default branch of origin, which flow never pushes: the work needs a branch of \
-                 its own",
-                worktree.display()
-            )));
-        }
-
-        git::fetch(worktree)
+        // git names the remote by its URL when it does not reach it, or is refused.
+        let (base, pushed) = share(worktree, &branch)
             .await
-            .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
-        rebase(worktree, &base).await?;
-
-        let pushed = push(worktree, &branch).await?;
+            .map_err(|error| match error {
+                SourceError::Refused(why) => SourceError::Refused(without_url(&why, remote)),
+                SourceError::NoAnswer(why) => SourceError::NoAnswer(without_url(&why, remote)),
+            })?;
 
         Ok(UpToDate {
-            remote: remote.trim().to_owned(),
+            remote: remote.to_owned(),
             branch,
             base,
             pushed,
         })
     }
+}
+
+/// Puts `branch` on the last state of the default branch of `origin`, and pushes it. Gives the default branch, and
+/// whether something was pushed.
+async fn share(worktree: &Path, branch: &str) -> Result<(String, bool), SourceError> {
+    let base = default_branch(worktree).await?;
+
+    if branch == base {
+        return Err(SourceError::Refused(format!(
+            "{} is on `{base}`, the default branch of origin, which flow never pushes: the work needs a branch of \
+             its own",
+            worktree.display()
+        )));
+    }
+
+    git::fetch(worktree)
+        .await
+        .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+    rebase(worktree, &base).await?;
+
+    let pushed = push(worktree, branch).await?;
+
+    Ok((base, pushed))
+}
+
+/// `text` with `origin` in place of `remote`, when it is a URL: as it is, or with no user and no password, as git writes
+/// it. The path of a folder stays: it says nothing that a worktree does not.
+fn without_url(text: &str, remote: &str) -> String {
+    let (scheme, rest) = match remote.split_once("://") {
+        Some((scheme, rest)) => (format!("{scheme}://"), rest),
+        None if remote.contains('@') => (String::new(), remote),
+        None => return text.to_owned(),
+    };
+    let end = rest.find('/').unwrap_or(rest.len());
+    let host = rest[..end].rfind('@').map_or(0, |at| at + 1);
+    let bare = format!("{scheme}{}", &rest[host..]);
+
+    text.replace(remote, "origin").replace(&bare, "origin")
 }
 
 /// The default branch of `origin`, which origin says: what a clone keeps of it may be old.
@@ -164,4 +195,38 @@ fn message(ran: &Ran) -> String {
     let printed = String::from_utf8_lossy(&ran.read.bytes);
 
     tail(format!("{}\n{}", printed.trim(), ran.why).trim()).to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_message_has_no_url_of_the_remote() {
+        for (remote, said) in [
+            (
+                "https://x:secret@example.com/o/r.git",
+                "fatal: unable to access 'https://x:secret@example.com/o/r.git/': no route",
+            ),
+            (
+                "https://x:secret@example.com/o/r.git",
+                "fatal: unable to access 'https://example.com/o/r.git/': no route",
+            ),
+            (
+                "git@example.com:o/r.git",
+                "fatal: unable to access 'example.com:o/r.git/': no route",
+            ),
+        ] {
+            assert_eq!(
+                without_url(said, remote),
+                "fatal: unable to access 'origin/': no route",
+                "{remote}"
+            );
+        }
+
+        assert_eq!(
+            without_url("To /tmp/o: rejected", "/tmp/o"),
+            "To /tmp/o: rejected"
+        );
+    }
 }

@@ -103,7 +103,7 @@ impl Remembered<'_> {
     }
 }
 
-/// What the memory takes of `entry`: the report of a task that is over, or a message of the maintainer. `None` for a
+/// What the memory takes of `entry`: the report of a task that is over, or a message of the user. `None` for a
 /// report that a guard does not see. `published` holds the tasks with no agent.
 fn remembered<'a>(entry: &'a Entry, published: &BTreeSet<String>) -> Option<Remembered<'a>> {
     match &entry.what {

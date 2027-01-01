@@ -11,7 +11,7 @@ use crate::{Outcome, Report};
 pub struct Entry {
     /// Its place in the journal, from 1. Signed, as CEL takes no number away from an unsigned one.
     pub n: i64,
-    /// The agent it is from, or `maintainer`.
+    /// The agent it is from, or `maintainer`, or `flow` for the report of a task with no agent.
     pub from: String,
     /// The time flow wrote it, in UTC, RFC 3339, to the second, such as `2026-12-23T10:04:05Z`. An older journal has
     /// none. It is only shown: it is not in the memory of the run, and no guard reads it.
@@ -84,7 +84,7 @@ pub struct JournalPart {
 pub struct Line {
     /// The place of the entry in the journal, from 1.
     pub n: i64,
-    /// The agent it is from, or `maintainer`.
+    /// The agent it is from, or `maintainer`, or `flow` for the report of a task with no agent.
     pub from: String,
     /// The time flow wrote it, when it has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]

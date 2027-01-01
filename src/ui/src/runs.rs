@@ -29,8 +29,8 @@ impl Group {
     /// The group of a run that does `status`.
     pub(crate) fn of(status: &Status) -> Self {
         match status {
-            Status::Asking | Status::Paused { .. } => Self::Waits,
-            Status::Queued | Status::Working => Self::UnderWay,
+            Status::Asking | Status::Paused { .. } | Status::Ready { .. } => Self::Waits,
+            Status::Queued | Status::Working | Status::Waiting => Self::UnderWay,
             Status::Ended | Status::Stopped => Self::Arrived,
         }
     }
@@ -145,6 +145,8 @@ pub(crate) fn doing(run: &Run) -> String {
         Status::Paused { why } => format!("Paused: {why}"),
         Status::Working => format!("{}, at work", run.state),
         Status::Queued => "In the queue".to_owned(),
+        Status::Waiting => "Waiting for its checks".to_owned(),
+        Status::Ready { link } => format!("Ready to be merged: {link}"),
         Status::Ended => "Ended".to_owned(),
         Status::Stopped => "Stopped".to_owned(),
     }
@@ -167,7 +169,7 @@ pub(crate) fn age(since: &str, now_ms: f64) -> Option<String> {
 }
 
 /// The colour of the theme that tells what a run that does `status` is at: `working` while it works, `attention` while
-/// it waits for the user, and `quiet` otherwise, in the queue too. The one rule of the colour of a status: the mark of
+/// it waits for the user, and `quiet` otherwise, in the queue and while it waits for its checks too. The one rule of the colour of a status: the mark of
 /// a row, the heading of the open run and the train of the map take it.
 pub(crate) fn tone(status: &Status) -> fn(&Theme) -> Colour {
     match (status, Group::of(status)) {
@@ -656,6 +658,40 @@ mod tests {
                 theme.attention,
                 theme.quiet,
             ]
+        );
+    }
+
+    #[test]
+    fn a_run_waits_for_the_user_only_once_it_can_be_merged() {
+        let theme = Theme::default();
+        let ready = Status::Ready {
+            link: "https://example.com/1".to_owned(),
+        };
+        let shown = |status: Status| {
+            let run = run("flow-2", "#2", status);
+
+            (
+                Group::of(&run.status),
+                tone(&run.status)(&theme),
+                doing(&run),
+            )
+        };
+
+        assert_eq!(
+            shown(Status::Waiting),
+            (
+                Group::UnderWay,
+                theme.quiet,
+                "Waiting for its checks".to_owned()
+            )
+        );
+        assert_eq!(
+            shown(ready),
+            (
+                Group::Waits,
+                theme.attention,
+                "Ready to be merged: https://example.com/1".to_owned()
+            )
         );
     }
 
