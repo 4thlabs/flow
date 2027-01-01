@@ -4,8 +4,8 @@
 use std::path::Path;
 use std::{fs, io};
 
-use flow_api::{Entry, Outcome, Point, Said, What};
-use flow_core::workflow::{Form, Points};
+use flow_api::{Entry, Form, Outcome, Point, Said, What};
+use flow_core::workflow::Points;
 use flow_core::{Prompt, Workflow};
 use serde::Deserialize;
 
@@ -135,7 +135,7 @@ impl Made {
                         ));
                     }
 
-                    if !matches!(outcome, Outcome::Done | Outcome::NothingToDo) {
+                    if !outcome.is_finished() {
                         problems.push(
                             "a report that `answers` is `done` or `nothing_to_do`".to_owned(),
                         );

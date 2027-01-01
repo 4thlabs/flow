@@ -1459,6 +1459,12 @@ async fn the_page_reads_a_workflow() {
             "agents": [
                 {"name": "writer", "cli": "claude", "model": "opus", "effort": "high", "stateless": true},
             ],
+            "points": [
+                {"name": "finding", "about": "Something to fix.", "keys": [
+                    {"name": "id", "about": "Its name.", "required": true, "form": "id"},
+                    {"name": "text", "about": "What is wrong.", "required": true, "form": "text"},
+                ]},
+            ],
         })
     );
 

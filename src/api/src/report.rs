@@ -40,6 +40,15 @@ pub enum Outcome {
     Failed,
 }
 
+impl Outcome {
+    /// Whether a task that ended so is over: a guard sees its report, and the memory of the run takes its points. The
+    /// other outcomes are flow's to handle.
+    #[must_use]
+    pub fn is_finished(self) -> bool {
+        matches!(self, Self::Done | Self::NothingToDo)
+    }
+}
+
 /// One thing that a report tells: `question`, flow's own, or a kind that the workflow declares, with its keys. The
 /// system prompt of the agent says each kind and what its keys mean.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

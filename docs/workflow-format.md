@@ -664,8 +664,9 @@ a browser, and needs no route.
   and say that its tools take the token. The agents get those of `Agents` at `/agent/mcp`, which name their two tools.
 - **`workflows_list` reads the files at each call.** It gives, for a workflow that flow takes, its description and its
   numbers of states, of agents and of tasks asked, and a workflow that flow refuses too, with its problems.
-  `workflows_show` gives one, with its states and their guards, its tasks with the tasks that each may ask, and its
-  agents: what the page draws.
+  `workflows_show` gives one, with its states and their guards, its tasks with the tasks that each may ask, its
+  agents, and its kinds of points, each with its keys, their forms and whether a point must give them, with no
+  `question`: what the page draws, and what the UI reads the points of a run by.
 - **An agent does not see the tools of the maintainer**: it could answer its own question, and flow would take it for the
   maintainer. It is against a mistake only: the agents take no token, and an agent can run any command, so it could
   read the token in the MCP settings of the user's session: those of flow hold only its hash.

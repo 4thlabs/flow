@@ -494,6 +494,7 @@ fn made_up(name: &str, first: &str, states: &[(&str, &[(&str, &str)])]) -> Workf
         tasks: Vec::new(),
         agents: Vec::new(),
         lets: Vec::new(),
+        points: Vec::new(),
     }
 }
 
@@ -1026,6 +1027,7 @@ fn random(seed: u64) -> WorkflowDetail {
         tasks: Vec::new(),
         agents: Vec::new(),
         lets: Vec::new(),
+        points: Vec::new(),
     };
     let pool = [
         "a",

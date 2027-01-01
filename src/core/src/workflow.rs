@@ -11,8 +11,8 @@ mod values;
 use std::collections::{BTreeMap, BTreeSet};
 
 use flow_api::{
-    Point, Report, WorkflowAgent, WorkflowAsk, WorkflowDetail, WorkflowLet, WorkflowState,
-    WorkflowTask, WorkflowTransition,
+    Point, Report, WorkflowAgent, WorkflowAsk, WorkflowDetail, WorkflowKey, WorkflowLet,
+    WorkflowPoint, WorkflowState, WorkflowTask, WorkflowTransition,
 };
 use serde::Deserialize;
 use toml::Spanned;
@@ -27,7 +27,7 @@ pub use agent::{Agent, Cli, Effort, Task};
 pub use expression::Expression;
 pub use loaded::{LoadError, Loaded, find, list};
 pub use memory::Memory;
-pub use points::{Form, Given, Key, Kind, Points, QUESTION, TO};
+pub use points::{Given, Key, Kind, Points, QUESTION, TO};
 pub use prompt::{Facts, Prompt};
 pub use values::EvalError;
 
@@ -254,6 +254,25 @@ impl Workflow {
             name: let_name.clone(),
             expression: expression.source().to_owned(),
         });
+        let kinds = self
+            .points
+            .kinds()
+            .iter()
+            .filter(|(kind, _)| *kind != QUESTION);
+        let points = kinds.map(|(kind_name, kind)| WorkflowPoint {
+            name: kind_name.clone(),
+            about: kind.about.clone(),
+            keys: kind
+                .keys
+                .iter()
+                .map(|(key_name, key)| WorkflowKey {
+                    name: key_name.clone(),
+                    about: key.about.clone(),
+                    required: key.is_required,
+                    form: key.form.clone(),
+                })
+                .collect(),
+        });
 
         WorkflowDetail {
             name: name.to_owned(),
@@ -263,6 +282,7 @@ impl Workflow {
             tasks: tasks.collect(),
             agents: agents.collect(),
             lets: lets.collect(),
+            points: points.collect(),
         }
     }
 

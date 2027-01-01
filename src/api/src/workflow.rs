@@ -47,6 +47,8 @@ pub struct WorkflowDetail {
     pub agents: Vec<WorkflowAgent>,
     /// The expressions that the guards and the prompts use by their name, by name.
     pub lets: Vec<WorkflowLet>,
+    /// The kinds of points that its reports may tell, by name: `question`, flow's own, is not one of them.
+    pub points: Vec<WorkflowPoint>,
 }
 
 /// A state of a workflow.
@@ -112,6 +114,50 @@ pub struct WorkflowAgent {
     pub effort: String,
     /// Whether each task has a new conversation. Else a task keeps its conversation.
     pub stateless: bool,
+}
+
+/// A kind of point that the reports of a workflow may tell.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WorkflowPoint {
+    /// Its name, the `kind` of its points.
+    pub name: String,
+    /// What it is, for the agents.
+    pub about: String,
+    /// Its keys, by name, with no `kind`.
+    pub keys: Vec<WorkflowKey>,
+}
+
+/// A key of a kind of point.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WorkflowKey {
+    /// Its name.
+    pub name: String,
+    /// What it means, for the agents.
+    pub about: String,
+    /// Whether a point of its kind must give it. A key of the form `id` is, though a point may leave it out, as flow
+    /// gives it.
+    pub required: bool,
+    /// What it holds.
+    pub form: Form,
+}
+
+/// What a key of a point holds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Form {
+    /// A text.
+    Text,
+    /// The name of a point of its kind, which flow gives when the point leaves it out: a new point. Given, it is the
+    /// name of a point of its kind already reported, and no other point of its kind has it in the report.
+    Id,
+    /// A list of texts.
+    Texts,
+    /// The id of a point of this kind, which a report that ended its task gave before.
+    Ref(String),
+    /// A list of ids of points of this kind, which reports that ended their task gave before.
+    Refs(String),
+    /// One of these texts, two or more.
+    OneOf(Vec<String>),
 }
 
 /// A name for an expression, which the guards and the prompts use.

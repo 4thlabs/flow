@@ -4,11 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
-use flow_api::{Point, Report, Said};
+use flow_api::{Form, Point, Report, Said};
 use serde::Deserialize;
 use toml::Spanned;
 
-use crate::journal::{Entry, is_finished, reports};
+use crate::journal::{Entry, reports};
 use crate::problems::Finder;
 
 /// The kind that an agent asks the maintainer or another task with: a workflow does not declare it.
@@ -50,24 +50,6 @@ pub struct Key {
     pub is_required: bool,
     /// What it means, for the agent.
     pub about: String,
-}
-
-/// What a key holds.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Form {
-    /// A text.
-    Text,
-    /// The name of a point of its kind, which flow gives when the point leaves it out: a new point. Given, it is the
-    /// name of a point of its kind already reported, and no other point of its kind has it in the report.
-    Id,
-    /// A list of texts.
-    Texts,
-    /// The id of a point of this kind, which a report that ended its task gave before.
-    Ref(String),
-    /// A list of ids of points of this kind, which reports that ended their task gave before.
-    Refs(String),
-    /// One of these texts, two or more.
-    OneOf(Vec<String>),
 }
 
 /// A kind of point as the file writes it, under `[points.<kind>]`.
@@ -213,7 +195,7 @@ impl Points {
                     continue;
                 };
 
-                if let Some(problem) = declared.form.problem(said) {
+                if let Some(problem) = problem(&declared.form, said) {
                     problems.push(format!("{place}: {key:?} {problem}"));
                 }
             }
@@ -245,7 +227,7 @@ impl Points {
         let (mut given, mut problems) = (Vec::new(), Vec::new());
         let mut greatest: BTreeMap<String, u64> = BTreeMap::new();
 
-        if !is_finished(report.outcome) {
+        if !report.outcome.is_finished() {
             return (given, problems);
         }
 
@@ -307,7 +289,7 @@ impl Points {
     pub fn check_refs(&self, report: &Report, journal: &[Entry]) -> Vec<String> {
         let mut problems = Vec::new();
 
-        if !is_finished(report.outcome) {
+        if !report.outcome.is_finished() {
             return problems;
         }
 
@@ -549,19 +531,17 @@ fn kind_named(named: &str) -> Option<String> {
     is_word.then(|| named.to_owned())
 }
 
-impl Form {
-    /// What is wrong with `said` for a key of this form, or `None`.
-    fn problem(&self, said: &Said) -> Option<String> {
-        match (self, said) {
-            (Self::Text | Self::Id | Self::Ref(_), Said::Text(_))
-            | (Self::Texts | Self::Refs(_), Said::Texts(_)) => None,
-            (Self::Text | Self::Id | Self::Ref(_), Said::Texts(_)) => {
-                Some("is a text, not a list".to_owned())
-            }
-            (Self::Texts | Self::Refs(_), Said::Text(_)) => Some("is a list of texts".to_owned()),
-            (Self::OneOf(values), Said::Text(text)) if values.contains(text) => None,
-            (Self::OneOf(values), _) => Some(format!("is one of {}", values.join(" | "))),
+/// What is wrong with `said` for a key of the form `form`, or `None`.
+fn problem(form: &Form, said: &Said) -> Option<String> {
+    match (form, said) {
+        (Form::Text | Form::Id | Form::Ref(_), Said::Text(_))
+        | (Form::Texts | Form::Refs(_), Said::Texts(_)) => None,
+        (Form::Text | Form::Id | Form::Ref(_), Said::Texts(_)) => {
+            Some("is a text, not a list".to_owned())
         }
+        (Form::Texts | Form::Refs(_), Said::Text(_)) => Some("is a list of texts".to_owned()),
+        (Form::OneOf(values), Said::Text(text)) if values.contains(text) => None,
+        (Form::OneOf(values), _) => Some(format!("is one of {}", values.join(" | "))),
     }
 }
 

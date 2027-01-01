@@ -6,7 +6,7 @@ use std::fmt;
 
 use flow_api::{Outcome, Report};
 
-use crate::journal::{Entry, is_finished, times_asked};
+use crate::journal::{Entry, times_asked};
 use crate::workflow::{EvalError, Given, Memory, QUESTION, TO, Workflow};
 
 /// Why a report is refused: every problem, one or more, for the agent to mend.
@@ -71,7 +71,7 @@ pub fn check(
     problems.extend(workflow.points.check_refs(written, journal));
 
     // Only a report that a guard reads: one that asks or fails reaches the maintainer as it is.
-    let is_read = is_finished(report.outcome);
+    let is_read = report.outcome.is_finished();
     let (found, no_value) = match is_read {
         true => workflow.refusals(&report, &written.points, journal, memory),
         false => (Vec::new(), None),

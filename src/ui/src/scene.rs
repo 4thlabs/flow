@@ -93,6 +93,7 @@ fn detail(
             .collect(),
         agents: Vec::new(),
         lets: Vec::new(),
+        points: Vec::new(),
     }
 }
 
