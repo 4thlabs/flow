@@ -49,13 +49,24 @@ The frame is nsh's `split_view`, in three columns: the side bar, about 224 point
 run, which takes the rest. Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height and
 scrolls on its own.
 
-- **The side bar**, on `well`: the mark `flow`, then at its bottom the places taken and the state of the stream. The
-  places are a box for each place, filled in `working` for each run that takes one, then `N of M places taken`. A run at
-  work or paused takes a place, and a run that asks takes none: `Status::takes_place` says it, the same rule that the
-  engine follows. Nothing shows there until the UI knows the places. While the stream is lost, it says
-  `Not live, trying again: <why>`, and before the stream answers, `Connecting to flow…`.
-- **The runs**: the search, then the runs. The search, `Find a run`, keeps the runs whose name, subject, repository or
-  workflow holds its text, case ignored. The runs are in three groups, in this order. A group with no run is left out,
+- **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
+  - the mark `flow`;
+  - the menu, nsh's `tabs`, upright: an entry for each section of the page, which opens it. The section open is the
+    shell's own, and the column of the runs shows while it is `Runs`. `Runs` is the only one for now, with a badge in
+    `attention`: how many runs wait for the user, whatever the repository chosen, while there are. An entry says its name
+    in `quiet`, and once open, in `text`, on `selected`;
+  - `Repositories`, nsh's `radio_group`, upright: `All`, then each repository of the runs with its number of runs, in
+    the order of what shows of them. A repository shows by the last part of its name, such as `flow` for
+    `4thlabs/flow`, unless another one of the runs ends with the same, and then both by their whole names. The one
+    checked is the shell's own, and keeps its runs only, with the search: `All` gives them all back, and so does a
+    repository that no run has any more. An option says its name in `quiet`, and once checked, in `text`, on `panel`;
+  - at its bottom, over a line, in `quiet`: `Places`, then a box for each place, filled in `working` for each run that
+    takes one, and `N of M`. A run at work or paused takes a place, and a run that asks takes none:
+    `Status::takes_place` says it, the same rule that the engine follows. Nothing shows there until the UI knows the
+    places. Then `Connection`, and a dot with `Live`, in `working`, `Connecting…` before the stream answers, or
+    `Not live`, in `attention`, with why below it, in full.
+- **The runs**: the search, then the runs of the repository checked. The search, `Find a run`, keeps the runs whose
+  name, subject, repository or workflow holds its text, case ignored. The runs are in three groups, in this order. A group with no run is left out,
   and within a group the runs keep the order they come in. Once the stream is live and flow has no run, it says
   `No run yet.`
 
@@ -78,8 +89,10 @@ scrolls on its own.
 - **On a compact window**, narrower than 600 points, as nsh's `horizontal_size_class` says, the split view shows one
   column at a time, and the menu does not push the runs down. The shell keeps which one, and tells it to the split view
   by its `column_visibility`: the runs first. A press on a run shows the open run alone, and a button `Runs`, at its
-  top, goes back to the runs. A button `Menu`, at the top of the runs, shows the side bar. nsh shows the way back on
-  iOS alone: elsewhere it is the app's. On a wide window, every column shows.
+  top, goes back to the runs. A button `Menu`, at the top of the runs, shows the side bar, where a press on an entry or
+  a repository shows the runs again. nsh shows the way back on iOS alone: elsewhere it is the app's. On a wide window,
+  every column shows. A column of the split view is given once, so the shell makes it again as the section changes: a
+  section with no column between the side bar and the detail will leave it out.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
 
 ## The token and the stream
@@ -92,7 +105,7 @@ would not send it. When flow answers 401, the UI forgets the token and asks agai
 `attention`. A window that `flow window` launches has its client, and its token, and never asks.
 
 Then the UI calls flow, at the address it was built with, `FLOW_URL`, else at the origin of its page. It reads the
-theme first: until flow answers, the frame is drawn with `Theme::default()`, and its line says why, as it calls again
+theme first: until flow answers, the frame is drawn with `Theme::default()`, and its side bar says why, as it calls again
 each second. Once it has, the UI follows the stream of the runs, `/api/events`. At each connection it reads the places
 and the runs again, then it is live. A change of a run reads that run, which leaves the list when flow no longer has
 it. A change of the places reads them. A read that fails reads everything again.
@@ -117,7 +130,7 @@ opens, `flow_ui::launched_with` gives the UI its client, so it never asks for a 
   and `SIGTERM` stop it too, as they stop `flow serve`: it closes its runs, and the window goes with it.
 - **On another flow**, `flow window --server <url>`: the client of that address, with the token from the file of
   `--token-file`, else from the variable `FLOW_TOKEN`. It holds no runs and opens no address. A refused token, or a
-  flow that does not answer, is said on the line of the stream, and the window calls again.
+  flow that does not answer, is said at the bottom of the side bar, and the window calls again.
 
 ## The map
 
@@ -207,19 +220,19 @@ src/ui/
   src/clock.rs        the time that the age of a run counts to, moved on each minute
   src/shell.rs        the shell, with no logic of a page: nsh's split view, its three columns and the column shown on
                       a compact window
-  src/pages/          the panes, one file each: `list.rs`, the runs in their groups; `run.rs`, the open run;
+  src/pages/          the panes, one file each: `side.rs`, the side bar, with its places and its state of the stream
+                      in `side/`; `list.rs`, the runs in their groups; `run.rs`, the open run;
                       `token.rs`, the page that asks for the token
-  src/components/     what two places share: the search, the places, the line of the stream, the card of a run, and
-                      the map of a workflow
+  src/components/     what two places share: the search, the card of a run, and the map of a workflow
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
                       station shows
   src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow
   src/look.rs         the look of nsh's components, each written once from the theme
-  src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says,
-                      its age, the tone of a run, the task asked that the map lights, and whether a workflow can
-                      show a run
+  src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
+                      them, the runs that wait, the places taken, what a card says, its age, the tone of a run, the
+                      task asked that the map lights, and whether a workflow can show a run
   src/store.rs        what the stream feeds, the runs and their workflows, and the run open, read and changed
                       through its functions
   src/theme.rs        `colour`, which reads a colour of the theme by its name

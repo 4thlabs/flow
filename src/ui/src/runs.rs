@@ -1,6 +1,8 @@
-//! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, the places they take,
-//! what a card says a run does, and for how long, its tone, the task asked that the map lights, and whether a workflow
-//! can show a run.
+//! The rules of the UI on the runs as flow gives them, with no view: their groups, the search, their repositories, the
+//! places they take, what a card says a run does, and for how long, its tone, the task asked that the map lights, and
+//! whether a workflow can show a run.
+
+use std::collections::BTreeMap;
 
 use flow_api::{Colour, Run, Status, Theme, WorkflowDetail};
 use jiff::Timestamp;
@@ -39,10 +41,14 @@ impl Group {
     }
 }
 
-/// The runs that `search` finds, in their groups, in the order of the groups, then in the order given. A group with no
-/// run is left out.
-pub(crate) fn grouped(runs: &[Run], search: &str) -> Vec<(Group, Vec<Run>)> {
-    let found: Vec<&Run> = runs.iter().filter(|run| finds(search, run)).collect();
+/// The runs of `repo` that `search` finds, in their groups, in the order of the groups, then in the order given. A
+/// group with no run is left out. With no repository, or one that no run has, they are those of every repository.
+pub(crate) fn grouped(runs: &[Run], search: &str, repo: Option<&str>) -> Vec<(Group, Vec<Run>)> {
+    let repo = chosen(runs, repo);
+    let found: Vec<&Run> = runs
+        .iter()
+        .filter(|run| repo.is_none_or(|repo| run.repo == repo) && finds(search, run))
+        .collect();
 
     Group::ALL
         .into_iter()
@@ -63,6 +69,57 @@ fn finds(search: &str, run: &Run) -> bool {
     [&run.name, &run.subject, &run.repo, &run.workflow]
         .iter()
         .any(|field| field.to_lowercase().contains(&search))
+}
+
+/// How many of `runs` wait for the user.
+pub(crate) fn waiting(runs: &[Run]) -> usize {
+    let waits = |run: &&Run| Group::of(&run.status) == Group::Waits;
+
+    runs.iter().filter(waits).count()
+}
+
+/// A repository of the runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Repository {
+    /// Its whole name, as the runs give it, such as `4thlabs/flow`.
+    pub(crate) name: String,
+    /// What shows of it: the last part of its name, such as `flow`, unless another repository of the runs ends with the
+    /// same, and then its whole name.
+    pub(crate) shown: String,
+    /// How many runs it has.
+    pub(crate) runs: usize,
+}
+
+/// The repositories of `runs`, each once, in the order of what shows of them.
+pub(crate) fn repositories(runs: &[Run]) -> Vec<Repository> {
+    let mut counts = BTreeMap::<&str, usize>::new();
+
+    for run in runs {
+        *counts.entry(&run.repo).or_default() += 1;
+    }
+
+    let last = |name: &str| name.rsplit('/').next().unwrap_or(name).to_owned();
+    let mut found: Vec<Repository> = counts
+        .iter()
+        .map(|(&name, &runs)| {
+            let short = last(name);
+            let shared = counts.keys().filter(|other| last(other) == short).count() > 1;
+
+            Repository {
+                name: name.to_owned(),
+                shown: if shared { name.to_owned() } else { short },
+                runs,
+            }
+        })
+        .collect();
+
+    found.sort_by(|one, other| one.shown.cmp(&other.shown));
+    found
+}
+
+/// The repository that filters `runs`: `repo`, while a run has it, else none.
+pub(crate) fn chosen<'a>(runs: &[Run], repo: Option<&'a str>) -> Option<&'a str> {
+    repo.filter(|repo| runs.iter().any(|run| run.repo == *repo))
 }
 
 /// How many of `runs` take a place.
@@ -159,7 +216,7 @@ mod tests {
     #[test]
     fn the_groups_keep_their_order_and_the_order_of_their_runs() {
         let names = |runs: &[Run]| runs.iter().map(|run| run.name.clone()).collect::<Vec<_>>();
-        let groups: Vec<_> = grouped(&runs(), "")
+        let groups: Vec<_> = grouped(&runs(), "", None)
             .into_iter()
             .map(|(group, runs)| (group, names(&runs)))
             .collect();
@@ -189,7 +246,64 @@ mod tests {
         }
 
         assert!(!finds("flow-1", &login));
-        assert_eq!(grouped(&runs(), "nothing"), []);
+        assert_eq!(grouped(&runs(), "nothing", None), []);
+    }
+
+    /// The names of the runs of `groups`, in their order.
+    fn names(groups: &[(Group, Vec<Run>)]) -> Vec<&str> {
+        let runs = groups.iter().flat_map(|(_, runs)| runs);
+
+        runs.map(|run| run.name.as_str()).collect()
+    }
+
+    #[test]
+    fn a_repository_keeps_its_runs_and_the_search_still_filters_them() {
+        let runs = runs();
+
+        assert_eq!(names(&grouped(&runs, "", Some("4thlabs/api"))), ["api-6"]);
+        assert!(names(&grouped(&runs, "flow-", Some("4thlabs/api"))).is_empty());
+        assert_eq!(
+            names(&grouped(&runs, "#3", Some("4thlabs/flow"))),
+            ["flow-3"]
+        );
+        // A repository that no run has keeps them all.
+        assert_eq!(names(&grouped(&runs, "", Some("4thlabs/gone"))).len(), 6);
+        assert_eq!(chosen(&runs, Some("4thlabs/gone")), None);
+        assert_eq!(chosen(&runs, Some("4thlabs/api")), Some("4thlabs/api"));
+    }
+
+    #[test]
+    fn a_repository_shows_by_the_last_part_of_its_name_unless_another_ends_the_same() {
+        let of = |repo: &str| Run {
+            repo: repo.to_owned(),
+            ..run("a-1", "#1", Status::Working)
+        };
+        let runs = [
+            of("4thlabs/quoll"),
+            of("other/flow"),
+            of("4thlabs/flow"),
+            of("4thlabs/flow"),
+            of("lone"),
+        ];
+        let shown: Vec<_> = repositories(&runs)
+            .into_iter()
+            .map(|repo| (repo.name, repo.shown, repo.runs))
+            .collect();
+        let expected = [
+            ("4thlabs/flow", "4thlabs/flow", 2),
+            ("lone", "lone", 1),
+            ("other/flow", "other/flow", 1),
+            ("4thlabs/quoll", "quoll", 1),
+        ]
+        .map(|(name, shown, runs)| (name.to_owned(), shown.to_owned(), runs));
+
+        assert_eq!(shown, expected);
+    }
+
+    #[test]
+    fn the_runs_that_wait_are_those_that_ask_or_are_paused() {
+        assert_eq!(waiting(&runs()), 2);
+        assert_eq!(waiting(&[]), 0);
     }
 
     #[test]

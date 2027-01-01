@@ -1,10 +1,13 @@
 //! The look of nsh-base's components in flow, each written once from the theme: nsh gives them none. A part takes its
-//! buttons from here, and only lays them out.
+//! buttons, its entries of a menu and its options from here, and only lays them out.
 
-use nsh_base::{ButtonElement, button};
+use nsh_base::{ButtonElement, RadioElement, TabElement, button, radio, tab};
 use nsh_core::prelude::*;
 
 use crate::theme::colour;
+
+/// The corner of a button, an entry and an option.
+const CORNER: f32 = 10.0;
 
 /// The height of what takes a press, which a finger reaches.
 const PRESS: f32 = 44.0;
@@ -22,4 +25,79 @@ pub(crate) fn way(label: &'static str) -> ButtonElement {
                 .font_weight(FontWeight::BOLD)
                 .text_color(colour(|theme| theme.working)),
         )
+}
+
+/// An entry of a menu, nsh-base's `tab`, which says `label` in `quiet`, and once it is the `selected` one, in `text`, on
+/// `selected`. What follows the label, such as a badge, is the caller's child.
+pub(crate) fn entry(
+    label: &'static str,
+    selected: impl Fn() -> bool + Copy + 'static,
+) -> TabElement {
+    let (quiet, text_ink) = (colour(|theme| theme.quiet), colour(|theme| theme.text));
+    let ground = colour(|theme| theme.selected);
+
+    tab()
+        .selected(selected)
+        .accessibility_label(label)
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .min_h(px(PRESS))
+        .px(px(12.0))
+        .rounded(px(CORNER))
+        .selected_style(move |style| style.bg(ground))
+        .active(|style| style.opacity(0.85))
+        .child(
+            text(label)
+                .flex_1()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(move || if selected() { text_ink } else { quiet }),
+        )
+}
+
+/// How many things wait for the user, `count`, in `attention`, in a ring of the same.
+pub(crate) fn badge(count: impl Fn() -> usize + 'static) -> View {
+    let attention = colour(|theme| theme.attention);
+
+    view()
+        .min_w(px(22.0))
+        .px(px(6.0))
+        .rounded(px(11.0))
+        .border(px(1.5))
+        .border_color(attention)
+        .items_center()
+        .child(
+            text(move || count().to_string())
+                .text_size(px(13.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(attention),
+        )
+}
+
+/// An option of a list that filters, nsh-base's `radio`, named `label`, which says it in `quiet`, then `count` at its
+/// end: once it is the `checked` one, in `text`, on `panel`.
+pub(crate) fn filter(
+    label: impl Fn() -> String + Clone + 'static,
+    count: impl Fn() -> String + 'static,
+    checked: impl Fn() -> bool + Clone + 'static,
+) -> RadioElement {
+    let (quiet, text_ink) = (colour(|theme| theme.quiet), colour(|theme| theme.text));
+    let ground = colour(|theme| theme.panel);
+    let inked = checked.clone();
+    let name = label.clone();
+
+    radio()
+        .checked(checked)
+        .accessibility_label(move || Some(SharedString::from(name())))
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(8.0))
+        .min_h(px(40.0))
+        .px(px(12.0))
+        .rounded(px(CORNER))
+        .checked_style(move |style| style.bg(ground))
+        .active(|style| style.opacity(0.85))
+        .child(text(label).text_color(move || if inked() { text_ink } else { quiet }))
+        .child(text(count).text_size(px(13.0)).text_color(quiet))
 }

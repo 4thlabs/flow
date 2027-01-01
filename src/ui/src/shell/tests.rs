@@ -1,6 +1,6 @@
 //! The shell on made-up runs, on nsh's headless engine.
 
-use flow_api::{Parallel, Status, Theme};
+use flow_api::{Parallel, Run, Status, Theme};
 use nsh_core::prelude::*;
 use nsh_testing::{Headless, WAIT};
 
@@ -99,7 +99,7 @@ fn a_press_opens_a_run() -> Result<(), String> {
     app.wait_for("text:Open a run to see it here.")?;
     app.press("label:api-6, Stopped")?;
     app.wait_for("text:fix-login")?;
-    app.wait_for("text:4thlabs/flow, workflow review. write, stopped")?;
+    app.wait_for("text:4thlabs/api, workflow review. write, stopped")?;
 
     assert!(!app.shows("Open a run to see it here."));
     assert!(app.screen().selected("label:api-6, Stopped")?);
@@ -186,7 +186,8 @@ fn a_lost_stream_says_so_and_keeps_the_runs_open() -> Result<(), String> {
         },
     );
 
-    app.wait_for("text:Not live, trying again: the server does not answer")?;
+    app.wait_for("text:Not live")?;
+    app.wait_for("text:the server does not answer")?;
     app.press("label:flow-3, Asks you a question")?;
     app.wait_for("text:4thlabs/flow, workflow review. write, waiting for an answer")
 }
@@ -195,7 +196,7 @@ fn a_lost_stream_says_so_and_keeps_the_runs_open() -> Result<(), String> {
 fn a_stream_not_answered_yet_says_so() -> Result<(), String> {
     let mut app = start(WIDE, SceneProps::default());
 
-    app.wait_for("text:Connecting to flow…")?;
+    app.wait_for("text:Connecting…")?;
 
     assert!(!app.shows("No run yet."));
     Ok(())
@@ -213,7 +214,8 @@ fn no_run_yet_says_so() -> Result<(), String> {
 
     app.wait_for("text:No run yet.")?;
 
-    assert!(!app.shows("Connecting to flow…"));
+    assert!(!app.shows("Connecting…"));
+    assert!(app.shows("Live"));
     Ok(())
 }
 
@@ -233,7 +235,8 @@ fn the_places_taken_are_those_of_the_runs_at_work_and_paused() -> Result<(), Str
         },
     );
 
-    app.wait_for("text:2 of 3 places taken")
+    app.wait_for("label:2 of 3 places taken")?;
+    app.wait_for("text:2 of 3")
 }
 
 #[test]
@@ -249,13 +252,17 @@ fn no_place_shows_until_flow_says_them() -> Result<(), String> {
 
     app.wait_for("text:flow-1")?;
 
-    assert!(!app.shows("places taken"));
+    assert!(!app.shows("Places"));
     Ok(())
 }
 
 /// The width of the mock-up, and one of a phone: compact, as it is below 600 points.
 const WIDE: f32 = 1440.0;
 const NARROW: f32 = 480.0;
+
+/// The button that goes back to the runs, and the entry of the runs in the menu.
+const BACK: &str = "role:button[Runs]";
+const RUNS: &str = "role:tab[Runs]";
 
 /// What the open run `flow-3` says of itself.
 const ASKING: &str = "4thlabs/flow, workflow review. write, waiting for an answer";
@@ -284,7 +291,7 @@ fn a_wide_window_shows_the_side_bar_the_runs_and_the_open_run() -> Result<(), St
     app.wait_for(&format!("text:{ASKING}"))?;
 
     assert!(app.shows("Waits for you"));
-    assert!(!app.shows("Runs"));
+    assert_eq!(app.screen().count(BACK)?, 0);
     Ok(())
 }
 
@@ -307,7 +314,7 @@ fn a_narrow_window_shows_one_column_at_a_time() -> Result<(), String> {
 
     assert!(!app.shows("Waits for you"));
     assert!(!app.shows("flow"));
-    app.press("text:Runs")?;
+    app.press(BACK)?;
     app.wait_for("text:Waits for you")?;
 
     assert!(!app.shows(ASKING));
@@ -315,6 +322,10 @@ fn a_narrow_window_shows_one_column_at_a_time() -> Result<(), String> {
     app.wait_for("text:flow")?;
 
     assert_eq!(columns(&app), [true, false, false]);
+    app.press(RUNS)?;
+    app.wait_for("text:Waits for you")?;
+
+    assert_eq!(columns(&app), [false, true, false]);
     Ok(())
 }
 
@@ -338,5 +349,145 @@ fn each_column_reaches_the_bottom_of_the_window() -> Result<(), String> {
         assert_eq!(bounds.bottom(), px(960.0), "{column} {bounds:?}");
     }
 
+    Ok(())
+}
+
+#[test]
+fn the_menu_opens_the_runs_and_counts_those_that_wait() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for(RUNS)?;
+
+    assert!(app.screen().selected(RUNS)?);
+    assert_eq!(app.screen().match_texts(RUNS)?, ["Runs2"]);
+    // Whatever the repository, the badge counts every run that waits.
+    app.press("role:radio[api]")?;
+    app.wait_for_gone("text:flow-3", WAIT)?;
+
+    assert_eq!(app.screen().match_texts(RUNS)?, ["Runs2"]);
+    Ok(())
+}
+
+#[test]
+fn no_badge_shows_while_no_run_waits() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: vec![run("flow-2", "#2", Status::Working)],
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:flow-2")?;
+
+    assert_eq!(app.screen().match_texts(RUNS)?, ["Runs"]);
+    Ok(())
+}
+
+#[test]
+fn a_repository_keeps_its_runs_with_the_search() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:radio[All]")?;
+
+    assert!(app.screen().selected("role:radio[All]")?);
+    assert_eq!(
+        app.screen().match_texts("role:radiogroup")?,
+        ["All6api1flow5"]
+    );
+    app.press("role:radio[api]")?;
+    app.wait_for_gone("text:flow-1", WAIT)?;
+
+    assert!(app.shows("api-6"));
+    assert!(app.screen().selected("role:radio[api]")?);
+    app.press("role:radio[All]")?;
+    app.wait_for("text:flow-1")?;
+    app.type_text("label:Find a run", "flow-3")?;
+    app.press("role:radio[flow]")?;
+    app.wait_for_gone("text:flow-1", WAIT)?;
+
+    assert!(app.shows("Asks you a question"));
+    app.press("role:radio[api]")?;
+    app.wait_for_gone("label:flow-3, Asks you a question", WAIT)?;
+
+    assert!(!app.shows("api-6"));
+    Ok(())
+}
+
+#[test]
+fn two_repositories_of_the_same_last_name_show_by_their_whole_names() -> Result<(), String> {
+    let mut runs = runs();
+
+    runs.push(Run {
+        repo: "other/flow".to_owned(),
+        ..run("flow-7", "#7", Status::Queued)
+    });
+
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs,
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:radio[other/flow]")?;
+
+    assert_eq!(
+        app.screen().match_texts("role:radiogroup")?,
+        ["All74thlabs/flow5api1other/flow1"]
+    );
+    app.press("role:radio[other/flow]")?;
+    app.wait_for_gone("text:flow-1", WAIT)?;
+
+    assert!(app.shows("flow-7"));
+    Ok(())
+}
+
+#[test]
+fn the_places_and_the_stream_are_at_the_bottom_of_the_side_bar() -> Result<(), String> {
+    let parallel = Parallel {
+        count: 3,
+        default: 3,
+    };
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            parallel: Some(parallel),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("text:Live")?;
+
+    let top = |selector: &str| {
+        let layout = app.screen().layout(selector)?;
+
+        layout
+            .map(|layout| layout.bounds.origin.y)
+            .ok_or_else(|| format!("no {selector}"))
+    };
+
+    assert!(top("text:Repositories")? < top("text:Places")?);
+    assert!(top("text:Places")? < top("text:Connection")?);
+    assert!(top("text:Connection")? > px(880.0));
     Ok(())
 }

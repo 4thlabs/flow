@@ -27,11 +27,12 @@ fn with_a_token_and_no_flow_to_call_the_frame_says_why() -> Result<(), String> {
     app.type_text("label:The token", "atoken")?;
     app.press("text:Give the token")?;
     // Built without FLOW_URL, and with no page, the UI has no address to call.
+    app.wait_for("text:Not live")?;
     app.wait_until("why it is not live", WAIT, |screen| {
         screen
             .texts()
             .iter()
-            .any(|text| text.starts_with("Not live, trying again: no flow to call"))
+            .any(|text| text.starts_with("no flow to call"))
     })?;
     app.wait_for("label:Find a run")?;
     app.wait_for("text:Open a run to see it here.")

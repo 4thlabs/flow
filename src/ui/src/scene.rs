@@ -150,7 +150,7 @@ pub(crate) fn row(count: usize) -> WorkflowDetail {
     workflow
 }
 
-/// A run of each group, mixed, and two that wait for the user.
+/// A run of each group, mixed, and two that wait for the user: all of `4thlabs/flow` but the last, of `4thlabs/api`.
 pub(crate) fn runs() -> Vec<Run> {
     let paused = Status::Paused {
         why: "a limit of the API".to_owned(),
@@ -162,7 +162,10 @@ pub(crate) fn runs() -> Vec<Run> {
         run("flow-3", "#3", Status::Asking),
         run("flow-4", "#4", Status::Queued),
         run("flow-5", "#5", paused),
-        run("api-6", "fix-login", Status::Stopped),
+        Run {
+            repo: "4thlabs/api".to_owned(),
+            ..run("api-6", "fix-login", Status::Stopped)
+        },
     ]
 }
 

@@ -36,12 +36,7 @@ fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Re
     let mut window =
         Headless::start(EngineConfig::new(Root::of::<flow_ui::App>())).expect("the window starts");
 
-    window.wait_until("why it is not live", WAIT, |screen| {
-        screen
-            .texts()
-            .iter()
-            .any(|text| text.starts_with("Not live, trying again:"))
-    })?;
+    window.wait_for("text:Not live")?;
 
     let settings = fs::read_to_string(place.path("flow.toml")).expect("the settings");
 

@@ -8,11 +8,15 @@ use crate::runs::grouped;
 use crate::store::{self, Feed};
 use crate::theme::colour;
 
-/// The runs that `search` finds, in their groups, each a card that a press opens, and shows alone in `column` on a
-/// compact window. The shell places it.
-pub(crate) fn list(search: Signal<String>, column: Signal<ColumnVisibility>) -> View {
+/// The runs of the repository `repo` that `search` finds, in their groups, each a card that a press opens, and shows
+/// alone in `column` on a compact window. The shell places it.
+pub(crate) fn list(
+    search: Signal<String>,
+    repo: Signal<Option<String>>,
+    column: Signal<ColumnVisibility>,
+) -> View {
     let quiet = colour(|theme| theme.quiet);
-    let groups = move || grouped(&store::runs(), &search.get());
+    let groups = move || repo.with(|repo| grouped(&store::runs(), &search.get(), repo.as_deref()));
 
     view()
         .gap(px(24.0))
