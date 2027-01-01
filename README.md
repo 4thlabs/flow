@@ -124,7 +124,7 @@ It calls these tools:
 | `runs_join` | has flow write to this session when a run asks, is paused or ends. A run that ended waits for you until you clean it |
 | `workflows_list` | says what each workflow is for |
 | `workflows_show` | gives a workflow, with its states and their guards, its tasks with what each may ask, and its agents |
-| `runs_start` | puts a run in the queue, with its workflow, its subject and its brief |
+| `runs_start` | puts a run in the queue, with its workflow, its subject, its brief, and its title if you give one |
 | `runs_list` | gives every run, and where it is |
 | `runs_show` | gives one run, with its last report and its questions |
 | `runs_journal` | gives the journal of a run, a cleaned one too, in parts: its index, or with `to` or `points` whole entries, every report and message, and each conversation lost, in order, each with its time. With `points`, a list of kinds such as `["question", "finding"]`, only the points of these kinds. `next` says where the rest begins. An agent reads it too, in the same parts, with `task_journal`: its own run, or another one that it names with `run` |
@@ -141,7 +141,9 @@ you clean the run. It has:
   from it, such as `flow-12`, and the news show it;
 - **a brief**, what to do, as long as needed: an issue for the agents to read, such as `#12` or `4thlabs/api#12`, your
   own words, or both. The pull request closes the issue that the run does in full, and refers to the others. For an
-  issue that takes several repositories, start one run in each, and say in each brief the part that it takes.
+  issue that takes several repositories, start one run in each, and say in each brief the part that it takes;
+- **a title**, if you give one, what the lists call the run, such as the title of its issue: one line of 100
+  characters at most. flow asks no forge for it. Without one, the lists show the subject.
 
 It is:
 

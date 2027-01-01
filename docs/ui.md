@@ -67,9 +67,9 @@ and scrolls on its own.
     places. Then `Connection`, and a dot with `Live`, in `working`, `Connecting…` before the stream answers, or
     `Not live`, in `attention`, with why below it, in full.
 - **The runs**: the search, then the runs of the repository checked. The search, `Find a run`, keeps the runs whose
-  name, subject, repository or workflow holds its text, case ignored. The runs are in three groups, in this order. A
-  group with no run is left out, and within a group the runs keep the order they come in. Once the stream is live and
-  flow has no run, it says `No run yet.`
+  name, subject, title, repository or workflow holds its text, case ignored. The runs are in three groups, in this
+  order. A group with no run is left out, and within a group the runs keep the order they come in. Once the stream is
+  live and flow has no run, it says `No run yet.`
 
   | Group | Status |
   | --- | --- |
@@ -79,11 +79,11 @@ and scrolls on its own.
 
   Each run is a card: its name, and at its right, in `quiet`, for how long it is in its status, or, while it works,
   since it began the task of its state, from `since`: `now` under a minute, then `N min`, `N h` or `N d`, in whole
-  units, counted again each minute. Then its subject, and what it does, such as `Asks you a question` or
-  `Paused: <why>`, in `attention` for a run that waits. Its ground is `panel`. A run that waits has an edge in
-  `attention`. A press opens the run: its card takes the ground `selected` and an edge in `text`.
-- **The open run**: the subject of the run as its title, then its repository, its workflow, its state and what it does
-  there. With no run open, it says `Open a run to see it here.` A run that leaves the list closes.
+  units, counted again each minute. Then what it is called, its title, else its subject, and what it does, such as
+  `Asks you a question` or `Paused: <why>`, in `attention` for a run that waits. Its ground is `panel`. A run that
+  waits has an edge in `attention`. A press opens the run: its card takes the ground `selected` and an edge in `text`.
+- **The open run**: what the run is called, its title, else its subject, then its repository, its workflow, its state
+  and what it does there. With no run open, it says `Open a run to see it here.` A run that leaves the list closes.
 - **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow. It is
   made again only when the workflow of the open run changes or another run opens. The map of a workflow alone, with no
   run, is the same component, with no train.

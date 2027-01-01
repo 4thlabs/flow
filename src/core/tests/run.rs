@@ -404,6 +404,7 @@ impl Place {
             workflow: "workflow".to_owned(),
             repo: "4thlabs/flow".to_owned(),
             subject: "#12".parse().expect("a subject"),
+            title: None,
             brief: "#12".parse().expect("a brief"),
             worktree: Some(self.path("worktree")),
             language: "French".to_owned(),
@@ -1664,6 +1665,7 @@ async fn a_relative_folder_is_made_absolute() {
         workflow: "workflow".to_owned(),
         repo: "4thlabs/flow".to_owned(),
         subject: "#12".parse().expect("a subject"),
+        title: None,
         brief: "#12".parse().expect("a brief"),
         worktree: Some(relative("worktree")),
         language: "French".to_owned(),
@@ -1690,6 +1692,7 @@ async fn runs_are_named_found_again_and_watched() {
     let (workflows, folder) = (place.0.path(), place.path("runs"));
     let opening = |subject: &str| Opening {
         subject: subject.parse().expect("a subject"),
+        title: None,
         ..place.opening()
     };
     let open = async || {
@@ -2517,6 +2520,7 @@ async fn the_queue_goes_on_when_there_is_a_place() {
     for subject in ["9", "8", "7", "6"] {
         let opening = Opening {
             subject: subject.parse().expect("a subject"),
+            title: None,
             worktree: None,
             ..place.opening()
         };
@@ -2605,6 +2609,7 @@ async fn the_queue_goes_on_alone() {
     for subject in ["1", "2", "3"] {
         let opening = Opening {
             subject: subject.parse().expect("a subject"),
+            title: None,
             worktree: None,
             ..place.opening()
         };
@@ -2657,6 +2662,7 @@ async fn no_run_leaves_the_queue_once_flow_stops() {
     for subject in ["1", "2"] {
         let opening = Opening {
             subject: subject.parse().expect("a subject"),
+            title: None,
             worktree: None,
             ..place.opening()
         };
@@ -3045,6 +3051,7 @@ async fn an_ended_run_keeps_its_place_in_the_order_of_the_queue() {
     let queue = async |subject: &str| {
         let opening = Opening {
             subject: subject.parse().expect("a subject"),
+            title: None,
             worktree: None,
             ..place.opening()
         };
@@ -3481,6 +3488,7 @@ async fn an_ended_run_does_not_take_back_a_worktree_of_another_run() {
 
     let other = Opening {
         subject: "#13".parse().expect("a subject"),
+        title: None,
         ..place.opening()
     };
 
@@ -3746,6 +3754,7 @@ async fn a_run_whose_workflow_is_gone_is_there_until_it_is_cleaned() {
     let other = Opening {
         workflow: "other".to_owned(),
         subject: "#13".parse().expect("a subject"),
+        title: None,
         worktree: Some(place.path("worktree")),
         ..place.opening()
     };
@@ -3837,6 +3846,28 @@ fn a_run_written_before_the_brief_reads_its_issue() {
     let again: Opening = serde_json::from_str(&written).expect("it reads again");
 
     assert_eq!(again, opening);
+}
+
+#[test]
+fn a_run_written_before_titles_opens_with_none_and_keeps_one_it_was_given() {
+    let stored = r##"{"workflow":"w","repo":"4thlabs/flow","subject":"#12","brief":"#12","worktree":null,"language":"French"}"##;
+    let opening: Opening = serde_json::from_str(stored).expect("it reads");
+
+    assert_eq!(opening.title, None);
+
+    // A run with none writes none, as before titles.
+    let written = serde_json::to_value(&opening).expect("it writes");
+
+    assert!(written.get("title").is_none(), "{written}");
+
+    let titled = Opening {
+        title: Some("The workflow as a metro map".parse().expect("a title")),
+        ..opening
+    };
+    let written = serde_json::to_string(&titled).expect("it writes");
+    let again: Opening = serde_json::from_str(&written).expect("it reads again");
+
+    assert_eq!(again, titled);
 }
 
 /// A workflow where the writer may ask `advise`, whose agent keeps its conversation, and `read`, whose agent does not.

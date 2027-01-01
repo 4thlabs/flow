@@ -19,6 +19,10 @@ pub struct NewRun {
     /// issue, `api#12` for an issue of another repository, or `fix-login` for an instruction. The run and its branch
     /// take their name from it, such as `flow-12`, and the news show it.
     pub subject: String,
+    /// What the run is called in the lists, such as the title of its issue: one line of 100 characters at most. You give
+    /// it: flow asks no forge for it. Leave it out when there is none: the lists then show the subject.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// What the agents must do, as long as needed. Either an issue, which they read on the forge: `#12`, or
     /// `4thlabs/api#12` for one of another repository. Or an instruction, in the maintainer's words, when there is no
     /// issue. Or both: an issue, and what to do of it, such as the part that this repository takes when the issue
@@ -40,6 +44,10 @@ pub struct Run {
     pub repo: String,
     /// The short name of what it works on.
     pub subject: String,
+    /// What it is called in the lists, such as the title of its issue, as who started it gave it. Left out when it has
+    /// none: the lists then show the subject.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     /// The state of the workflow where it is.
     pub state: String,
     /// What it does there.

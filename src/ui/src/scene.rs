@@ -24,13 +24,14 @@ pub(crate) fn packed(colour: Colour) -> u32 {
     u32::from_be_bytes([red, green, blue, u8::MAX])
 }
 
-/// A made-up run of flow.
+/// A made-up run of flow, with no title.
 pub(crate) fn run(name: &str, subject: &str, status: Status) -> Run {
     Run {
         name: name.to_owned(),
         workflow: "review".to_owned(),
         repo: "4thlabs/flow".to_owned(),
         subject: subject.to_owned(),
+        title: None,
         state: "write".to_owned(),
         status,
         since: "2026-12-23T10:04:05Z".to_owned(),
@@ -151,6 +152,7 @@ pub(crate) fn row(count: usize) -> WorkflowDetail {
 }
 
 /// A run of each group, mixed, and two that wait for the user: all of `4thlabs/flow` but the last, of `4thlabs/api`.
+/// Two have a title, and the others none.
 pub(crate) fn runs() -> Vec<Run> {
     let paused = Status::Paused {
         why: "a limit of the API".to_owned(),
@@ -158,8 +160,14 @@ pub(crate) fn runs() -> Vec<Run> {
 
     vec![
         run("flow-1", "#1", Status::Ended),
-        run("flow-2", "#2", Status::Working),
-        run("flow-3", "#3", Status::Asking),
+        Run {
+            title: Some("The runs as light rows".to_owned()),
+            ..run("flow-2", "#2", Status::Working)
+        },
+        Run {
+            title: Some("The workflow as a metro map".to_owned()),
+            ..run("flow-3", "#3", Status::Asking)
+        },
         run("flow-4", "#4", Status::Queued),
         run("flow-5", "#5", paused),
         Run {

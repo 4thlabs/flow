@@ -7,6 +7,7 @@ use flow_api::Run;
 use nsh_core::LineHeight;
 use nsh_core::prelude::*;
 
+use crate::runs::called;
 use crate::store;
 use crate::theme::colour;
 
@@ -25,7 +26,7 @@ pub(crate) fn run() -> impl IntoElement {
         .child(map::map())
 }
 
-/// The subject of the run, then where it is and what it does there.
+/// What the run is called, then where it is and what it does there.
 fn heading(run: &Run) -> impl IntoElement {
     let said = format!(
         "{}, workflow {}. {}, {}",
@@ -35,7 +36,7 @@ fn heading(run: &Run) -> impl IntoElement {
     view()
         .gap(px(6.0))
         .child(
-            text(run.subject.clone())
+            text(called(run).to_owned())
                 .text_size(px(36.0))
                 .line_height(LineHeight::Multiple(1.1))
                 .font_weight(FontWeight::EXTRA_BOLD),

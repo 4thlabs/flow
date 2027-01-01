@@ -36,7 +36,8 @@ quoll::api! {
         /// Puts a run in the queue, on an issue or on an instruction, given in its `brief`. It starts as soon as there
         /// is a place, so you can give many at once. Join first, else nobody is told of its questions. A subject can
         /// have several runs: `flow-12`, then `flow-12-2`. For an issue that spans several repositories, start one run
-        /// in each, with the same issue, and say in each brief the part that it takes.
+        /// in each, with the same issue, and say in each brief the part that it takes. Give it a title when you know
+        /// one, such as the title of its issue: the lists show it.
         POST "/runs" => start(run: NewRun) -> Run;
         /// How many runs work at once.
         GET "/parallel" => parallel() -> Parallel;

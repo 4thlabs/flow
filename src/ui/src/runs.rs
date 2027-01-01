@@ -60,14 +60,20 @@ pub(crate) fn grouped(runs: &[Run], search: &str, repo: Option<&str>) -> Vec<(Gr
         .collect()
 }
 
-/// Whether `search` finds `run`: in its name, its subject, its repository or its workflow, case ignored. An empty
-/// search finds every run.
+/// Whether `search` finds `run`: in its name, its subject, its title, its repository or its workflow, case ignored. An
+/// empty search finds every run.
 fn finds(search: &str, run: &Run) -> bool {
     let search = search.trim().to_lowercase();
+    let title = run.title.as_deref().unwrap_or_default();
 
-    [&run.name, &run.subject, &run.repo, &run.workflow]
+    [&run.name, &run.subject, title, &run.repo, &run.workflow]
         .iter()
         .any(|field| field.to_lowercase().contains(&search))
+}
+
+/// What `run` is called: its title, else its subject.
+pub(crate) fn called(run: &Run) -> &str {
+    run.title.as_deref().unwrap_or(&run.subject)
 }
 
 /// How many of `runs` wait for the user.
@@ -302,6 +308,25 @@ mod tests {
     fn the_runs_that_wait_are_those_that_ask_or_are_paused() {
         assert_eq!(waiting(&runs()), 2);
         assert_eq!(waiting(&[]), 0);
+    }
+
+    #[test]
+    fn a_run_is_called_by_its_title_else_by_its_subject() {
+        let called: Vec<_> = runs().iter().map(|run| called(run).to_owned()).collect();
+
+        assert_eq!(
+            called,
+            [
+                "#1",
+                "The runs as light rows",
+                "The workflow as a metro map",
+                "#4",
+                "#5",
+                "fix-login",
+            ]
+        );
+        assert!(finds("METRO", &runs()[2]));
+        assert!(!finds("metro", &runs()[0]));
     }
 
     #[test]

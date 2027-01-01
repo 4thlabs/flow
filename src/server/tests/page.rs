@@ -95,15 +95,9 @@ fn says(page: &mut Headless, start: &str) -> Result<(), String> {
     })
 }
 
-/// Waits until the page is live: it has read the runs, and follows their changes.
+/// Waits until the page is live, as its side bar says: it has read the runs, and follows their changes.
 fn live(page: &mut Headless) -> Result<(), String> {
-    page.wait_for("label:Find a run")?;
-    page.wait_until("the page is live", WAIT, |screen| {
-        !screen
-            .texts()
-            .iter()
-            .any(|text| text.starts_with("Connecting") || text.starts_with("Not live"))
-    })
+    page.wait_until("the page is live", WAIT, |screen| screen.shows("Live"))
 }
 
 #[test]

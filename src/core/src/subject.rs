@@ -1,4 +1,4 @@
-//! What a run works on: its subject, a short name, and its brief, what the maintainer asks.
+//! What a run works on: its subject, a short name, its title, if it has one, and its brief, what the maintainer asks.
 
 use std::fmt;
 use std::str::FromStr;
@@ -71,6 +71,72 @@ impl fmt::Display for Subject {
     }
 }
 
+/// What a run is called in the lists, such as the title of its issue, which who starts the run gives: flow asks no forge
+/// for it. One line, trimmed, of [`Title::MAX`] characters at most.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Title(String);
+
+impl Title {
+    /// The most characters of a title: a line of a list.
+    pub const MAX: usize = 100;
+
+    /// The title, as a text.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The title of a run, as flow wrote it in its file, checked as it entered: a run opens as it was, whatever the
+    /// check says now.
+    pub(crate) fn unchecked(text: &str) -> Self {
+        Self(text.to_owned())
+    }
+}
+
+impl TryFrom<String> for Title {
+    type Error = OpeningError;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        let text = text.trim();
+        let chars = text.chars().count();
+
+        if text.is_empty() {
+            return Err(OpeningError::EmptyTitle);
+        }
+
+        if text.chars().any(char::is_control) {
+            return Err(OpeningError::TitleLines);
+        }
+
+        if chars > Self::MAX {
+            return Err(OpeningError::LongTitle(chars));
+        }
+
+        Ok(Self(text.to_owned()))
+    }
+}
+
+impl FromStr for Title {
+    type Err = OpeningError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.to_owned().try_into()
+    }
+}
+
+impl From<Title> for String {
+    fn from(title: Title) -> Self {
+        title.0
+    }
+}
+
+impl fmt::Display for Title {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 /// What the maintainer asks of a run, as long as they want: an issue to read, such as `#12`, words of their own, or both.
 /// Never empty.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -119,7 +185,7 @@ impl fmt::Display for Brief {
     }
 }
 
-/// Why a subject or a brief is refused.
+/// Why a subject, a title or a brief is refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OpeningError {
     /// The subject has nothing but blanks.
@@ -128,6 +194,12 @@ pub enum OpeningError {
     SubjectLines,
     /// The subject has this many characters, more than [`Subject::MAX`].
     LongSubject(usize),
+    /// The title has nothing but blanks.
+    EmptyTitle,
+    /// The title has a line break, or another control character.
+    TitleLines,
+    /// The title has this many characters, more than [`Title::MAX`].
+    LongTitle(usize),
     /// The brief has nothing but blanks.
     EmptyBrief,
 }
@@ -143,6 +215,15 @@ impl fmt::Display for OpeningError {
                 f,
                 "the subject has {chars} characters, and {} at most: the brief takes the rest",
                 Subject::MAX
+            ),
+            Self::EmptyTitle => {
+                f.write_str("the title is empty: leave it out when the run has none")
+            }
+            Self::TitleLines => f.write_str("the title is one line, with no control character"),
+            Self::LongTitle(chars) => write!(
+                f,
+                "the title has {chars} characters, and {} at most",
+                Title::MAX
             ),
             Self::EmptyBrief => f.write_str("the brief is empty"),
         }
@@ -179,6 +260,28 @@ mod tests {
         assert_eq!(
             "a".repeat(41).parse::<Subject>(),
             Err(OpeningError::LongSubject(41))
+        );
+    }
+
+    #[test]
+    fn a_title_is_a_line_of_a_list() {
+        assert_eq!(
+            " The workflow as a metro map "
+                .parse::<Title>()
+                .map(String::from),
+            Ok("The workflow as a metro map".to_owned())
+        );
+        assert_eq!(" ".parse::<Title>(), Err(OpeningError::EmptyTitle));
+        assert_eq!("a\tb".parse::<Title>(), Err(OpeningError::TitleLines));
+        assert_eq!(
+            "é".repeat(100)
+                .parse::<Title>()
+                .map(|title| title.as_str().chars().count()),
+            Ok(100)
+        );
+        assert_eq!(
+            "a".repeat(101).parse::<Title>(),
+            Err(OpeningError::LongTitle(101))
         );
     }
 

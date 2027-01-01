@@ -5,12 +5,12 @@ use nsh_base::{ColumnVisibility, button};
 use nsh_core::prelude::*;
 
 use crate::clock;
-use crate::runs::{Group, age, doing};
+use crate::runs::{Group, age, called, doing};
 use crate::store;
 use crate::theme::colour;
 
 /// A run, which a press opens: its name and for how long it is in its status, or, while it works, at the task of its
-/// state, its subject, and what it does. Its edge is in `attention` while its group waits, and in `text` while it is
+/// state, what it is called, and what it does. Its edge is in `attention` while its group waits, and in `text` while it is
 /// the open one. A press shows the open run alone in `column`, on a compact window.
 pub(crate) fn card(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> impl IntoElement {
     let name = run.with_untracked(|run| run.name.clone());
@@ -78,7 +78,7 @@ pub(crate) fn card(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> im
                     .text_color(colour(|theme| theme.quiet)),
                 ),
         )
-        .child(text(move || run.with(|run| run.subject.clone())).text_size(px(15.0)))
+        .child(text(move || run.with(|run| called(run).to_owned())).text_size(px(15.0)))
         .child(
             text(move || run.with(doing))
                 .text_size(px(14.0))
