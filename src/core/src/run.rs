@@ -2071,7 +2071,8 @@ fn reminder(task: &str) -> String {
 }
 
 /// The end of the run kept in `folder`, which was over and that flow could not read: removes the worktree that flow made
-/// for it, as its file tells, without force. Nothing else of the run is read.
+/// for it, as its file tells, without force. Nothing else of the run is read. When flow no longer has the runner that
+/// made it, the worktree stays where it is, and the run can be cleaned all the same.
 ///
 /// # Errors
 ///
@@ -2085,10 +2086,14 @@ pub(crate) async fn clean_unread<R: Runner>(runner: &R, folder: &Path) -> Result
     let Some(made) = kept["worktree"].as_str().filter(|_| !is_given) else {
         return Ok(());
     };
-    // The runner that made it removes it.
-    let runner = runner
-        .of_kind(kept["runner"].as_str())
-        .map_err(RunError::Runner)?;
+    // The runner that made it removes it: no other knows how.
+    let runner = match runner.of_kind(kept["runner"].as_str()) {
+        Ok(runner) => runner,
+        Err(error) => {
+            tracing::warn!("the worktree {made} stays, as flow no longer has its runner: {error}");
+            return Ok(());
+        }
+    };
 
     remove_made(&runner, Path::new(made)).await
 }

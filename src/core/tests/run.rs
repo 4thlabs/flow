@@ -3986,6 +3986,51 @@ async fn a_run_that_flow_cannot_read_is_cleaned_all_the_same() {
     assert!(opened.expect("the folder").1.is_empty());
 }
 
+#[tokio::test]
+async fn a_run_whose_runner_is_gone_is_cleaned_and_keeps_its_worktree() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let name = start(&runs, opening).await.expect("it starts");
+    let mut run = runs.run(&name).await.expect("it is there");
+
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(&mut run, &place, "read", Outcome::Done, vec![]).await;
+    drop(run);
+    leave(runs, &name).await;
+
+    // A runner that this flow does not have made it.
+    let file = place.path("runs/flow-12/run.json");
+    let mut kept: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).expect("it reads")).expect("JSON");
+
+    kept["runner"] = "gone".into();
+    fs::write(&file, kept.to_string()).expect("it writes");
+
+    let folder = place.path("runs");
+    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let (runs, left_out) = opened.expect("the folder");
+
+    assert_eq!(left_out.len(), 1);
+    stage.calls();
+
+    let cleaned = runs.clean(&name).await.expect("it is known");
+
+    assert_eq!(
+        cleaned.expect("it is cleaned"),
+        place.path("runs/cleaned/flow-12")
+    );
+    // No other runner removes it.
+    assert!(stage.calls().is_empty());
+    assert!(place.path("worktree").exists());
+}
+
 #[test]
 fn a_run_written_before_the_brief_reads_its_issue() {
     let stored = r#"{"workflow":"w","repo":"4thlabs/flow","subject":"12","worktree":null,"language":"French"}"#;
