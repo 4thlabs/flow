@@ -5,7 +5,8 @@ use std::fs;
 use std::time::Duration;
 
 use flow_api::{ApiClient, Colour, NewRun, Runs as _};
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::geometry::{px, size};
+use nsh_engine::{EngineConfig, Idiom, Root};
 use nsh_testing::Headless;
 use tokio::runtime::Runtime;
 
@@ -64,9 +65,14 @@ impl Served {
             .expect("it is queued");
     }
 
-    /// The page at the address of flow, before it has a token.
+    /// The page at the address of flow, before it has a token, in a browser of a desktop 1440 wide, where every column
+    /// shows: the headless engine is a phone by default.
     fn open(&self) -> Headless {
-        let config = EngineConfig::new(Root::of::<flow_ui::App>());
+        let mut config = EngineConfig::new(Root::of::<flow_ui::App>());
+
+        config.environment.idiom = Idiom::Desktop;
+        config.viewport = size(px(1440.0), px(960.0));
+
         let mut page = Headless::start_at_page(config, &format!("{}/", self.flow.url))
             .expect("the page starts");
 

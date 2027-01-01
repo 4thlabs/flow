@@ -1,7 +1,7 @@
 //! The card of a run in the list.
 
 use flow_api::Run;
-use nsh_base::button;
+use nsh_base::{ColumnVisibility, button};
 use nsh_core::prelude::*;
 
 use crate::clock;
@@ -11,8 +11,8 @@ use crate::theme::colour;
 
 /// A run, which a press opens: its name and for how long it is in its status, or, while it works, at the task of its
 /// state, its subject, and what it does. Its edge is in `attention` while its group waits, and in `text` while it is
-/// the open one.
-pub(crate) fn card(run: ReadSignal<Run>) -> impl IntoElement {
+/// the open one. A press shows the open run alone in `column`, on a compact window.
+pub(crate) fn card(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> impl IntoElement {
     let name = run.with_untracked(|run| run.name.clone());
     let is_open = {
         let name = name.clone();
@@ -44,7 +44,10 @@ pub(crate) fn card(run: ReadSignal<Run>) -> impl IntoElement {
 
             Some(SharedString::from(label))
         })
-        .on_press(move |_: &()| store::open(name.clone()))
+        .on_press(move |_: &()| {
+            store::open(name.clone());
+            column.set(ColumnVisibility::DetailOnly);
+        })
         .px(px(16.0))
         .py(px(14.0))
         .gap(px(3.0))

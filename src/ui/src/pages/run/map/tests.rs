@@ -34,7 +34,7 @@ fn opened(
 fn opened_with(props: SceneProps, width: f32, height: f32) -> Result<Headless, String> {
     let run = props.runs.first().ok_or("no run")?;
     let label = format!("label:{}, {}", run.name, doing(run));
-    let mut app = start(props);
+    let mut app = start(width, props);
 
     app.set_viewport(size(px(width), px(height)))?;
     app.wait_for(&label)?;

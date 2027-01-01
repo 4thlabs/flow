@@ -7,6 +7,7 @@ use flow_api::{
 };
 use nsh_base::button;
 use nsh_core::element::{AnyValue, NoEvent, PropError, PropSpec, Props, Slot, TsTypes};
+use nsh_core::platform::{Idiom, Os};
 use nsh_core::prelude::*;
 use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root_with};
@@ -259,17 +260,20 @@ impl Component for Scene {
     }
 }
 
-/// The engine's settings for the scene with `props`, in a window of the size of the mock-up.
-pub(crate) fn config(props: SceneProps) -> EngineConfig {
+/// The engine's settings for the scene with `props`, in a window `width` wide and as high as the mock-up: 1440 is the
+/// width of the mock-up, and 480 one of a phone.
+pub(crate) fn config(width: f32, props: SceneProps) -> EngineConfig {
     let root = windowed_root_with::<Scene>(move || props.clone());
     let mut config = EngineConfig::new(root);
 
-    // The size of the mock-up: the runs and the open run side by side.
-    config.viewport = size(px(1440.0), px(1080.0));
+    config.viewport = size(px(width), px(960.0));
+    // A page, in a browser: the headless engine is an iOS by default, whose split view is the system's.
+    config.environment.os = Os::Web;
+    config.environment.idiom = Idiom::Desktop;
     config
 }
 
-/// The scene on a headless engine, with `props`.
-pub(crate) fn start(props: SceneProps) -> Headless {
-    Headless::start(config(props)).expect("the scene starts")
+/// The scene on a headless engine, in a window `width` wide, with `props`.
+pub(crate) fn start(width: f32, props: SceneProps) -> Headless {
+    Headless::start(config(width, props)).expect("the scene starts")
 }

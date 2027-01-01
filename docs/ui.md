@@ -6,26 +6,58 @@ and it draws every colour from the theme of flow, which flow gives.
 
 ## The look
 
-The user validated this mock-up. It shows the whole UI, with sample runs. The frame of `flow-ui` draws its top,
-its left side and the heading of the open run.
-
-![The mock-up, with a run that asks a question open](ui/quiet.png)
+The user validated this mock-up. It shows the whole UI, on made-up runs: the side bar on the left, then the runs, then
+the open run. The frame of `flow-ui` draws its columns, its side bar, its list of the runs and the heading of the open
+run.
 
 ![The mock-up, with a run at work open](ui/work.png)
+
+![The mock-up, with a run that asks a question open](ui/asks.png)
+
+![The mock-up, with the changes of a run open](ui/changes.png)
+
+![The mock-up, with the workflows open](ui/flows.png)
+
+![The mock-up, with a new run open](ui/new.png)
 
 The type is Overpass, and Overpass Mono for what is monospaced. Both are variable fonts, in the binary, under the SIL
 Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers them as it starts, and nsh's tokens
 `font-sans` and `font-mono` take their family names.
 
+## The components
+
+The UI takes its components from nsh, `nsh-base`, and writes none that nsh has: nsh gives their behaviour, their
+keyboard and their accessibility, and no look. The look of each one, a button, a field, a tab, is written once, in
+`look.rs`, from the theme. A component of nsh comes before one of ours: when none fits, this note says which one was
+tried, and why it does not fit.
+
+| For | nsh's component |
+| --- | --- |
+| the three columns | `split_view`, `nav_stack` |
+| the tabs of a run | `tabs` |
+| the workflow of a new run, a set of options | `radio_group` or `toggle_group` |
+| the repository of a new run | `select` |
+| to stop or clean a run | `alert_dialog` |
+| a text in Markdown | `text_view` |
+| the changes of a file | `diff_view` |
+| a refusal of flow | `toast_stack` |
+| find a run or a command | `command` |
+
 ## The frame
 
-- **At the top**: the mark `flow`, the search, then the places taken. The search, `Find a run`, keeps the runs whose
-  name, subject, repository or workflow holds its text, case ignored. The places are a box for each place, filled in
-  `working` for each run that takes one, then `N of M places taken`. A run at work or paused takes a place, and a run
-  that asks takes none: `Status::takes_place` says it, the same rule that the engine follows. Nothing shows there until
-  the UI knows the places.
-- **On the left**: the runs, in three groups, in this order. A group with no run is left out, and within a group the
-  runs keep the order they come in.
+The frame is nsh's `split_view`, in three columns: the side bar, about 224 points wide, the runs, about 300, and the open
+run, which takes the rest. Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height and
+scrolls on its own.
+
+- **The side bar**, on `well`: the mark `flow`, then at its bottom the places taken and the state of the stream. The
+  places are a box for each place, filled in `working` for each run that takes one, then `N of M places taken`. A run at
+  work or paused takes a place, and a run that asks takes none: `Status::takes_place` says it, the same rule that the
+  engine follows. Nothing shows there until the UI knows the places. While the stream is lost, it says
+  `Not live, trying again: <why>`, and before the stream answers, `Connecting to flow…`.
+- **The runs**: the search, then the runs. The search, `Find a run`, keeps the runs whose name, subject, repository or
+  workflow holds its text, case ignored. The runs are in three groups, in this order. A group with no run is left out,
+  and within a group the runs keep the order they come in. Once the stream is live and flow has no run, it says
+  `No run yet.`
 
   | Group | Status |
   | --- | --- |
@@ -35,21 +67,20 @@ Open Font License, whose text is in `src/ui/fonts/OFL.txt`. The UI registers the
 
   Each run is a card: its name, and at its right, in `quiet`, for how long it is in its status, or, while it works,
   since it began the task of its state, from `since`: `now` under a minute, then `N min`, `N h` or `N d`, in whole
-  units, counted again each minute. Then its subject, and what it does, such as `Asks you a question` or `Paused: <why>`, in
-  `attention` for a run that waits. Its ground is `panel`. A run that waits has an edge in `attention`. A press opens the
-  run: its card takes the ground `selected` and an edge in `text`.
-- **Beside them**: the place of the open run. It shows the subject of the run as its title, then its repository, its
-  workflow, its state and what it does there. With no run open, it says `Open a run to see it here.` A run that leaves
-  the list closes.
+  units, counted again each minute. Then its subject, and what it does, such as `Asks you a question` or
+  `Paused: <why>`, in `attention` for a run that waits. Its ground is `panel`. A run that waits has an edge in
+  `attention`. A press opens the run: its card takes the ground `selected` and an edge in `text`.
+- **The open run**: the subject of the run as its title, then its repository, its workflow, its state and what it does
+  there. With no run open, it says `Open a run to see it here.` A run that leaves the list closes.
 - **Under the heading**: the map of the run's workflow, with the run on it, once the UI knows the workflow. It is
   made again only when the workflow of the open run changes or another run opens. The map of a workflow alone, with no
   run, is the same component, with no train.
-- **On a narrow screen**, narrower than the runs and the open run side by side, the runs come first, then the open
-  run just below them, and both scroll. On a wide one, the column of the runs and its line reach the bottom of the
-  window.
-- **While the stream is lost**, a line under the top says `Not live, trying again: <why>`. The runs stay, and a run can
-  still be opened, which only reads. Before the stream answers, the line says `Connecting to flow…`. Once it is live and
-  flow has no run, the left side says `No run yet.`
+- **On a compact window**, narrower than 600 points, as nsh's `horizontal_size_class` says, the split view shows one
+  column at a time, and the menu does not push the runs down. The shell keeps which one, and tells it to the split view
+  by its `column_visibility`: the runs first. A press on a run shows the open run alone, and a button `Runs`, at its
+  top, goes back to the runs. A button `Menu`, at the top of the runs, shows the side bar. nsh shows the way back on
+  iOS alone: elsewhere it is the app's. On a wide window, every column shows.
+- **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
 
 ## The token and the stream
 
@@ -174,8 +205,8 @@ src/ui/
   src/live.rs         what feeds the store: the call that waits for flow, then the stream of the runs, and the
                       workflows they follow
   src/clock.rs        the time that the age of a run counts to, moved on each minute
-  src/shell.rs        the shell, with no logic of a page: the top, the line of the stream, and the two panes, side
-                      by side or one above the other
+  src/shell.rs        the shell, with no logic of a page: nsh's split view, its three columns and the column shown on
+                      a compact window
   src/pages/          the panes, one file each: `list.rs`, the runs in their groups; `run.rs`, the open run;
                       `token.rs`, the page that asks for the token
   src/components/     what two places share: the search, the places, the line of the stream, the card of a run, and
@@ -185,6 +216,7 @@ src/ui/
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
                       station shows
   src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow
+  src/look.rs         the look of nsh's components, each written once from the theme
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says,
                       its age, the tone of a run, the task asked that the map lights, and whether a workflow can
                       show a run
@@ -222,13 +254,15 @@ shell. Given other runs, it draws a button `Change the runs` too, which gives th
 Given a workflow `alone`, it draws its map in place of the shell. Given `fonts`, it draws a button `Register the fonts`,
 which registers the fonts of the UI as the app does at its start. The made-up workflows are `scene::workflow`, which
 the made-up runs follow, and `scene::row`, states in a row.
-`scene::start` mounts it at the size of the mock-up, 1440 by 1080, and the test presses, types and reads what is on the
-screen. Every made-up run comes from the one function `scene::run`. `tests/app.rs` mounts the root itself, with no flow
+`scene::start` mounts it in a page of a browser, as high as the mock-up, 960, and as wide as the test says: 1440 for
+the mock-up, 480 for a phone. The test presses, types and reads what is on the screen. Every made-up run comes from
+the one function `scene::run`. `tests/app.rs` mounts the root itself, with no flow
 to call.
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
-runs of its own, and opens the UI as a page of its address, on nsh's headless engine. It types the token, wrong then
-right, sees the runs, a change that flow makes, and the theme of the settings:
+runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440
+wide, where every column shows. It types the token, wrong then right, sees the runs, a change that flow makes, and the
+theme of the settings:
 
 ```bash
 cargo test -p flow-server --test page

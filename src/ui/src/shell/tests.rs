@@ -19,11 +19,14 @@ fn shown<'a>(app: &Headless, among: &[&'a str]) -> Vec<&'a str> {
 
 #[test]
 fn the_runs_show_in_their_three_groups() -> Result<(), String> {
-    let mut app = start(SceneProps {
-        runs: runs(),
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("text:Waits for you")?;
 
@@ -46,11 +49,14 @@ fn the_runs_show_in_their_three_groups() -> Result<(), String> {
 
 #[test]
 fn an_empty_group_is_not_shown() -> Result<(), String> {
-    let mut app = start(SceneProps {
-        runs: vec![run("flow-2", "#2", Status::Working)],
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: vec![run("flow-2", "#2", Status::Working)],
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("text:Under way")?;
 
@@ -61,11 +67,14 @@ fn an_empty_group_is_not_shown() -> Result<(), String> {
 
 #[test]
 fn the_search_filters_the_runs() -> Result<(), String> {
-    let mut app = start(SceneProps {
-        runs: runs(),
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("text:flow-1")?;
     app.type_text("label:Find a run", "LOGIN")?;
@@ -78,11 +87,14 @@ fn the_search_filters_the_runs() -> Result<(), String> {
 
 #[test]
 fn a_press_opens_a_run() -> Result<(), String> {
-    let mut app = start(SceneProps {
-        runs: runs(),
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("text:Open a run to see it here.")?;
     app.press("label:api-6, Stopped")?;
@@ -100,12 +112,15 @@ fn a_run_that_leaves_the_list_closes() -> Result<(), String> {
         .into_iter()
         .filter(|run| run.name != "api-6")
         .collect();
-    let mut app = start(SceneProps {
-        runs: runs(),
-        feed: Feed::Live,
-        then: Some(then),
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            then: Some(then),
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("label:api-6, Stopped")?;
     app.press("label:api-6, Stopped")?;
@@ -120,11 +135,14 @@ fn a_run_that_leaves_the_list_closes() -> Result<(), String> {
 #[test]
 fn a_run_that_waits_has_an_edge_in_attention_and_the_open_one_in_text() -> Result<(), String> {
     let theme = Theme::default();
-    let mut app = start(SceneProps {
-        runs: runs(),
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("label:api-6, Stopped")?;
     app.press("label:api-6, Stopped")?;
@@ -159,11 +177,14 @@ fn a_run_that_waits_has_an_edge_in_attention_and_the_open_one_in_text() -> Resul
 #[test]
 fn a_lost_stream_says_so_and_keeps_the_runs_open() -> Result<(), String> {
     let lost = Feed::Lost("the server does not answer".to_owned());
-    let mut app = start(SceneProps {
-        runs: runs(),
-        feed: lost,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: lost,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("text:Not live, trying again: the server does not answer")?;
     app.press("label:flow-3, Asks you a question")?;
@@ -172,7 +193,7 @@ fn a_lost_stream_says_so_and_keeps_the_runs_open() -> Result<(), String> {
 
 #[test]
 fn a_stream_not_answered_yet_says_so() -> Result<(), String> {
-    let mut app = start(SceneProps::default());
+    let mut app = start(WIDE, SceneProps::default());
 
     app.wait_for("text:Connecting to flow…")?;
 
@@ -182,10 +203,13 @@ fn a_stream_not_answered_yet_says_so() -> Result<(), String> {
 
 #[test]
 fn no_run_yet_says_so() -> Result<(), String> {
-    let mut app = start(SceneProps {
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("text:No run yet.")?;
 
@@ -199,23 +223,29 @@ fn the_places_taken_are_those_of_the_runs_at_work_and_paused() -> Result<(), Str
         count: 3,
         default: 3,
     };
-    let mut app = start(SceneProps {
-        runs: runs(),
-        parallel: Some(parallel),
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            parallel: Some(parallel),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("text:2 of 3 places taken")
 }
 
 #[test]
 fn no_place_shows_until_flow_says_them() -> Result<(), String> {
-    let mut app = start(SceneProps {
-        runs: runs(),
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
     app.wait_for("text:flow-1")?;
 
@@ -223,83 +253,90 @@ fn no_place_shows_until_flow_says_them() -> Result<(), String> {
     Ok(())
 }
 
+/// The width of the mock-up, and one of a phone: compact, as it is below 600 points.
+const WIDE: f32 = 1440.0;
+const NARROW: f32 = 480.0;
+
+/// What the open run `flow-3` says of itself.
+const ASKING: &str = "4thlabs/flow, workflow review. write, waiting for an answer";
+
+/// Which of the three columns show: the side bar, the runs and the open run.
+fn columns(app: &Headless) -> [bool; 3] {
+    ["flow", "Waits for you", "Open a run to see it here."].map(|text| app.shows(text))
+}
+
 #[test]
-fn on_a_narrow_screen_the_runs_come_first() -> Result<(), String> {
-    let mut app = start(SceneProps {
-        runs: runs(),
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
-
-    app.wait_for("text:flow-1")?;
-
-    let side_by_side = layouts(&app)?;
-
-    app.set_viewport(size(px(600.0), px(900.0)))?;
-    app.wait_for("text:flow-1")?;
-
-    let one_above_the_other = layouts(&app)?;
-
-    assert!(side_by_side.0.origin.x < side_by_side.1.origin.x);
-    assert_eq!(side_by_side.0.origin.y, side_by_side.1.origin.y);
-    assert!(one_above_the_other.0.origin.y < one_above_the_other.1.origin.y);
-    assert_eq!(
-        one_above_the_other.0.origin.x,
-        one_above_the_other.1.origin.x
+fn a_wide_window_shows_the_side_bar_the_runs_and_the_open_run() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
     );
+
+    app.wait_for("text:Waits for you")?;
+
+    assert_eq!(columns(&app), [true, true, true]);
+    assert!(!app.shows("Menu"));
+    app.press("label:flow-3, Asks you a question")?;
+    app.wait_for(&format!("text:{ASKING}"))?;
+
+    assert!(app.shows("Waits for you"));
+    assert!(!app.shows("Runs"));
     Ok(())
 }
 
 #[test]
-fn the_column_of_the_runs_reaches_the_bottom_of_the_window() -> Result<(), String> {
-    let mut app = start(SceneProps {
-        runs: vec![run("flow-2", "#2", Status::Working)],
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+fn a_narrow_window_shows_one_column_at_a_time() -> Result<(), String> {
+    let mut app = start(
+        NARROW,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
-    app.wait_for("text:flow-2")?;
+    app.wait_for("text:Waits for you")?;
 
-    let (runs, _) = layouts(&app)?;
+    assert_eq!(columns(&app), [false, true, false]);
+    app.press("label:flow-3, Asks you a question")?;
+    app.wait_for(&format!("text:{ASKING}"))?;
 
-    assert_eq!(runs.bottom(), px(1080.0), "{runs:?}");
+    assert!(!app.shows("Waits for you"));
+    assert!(!app.shows("flow"));
+    app.press("text:Runs")?;
+    app.wait_for("text:Waits for you")?;
+
+    assert!(!app.shows(ASKING));
+    app.press("text:Menu")?;
+    app.wait_for("text:flow")?;
+
+    assert_eq!(columns(&app), [true, false, false]);
     Ok(())
 }
 
 #[test]
-fn on_a_narrow_screen_the_open_run_comes_just_below_the_runs() -> Result<(), String> {
-    let few = vec![
-        run("flow-2", "#2", Status::Working),
-        run("flow-3", "#3", Status::Asking),
-    ];
-    let mut app = start(SceneProps {
-        runs: few,
-        feed: Feed::Live,
-        ..SceneProps::default()
-    });
+fn each_column_reaches_the_bottom_of_the_window() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: vec![run("flow-2", "#2", Status::Working)],
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
 
-    app.set_viewport(size(px(480.0), px(900.0)))?;
     app.wait_for("text:flow-2")?;
 
-    let (runs, open) = layouts(&app)?;
-    let last = app.screen().layout("label:flow-2, write, at work")?;
-    let last = last.ok_or("no card flow-2")?.bounds;
+    for column in ["id:side", "id:runs", "id:open"] {
+        let layout = app.screen().layout(column)?;
+        let bounds = layout.ok_or_else(|| format!("no {column}"))?.bounds;
 
-    // The list ends below its last card by its own padding, 28 points, and the open run begins there.
-    assert_eq!(runs.bottom(), last.bottom() + px(28.0), "{runs:?} {last:?}");
-    assert_eq!(open.origin.y, runs.bottom(), "{runs:?} {open:?}");
+        assert_eq!(bounds.bottom(), px(960.0), "{column} {bounds:?}");
+    }
+
     Ok(())
-}
-
-/// Where the runs and the open run are.
-fn layouts(app: &Headless) -> Result<(Bounds<Points>, Bounds<Points>), String> {
-    let bounds = |selector: &str| {
-        let layout = app.screen().layout(selector)?;
-
-        layout
-            .map(|layout| layout.bounds)
-            .ok_or_else(|| format!("no {selector}"))
-    };
-
-    Ok((bounds("id:runs")?, bounds("id:open")?))
 }

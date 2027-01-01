@@ -1,5 +1,6 @@
 //! The list of the runs.
 
+use nsh_base::ColumnVisibility;
 use nsh_core::prelude::*;
 
 use crate::components::card;
@@ -7,20 +8,14 @@ use crate::runs::grouped;
 use crate::store::{self, Feed};
 use crate::theme::colour;
 
-/// The runs that `search` finds, in their groups, each a card that a press opens. The shell gives it its width.
-pub(crate) fn list(search: Signal<String>) -> View {
+/// The runs that `search` finds, in their groups, each a card that a press opens, and shows alone in `column` on a
+/// compact window. The shell places it.
+pub(crate) fn list(search: Signal<String>, column: Signal<ColumnVisibility>) -> View {
     let quiet = colour(|theme| theme.quiet);
     let groups = move || grouped(&store::runs(), &search.get());
 
     view()
-        .test_id("runs")
-        .label("Runs")
-        .px(px(16.0))
-        .pt(px(20.0))
-        .pb(px(28.0))
         .gap(px(24.0))
-        .border_r_1()
-        .border_r_color(colour(|theme| theme.line))
         .child(when(
             move || store::feed() == Feed::Live && store::runs().is_empty(),
             move || text("No run yet.").mx(px(8.0)).text_color(quiet),
@@ -40,7 +35,11 @@ pub(crate) fn list(search: Signal<String>) -> View {
                             .font_weight(FontWeight::BOLD)
                             .text_color(quiet),
                     )
-                    .child(each(cards, |run| run.name.clone(), move |run, _| card(run)))
+                    .child(each(
+                        cards,
+                        |run| run.name.clone(),
+                        move |run, _| card(run, column),
+                    ))
             },
         ))
 }

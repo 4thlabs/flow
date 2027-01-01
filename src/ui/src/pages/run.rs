@@ -1,4 +1,4 @@
-//! The open run, beside the runs. The heading that a run alone gives is here: what an open run shows beyond it comes
+//! The open run, in the last column. The heading that a run alone gives is here: what an open run shows beyond it comes
 //! below, each part in a file of its own in `run/`.
 
 mod map;
@@ -15,9 +15,6 @@ pub(crate) fn run() -> impl IntoElement {
     let quiet = colour(|theme| theme.quiet);
 
     view()
-        .test_id("open")
-        .px(px(28.0))
-        .pt(px(22.0))
         .gap(px(6.0))
         .child(dynamic(move || match store::open_run() {
             Some(run) => heading(&run).into_element(),

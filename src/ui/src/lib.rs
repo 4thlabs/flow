@@ -9,6 +9,7 @@ mod clock;
 mod components;
 mod fonts;
 mod live;
+mod look;
 mod pages;
 mod runs;
 #[cfg(test)]
