@@ -772,7 +772,7 @@ fn the_workflows_say_when_flow_did_not_list_them() -> Result<(), String> {
         SceneProps {
             feed: Feed::Live,
             listed: Some(listed()),
-            refuses_first: true,
+            refuses: vec![true],
             ..SceneProps::default()
         },
     );
@@ -1042,7 +1042,7 @@ fn a_change_of_the_runs_does_not_read_the_workflows_again() -> Result<(), String
             feed: Feed::Live,
             listed: Some(listed()),
             // The first read fails: a second one would list them.
-            refuses_first: true,
+            refuses: vec![true],
             then: vec![runs()[1..].to_vec()],
             ..SceneProps::default()
         },
@@ -1182,6 +1182,45 @@ fn a_count_typed_when_the_stream_is_lost_is_dropped() -> Result<(), String> {
 
     // A call would fail, as nothing answers the client of the scene.
     assert!(!app.shows("Dismiss"));
+    Ok(())
+}
+
+#[test]
+fn a_read_of_the_workflows_that_fails_shows_over_the_old_list() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            runs: runs(),
+            feed: Feed::Live,
+            listed: Some(listed()),
+            // The first read lists them, the second fails.
+            refuses: vec![false, true],
+            cuts: true,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Workflows]")?;
+    app.press("role:tab[Workflows]")?;
+    app.wait_for("text:One review, for a small change.")?;
+    // The stream is cut, then live again: the workflows are read again.
+    app.press("label:Change the stream")?;
+    app.press("label:Change the stream")?;
+    app.wait_until("why the workflows are not read", WAIT, |screen| {
+        screen
+            .texts()
+            .iter()
+            .any(|text| text.starts_with("The workflows could not be read: "))
+    })?;
+
+    let texts = app.screen().texts();
+    let at = |start: &str| texts.iter().position(|text| text.starts_with(start));
+
+    assert!(
+        at("The workflows could not be read: ") < at("fast"),
+        "{texts:?}"
+    );
+    assert!(at("fast").is_some(), "{texts:?}");
     Ok(())
 }
 

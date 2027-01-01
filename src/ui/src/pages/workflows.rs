@@ -36,19 +36,28 @@ pub(crate) fn workflows() -> impl IntoElement {
         .max_w(px(860.0))
         .gap(px(18.0))
         .child(look::title("Workflows"))
-        .child(dynamic(move || match (listed.get(), listed.error()) {
-            (Some(workflows), _) => view()
-                .children(workflows.into_iter().map(workflow))
-                .into_element(),
-            (None, Some(why)) => text(format!("The workflows could not be read: {why}"))
-                .text_color(colour(|theme| theme.attention))
-                .into_element(),
-            (None, None) => text(match listed.loading() {
-                true => "Reading the workflows…",
-                false => "The workflows are read once the stream is live.",
+        // nsh keeps the last list after a failure: why the last read failed shows above it.
+        .child(dynamic(move || {
+            listed.error().map(|why| {
+                text(format!("The workflows could not be read: {why}"))
+                    .text_color(colour(|theme| theme.attention))
             })
-            .text_color(quiet)
-            .into_element(),
+        }))
+        .child(dynamic(move || match listed.get() {
+            Some(workflows) => Some(
+                view()
+                    .children(workflows.into_iter().map(workflow))
+                    .into_element(),
+            ),
+            None if listed.error().is_some() => None,
+            None => Some(
+                text(match listed.loading() {
+                    true => "Reading the workflows…",
+                    false => "The workflows are read once the stream is live.",
+                })
+                .text_color(quiet)
+                .into_element(),
+            ),
         }))
 }
 

@@ -128,7 +128,8 @@ which fills the height and scrolls on its own.
   line: its name in bold, then what it is for, in `quiet`, then why flow refuses it, in full, in `attention`, when it
   does. The page reads `GET /api/workflows` through the client as it opens, once the stream is live, and again only when
   the stream comes back live: a change of a run reads nothing. Before flow answers, it says so in `quiet`, and when the
-  read fails, why, in `attention`. Starting a run of a workflow is not here yet.
+  read fails, why, in `attention`, above the list of the last read that worked, which nsh's `resource` keeps. Starting
+  a run of a workflow is not here yet.
 - **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name in bold
   and what it is in `quiet`, then what changes it. `Runs at once`, nsh's `number_input`, from 0 by 1, shows the count
   being chosen, a signal of the view, and stays while the store changes: only the button that follows comes and goes.

@@ -1,8 +1,8 @@
 //! What the tests give the UI: made-up runs and workflows, and a scene that draws the shell on them, as the stream
 //! would give them.
 
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
 use flow_api::{
     Api, ApiClient, Colour, Page, PageServices, Parallel, Run, Status, Theme, WorkflowAsk,
@@ -205,8 +205,8 @@ pub(crate) struct SceneProps {
     /// The address of the flow that the client calls when no workflows are listed: by default one where nothing
     /// answers, so that a call fails as when flow cannot be reached.
     pub(crate) address: Option<String>,
-    /// Whether the made-up flow refuses the first call that lists them.
-    pub(crate) refuses_first: bool,
+    /// Whether the made-up flow refuses each call that lists them, in order: past the last, it lists them.
+    pub(crate) refuses: Vec<bool>,
     /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the focus,
     /// as a cut does not.
     pub(crate) cuts: bool,
@@ -254,7 +254,7 @@ impl Component for Scene {
                     .build::<Api>(address.as_deref().unwrap_or("http://127.0.0.1:9"))
                     .expect("an address")
             },
-            |listed| listing(listed, props.refuses_first),
+            |listed| listing(listed, props.refuses),
         )));
 
         let content = if let Some(workflow) = props.alone {
@@ -318,12 +318,12 @@ impl Component for Scene {
     }
 }
 
-/// The made-up flow of a scene: it lists the workflows it is given, once it has refused to while `refusing` holds, and
+/// The made-up flow of a scene: it lists the workflows it is given, unless `refuses` says it refuses the call, and
 /// shows none of them.
 #[derive(Debug, Clone)]
 struct Listed {
     workflows: Vec<WorkflowSummary>,
-    refusing: Arc<AtomicBool>,
+    refuses: Arc<Mutex<VecDeque<bool>>>,
 }
 
 /// The routes of `Workflows` take the token with no need of it: any token is the user's.
@@ -337,7 +337,13 @@ impl Authenticate<Bearer> for Listed {
 
 impl WorkflowsServer for Listed {
     async fn list(&self, _: Option<&()>) -> quoll::Result<Response<Vec<WorkflowSummary>>> {
-        if self.refusing.swap(false, Ordering::SeqCst) {
+        let refused = self
+            .refuses
+            .lock()
+            .expect("no call panics with the answers")
+            .pop_front();
+
+        if refused == Some(true) {
             return Err(Error::internal("the workflows cannot be read yet"));
         }
 
@@ -353,14 +359,14 @@ impl WorkflowsServer for Listed {
     }
 }
 
-/// The client of a made-up flow that lists `workflows`, after it refuses the first call when it `refuses_first`, by the
-/// routes of `Page`, served in the process with no port: the client keeps it.
-fn listing(workflows: Vec<WorkflowSummary>, refuses_first: bool) -> ApiClient {
+/// The client of a made-up flow that lists `workflows`, unless `refuses` says it refuses the call, by the routes of
+/// `Page`, served in the process with no port: the client keeps it.
+fn listing(workflows: Vec<WorkflowSummary>, refuses: Vec<bool>) -> ApiClient {
     let served = server::builder()
         .in_process(Page::router(PageServices {
             workflows: Listed {
                 workflows,
-                refusing: Arc::new(AtomicBool::new(refuses_first)),
+                refuses: Arc::new(Mutex::new(refuses.into())),
             },
         }))
         .expect("a runtime for the made-up flow");
