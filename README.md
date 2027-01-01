@@ -55,7 +55,8 @@ You need Orca and Claude Code. For each repository:
 
 To update it, stop it with Ctrl-C, get it again in the same place, and start it: its settings and its runs stay, and it
 finds its runs again. One flow at a time has a folder of runs: a second one on the same runs stops, and says that
-another flow has them. A run reads its whole workflow when you put it in the queue, and again each time flow starts. flow
+another flow has them. A run reads its whole workflow when you put it in the queue, and again each time flow starts. A
+ticket, a run not started yet, reads it when you write it and when you let it start too. flow
 does not start when a run that is not over no longer fits its workflow, such as one whose state is gone.
 
 flow names the conversation of each agent in its settings, and takes a report only from the conversation that has the
@@ -116,6 +117,9 @@ Open a Claude Code session in Orca, and talk to it:
 - "Where are the runs?"
 - "Run 4 at once."
 - "Send flow-12 back to `Review`: the fix missed the point."
+- "Put the issues 12, 13 and 14 on the board, 14 after 12."
+- "Let 13 start, before the others."
+- "flow-12 is merged."
 
 It calls these tools:
 
@@ -125,13 +129,17 @@ It calls these tools:
 | `workflows_list` | says what each workflow is for |
 | `workflows_show` | gives a workflow, with its states and their guards, its tasks with what each may ask, and its agents |
 | `runs_start` | puts a run in the queue, with its workflow, its subject, its brief, and its title if you give one |
-| `runs_list` | gives every run, and where it is |
+| `runs_list` | gives every run, and where it is, but the tickets that are not in the queue |
 | `runs_show` | gives one run, with its last report and its questions |
 | `runs_journal` | gives the journal of a run, a cleaned one too, in parts: its index, or with `to` or `points` whole entries, every report and message, and each conversation lost, in order, each with its time. With `points`, a list of kinds such as `["question", "finding"]`, only the points of these kinds. `next` says where the rest begins. An agent reads it too, in the same parts, with `task_journal`: its own run, or another one that it names with `run` |
 | `runs_say` | gives your words to the agent of a run: an answer, or a message while it works. A paused run goes on when its agent is still there, or keeps its conversation, which a new process takes on with your words |
 | `runs_restart` | starts the task of a paused run again: an agent that keeps its conversation goes on with it. With a state, has a run go on there, and gives your words to its agent: one at work has its agent stopped first, and one that ended goes back to the queue, at the place it had. What was done before it stays |
 | `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
-| `runs_clean` | is the end of a run that ended or was stopped, once you are done with it: flow removes the worktree that it made, unless it holds changes in no commit, and the run leaves every list. Its journal is kept in `cleaned/`, in the folder of the runs |
+| `runs_clean` | is the end of a run that ended or was stopped, once you are done with it: flow removes the worktree that it made, unless it holds changes in no commit, and the run leaves every list. Its journal is kept in `cleaned/`, in the folder of the runs. It also takes a ticket away |
+| `runs_tickets` | gives the tickets, the runs that are not started, in the order in which they start, with what each one waits for |
+| `runs_add_ticket` | writes a ticket, with what `runs_start` takes and the runs that it comes after. It is to sort: flow does not start it |
+| `runs_change_ticket` | changes a ticket: its run, the runs that it comes after, its place, and whether it is to sort. This is how you let it start |
+| `runs_merged` | says that the work of a run is merged, before or after its clean: the tickets that waited for it alone go in the queue |
 | `runs_parallel`, `runs_set_parallel` | give and change how many runs work at once |
 
 A run is a piece of work that goes through a workflow, in one repository, in a worktree that flow makes, and removes once
@@ -155,6 +163,11 @@ It is:
 | `paused` | its agent stopped, or something failed. It keeps its place, and waits for you to write to its agent, restart it or stop it |
 | `ended` | it went through its workflow, and waits for you, with no agent and no place, until you clean it. `runs_restart` with a state takes it again, in its worktree: its pull request goes on |
 | `stopped` | you stopped it |
+
+A **ticket** is a run that you write down before it starts. flow starts none until you say so, and you can change it until
+then: what it does, its order, and the runs that it comes after. A ticket that comes after another run starts once you
+say that the work of that run is merged: its end, a stop or a clean is not enough. If you send a merged run back to
+work, what comes after it and has not started waits again.
 
 When flow stops, the agents go on, and it finds its runs again at its next start. An agent that ended its task meanwhile
 could not report it: flow then asks it for its report. When the machine restarts, the agents stop too: start flow, join it,

@@ -20,6 +20,17 @@ pub struct Ticket {
     pub waits_for: Vec<String>,
 }
 
+/// A ticket to write. It is to sort.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct NewTicket {
+    /// The run to start, once the user lets it.
+    pub run: NewRun,
+    /// The names of the runs, started or not, whose work must be merged before it starts. Left out, there is none.
+    #[serde(default)]
+    pub after: Vec<String>,
+}
+
 /// What to change of a ticket. What is left out stays as it is.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

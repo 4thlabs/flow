@@ -67,7 +67,8 @@ pub struct Run {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Change {
     /// The run `name` changed: a report, its state, its status, words of the user, a run put in the queue, one
-    /// that ended, or one that was cleaned. The client reads it again: when it is not found, it has left the list.
+    /// that ended, or one that was cleaned. Or a ticket, a run not started yet, was written, changed, or no longer waits
+    /// for the same runs. The client reads it again, with the tickets: when it is not found, it has left the list.
     Run {
         /// Its name.
         name: String,
