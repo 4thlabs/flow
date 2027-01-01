@@ -563,7 +563,18 @@ origins   = []           # the pages of other origins that may call the routes o
 [ui]                     # a second address, for the UI alone: left out, flow opens none
 listen = "0.0.0.0:4171"
 hosts  = ["flow.example.com"]
+
+[runner]                 # the runner of the agents of new runs: left out, Orca
+kind      = "process"    # "orca", in a terminal of Orca, or "process", a process of flow with no terminal
+worktrees = "worktrees"  # where the process runner makes the worktrees: needed with "process"
+
+[runner.repos]           # each repository of the process runner, by its name on the forge, at its path
+"4thlabs/flow" = "../flow"
 ```
+
+A run keeps the runner that started it, whatever `kind` says after: `kind` chooses the runner of new runs only. The
+process runner keeps its files in `process/`, in the folder of the runs, and stops at each start of flow what an
+earlier flow left of its agents, whatever `kind` is.
 
 Each tool is a route of the contract, in `src/api/src/api.rs`. There are two paths:
 
@@ -748,7 +759,8 @@ a browser, and needs no route.
   restart, it has it until it asks or ends.
 - **`runs_set_parallel` changes the number while flow runs.** It is kept in `parallel`, in the folder of the runs, until
   the maintainer wants the one of the settings again. A smaller one stops no run, and 0 keeps the queue from going on.
-- **flow makes the worktree of a run**, through Orca, on a branch with the name of the run, such as `flow-12`. The
+- **flow makes the worktree of a run**, through the runner of the run: Orca, or git for the process runner, in its
+  `worktrees`, from the repository that its `repos` names. It is on a branch with the name of the run, such as `flow-12`. The
   maintainer can give one of theirs to `runs_start` instead: flow never removes it. Two runs never work in one worktree.
 - **It starts from the last state of main**: flow fetches first, as Orca 1.4.310 starts from what the repository knew.
 - **It is removed when the maintainer cleans the run**, with `runs_clean`, without force. Until then, a run that ended

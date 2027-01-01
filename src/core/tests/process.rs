@@ -47,7 +47,7 @@ impl Place {
         let process = Process::with(
             self.path("process"),
             urls,
-            self.path("worktrees"),
+            Some(self.path("worktrees")),
             repos,
             options,
         );
@@ -399,6 +399,18 @@ async fn a_close_stops_every_agent() {
     }
 
     assert!(!is_alive(child.trim().parse().expect("a pid")));
+
+    // It starts no other agent, and the next flow has its folder.
+    let error = place
+        .start(&process, "3-write", "", "Write.")
+        .await
+        .expect_err("it is closed");
+
+    assert!(matches!(&error, RunnerError::Start(_)), "{error}");
+
+    let next = place.process().await;
+
+    drop((process, next));
 }
 
 #[tokio::test]
@@ -486,7 +498,7 @@ async fn two_flows_never_share_the_folder() {
     let again = Process::with(
         place.path("process"),
         urls,
-        place.path("worktrees"),
+        Some(place.path("worktrees")),
         BTreeMap::new(),
         Options::default(),
     );

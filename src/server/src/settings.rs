@@ -1,5 +1,6 @@
 //! The settings of flow, from its file.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use std::net::SocketAddr;
@@ -48,6 +49,47 @@ pub struct Settings {
     /// The theme of the file `theme`, or flow's when it is left out.
     #[serde(skip)]
     pub theme: Theme,
+    /// The runner of the agents of new runs, and what the process runner needs. Left out, Orca runs them.
+    #[serde(default)]
+    pub runner: RunnerSettings,
+}
+
+/// The table `[runner]`: which runner starts the agents of a new run, and where the process runner makes its
+/// worktrees. A run goes on with the runner that started it, whatever this says since.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerSettings {
+    /// The runner of new runs.
+    #[serde(default)]
+    pub kind: RunnerKind,
+    /// The folder where the process runner makes the worktrees. Needed with `kind = "process"`.
+    #[serde(default)]
+    pub worktrees: Option<PathBuf>,
+    /// Each repository of the process runner, by its name on the forge, such as `4thlabs/flow`, at its path on this
+    /// machine.
+    #[serde(default)]
+    pub repos: BTreeMap<String, PathBuf>,
+}
+
+/// A runner of the agents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RunnerKind {
+    /// Orca, which runs each agent in a terminal of its own.
+    #[default]
+    Orca,
+    /// flow itself, which runs each agent as a process of its own, with no terminal.
+    Process,
+}
+
+impl RunnerKind {
+    /// Its name, which each run keeps in its file: it never changes.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Orca => "orca",
+            Self::Process => "process",
+        }
+    }
 }
 
 /// Why the settings cannot be used, with their file.
@@ -114,6 +156,8 @@ impl Settings {
         if settings.orca.components().count() > 1 {
             settings.orca = folder.join(settings.orca);
         }
+
+        problems.extend(settings.runner.check(folder));
 
         if problems.is_empty() {
             return Ok(settings);
@@ -216,6 +260,38 @@ impl UiSettings {
     }
 }
 
+impl RunnerSettings {
+    /// The problems of the table, whose paths start from `folder`, which they are made to.
+    fn check(&mut self, folder: &Path) -> Vec<String> {
+        let mut problems = Vec::new();
+
+        self.worktrees = self
+            .worktrees
+            .take()
+            .map(|worktrees| folder.join(worktrees));
+
+        if self.kind == RunnerKind::Process && self.worktrees.is_none() {
+            problems.push(
+                "`runner.worktrees` is needed with `kind = \"process\"`: the folder where it makes the worktrees".to_owned(),
+            );
+        }
+
+        for (repo, path) in &mut self.repos {
+            *path = folder.join(&*path);
+
+            // Only the folder of git: a call of git could be long, and would take the start of flow with it.
+            if !path.join(".git").exists() {
+                problems.push(format!(
+                    "`runner.repos.\"{repo}\"`: {} is no repository of git",
+                    path.display()
+                ));
+            }
+        }
+
+        problems
+    }
+}
+
 impl SettingsError {
     pub(crate) fn new(why: &str) -> Self {
         Self(why.to_owned())
@@ -229,3 +305,85 @@ impl fmt::Display for SettingsError {
 }
 
 impl Error for SettingsError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SETTINGS: &str = "
+listen    = '127.0.0.1:0'
+workflows = 'workflows'
+runs      = 'runs'
+parallel  = 1
+language  = 'French'
+orca      = 'orca'
+";
+
+    /// The settings of `text` after [`SETTINGS`], in a file of the folder `folder`.
+    fn read(folder: &Path, text: &str) -> Result<Settings, SettingsError> {
+        let file = folder.join("flow.toml");
+
+        std::fs::write(&file, format!("{SETTINGS}{text}")).expect("it writes");
+        Settings::read(&file)
+    }
+
+    #[test]
+    fn with_no_table_the_runner_is_orca() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let settings = read(folder.path(), "").expect("they are right");
+
+        assert_eq!(settings.runner, RunnerSettings::default());
+        assert_eq!(settings.runner.kind, RunnerKind::Orca);
+        assert_eq!(RunnerKind::Orca.name(), "orca");
+
+        let settings = read(folder.path(), "[runner]\nkind = 'orca'\n").expect("they are right");
+
+        assert_eq!(settings.runner.kind, RunnerKind::Orca);
+    }
+
+    #[test]
+    fn the_process_runner_reads_its_paths_from_the_file() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let repo = folder.path().join("repos/flow");
+
+        std::fs::create_dir_all(repo.join(".git")).expect("a folder");
+
+        let text = "[runner]\nkind = 'process'\nworktrees = 'worktrees'\n\n[runner.repos]\n'4thlabs/flow' = 'repos/flow'\n";
+        let settings = read(folder.path(), text).expect("they are right");
+
+        assert_eq!(settings.runner.kind, RunnerKind::Process);
+        assert_eq!(settings.runner.kind.name(), "process");
+        assert_eq!(
+            settings.runner.worktrees,
+            Some(folder.path().join("worktrees"))
+        );
+        assert_eq!(
+            settings.runner.repos,
+            BTreeMap::from([("4thlabs/flow".to_owned(), repo)])
+        );
+    }
+
+    #[test]
+    fn a_wrong_runner_says_each_problem_with_its_place() {
+        let folder = tempfile::tempdir().expect("a folder");
+        let text = "[runner]\nkind = 'process'\n\n[runner.repos]\n'4thlabs/flow' = 'nowhere'\n";
+        let error = read(folder.path(), text)
+            .expect_err("it is wrong")
+            .to_string();
+        let file = folder.path().join("flow.toml");
+        let file = file.display();
+
+        assert!(
+            error.contains(&format!("{file}: `runner.worktrees` is needed")),
+            "{error}"
+        );
+        assert!(
+            error.contains(&format!("{file}: `runner.repos.\"4thlabs/flow\"`:")),
+            "{error}"
+        );
+
+        for wrong in ["[runner]\nkind = 'terminal'\n", "[runner]\nwhere = 'x'\n"] {
+            read(folder.path(), wrong).expect_err(wrong);
+        }
+    }
+}

@@ -40,6 +40,20 @@ You need Orca and Claude Code. For each repository:
    theme     = "theme.toml" # the colours of the UI, as docs/ui.md says: leave it out for flow's
    ```
 
+   The table `[runner]` chooses who runs the agents of new runs. Left out, Orca does, each agent in a terminal of its
+   own. With `kind = "process"`, each agent is a process of flow, with no terminal, which ends when flow stops and goes
+   on at its next start. It has no terminal to look at: you write to it with `runs_say`, and its reports are in the
+   journal of its run:
+
+   ```toml
+   [runner]
+   kind      = "process"
+   worktrees = "worktrees"     # where flow makes the worktrees of the runs
+   [runner.repos]
+   "4thlabs/flow" = "../flow"  # each repository, by its name on the forge, at its path on this machine
+   ```
+
+   A run goes on with the runner that started it, whatever the settings say after.
 3. Make the token of flow: `flow/flow token` prints it, with the line `token_hash = "…"` to put at the root of the
    settings, which keep only its hash.
 4. Start it: `flow/flow serve flow/flow.toml`.

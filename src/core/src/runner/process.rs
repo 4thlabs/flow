@@ -56,15 +56,15 @@ struct Inner {
     folder: PathBuf,
     tools: String,
     turns: String,
-    /// The folder where it makes the worktrees.
-    worktrees: PathBuf,
+    /// The folder where it makes the worktrees, when it makes them.
+    worktrees: Option<PathBuf>,
     /// Each repository, by its name on the forge, at its path.
     repos: BTreeMap<String, PathBuf>,
     options: Options,
     /// The agents that this flow started, until they are stopped.
     agents: Mutex<BTreeMap<Key, Arc<Live>>>,
-    /// The lock of its folder, which keeps any other flow out of it.
-    _lock: std::fs::File,
+    /// The lock of its folder, which keeps any other flow out of it, until [`Process::close`] gives it up.
+    lock: Mutex<Option<std::fs::File>>,
 }
 
 /// What [`Process`] can be told, beside its folders.
@@ -159,7 +159,8 @@ impl Process {
     /// The runner whose folder is `folder`, which is created when it is not there. The agents get their tools of flow at
     /// the URL `tools`, and tell the end of their turns at the URL `turns`, followed by `/` and the name of the
     /// conversation. It makes the worktrees in `worktrees`, from the repositories of `repos`, each by its name on the
-    /// forge, such as `4thlabs/flow`, at its path.
+    /// forge, such as `4thlabs/flow`, at its path. With no `worktrees`, or a repository that `repos` does not have, it
+    /// makes none: it still stops what an earlier flow left, and runs the agents of a worktree that is given.
     ///
     /// It first stops each agent that an earlier flow left, as its folder tells: once this is done, no agent of an earlier
     /// flow runs.
@@ -172,7 +173,7 @@ impl Process {
         folder: PathBuf,
         tools: impl Into<String>,
         turns: impl Into<String>,
-        worktrees: PathBuf,
+        worktrees: Option<PathBuf>,
         repos: BTreeMap<String, PathBuf>,
     ) -> Result<Self, RunnerError> {
         let urls = (tools.into(), turns.into());
@@ -188,7 +189,7 @@ impl Process {
     pub async fn with(
         folder: PathBuf,
         urls: (String, String),
-        worktrees: PathBuf,
+        worktrees: Option<PathBuf>,
         repos: BTreeMap<String, PathBuf>,
         options: Options,
     ) -> Result<Self, RunnerError> {
@@ -227,12 +228,22 @@ impl Process {
             repos,
             options,
             agents: Mutex::default(),
-            _lock: lock,
+            lock: Mutex::new(Some(lock)),
         })))
     }
 
-    /// Stops every agent that runs, and returns once each one has ended, or could not be stopped.
+    /// Stops every agent that runs, and returns once each one has ended, or could not be stopped. It then gives its
+    /// folder up, for the next flow, and starts no other agent: the file of one that could not be stopped stays, and the
+    /// next flow stops it.
     pub async fn close(&self) {
+        // First: no agent starts while the others stop.
+        let lock = self
+            .0
+            .lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+
         let running: Vec<Spawned> = self
             .agents()
             .values()
@@ -258,6 +269,8 @@ impl Process {
                 Err(error) => tracing::error!("a stop of an agent failed: {error}"),
             }
         }
+
+        drop(lock);
     }
 
     fn agents(&self) -> MutexGuard<'_, BTreeMap<Key, Arc<Live>>> {
@@ -322,7 +335,9 @@ impl Runner for Process {
                 "flow knows no repository {repo} on this machine"
             )));
         };
-        let worktrees = &self.0.worktrees;
+        let Some(worktrees) = &self.0.worktrees else {
+            return Err(refused("flow has no folder for the worktrees".to_owned()));
+        };
 
         tokio::fs::create_dir_all(worktrees)
             .await
@@ -343,6 +358,19 @@ impl Runner for Process {
     }
 
     async fn start(&self, start: Start<'_>) -> Result<Spawned, RunnerError> {
+        let is_closed = self
+            .0
+            .lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none();
+
+        if is_closed {
+            return Err(RunnerError::Start(
+                "flow stops: it starts no agent".to_owned(),
+            ));
+        }
+
         let prompt = read_files(&start).await?;
         let dialect = dialect::of(start.agent.cli);
         let (program, args) = dialect.command(&start, &self.0.tools, &self.0.turns)?;

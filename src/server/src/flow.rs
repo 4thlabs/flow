@@ -11,13 +11,13 @@ use axum::Router;
 use flow_api::{Api, ApiClient};
 use flow_core::Runs;
 use flow_core::channel::OrcaMail;
-use flow_core::runner::Orca;
+use flow_core::runner::{Orca, Pair, Process, Side};
 use quoll::client;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
-use crate::{App, Settings};
+use crate::{App, RunnerKind, Runners, Settings};
 
 /// The file of the folder of the runs that the flow which has them holds locked.
 const LOCK: &str = "flow.lock";
@@ -27,7 +27,9 @@ const LOCK: &str = "flow.lock";
 pub struct Flow {
     /// What the routes are served on, which the window of the process is given too.
     app: App,
-    runs: Arc<Runs<Orca>>,
+    runs: Arc<Runs<Runners>>,
+    /// The process runner, whose agents end with flow.
+    process: Process,
     url: String,
     listener: TcpListener,
     router: Router,
@@ -40,12 +42,15 @@ pub struct Flow {
 
 impl Flow {
     /// Takes the runs of `settings`, alone: first the lock of their folder, which is created when it is not there, then
-    /// the addresses, so that a second flow on the same runs says so, rather than that it cannot listen. Then it opens
-    /// the runs, and each one goes on alone: the queue starts them, and their news go to the user.
+    /// the addresses, so that a second flow on the same runs says so, rather than that it cannot listen. Then the process
+    /// runner stops what an earlier flow left of its agents, whatever the runner of new runs is: no agent runs twice.
+    /// Then it opens the runs, each with the runner that started it, and each one goes on alone: the queue starts them,
+    /// and their news go to the user.
     ///
     /// # Errors
     ///
-    /// When another flow has the runs, an address cannot be listened on, or the runs cannot be opened.
+    /// When another flow has the runs, an address cannot be listened on, what an earlier flow left cannot be stopped, or
+    /// the runs cannot be opened.
     pub async fn open(settings: Settings) -> anyhow::Result<Self> {
         let folder = settings.runs.clone();
         let lock = tokio::task::spawn_blocking(move || lock(&folder)).await??;
@@ -57,14 +62,33 @@ impl Flow {
             None => None,
         };
         let mail = OrcaMail::new(&settings.orca, settings.runs.join("maintainer"));
-        let orca = Orca::new(
-            settings.orca,
+        let (tools, turns) = (
             format!("{url}{}", crate::AGENTS),
             format!("{url}{}", crate::TURNS),
         );
+        let orca = Orca::new(settings.orca, tools.clone(), turns.clone());
+        let process = settings.runs.join(RunnerKind::Process.name());
+        let process = Process::new(
+            process,
+            tools,
+            turns,
+            settings.runner.worktrees,
+            settings.runner.repos,
+        )
+        .await
+        .context("the process runner cannot start")?;
+        let new = match settings.runner.kind {
+            RunnerKind::Orca => Side::First,
+            RunnerKind::Process => Side::Second,
+        };
+        let runner = Pair::new(
+            (RunnerKind::Orca.name().to_owned(), orca),
+            (RunnerKind::Process.name().to_owned(), process.clone()),
+            new,
+        );
         let (tell, news) = mpsc::unbounded_channel();
         let (runs, failures) = Runs::open(
-            orca,
+            runner,
             &settings.workflows,
             &settings.runs,
             tell,
@@ -94,6 +118,7 @@ impl Flow {
         Ok(Self {
             app,
             runs,
+            process,
             url,
             listener,
             router,
@@ -124,7 +149,8 @@ impl Flow {
     }
 
     /// Serves the runs until flow is told to stop, then closes them, and only then lets another flow have them. The
-    /// agents go on without it, and it finds them again at its next start. Ctrl-C and `SIGTERM` stop it, and so does
+    /// agents of Orca go on without it, and it finds them again at its next start. Those of the process runner end
+    /// with it, and it takes each one on again at its next start, with a message that says that its turn was cut. Ctrl-C and `SIGTERM` stop it, and so does
     /// `stop` when it is given, once it is `true` or its sender is dropped, as when the window of the process closes.
     ///
     /// # Errors
@@ -134,6 +160,7 @@ impl Flow {
         let Self {
             app: _,
             runs,
+            process,
             url,
             listener,
             router,
@@ -183,8 +210,10 @@ impl Flow {
         tracing::info!("the tools of flow are at {url}{}", crate::MAINTAINER);
         let served = tokio::try_join!(server().serve_on(listener, router), ui);
 
-        // Closed even when an address failed, and only then given to another flow.
+        // Closed even when an address failed, and only then given to another flow. No run goes on once its agents are
+        // stopped.
         runs.close().await;
+        process.close().await;
         drop(lock);
         served?;
         Ok(())

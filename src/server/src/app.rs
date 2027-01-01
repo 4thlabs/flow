@@ -13,7 +13,7 @@ use flow_api::{
 };
 use flow_core::channel::OrcaMail;
 use flow_core::journal;
-use flow_core::runner::Orca;
+use flow_core::runner::{Orca, Pair, Process};
 use flow_core::{Channel, Held, News, Runs};
 use http::header::{HOST, ORIGIN};
 use http::request::Parts;
@@ -36,11 +36,14 @@ pub(crate) const TURNS: &str = "/hooks/turns";
 /// The path where the maintainer finds theirs.
 pub(crate) const MAINTAINER: &str = "/mcp";
 
+/// The runners of the agents: Orca, first, as it has the runs kept before flow had two, and the process runner.
+pub type Runners = Pair<Orca, Process>;
+
 /// What the handlers share.
 #[derive(Debug, Clone)]
 pub struct App {
-    /// The runs, whose agents are in Orca.
-    pub runs: Arc<Runs<Orca>>,
+    /// The runs, each with the runner that started it.
+    pub runs: Arc<Runs<Runners>>,
     /// The session of the maintainer.
     pub mail: OrcaMail,
     /// The language of the maintainer.
@@ -53,7 +56,7 @@ pub struct App {
 
 impl App {
     /// The run `name`, for the caller alone until it drops it.
-    pub(crate) async fn run(&self, name: &str) -> quoll::Result<Held<Orca>> {
+    pub(crate) async fn run(&self, name: &str) -> quoll::Result<Held<Runners>> {
         let run = self.runs.run(name).await;
 
         run.ok_or_else(|| no_run(name))
