@@ -71,7 +71,15 @@ impl SourceControl for Git {
         // Where git runs once the worktree is gone.
         let repository = ask(worktree, &args, SourceError::Refused).await?;
         let repository = Path::new(repository.trim_end_matches('\n'));
-        let args = ["worktree", "remove", text(worktree)?];
+        // With the setting `status.showUntrackedFiles` at `no`, git would remove a new file with the worktree, and say
+        // nothing.
+        let args = [
+            "-c",
+            "status.showUntrackedFiles=normal",
+            "worktree",
+            "remove",
+            text(worktree)?,
+        ];
 
         ask(repository, &args, SourceError::Refused).await?;
 
@@ -341,7 +349,7 @@ fn message(ran: &Ran) -> String {
 }
 
 /// `text` with no user and no password in its URLs: git repeats the URL of a remote, and the user may be a token.
-fn without_passwords(text: &str) -> String {
+pub(super) fn without_passwords(text: &str) -> String {
     let mut parts = text.split("://");
     let mut kept = parts.next().unwrap_or_default().to_owned();
 

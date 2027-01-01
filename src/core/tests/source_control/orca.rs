@@ -84,15 +84,15 @@ async fn a_worktree_is_made_from_the_last_main() {
         );
     }
 
-    // What Orca says is told.
+    // What Orca says is told, but for the password of a URL.
     fs::write(
         place.path("worktree-create.json"),
-        r#"{"error": {"code": "runtime_error", "message": "no room"}}"#,
+        r#"{"error": {"code": "runtime_error", "message": "no https://x:secret@example.com/o/r"}}"#,
     )
     .expect("it writes");
 
     let made = orca.make_worktree("4thlabs/flow", "flow-12").await;
-    let why = "the runner refused: runtime_error: no room".to_owned();
+    let why = "the runner refused: runtime_error: no https://example.com/o/r".to_owned();
 
     assert_eq!(made, Err(SourceError::Refused(why)));
 }

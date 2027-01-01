@@ -534,8 +534,19 @@ async fn a_name_that_is_taken_is_refused_as_git_says() {
 
 #[tokio::test]
 async fn a_worktree_with_changes_in_no_commit_stays() {
-    for file in ["shared.txt", "new.txt"] {
+    // Whatever the user set for their own `git status`.
+    for (file, untracked) in [
+        ("shared.txt", "normal"),
+        ("new.txt", "normal"),
+        ("new.txt", "no"),
+    ] {
         let place = Place::new();
+
+        git(
+            &place.path("repo"),
+            &["config", "status.showUntrackedFiles", untracked],
+        );
+
         let made = place.made().await;
 
         fs::write(made.join(file), "changed").expect("it writes");

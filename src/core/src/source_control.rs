@@ -30,8 +30,8 @@ pub trait SourceControl: Clone + Send + Sync + 'static {
         name: &str,
     ) -> impl Future<Output = Result<PathBuf, SourceError>> + Send;
 
-    /// Removes a worktree that [`SourceControl::make_worktree`] made, and its branch when it is merged. No work is lost: a
-    /// branch that is not merged stays, and so does a worktree with changes that are in no commit.
+    /// Removes a worktree that [`SourceControl::make_worktree`] made, and its branch when it is merged. A branch that is
+    /// not merged stays, and so does a worktree with changes that are in no commit. Commits on no branch are not kept.
     ///
     /// # Errors
     ///

@@ -6,7 +6,7 @@ use std::time::Duration;
 use flow_api::Changes;
 use serde_json::Value;
 
-use super::git::fetch;
+use super::git::{fetch, without_passwords};
 use super::{Git, SourceControl, SourceError, UpToDate};
 use crate::changes::ChangesError;
 use crate::orca::{Program, flag, in_worktree, is_worktree_gone, text, value};
@@ -90,7 +90,8 @@ impl SourceControl for OrcaWorktrees {
 
 impl From<RunnerError> for SourceError {
     fn from(error: RunnerError) -> Self {
-        let why = error.to_string();
+        // Orca may repeat what git said.
+        let why = without_passwords(&error.to_string());
 
         match error {
             RunnerError::Refused { .. } => Self::Refused(why),
