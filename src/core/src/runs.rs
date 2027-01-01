@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
 use flow_api::{
-    Change, Changes, Conversation, ConversationPart, Entry, Parallel, RunDetail, WorkflowDetail,
-    WorkflowSummary,
+    Change, Changes, Conversation, ConversationPart, Entry, Parallel, Place, RunDetail, Ticket,
+    WorkflowDetail, WorkflowSummary,
 };
 use serde::Deserialize;
 use tokio::sync::mpsc::UnboundedSender;
@@ -21,10 +21,11 @@ use crate::conversation::{Following, Reading, Voices};
 use crate::journal::{self, Journal};
 use crate::news::News;
 use crate::run::{
-    JOURNAL, KEPT, Opening, Run, RunError, Status, Talks, absolute, blocking, clean_unread,
+    JOURNAL, KEPT, Opening, Run, RunError, Shown, Status, Talks, absolute, blocking, clean_unread,
     in_file, lock, new_folder_but, replace, was_over,
 };
 use crate::runner::Runner;
+use crate::tickets::{TicketEdit, Tickets};
 use crate::turns::{Turn, Turns};
 use crate::workflow;
 
@@ -35,7 +36,8 @@ pub struct Runs<R: Runner> {
     workflows: PathBuf,
     folder: PathBuf,
     runs: Mutex<BTreeMap<String, Shared<R>>>,
-    /// One run is put in the queue at a time, so that two never have one worktree.
+    /// One run is put in the queue at a time, so that two never have one worktree. Who writes the `tickets` holds it
+    /// too, so that they are written one at a time.
     queuing: AsyncMutex<()>,
     /// One run leaves the queue at a time, so that two never take one place.
     launching: AsyncMutex<()>,
@@ -49,6 +51,9 @@ pub struct Runs<R: Runner> {
     apart: Mutex<BTreeMap<String, Apart>>,
     /// The runs that were over and that flow could not read: the maintainer can still clean them.
     unread: Mutex<BTreeSet<String>>,
+    /// The tickets, as their file has them, for short reads. Only [`Runs::keep_tickets`] changes them, and its caller
+    /// holds `queuing`.
+    tickets: Mutex<Tickets>,
     /// Where each change is told, once it is written: a run tells its own.
     changes: broadcast::Sender<Change>,
 }
@@ -57,6 +62,9 @@ type Shared<R> = Arc<AsyncMutex<Run<R>>>;
 
 /// A run that one caller has alone, until it drops it.
 pub type Held<R> = OwnedMutexGuard<Run<R>>;
+
+/// The hold of `queuing`, which who writes the tickets shows.
+type Queuing<'a> = tokio::sync::MutexGuard<'a, ()>;
 
 /// What a run shares out of its lock, for a caller that must not wait for who has the run: a run that sends a prompt
 /// holds it while it waits for the turn of the agent to end, up to a while. An agent that read its journal during its
@@ -68,7 +76,7 @@ struct Apart {
     /// Its journal, which its agents read during their turn.
     journal: Arc<Mutex<Journal>>,
     /// Its view, which the run keeps as it is.
-    view: Arc<Mutex<RunDetail>>,
+    view: Arc<Mutex<Shown>>,
     /// Its conversations, which the run keeps as they are: a read of one must not wait for the turn of an agent, nor
     /// keep a start from going on.
     talks: Arc<Mutex<Talks>>,
@@ -77,10 +85,7 @@ struct Apart {
 }
 
 impl Apart {
-    fn of<R: Runner>(
-        run: &Run<R>,
-        (view, talks): (Arc<Mutex<RunDetail>>, Arc<Mutex<Talks>>),
-    ) -> Self {
+    fn of<R: Runner>(run: &Run<R>, (view, talks): (Arc<Mutex<Shown>>, Arc<Mutex<Talks>>)) -> Self {
         Self {
             turns: run.turns(),
             journal: run.shared_journal(),
@@ -111,6 +116,9 @@ impl Places {
 /// The file of [`Places::wanted`], in the folder of the runs.
 const WANTED: &str = "parallel";
 
+/// The file of the [`Tickets`], in the folder of the runs.
+const TICKETS: &str = "tickets.json";
+
 /// The folder of the runs that the maintainer cleaned, in the folder of the runs. It holds no run of flow.
 const CLEANED: &str = "cleaned";
 
@@ -131,7 +139,7 @@ impl<R: Runner> Runs<R> {
     /// # Errors
     ///
     /// When `folder` cannot be created or read, or a run that is not over cannot be opened: its agent may still be at
-    /// work, and flow would not know it.
+    /// work, and flow would not know it. Or when the file of the tickets is wrong: one to sort would start.
     pub async fn open(
         runner: R,
         workflows: &Path,
@@ -162,6 +170,11 @@ impl<R: Runner> Runs<R> {
             default: parallel,
             wanted: wanted(&folder.join(WANTED)).await?,
         };
+        let mut tickets = Tickets::load(&folder.join(TICKETS)).await?;
+
+        // flow stopped before it made the run of a ticket, or after it cleaned it.
+        tickets.forget_gone(|name| opened.iter().any(|(opened, _)| opened == name));
+
         let runs = Self {
             runner,
             workflows,
@@ -175,6 +188,7 @@ impl<R: Runner> Runs<R> {
             news,
             apart: Mutex::default(),
             unread: Mutex::new(left_out.iter().map(|(name, _)| name.clone()).collect()),
+            tickets: Mutex::new(tickets),
             changes: broadcast::channel(CHANGES).0,
         };
 
@@ -200,9 +214,160 @@ impl<R: Runner> Runs<R> {
     /// # Errors
     ///
     /// When another run works in the same worktree, or the run cannot be made.
-    pub async fn queue(&self, mut opening: Opening) -> Result<(String, Held<R>), RunError> {
-        let _queuing = self.queuing.lock().await;
+    pub async fn queue(&self, opening: Opening) -> Result<(String, Held<R>), RunError> {
+        let queuing = self.queuing.lock().await;
 
+        self.make(&queuing, opening, None).await
+    }
+
+    /// Adds a ticket, to sort: a run that flow keeps, and does not start before the user allows it and the work of each
+    /// run that `after` names is merged. Gives it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Runs::queue`], or when a name of `after` is no run that flow knows, cleaned or not.
+    pub async fn add_ticket(
+        &self,
+        opening: Opening,
+        after: Vec<String>,
+    ) -> Result<Ticket, RunError> {
+        let queuing = self.queuing.lock().await;
+
+        self.refuse_unknown(&after).await?;
+
+        let (name, _held) = self.make(&queuing, opening, Some(&after)).await?;
+
+        Ok(self.ticket(&name))
+    }
+
+    /// Changes the ticket `name` as `edit` says, and gives it as it is then. Its name stays, whatever it works on. The one
+    /// way to change a ticket, and it has the run alone until the end: a launch of the same ticket comes before it, and
+    /// the run is refused as started, or after it, and sees all of it. `None` when there is no such run.
+    ///
+    /// Its workflow is read again when `edit` gives what it works on, or lets it start, and not for the rest.
+    ///
+    /// # Errors
+    ///
+    /// When the run is no ticket any more, `edit` names a run that flow does not know, or a place before what is no
+    /// other ticket, the ticket would wait for itself, another run has its worktree, its workflow is wrong, or the user
+    /// sent it to a state that it would lose: nothing changes then. Or when a file cannot be written: the ticket is then
+    /// as it was, or to sort with a part of `edit`, and starts only once the user lets it again.
+    pub async fn change_ticket(
+        &self,
+        name: &str,
+        edit: TicketEdit,
+    ) -> Option<Result<Ticket, RunError>> {
+        let queuing = self.queuing.lock().await;
+        let mut run = self.run(name).await?;
+        let changed = async {
+            run.refuse_unless_ticket()?;
+
+            let tickets = self.edited(name, &edit).await?;
+
+            if let Some(opening) = &edit.opening
+                && let Some(worktree) = &opening.worktree
+            {
+                self.refuse_taken(worktree, Some(name)).await?;
+            }
+
+            let prepared = match edit.opening.is_some() || edit.to_sort == Some(false) {
+                true => Some(run.prepare(edit.opening).await?),
+                false => None,
+            };
+            let written = async {
+                // Two files, and flow may stop between them, or fail to write one. The ticket is to sort meanwhile, so
+                // that it never starts with a part of the change.
+                if let Some(prepared) = prepared {
+                    let held = self.change_tickets(&queuing, |tickets| {
+                        tickets.set_to_sort(name, true);
+                        Ok(())
+                    });
+
+                    held.await?;
+                    run.change(prepared).await?;
+                }
+
+                self.keep_tickets(&queuing, tickets).await
+            };
+            let written = written.await;
+
+            // Once the tickets are in place, as the run told its own change before. And after a failure too, as the
+            // first file may be written.
+            self.changed(name);
+            self.moved.notify_one();
+            written?;
+            Ok(self.ticket(name))
+        };
+
+        Some(changed.await)
+    }
+
+    /// The ticket `name`, whose run the caller holds, so that it has not started.
+    fn ticket(&self, name: &str) -> Ticket {
+        let (apart, tickets) = (self.map_apart(), self.kept_tickets());
+        let ticket = ticket_of(&lock(&apart[name].view), &tickets);
+
+        ticket.expect("a ticket is one until it starts, and its run is held")
+    }
+
+    /// The tickets once the ticket `name` is changed as `edit` says, which are not kept yet.
+    async fn edited(&self, name: &str, edit: &TicketEdit) -> Result<Tickets, RunError> {
+        // One that it has already may be known no more: merged, then its folder removed by hand.
+        let had = self.kept_tickets().after(name).to_vec();
+        let mut new = edit.after.clone().unwrap_or_default();
+
+        new.retain(|name| !had.contains(name));
+        self.refuse_unknown(&new).await?;
+
+        let apart = self.map_apart();
+        let mut tickets = self.kept_tickets().clone();
+
+        if let Some(to_sort) = edit.to_sort {
+            tickets.set_to_sort(name, to_sort);
+        }
+
+        if let Some(after) = &edit.after {
+            tickets.set_after(name, after)?;
+        }
+
+        if let Some(place) = &edit.place {
+            if let Place::Before(other) = place {
+                let is_ticket = |apart: &Apart| lock(&apart.view).ticket.is_some();
+
+                if other == name || !apart.get(other).is_some_and(is_ticket) {
+                    return Err(RunError::NotNow(format!(
+                        "{other:?} is no other ticket to go before"
+                    )));
+                }
+            }
+
+            let mut runs: Vec<String> = apart.keys().cloned().collect();
+
+            runs.sort_by_key(|name| tickets.rank(name, lock(&apart[name].view).queued));
+            tickets.put(name, place, runs);
+        }
+
+        Ok(tickets)
+    }
+
+    /// Refuses a name that is no run that flow knows.
+    async fn refuse_unknown(&self, names: &[String]) -> Result<(), RunError> {
+        for name in names {
+            if !self.is_known(name).await? {
+                return Err(RunError::NotNow(format!("flow has no run {name:?}")));
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Makes a run: a ticket to sort that waits for the runs `after`, or else one that the user lets start at once.
+    async fn make(
+        &self,
+        queuing: &Queuing<'_>,
+        mut opening: Opening,
+        after: Option<&[String]>,
+    ) -> Result<(String, Held<R>), RunError> {
         if let Some(worktree) = &mut opening.worktree {
             *worktree = absolute(worktree)?;
             self.refuse_taken(worktree, None).await?;
@@ -212,19 +377,30 @@ impl<R: Runner> Runs<R> {
         let cleaned = self.folder.join(CLEANED);
         let (name, folder) =
             new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned), None).await?;
-        let earlier = self.earlier(&opening, &name).await;
-        let created = Run::create(
-            self.runner.clone(),
-            &self.workflows,
-            folder.clone(),
-            opening,
-            earlier,
-        );
+        let before = self.kept_tickets().clone();
+        let created = async {
+            // Before the run is there: a stop of flow between the two must not leave one that starts without the user.
+            self.change_tickets(queuing, |tickets| tickets.add(&name, after))
+                .await?;
+
+            Run::create(
+                self.runner.clone(),
+                &self.workflows,
+                folder.clone(),
+                opening,
+            )
+            .await
+        };
         let mut run = match created.await {
             Ok(run) => run,
             Err(error) => {
-                // It is empty when nothing of the run was written. The error to tell is the first one.
-                let _ = tokio::fs::remove_dir(&folder).await;
+                // It is empty when nothing of the run was written. Else the run may be there at the next start of flow,
+                // and must still be to sort. The error to tell is the first one.
+                if tokio::fs::remove_dir(&folder).await.is_ok()
+                    && let Err(error) = self.keep_tickets(queuing, before).await
+                {
+                    tracing::error!("{name}: {error}");
+                }
 
                 return Err(error);
             }
@@ -246,25 +422,69 @@ impl<R: Runner> Runs<R> {
         Ok((name, held))
     }
 
-    /// The names of the runs of the repository and the subject of `opening`, but the one in the folder `made`, oldest
-    /// first: a run of the list by its name, a cleaned one by its folder in `cleaned/`, as `runs_journal` takes them.
-    /// It reads their files, and takes no lock of a run. A run that flow left out at its start is not named, nor one
-    /// whose file cannot be read: the names are a help to the prompts, and a new run starts without them.
-    async fn earlier(&self, opening: &Opening, made: &str) -> Vec<String> {
+    /// Makes `change` on the tickets, and gives its result. A change that is refused leaves them as they were.
+    async fn change_tickets<T>(
+        &self,
+        queuing: &Queuing<'_>,
+        change: impl FnOnce(&mut Tickets) -> Result<T, RunError>,
+    ) -> Result<T, RunError> {
+        let mut changed = self.kept_tickets().clone();
+        let given = change(&mut changed)?;
+
+        self.keep_tickets(queuing, changed).await?;
+        Ok(given)
+    }
+
+    /// Has the tickets be `changed`, once they are written: a write that fails leaves them as they were. With no change,
+    /// nothing is written.
+    async fn keep_tickets(
+        &self,
+        _queuing: &Queuing<'_>,
+        mut changed: Tickets,
+    ) -> Result<(), RunError> {
+        changed.count_from(&self.kept_tickets());
+
+        if changed != *self.kept_tickets() {
+            changed.write(&self.folder.join(TICKETS)).await?;
+            *self.kept_tickets() = changed;
+        }
+
+        Ok(())
+    }
+
+    /// Forgets the ticket `name`, whose run is gone. What goes wrong is only logged: a name with no run is forgotten at
+    /// the next start of flow.
+    async fn forget_ticket(&self, queuing: &Queuing<'_>, name: &str) {
+        let forgotten = self.change_tickets(queuing, |tickets| {
+            tickets.forget(name);
+            Ok(())
+        });
+
+        if let Err(error) = forgotten.await {
+            tracing::error!("{name}: {error}");
+        }
+    }
+
+    /// The names of the runs of the repository and the subject of `opening`, but the run `own`, oldest first: a run of
+    /// the list by its name, a cleaned one by its folder in `cleaned/`, as `runs_journal` takes them. It reads their
+    /// files, and takes no lock of a run. A run that flow left out at its start is not named, nor one whose file cannot
+    /// be read: the names are a help to the prompts, and a new run starts without them. Nor is one that never started,
+    /// which did nothing to read.
+    async fn earlier(&self, opening: &Opening, own: &str) -> Vec<String> {
         let cleaned = self.folder.join(CLEANED);
         // A run that flow left out at its start is in no list, and `task_journal` would refuse its name.
         let left_out = self.set_unread().clone();
         let mut found = Vec::new();
 
         for folder in [&self.folder, &cleaned] {
-            // `names` makes the folder that it reads, and a queue must not make `cleaned/`.
+            // `names` makes the folder that it reads, and a launch must not make `cleaned/`.
             let names = match tokio::fs::try_exists(folder).await {
                 Ok(true) => names(folder).await.unwrap_or_default(),
                 _ => Vec::new(),
             };
 
             for name in names {
-                if *folder == self.folder && (name == made || left_out.contains(&name)) {
+                if *folder == self.folder && (name == own || left_out.contains(&name)) {
                     continue;
                 }
 
@@ -275,7 +495,9 @@ impl<R: Runner> Runs<R> {
                     continue;
                 };
 
-                if seen.opening.repo == opening.repo
+                // A run that an older flow kept does not say whether it started.
+                if seen.started != Some(false)
+                    && seen.opening.repo == opening.repo
                     && seen.opening.subject.as_str() == opening.subject.as_str()
                 {
                     found.push((seen.queued, name));
@@ -284,6 +506,8 @@ impl<R: Runner> Runs<R> {
         }
 
         found.sort();
+        // A run cleaned between the two looks is in both.
+        found.dedup();
         found.into_iter().map(|(_, name)| name).collect()
     }
 
@@ -319,6 +543,9 @@ impl<R: Runner> Runs<R> {
     /// Restarts the run `name`, and gives it: at `state` with the maintainer's `words`, as [`Run::restart_at`] does, or
     /// else its task, as [`Run::restart`] does. `None` when there is no such run.
     ///
+    /// The new work of a run that ended is not merged, were the one before merged: each ticket that comes after it waits
+    /// for it again. So it is the way back from a merge that the user said by mistake.
+    ///
     /// # Errors
     ///
     /// When the run cannot do it, `words` come with no state, or the run ended in a worktree of the maintainer that another
@@ -333,31 +560,71 @@ impl<R: Runner> Runs<R> {
         let queuing = self.queuing.lock().await;
         let mut run = self.run(name).await?;
         // Only one that ended takes a worktree back. The others do not keep the queue waiting while they start an agent.
-        let _queuing = (*run.status() == Status::Ended).then_some(queuing);
-        let restarted = async {
-            let Some(state) = state else {
-                if words.is_some() {
-                    let why = "words go with a state: `runs_say` gives them to the agent";
+        let queuing = (*run.status() == Status::Ended).then_some(queuing);
+        // Before the run goes on: a stop of flow between the two starts nothing that waits for it.
+        let merged = match &queuing {
+            Some(queuing) if self.kept_tickets().is_merged(name) => {
+                let unmerged = self.change_tickets(queuing, |tickets| {
+                    tickets.unmerge(name);
+                    Ok(())
+                });
 
-                    return Err(RunError::NotNow(why.to_owned()));
+                if let Err(error) = unmerged.await {
+                    return Some(Err(error));
                 }
 
-                return run.restart().await;
-            };
+                Some(queuing)
+            }
+            _ => None,
+        };
+        let restarted = self.send_on(name, &mut run, state, words).await;
 
-            // flow never removes it, so it is not kept for this run once it ended.
-            if *run.status() == Status::Ended
-                && let Some(worktree) = &run.opening().worktree
-            {
-                self.refuse_taken(worktree, Some(name)).await?;
+        if let Some(queuing) = merged {
+            // The run was refused, and its work is merged as before.
+            if *run.status() == Status::Ended {
+                let again = self.change_tickets(queuing, |tickets| Ok(tickets.merge(name)));
+
+                if let Err(error) = again.await {
+                    tracing::error!("{name}: its work counts as merged no more: {error}");
+                }
+
+                self.moved.notify_one();
             }
 
-            run.restart_at(state, words.unwrap_or_default()).await?;
-            self.moved.notify_one();
-            Ok(())
+            self.tell_after(name);
+        }
+
+        Some(restarted.map(|()| run))
+    }
+
+    /// What [`Runs::restart`] does of `run`, whose name is `name`, once the tickets are as they must be.
+    async fn send_on(
+        &self,
+        name: &str,
+        run: &mut Run<R>,
+        state: Option<&str>,
+        words: Option<&str>,
+    ) -> Result<(), RunError> {
+        let Some(state) = state else {
+            if words.is_some() {
+                let why = "words go with a state: `runs_say` gives them to the agent";
+
+                return Err(RunError::NotNow(why.to_owned()));
+            }
+
+            return run.restart().await;
         };
 
-        Some(restarted.await.map(|()| run))
+        // flow never removes it, so it is not kept for this run once it ended.
+        if *run.status() == Status::Ended
+            && let Some(worktree) = &run.opening().worktree
+        {
+            self.refuse_taken(worktree, Some(name)).await?;
+        }
+
+        run.restart_at(state, words.unwrap_or_default()).await?;
+        self.moved.notify_one();
+        Ok(())
     }
 
     /// Starts the runs of the queue, each one as soon as there is a place. It never returns.
@@ -368,29 +635,48 @@ impl<R: Runner> Runs<R> {
         }
     }
 
-    /// Starts the runs of the queue that have a place, the oldest first.
+    /// Starts the runs of the queue that have a place, the first one in their order first.
     pub async fn launch(&self) {
         let _launching = self.launching.lock().await;
 
-        while let Some((name, run)) = self.next().await {
+        while let Some((name, run, writes)) = self.next().await {
             let mut run = run.lock().await;
+            // One that goes back to the queue after its end keeps those that it had.
+            let earlier = match run.is_ticket() {
+                true => Some(self.earlier(run.opening(), &name).await),
+                false => None,
+            };
 
-            // Last, as what comes before may wait for long.
+            // Last, with no wait between them and the launch: what comes before may wait for long, while flow closes or
+            // the user takes back what let the run start.
             if self.closes.load(Ordering::Relaxed) {
                 return;
             }
 
-            // Else the maintainer stopped it meanwhile.
-            if *run.status() == Status::Queued
-                && let Err(error) = run.launch().await
-            {
+            // The tickets changed since the pick, which may not be the right one any more.
+            if self.kept_tickets().writes() != writes {
+                continue;
+            }
+
+            // When the user stopped it meanwhile.
+            if *run.status() != Status::Queued {
+                continue;
+            }
+
+            if let Some(earlier) = earlier {
+                run.set_earlier(earlier);
+            }
+
+            if let Err(error) = run.launch().await {
                 tracing::error!("{name}: {error}");
             }
         }
     }
 
-    /// The oldest run of the queue, when there is a place for it.
-    async fn next(&self) -> Option<(String, Shared<R>)> {
+    /// The first run of the queue in its order, when there is a place for it, and how many times the tickets were written
+    /// before the pick. A ticket may not be in the queue yet, as `is_in_queue` says.
+    async fn next(&self) -> Option<(String, Shared<R>, u64)> {
+        let writes = self.kept_tickets().writes();
         let mut taken = 0;
         let mut queue = Vec::new();
 
@@ -401,14 +687,22 @@ impl<R: Runner> Runs<R> {
             match run.status() {
                 // What stops one, such as a limit of the API, may stop each one: the rest of the queue waits with it.
                 status if status.takes_place() => taken += 1,
-                Status::Queued => queue.push((run.queued(), name, Arc::clone(&shared))),
+                Status::Queued if self.detail(&name).is_some() => {
+                    queue.push((run.queued(), name, Arc::clone(&shared)));
+                }
                 _ => {}
             }
         }
 
-        let (_, name, run) = queue.into_iter().min_by_key(|(queued, ..)| *queued)?;
+        let (_, name, run) = {
+            let tickets = self.kept_tickets();
 
-        (taken < self.parallel().await.count).then_some((name, run))
+            queue
+                .into_iter()
+                .min_by_key(|(queued, name, _)| tickets.rank(name, *queued))?
+        };
+
+        (taken < self.parallel().await.count).then_some((name, run, writes))
     }
 
     /// The workflows that a run can take, as their files are now, and those that flow refuses.
@@ -488,21 +782,113 @@ impl<R: Runner> Runs<R> {
         self.map().keys().cloned().collect()
     }
 
-    /// The view of each run of the list, in order, without the lock of the run, as `Apart` says.
+    /// The view of each run of the list, in order, without the lock of the run, as `Apart` says. A ticket that is not
+    /// in the queue yet is left out, and [`Runs::tickets`] gives it.
     pub fn views(&self) -> Vec<flow_api::Run> {
-        let apart = self.map_apart();
+        let (apart, tickets) = (self.map_apart(), self.kept_tickets());
 
         apart
             .values()
-            .map(|apart| lock(&apart.view).run.clone())
+            .filter_map(|apart| Some(listed(&lock(&apart.view), &tickets)?.run.clone()))
             .collect()
     }
 
-    /// The view of the run `name`, `None` when it is not in the list, without the lock of the run, as `Apart` says.
+    /// The view of the run `name`, `None` when it is not in the list that [`Runs::views`] gives, without the lock of the
+    /// run, as `Apart` says.
     pub fn detail(&self, name: &str) -> Option<RunDetail> {
-        let apart = self.map_apart();
+        let (apart, tickets) = (self.map_apart(), self.kept_tickets());
+        let view = lock(&apart.get(name)?.view);
 
-        Some(lock(&apart.get(name)?.view).clone())
+        listed(&view, &tickets).cloned()
+    }
+
+    /// Every ticket, a run that was never started, free to start or not, in the order of the queue, without the lock of
+    /// the run, as `Apart` says.
+    pub fn tickets(&self) -> Vec<Ticket> {
+        let (apart, tickets) = (self.map_apart(), self.kept_tickets());
+        let mut found: Vec<(SystemTime, Ticket)> = apart
+            .values()
+            .filter_map(|apart| {
+                let view = lock(&apart.view);
+
+                Some((view.queued, ticket_of(&view, &tickets)?))
+            })
+            .collect();
+
+        found.sort_by_key(|(queued, ticket)| tickets.rank(&ticket.name, *queued));
+        found.into_iter().map(|(_, ticket)| ticket).collect()
+    }
+
+    /// The user says that the work of the run `name` is merged: a run that is over, cleaned or not, by the name that the
+    /// tickets have in `after`. Gives the names of the tickets that go in the queue by it, none when it was said before.
+    /// `None` when there is no such run.
+    ///
+    /// # Errors
+    ///
+    /// When the run is not over, or it cannot be kept.
+    pub async fn merged(&self, name: &str) -> Option<Result<Vec<String>, RunError>> {
+        // First, as `restart` and `clean`, and until the merge is kept: the run does not go on meanwhile.
+        let queuing = self.queuing.lock().await;
+
+        match self.run(name).await {
+            Some(run) if run.is_ticket() => {
+                return Some(Err(RunError::NotNow(
+                    "the run is not started: it has no work to merge".to_owned(),
+                )));
+            }
+            Some(run) if !run.is_over() => {
+                let why = "its work is merged once it ended or was stopped";
+
+                return Some(Err(run.not_now(why)));
+            }
+            Some(_) => {}
+            None => match self.is_known(name).await {
+                Ok(true) => {}
+                Ok(false) => return None,
+                Err(error) => return Some(Err(error)),
+            },
+        }
+
+        Some(self.mark_merged(&queuing, name).await)
+    }
+
+    /// Keeps that the work of the run `name` is merged, and wakes the queue for the tickets that waited for it alone,
+    /// whose names it gives. The one place that says so: the user does by [`Runs::merged`], and the merge that flow will
+    /// see by itself (#135) says it here too. Its caller has seen that the run is over since it holds `queuing`: one that
+    /// went on meanwhile would count as merged.
+    async fn mark_merged(
+        &self,
+        queuing: &Queuing<'_>,
+        name: &str,
+    ) -> Result<Vec<String>, RunError> {
+        let merged = self.change_tickets(queuing, |tickets| Ok(tickets.merge(name)));
+        let mut freed = merged.await?;
+
+        {
+            let apart = self.map_apart();
+
+            let tickets = self.kept_tickets();
+
+            freed.retain(|name| {
+                let apart = apart.get(name);
+
+                apart.is_some_and(|apart| is_in_queue(&lock(&apart.view), &tickets))
+            });
+        }
+
+        self.changed(name);
+        self.tell_after(name);
+        self.moved.notify_one();
+        Ok(freed)
+    }
+
+    /// Tells that each ticket that comes after the run `name` changed, as that run is merged, or is merged no more.
+    fn tell_after(&self, name: &str) {
+        for ticket in self.tickets() {
+            if ticket.after.iter().any(|after| after == name) {
+                self.changed(&ticket.name);
+            }
+        }
     }
 
     /// The run `name`, for the caller alone until it drops it. It waits for who has it.
@@ -627,23 +1013,40 @@ impl<R: Runner> Runs<R> {
 
     /// The journal of the cleaned run `name`, `None` when there is none.
     async fn cleaned_journal(&self, name: &str) -> Option<Result<Vec<Entry>, RunError>> {
-        let mut parts = Path::new(name).components();
-        let is_plain = matches!(
-            (parts.next(), parts.next()),
-            (Some(Component::Normal(part)), None) if part == name
-        );
-
-        if !is_plain {
-            return None;
-        }
-
-        let file = self.folder.join(CLEANED).join(name).join(JOURNAL);
+        let file = self.cleaned_folder(name)?.join(JOURNAL);
         let path = file.clone();
 
         match blocking(move || journal::read(&path)).await {
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             read => Some(read.map_err(in_file(&file))),
         }
+    }
+
+    /// The folder of the cleaned run `name`, were there one. `None` when the name is not one plain part of a path: no
+    /// folder out of `cleaned/` is given.
+    fn cleaned_folder(&self, name: &str) -> Option<PathBuf> {
+        let mut parts = Path::new(name).components();
+        let is_plain = matches!(
+            (parts.next(), parts.next()),
+            (Some(Component::Normal(part)), None) if part == name
+        );
+
+        is_plain.then(|| self.folder.join(CLEANED).join(name))
+    }
+
+    /// Whether flow has a run `name`: in the list, left out of it at the start, or cleaned.
+    async fn is_known(&self, name: &str) -> Result<bool, RunError> {
+        if self.map().contains_key(name) || self.set_unread().contains(name) {
+            return Ok(true);
+        }
+
+        let Some(folder) = self.cleaned_folder(name) else {
+            return Ok(false);
+        };
+
+        tokio::fs::try_exists(&folder)
+            .await
+            .map_err(in_file(&folder))
     }
 
     /// Takes the end of a turn of `conversation` in the run `name`, and gives what to tell its agent, if anything. `None`
@@ -686,15 +1089,17 @@ impl<R: Runner> Runs<R> {
 
     /// The end of the run `name`, once the maintainer is done with it: [`Run::clean`] removes the worktree that flow made,
     /// and its folder, with its journal, goes to `cleaned/` in the folder of the runs. It leaves every list. A run that was
-    /// over and that flow could not read is cleaned as its file tells its worktree. Gives where its folder went, or `None`
-    /// when there is no such run.
+    /// over and that flow could not read is cleaned as its file tells its worktree. A ticket is stopped, then cleaned: it
+    /// is how it is taken away. What waits for the run still does, unless its work is merged. Gives where its folder
+    /// went, or `None` when there is no such run.
     ///
     /// # Errors
     ///
-    /// When the run is not over, its worktree stays, or its folder cannot be put away: it stays a run of flow.
+    /// When the run is at work, asks or is paused, or is in the queue after it ended, its worktree stays, or its folder
+    /// cannot be put away: it stays a run of flow.
     pub async fn clean(&self, name: &str) -> Option<Result<PathBuf, RunError>> {
         // First, as `queue` and `restart`: no run takes its name, nor goes on in it, while it goes.
-        let _queuing = self.queuing.lock().await;
+        let queuing = self.queuing.lock().await;
         let run = self.run(name).await;
 
         if run.is_none() && !self.set_unread().contains(name) {
@@ -704,6 +1109,11 @@ impl<R: Runner> Runs<R> {
         let cleaned = async {
             let folder = match run {
                 Some(mut run) => {
+                    // With its lock: a launch that had just picked it finds it stopped.
+                    if run.is_ticket() {
+                        run.stop().await?;
+                    }
+
                     run.clean().await?;
                     run.folder().to_owned()
                 }
@@ -726,6 +1136,7 @@ impl<R: Runner> Runs<R> {
             self.map().remove(name);
             self.map_apart().remove(name);
             self.set_unread().remove(name);
+            self.forget_ticket(&queuing, name).await;
             self.changed(name);
             Ok(put_away)
         };
@@ -811,6 +1222,11 @@ impl<R: Runner> Runs<R> {
         self.unread.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn kept_tickets(&self) -> MutexGuard<'_, Tickets> {
+        // They are put there whole, whatever panicked.
+        self.tickets.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn map_apart(&self) -> MutexGuard<'_, BTreeMap<String, Apart>> {
         self.apart.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -819,6 +1235,33 @@ impl<R: Runner> Runs<R> {
         // The map is whole at each step, whatever panicked.
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// The ticket of `view`, `None` when it is none.
+fn ticket_of(view: &Shown, tickets: &Tickets) -> Option<Ticket> {
+    let name = &view.detail.run.name;
+
+    Some(Ticket {
+        name: name.clone(),
+        run: view.ticket.clone()?,
+        to_sort: tickets.is_to_sort(name),
+        after: tickets.after(name).to_vec(),
+        waits_for: tickets.waits_for(name),
+        problem: view.problem.clone(),
+    })
+}
+
+/// Whether the run of `view` is a ticket in the queue: it is not to sort, waits for nothing, and its workflow was read.
+/// The one place that says so.
+fn is_in_queue(view: &Shown, tickets: &Tickets) -> bool {
+    view.ticket.is_some() && view.problem.is_none() && tickets.is_free(&view.detail.run.name)
+}
+
+/// What `view` shows in the list of the runs, `None` for a ticket that is not in the queue yet.
+fn listed<'a>(view: &'a Shown, tickets: &Tickets) -> Option<&'a RunDetail> {
+    let is_listed = view.ticket.is_none() || is_in_queue(view, tickets);
+
+    is_listed.then_some(&view.detail)
 }
 
 /// What the maintainer wanted before flow stopped, in `file`.
@@ -894,6 +1337,8 @@ async fn tell<R: Runner>(
 struct Seen {
     opening: Opening,
     queued: SystemTime,
+    #[serde(default)]
+    started: Option<bool>,
 }
 
 /// The name of a run of `opening`, such as `flow-12` for the subject `#12`, of characters that a path and a header both

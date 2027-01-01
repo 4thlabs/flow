@@ -63,7 +63,8 @@ The paths of `prompt` and of `system` start from the folder of the workflow.
 | `[state.X]` | `do`, its task, and `next`, its lines. With neither, the state ends the run |
 | a line of `next` | `id`, `if`, the guard, and `to`, a state |
 
-flow reads the whole workflow when a run is put in the queue, and again when flow starts. It refuses:
+flow reads the whole workflow when a run is put in the queue, and again when flow starts. That of a run not started yet
+is read when the user writes it, lets it start or sends it to a state too: see "The tickets". It refuses:
 
 - an unknown key, and a state, a task, an agent or a file that does not exist;
 - a state with only one of `do` and `next`, and an `id` used twice;
@@ -331,8 +332,8 @@ What the maintainer said: {{all.maintainer}}
   Only a prompt reads it, between its own `{{` and `}}`: flow refuses it in a guard and in a `let`.
 - **`run.earlier` names the earlier runs of the same repository and subject**, oldest first, the cleaned ones too, as
   `task_journal` and `runs_journal` take them: a run of the list by its name, a cleaned one by its folder in
-  `cleaned/`. It is `[]` for the first run of a subject. flow finds them when it puts the run in the queue, and keeps
-  them with it. The engine only gives the names: what an agent reads there is the prompt's to say, such as
+  `cleaned/`. It is `[]` for the first run of a subject. flow finds them when the run starts for the first time, and
+  keeps them with it. A run that never started is not named, as it did nothing to read. The engine only gives the names: what an agent reads there is the prompt's to say, such as
   `Earlier runs, to read with task_journal: {{ size(run.earlier) > 0 ? run.earlier : 'none' }}.`
 - **`run.stateless` is true when the task starts in a new conversation**, which knows nothing of the run: its agent is
   `stateless`, or flow has no id of the conversation that it kept. Else the task goes to a conversation that has done
@@ -529,7 +530,7 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two pat
 | Path | For | Tools |
 | --- | --- | --- |
 | `/agent/mcp` | the agents | `task_report`, `task_journal` |
-| `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_journal`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
+| `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_journal`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean`, `runs_tickets`, `runs_add_ticket`, `runs_change_ticket`, `runs_merged` |
 
 The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
 are no tools: the agent does not see them.
@@ -543,6 +544,9 @@ The tools of the user are the routes of `Api`, which are served under `/api` too
 | `GET /api/runs/{run}` | `runs_show` |
 | `GET /api/runs/{run}/journal?from&to&points` | `runs_journal` |
 | `POST /api/runs/{run}/say`, `/restart?state`, `/stop`, `/clean` | `runs_say`, `runs_restart`, `runs_stop`, `runs_clean` |
+| `GET /api/tickets`, `POST /api/tickets` | `runs_tickets`, `runs_add_ticket` |
+| `PATCH /api/tickets/{ticket}` | `runs_change_ticket` |
+| `POST /api/runs/{run}/merged` | `runs_merged` |
 | `GET /api/parallel`, `PUT /api/parallel?count` | `runs_parallel`, `runs_set_parallel` |
 | `GET /api/events` | none: the changes of the runs, as server-sent events of `Change`, for a UI |
 | `GET /api/runs/{run}/conversations` | none: the conversations of a run, for a UI |
@@ -594,7 +598,7 @@ a browser, and needs no route.
   wrong token is refused all the same.
 - **`/api/events` says what changed, and carries no state**, for a UI: no tool. `{"kind": "run", "name": …}` once a
   run has written a change, a report, a state, a status, the user's words, a run put in the queue, ended or
-  cleaned, and `{"kind": "parallel"}` once the number changed. The client reads again what changed: a run that it no
+  cleaned, or a ticket written, changed or that no longer waits for the same runs, and `{"kind": "parallel"}` once the number changed. The client reads again what changed: a run that it no
   longer finds has left the list. Each change is sent after it is written, and the stream subscribes before it
   answers: a client that reads everything once it is answered misses none. The stream ends when the client is late by
   more than the 256 changes that flow keeps, or when flow stops: the client follows it again, and reads everything
@@ -726,8 +730,8 @@ a browser, and needs no route.
 - **`runs_journal` gives the journal of any run in the same parts**, with the same arguments and the same rules, in one
   function of the server: the answer of a tool has a limit for the user's session too. It reads a cleaned run as
   well, by the name of its folder in `cleaned/`.
-- **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The oldest one starts as soon
-  as there is a place. Its worktree is made only then, so it starts from a main that has the merges before it.
+- **`runs_start` puts a run in the queue**, so the maintainer can give many at once. The first one starts as soon
+  as there is a place: the oldest, unless the user gave an order, as "The tickets" says. Its worktree is made only then, so it starts from a main that has the merges before it.
 - **A run that asks leaves its place**, else a question at night would stop the queue. With its answer it goes on at once,
   even over the number: the maintainer does not wait.
 - **A run that is paused keeps its place.** What paused it, such as a limit of the API, may pause each one: the rest of the
@@ -746,7 +750,8 @@ a browser, and needs no route.
 - **A cleaned run leaves every list**: `runs_join`, `runs_list` and the page. Its folder, with its journal, goes to
   `cleaned/`, in the folder of the runs, where flow does not look for runs. `runs_journal` still reads it, by the name
   of its folder there. A new run of its subject never takes its name, which is the one of its branch: Orca keeps a
-  branch that is not merged. `runs_clean` refuses a run that is not over: `runs_stop` comes first. A stopped run keeps
+  branch that is not merged. `runs_clean` refuses a run that is not over: `runs_stop` comes first. A run that never
+  started needs no stop, as it has no agent and no worktree of flow: the clean takes it away. A stopped run keeps
   the worktree that flow made too: no other run has it until the clean.
 - **A run that is over is opened without its workflow**, when its files are gone or wrong: it needs it only to go on,
   and `runs_restart` reads it again then, and says why when it cannot. It is listed, and keeps its worktree, until the
@@ -760,7 +765,51 @@ a browser, and needs no route.
   1.4.310.
 - **The news go through the trait `Channel`**, and `OrcaMail` is the one channel.
 - **flow does not start when a run that is not over cannot be opened**, such as after a mistake in its workflow: its agent
-  may still be at work, and nobody could stop it.
+  may still be at work, and nobody could stop it. A ticket whose workflow is wrong does not keep it from starting, as it
+  has no agent: see "The tickets".
+
+### The tickets
+
+**A ticket is a run that is not started yet.** It has its name, its folder and its journal from the first day, so what
+names a run names a ticket: when it starts, nothing is copied, and its name stays. `runs_tickets` gives them all, in the
+order in which they start, those of the queue too.
+
+- **A new ticket is to sort**: flow does not start it until the user lets it, with `to_sort: false`, so a session can write
+  down many with no agent at work on them. A run given to `runs_start` is a ticket that may start at once, until it does.
+- **A ticket is in the queue once it is no longer to sort, waits for nothing, and its workflow reads.** Until then,
+  `runs_list` and `runs_show` do not give it, as they give what goes on: `runs_show` says that `runs_tickets` does.
+- **`after` names the runs whose work must be merged before it starts**, started or not, or cleaned. `waits_for` gives
+  those that are not merged yet. A ticket that would wait for itself, through others or not, is refused, as it would
+  never start, and so is a name that flow does not know.
+- **The user says that a run is merged, with `runs_merged`**: flow guesses it neither from git nor from the forge. The
+  run is over, cleaned or not, and named as the tickets have it in `after`, by the name that it had in the list. It gives
+  the tickets that go in the queue by it. An end, a stop or a clean releases nothing: the work may be in no merge, and
+  what comes after it would start from a main without it.
+- **A merged run that goes on after its end is merged no more**, as its new work is not: each ticket not started that
+  comes after it waits again. It is also the way back from a merge said by mistake, for a run that ended. A new
+  run that takes the name of an old one is not merged either.
+- **The oldest starts first until the user moves a ticket**, with `place`: before another one, or last. flow then keeps
+  the order, a new ticket goes last, and a run that goes back to the queue after its end has the place that it had.
+- **A change comes before the start of the ticket, or after it**: the run starts with all of the change, or the change is
+  refused, as the run is started, and nothing changes. It never starts with a part of it.
+- **The workflow of a ticket is read when it is written, when a change gives its `run`, and when the user lets it start
+  or sends it to a state**, so a mistake is told to who is there to mend it. A move, a new `after` or a return to sort
+  reads nothing, and is never refused for a workflow that is wrong. As for any run of the queue, it is not read again
+  when the ticket starts.
+- **A ticket begins at the first state of its workflow**, unless the user sent it to another one with `runs_restart`: it
+  stays there, with their words. So a first state that changed in its files is the one of the ticket once flow starts
+  again, or a change reads them. A change that gives another workflow, or one that no longer has the state, is then
+  refused, as the words were for that state: the user takes the ticket away, and writes another.
+- **`runs_clean` takes a ticket away.** What comes after it still waits for it: the user changes their `after`, or says
+  that it is merged, when its work was done elsewhere.
+- **`tickets.json`, in the folder of the runs, keeps which ones are to sort, what each comes after, the order and the
+  merges.** What a ticket works on is in its `run.json`, as for any run. When a change writes both, the ticket is to
+  sort until all is written: a change cut halfway, by a stop of flow or a write that fails, leaves it to sort, and the
+  user says the change again, and lets it start.
+- **A ticket whose workflow is wrong when flow starts stays, and does not start**: its `problem` says why, as does the
+  log. It is so when the workflow is gone too, or no longer has the state where the user sent the ticket. What the user
+  said of it stays, as `to_sort`. Once the workflow is mended, a read of it takes the problem away: a change that gives
+  the `run`, `to_sort: false`, a restart to a state, or the next start of flow. The user can also take the ticket away.
 
 ## The page
 
@@ -895,7 +944,7 @@ journal: to take again a run that ended, at a later step, or to send one back. T
   conversation.
 - **A run that ended goes back to the queue**, at the place that it had in its order: before the runs put there after
   it, so a run sent back in the morning does not wait for the work of the day. It works once it has a place. flow reads its
-  workflow again, as for any run put in the queue, and the run goes on in the worktree that stayed, so in its pull
+  workflow again, as for any run put in the queue. Its work counts as merged no more, and the run goes on in the worktree that stayed, so in its pull
   request. A worktree of the maintainer was never removed: the run takes it back, unless another run has it now.
 - **A worktree that is gone, as removed by hand, is not made again**, as it would not have the work of the run. flow
   forgets one that it made for a run that ended, which then does not go on. At the start of a task, it pauses the run.

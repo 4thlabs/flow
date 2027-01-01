@@ -5,8 +5,8 @@
 use quoll::Events;
 
 use crate::{
-    Change, Changes, Conversation, ConversationPart, JournalPart, NewRun, Parallel, Report, Run,
-    RunDetail, Theme, WorkflowDetail, WorkflowSummary,
+    Change, Changes, Conversation, ConversationPart, JournalPart, NewRun, NewTicket, Parallel,
+    Report, Run, RunDetail, Theme, Ticket, TicketChange, WorkflowDetail, WorkflowSummary,
 };
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
@@ -34,7 +34,8 @@ quoll::api! {
         /// full, and never answer in their place. `body` is your terminal, the value of `ORCA_TERMINAL_HANDLE`.
         POST "/join" => join(terminal: String) -> Vec<String>;
         /// Puts a run in the queue, on an issue or on an instruction, given in its `brief`. It starts as soon as there
-        /// is a place, so you can give many at once. Join first, else nobody is told of its questions. A subject can
+        /// is a place, so you can give many at once. For one that must not start yet, or that comes after another, write a
+        /// ticket with `runs_add_ticket`. Join first, else nobody is told of its questions. A subject can
         /// have several runs: `flow-12`, then `flow-12-2`. For an issue that spans several repositories, start one run
         /// in each, with the same issue, and say in each brief the part that it takes. Give it a title when you know
         /// one, such as the title of its issue: the lists show it.
@@ -44,9 +45,11 @@ quoll::api! {
         /// Changes how many runs work at once, from now on and after flow restarts. With no `count`, it is the number of
         /// the settings again. A smaller one stops no run, and 0 only keeps the queue from going on.
         PUT "/parallel?count={count}" => set_parallel(count: Option<u32>) -> Parallel;
-        /// Every run, the ended ones too.
+        /// Every run, the ended ones too, but the tickets that are not in the queue, as they are to sort, wait for
+        /// another run or have a problem: `runs_tickets` gives them.
         GET "/runs" => list() -> Vec<Run>;
-        /// A run, with the last report of its agents and the questions that wait for the maintainer.
+        /// A run, with the last report of its agents and the questions that wait for the maintainer. A ticket that is
+        /// not in the queue is not found: `runs_tickets` gives it.
         GET "/runs/{run}" => show(run: String) -> RunDetail;
         /// Reads the journal of a run, under way, ended or cleaned, in parts: every report of its agents, every message
         /// of the user and every conversation lost, in order, each numbered by `n` from 1, as flow wrote them. It
@@ -78,7 +81,9 @@ quoll::api! {
         /// workflow, the run goes on at that state instead, with its journal, and does its task there: its agent is
         /// stopped first, when one is at work, asks or is paused, and a run that ended goes back to the queue, at the place
         /// it had in its order, and goes on in its worktree, so in its pull request. `body` is then the maintainer's words, as they are, for the agents: why
-        /// the run goes there. Only a stopped run is refused.
+        /// the run goes there. Only a stopped run is refused. A ticket stays one, and begins at that state once it starts.
+        /// A run said merged is merged no more once it goes on after its end: the tickets that come after it wait again,
+        /// until `runs_merged` says it again.
         POST "/runs/{run}/restart?state={state}"
             => restart(run: String, state: Option<String>, words: Option<String>) -> Run;
         /// Stops a run and its agents for good, so only when the maintainer says to. Its branch, its worktree and its
@@ -89,7 +94,30 @@ quoll::api! {
         /// the folder of the runs. A worktree with changes in no commit stays, and the run with it; a worktree of the
         /// maintainer is never removed. A run that flow could not read is cleaned too, from the worktree that its file
         /// names. Gives the folder where its journal is kept.
+        /// It also takes a ticket away, with no stop before, so only when the user says to. A clean does not say that the
+        /// work is merged: `runs_merged` does, before or after it.
         POST "/runs/{run}/clean" => clean(run: String) -> String;
+        /// Every ticket, in the order in which they start: a ticket is a run that is not started yet, those of the queue
+        /// too. Each says whether it is to sort, the runs that it comes after, and those of them that it still waits for.
+        /// One that cannot start, such as for a workflow that is wrong, says why in `problem`.
+        GET "/tickets" => tickets() -> Vec<Ticket>;
+        /// Writes a ticket: a run that flow keeps, and does not start. It is to sort until `runs_change_ticket` lets it
+        /// start, which you do only when the user says so, never by yourself. `run` is what `runs_start` takes. `after`
+        /// names the runs, started or not, whose work must be merged before this one starts: only `runs_merged` releases
+        /// it, not the end of these runs, nor a stop, nor a clean. Write first the one that the others come after: flow
+        /// gives each its name.
+        POST "/tickets" => add_ticket(ticket: NewTicket) -> Ticket;
+        /// Changes a ticket, and gives it as it is then. What you leave out stays as it is. `to_sort: false` lets it
+        /// start, once it waits for nothing and has a place: only when the user says so, never by yourself. `to_sort:
+        /// true` holds it again. `after` is the whole list of the runs that it comes after, and `place` its place among
+        /// the tickets. To change one thing of `run`, send the whole `run` that `runs_tickets` gives, with that thing
+        /// changed. A run that is started is refused, and nothing changes. To take a ticket away, use `runs_clean`.
+        PATCH "/tickets/{ticket}" => change_ticket(ticket: String, change: TicketChange) -> Ticket;
+        /// Says that the work of a run is merged, once the user says that it is: flow does not look by itself. The run
+        /// ended or was stopped, and it is the same before or after its clean: give the name that the tickets have in
+        /// `after`, which is the one that the run had. Gives the names of the tickets that go in the queue by it. When it
+        /// was said by mistake of a run that ended, `runs_restart` with a state takes it back, as the run then goes on.
+        POST "/runs/{run}/merged" => merged(run: String) -> Vec<String>;
         /// What the branch of a run changes against main, read from git in its worktree, for the UI: no tool. A run
         /// with no worktree, or whose worktree is gone, and a repository with no main, are refused.
         GET "/runs/{run}/changes" => changes(run: String) -> Changes;

@@ -8,6 +8,7 @@ mod journal;
 mod report;
 mod run;
 mod theme;
+mod ticket;
 mod workflow;
 
 pub use api::*;
@@ -18,4 +19,5 @@ pub use journal::*;
 pub use report::*;
 pub use run::*;
 pub use theme::*;
+pub use ticket::*;
 pub use workflow::*;
