@@ -36,9 +36,9 @@ pub struct Run<R: Runner> {
     runner: R,
     /// The folder of the workflows, to read the one of the run again.
     workflows: PathBuf,
-    /// Its workflow. A run that is over may have none, as its files are gone or wrong: it is read again before the run
-    /// goes on.
-    loaded: Option<Loaded>,
+    /// Its workflow, or why there is none, as its files are gone or wrong: a run that is over and a ticket may have none.
+    /// It is read again before the run goes on.
+    loaded: Result<Loaded, String>,
     folder: PathBuf,
     journal: Arc<Mutex<Journal>>,
     kept: Kept<R::Session>,
@@ -95,6 +95,8 @@ pub(crate) struct Shown {
     pub(crate) queued: SystemTime,
     /// The run as it was given, while it is a ticket, as [`Run::is_ticket`] says.
     pub(crate) ticket: Option<NewRun>,
+    /// Why it has no workflow: a ticket does not start then.
+    pub(crate) problem: Option<String>,
 }
 
 /// What a change makes of a ticket, checked and not written yet, as [`Run::prepare`] gives it.
@@ -384,7 +386,7 @@ impl<R: Runner> Run<R> {
         let run = Self {
             runner,
             workflows,
-            loaded: Some(loaded),
+            loaded: Ok(loaded),
             journal,
             folder,
             kept,
@@ -406,8 +408,14 @@ impl<R: Runner> Run<R> {
     ///
     /// # Errors
     ///
-    /// When it is not in the queue, or a file of the run cannot be written.
+    /// When it is not in the queue, it is a ticket whose workflow was not read, or a file of the run cannot be written.
     pub async fn launch(&mut self) -> Result<(), RunError> {
+        if self.is_ticket()
+            && let Err(problem) = &self.loaded
+        {
+            return Err(RunError::NotNow(problem.clone()));
+        }
+
         match self.kept.status {
             Status::Queued => {
                 self.kept.started = Some(true);
@@ -490,7 +498,7 @@ impl<R: Runner> Run<R> {
         };
         let before = (
             mem::replace(&mut self.kept, changed),
-            self.loaded.replace(loaded),
+            mem::replace(&mut self.loaded, Ok(loaded)),
         );
         let saved = self.save().await;
 
@@ -508,7 +516,8 @@ impl<R: Runner> Run<R> {
     /// # Errors
     ///
     /// When a file of the run cannot be read, its workflow is wrong, or no longer has the state of a run that has not
-    /// ended. A ticket that the user sent to no state takes the first one of its workflow as it is now.
+    /// ended. A ticket opens all the same: it has no agent at work, and does not start until its workflow is read. One
+    /// that the user sent to no state takes the first one of its workflow as it is now.
     pub async fn open(runner: R, workflows: &Path, folder: PathBuf) -> Result<Self, RunError> {
         let (folder, workflows) = (absolute(&folder)?, absolute(workflows)?);
         // First, as another flow may still write the rest.
@@ -517,16 +526,6 @@ impl<R: Runner> Run<R> {
         let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
         let mut kept: Kept<R::Session> =
             serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
-        let is_over = matches!(kept.status, Status::Ended | Status::Stopped);
-        // One that is over needs it only to go on, and the maintainer can still clean it.
-        let loaded = match load(&workflows, &kept.opening.workflow).await {
-            Ok(loaded) => Some(loaded),
-            Err(error) if is_over => {
-                tracing::warn!("{}: {error}", folder.display());
-                None
-            }
-            Err(error) => return Err(error),
-        };
         let last = lock(&journal).entries().last().cloned();
 
         // The last thing that happened to the run is the nearest moment that flow knows.
@@ -542,26 +541,33 @@ impl<R: Runner> Run<R> {
             kept.started = Some(kept.status != Status::Queued || last.is_some());
         }
 
+        let is_over = matches!(kept.status, Status::Ended | Status::Stopped);
+        // One that is over and a ticket need it only to go on, and the user can still clean them.
+        let mut loaded = match load(&workflows, &kept.opening.workflow).await {
+            Ok(loaded) => Ok(loaded),
+            Err(error) if is_over || kept.is_ticket() => Err(error.to_string()),
+            Err(error) => return Err(error),
+        };
+
         if kept.is_ticket()
-            && let Some(loaded) = &loaded
+            && let Ok(loaded) = &loaded
         {
             kept.state = kept.begins_at(last.is_some(), &loaded.workflow).to_owned();
         }
 
         // flow stopped after it wrote that the maintainer sent the run to a state, and before it kept it there.
-        // With no workflow, it was not sent: the maintainer sends it again.
+        // A run that is over and has no workflow was not sent: the maintainer sends it again.
         if let Some(Entry {
             n,
             what: What::Restart { state, .. },
             ..
         }) = &last
             && *n > kept.seen
-            && let Some(loaded) = &loaded
+            && (loaded.is_ok() || kept.is_ticket())
         {
-            let has_task = loaded
-                .workflow
-                .states
-                .get(state)
+            let workflow = loaded.as_ref().ok().map(|loaded| &loaded.workflow);
+            let has_task = workflow
+                .and_then(|workflow| workflow.states.get(state))
                 .map(|state| state.task.is_some());
 
             let status = match kept.status {
@@ -583,14 +589,23 @@ impl<R: Runner> Run<R> {
 
         // A run that is over has nothing to do at its state: the one where the maintainer sends it is checked then.
         let is_over = matches!(kept.status, Status::Ended | Status::Stopped);
-        let has_state = |loaded: &Loaded| loaded.workflow.states.contains_key(&kept.state);
 
-        if !is_over && !loaded.as_ref().is_some_and(has_state) {
+        if !is_over
+            && let Ok(found) = &loaded
+            && !found.workflow.states.contains_key(&kept.state)
+        {
             let state = &kept.state;
+            let why = format!("the workflow no longer has the state {state:?}, where the run is");
 
-            return Err(RunError::NotNow(format!(
-                "the workflow no longer has the state {state:?}, where the run is"
-            )));
+            if !kept.is_ticket() {
+                return Err(RunError::NotNow(why));
+            }
+
+            loaded = Err(why);
+        }
+
+        if let Err(problem) = &loaded {
+            tracing::warn!("{}: {problem}", folder.display());
         }
 
         // flow stopped after it kept the answer, and before it kept that the agent is at work again.
@@ -686,6 +701,7 @@ impl<R: Runner> Run<R> {
             detail: self.detail(name),
             queued: self.kept.queued,
             ticket: self.is_ticket().then(|| NewRun::from(&self.kept.opening)),
+            problem: self.loaded.as_ref().err().cloned(),
         }
     }
 
@@ -1350,16 +1366,16 @@ impl<R: Runner> Run<R> {
     ///
     /// # Errors
     ///
-    /// When the workflow has no such state, or is wrong for a run that ended, the run is stopped, its worktree is gone, or
-    /// an agent cannot be stopped: the run is then paused, as [`Run::stop`] does.
+    /// When the workflow has no such state, or is wrong for a run that ended or a ticket, the run is stopped, its worktree
+    /// is gone, or an agent cannot be stopped: the run is then paused, as [`Run::stop`] does.
     pub async fn restart_at(&mut self, state: &str, words: &str) -> Result<(), RunError> {
-        // It goes back to the queue, where a run takes its workflow as its files are now. That one may no longer have the
-        // state where the run ended: it is kept only once the run leaves it.
-        let reread = match self.kept.status {
-            Status::Ended => Some(load(&self.workflows, &self.kept.opening.workflow).await?),
-            _ => None,
+        // It goes back to the queue, or is a ticket there: it takes its workflow as its files are now. That one may no
+        // longer have the state where the run is: it is kept only once the run leaves it.
+        let reread = match self.kept.status == Status::Ended || self.is_ticket() {
+            true => Some(load(&self.workflows, &self.kept.opening.workflow).await?),
+            false => None,
         };
-        let Some(loaded) = reread.as_ref().or(self.loaded.as_ref()) else {
+        let Some(loaded) = reread.as_ref().or(self.loaded.as_ref().ok()) else {
             return Err(self.not_now("a stopped run does not go on"));
         };
 
@@ -1387,10 +1403,7 @@ impl<R: Runner> Run<R> {
 
         self.check_worktree().await?;
 
-        if reread.is_some() {
-            self.loaded = reread;
-        }
-
+        let before = reread.map(|reread| mem::replace(&mut self.loaded, Ok(reread)));
         let mut over = self.over_at(state);
 
         // Its agent is at work on the task, or may be: one whose report is in has done it, unless it asked another task,
@@ -1433,8 +1446,16 @@ impl<R: Runner> Run<R> {
             words: words.to_owned(),
         };
 
-        self.push(crate::journal::MAINTAINER.to_owned(), what)
-            .await?;
+        let pushed = self.push(crate::journal::MAINTAINER.to_owned(), what).await;
+
+        if let Err(error) = pushed {
+            // It stays at its state, which the workflow just read may not have.
+            if let Some(before) = before {
+                self.loaded = before;
+            }
+
+            return Err(error);
+        }
 
         let n = self.journal().entries().len() as i64;
 
@@ -1943,7 +1964,7 @@ impl<R: Runner> Run<R> {
         let loaded = self.loaded.as_ref();
 
         loaded.expect(
-            "only a run that is over has no workflow, and it is read again before the run goes on",
+            "only a run that is over and a ticket have no workflow, and it is read again before they go on",
         )
     }
 
@@ -1954,7 +1975,7 @@ impl<R: Runner> Run<R> {
     /// The task of the state, and the name of its agent.
     fn task(&self) -> Result<(String, String), RunError> {
         // The state of a run that is over may be gone from its workflow, or its workflow with it.
-        let workflow = self.loaded.as_ref().map(|loaded| &loaded.workflow);
+        let workflow = self.loaded.as_ref().ok().map(|loaded| &loaded.workflow);
         let state = workflow.and_then(|workflow| workflow.states.get(&self.kept.state));
         let (Some(workflow), Some(task)) = (workflow, state.and_then(|state| state.task.as_ref()))
         else {

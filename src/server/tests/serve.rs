@@ -2044,7 +2044,7 @@ async fn a_ticket_starts_once_the_work_before_it_is_merged() {
     fs::create_dir(place.path("second")).expect("a folder");
     place.repository("second");
 
-    let flow = place.serve().await;
+    let mut flow = place.serve().await;
     let call = async |name: &str, arguments: Value| {
         let called = flow.call(Caller::Maintainer, name, arguments).await;
 
@@ -2228,6 +2228,35 @@ async fn a_ticket_starts_once_the_work_before_it_is_merged() {
     assert_eq!(call("runs_add_ticket", third).await["name"], "flow-3");
     call("runs_clean", json!({"run": "flow-3"})).await;
     assert_eq!(call("runs_tickets", json!({})).await, json!([]));
+
+    // One whose workflow is gone once flow starts again says why it does not start.
+    let other = place.path("workflows/other");
+
+    fs::create_dir(&other).expect("a folder");
+
+    for file in ["workflow.toml", "write.md", "read.md"] {
+        fs::copy(place.path("workflows/small").join(file), other.join(file)).expect("it is copied");
+    }
+
+    let mut fourth = new("#4", "worktree");
+
+    fourth["workflow"] = json!("other");
+
+    let fourth = call("runs_add_ticket", json!({"body": {"run": fourth}})).await;
+
+    assert!(fourth.get("problem").is_none(), "{fourth}");
+    flow.program.kill().await.expect("it stops");
+    fs::remove_dir_all(other).expect("it is there");
+
+    let flow = place.serve().await;
+    let tickets = flow
+        .call(Caller::Maintainer, "runs_tickets", json!({}))
+        .await;
+
+    assert_eq!(
+        tickets.expect("the tickets")[0]["problem"],
+        "\"other\" names no workflow"
+    );
 }
 
 #[tokio::test]

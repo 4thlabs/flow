@@ -64,7 +64,7 @@ The paths of `prompt` and of `system` start from the folder of the workflow.
 | a line of `next` | `id`, `if`, the guard, and `to`, a state |
 
 flow reads the whole workflow when a run is put in the queue, and again when flow starts. That of a run not started yet
-is read when the user writes it and lets it start too: see "The tickets". It refuses:
+is read when the user writes it, lets it start or sends it to a state too: see "The tickets". It refuses:
 
 - an unknown key, and a state, a task, an agent or a file that does not exist;
 - a state with only one of `do` and `next`, and an `id` used twice;
@@ -765,7 +765,8 @@ a browser, and needs no route.
   1.4.310.
 - **The news go through the trait `Channel`**, and `OrcaMail` is the one channel.
 - **flow does not start when a run that is not over cannot be opened**, such as after a mistake in its workflow: its agent
-  may still be at work, and nobody could stop it. A ticket is such a run too.
+  may still be at work, and nobody could stop it. A ticket whose workflow is wrong does not keep it from starting, as it
+  has no agent: see "The tickets".
 
 ### The tickets
 
@@ -775,8 +776,8 @@ order in which they start, those of the queue too.
 
 - **A new ticket is to sort**: flow does not start it until the user lets it, with `to_sort: false`, so a session can write
   down many with no agent at work on them. A run given to `runs_start` is a ticket that may start at once, until it does.
-- **A ticket is in the queue once it is no longer to sort and waits for nothing.** Until then, `runs_list` and `runs_show`
-  do not give it, as they give what goes on: `runs_show` says that `runs_tickets` does.
+- **A ticket is in the queue once it is no longer to sort, waits for nothing, and its workflow reads.** Until then,
+  `runs_list` and `runs_show` do not give it, as they give what goes on: `runs_show` says that `runs_tickets` does.
 - **`after` names the runs whose work must be merged before it starts**, started or not, or cleaned. `waits_for` gives
   those that are not merged yet. A ticket that would wait for itself, through others or not, is refused, as it would
   never start, and so is a name that flow does not know.
@@ -791,9 +792,10 @@ order in which they start, those of the queue too.
   the order, a new ticket goes last, and a run that goes back to the queue after its end has the place that it had.
 - **A change comes before the start of the ticket, or after it**: the run starts with all of the change, or the change is
   refused, as the run is started, and nothing changes. It never starts with a part of it.
-- **The workflow of a ticket is read when it is written, when a change gives its `run`, and when the user lets it start**,
-  so a mistake is told to who is there to mend it. A move, a new `after` or a return to sort reads nothing, and is never
-  refused for a workflow that is wrong. As for any run of the queue, it is not read again when the ticket starts.
+- **The workflow of a ticket is read when it is written, when a change gives its `run`, and when the user lets it start
+  or sends it to a state**, so a mistake is told to who is there to mend it. A move, a new `after` or a return to sort
+  reads nothing, and is never refused for a workflow that is wrong. As for any run of the queue, it is not read again
+  when the ticket starts.
 - **A ticket begins at the first state of its workflow**, unless the user sent it to another one with `runs_restart`: it
   stays there, with their words. So a first state that changed in its files is the one of the ticket once flow starts
   again, or a change reads them. A change that gives another workflow, or one that no longer has the state, is then
@@ -804,7 +806,10 @@ order in which they start, those of the queue too.
   merges.** What a ticket works on is in its `run.json`, as for any run. When a change writes both, the ticket is to
   sort until all is written: a change cut halfway, by a stop of flow or a write that fails, leaves it to sort, and the
   user says the change again, and lets it start.
-- **A ticket whose workflow is wrong keeps flow from starting**, as any run that is not over, even one to sort.
+- **A ticket whose workflow is wrong when flow starts stays, and does not start**: its `problem` says why, as does the
+  log. It is so when the workflow is gone too, or no longer has the state where the user sent the ticket. What the user
+  said of it stays, as `to_sort`. Once the workflow is mended, a read of it takes the problem away: a change that gives
+  the `run`, `to_sort: false`, a restart to a state, or the next start of flow. The user can also take the ticket away.
 
 ## The page
 

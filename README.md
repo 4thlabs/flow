@@ -57,7 +57,8 @@ To update it, stop it with Ctrl-C, get it again in the same place, and start it:
 finds its runs again. One flow at a time has a folder of runs: a second one on the same runs stops, and says that
 another flow has them. A run reads its whole workflow when you put it in the queue, and again each time flow starts. A
 ticket, a run not started yet, reads it when you write it and when you let it start too. flow
-does not start when a run that is not over no longer fits its workflow, such as one whose state is gone.
+does not start when a run that has started and is not over no longer fits its workflow, such as one whose state is gone.
+A ticket in this case stays, does not start, and says why.
 
 flow names the conversation of each agent in its settings, and takes a report only from the conversation that has the
 run. An agent started by a flow from before this naming cannot report to a later one: let the runs under way end, or
@@ -136,7 +137,7 @@ It calls these tools:
 | `runs_restart` | starts the task of a paused run again: an agent that keeps its conversation goes on with it. With a state, has a run go on there, and gives your words to its agent: one at work has its agent stopped first, and one that ended goes back to the queue, at the place it had. What was done before it stays |
 | `runs_stop` | stops a run for good. Its branch, its worktree and its pull request stay |
 | `runs_clean` | is the end of a run that ended or was stopped, once you are done with it: flow removes the worktree that it made, unless it holds changes in no commit, and the run leaves every list. Its journal is kept in `cleaned/`, in the folder of the runs. It also takes a ticket away |
-| `runs_tickets` | gives the tickets, the runs that are not started, in the order in which they start, with what each one waits for |
+| `runs_tickets` | gives the tickets, the runs that are not started, in the order in which they start, with what each one waits for, and why one cannot start, such as a wrong workflow |
 | `runs_add_ticket` | writes a ticket, with what `runs_start` takes and the runs that it comes after. It is to sort: flow does not start it |
 | `runs_change_ticket` | changes a ticket: its run, the runs that it comes after, its place, and whether it is to sort. This is how you let it start |
 | `runs_merged` | says that the work of a run is merged, before or after its clean: the tickets that waited for it alone go in the queue |

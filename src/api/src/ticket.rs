@@ -16,8 +16,13 @@ pub struct Ticket {
     pub to_sort: bool,
     /// The names of the runs, started or not, whose work must be merged before it starts.
     pub after: Vec<String>,
-    /// Those of `after` whose work is not merged yet. With none, and once it is no longer to sort, it is in the queue.
+    /// Those of `after` whose work is not merged yet. With none, and once it is no longer to sort, it is in the queue,
+    /// unless it has a `problem`.
     pub waits_for: Vec<String>,
+    /// Why it cannot start, such as a workflow that is wrong or gone. Left out when there is none. Mend it, then change
+    /// the ticket or let it start again with `to_sort: false`: flow then reads the workflow again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// A ticket to write. It is to sort.

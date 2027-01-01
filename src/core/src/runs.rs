@@ -312,8 +312,12 @@ impl<R: Runner> Runs<R> {
 
     /// The tickets once the ticket `name` is changed as `edit` says, which are not kept yet.
     async fn edited(&self, name: &str, edit: &TicketEdit) -> Result<Tickets, RunError> {
-        self.refuse_unknown(edit.after.as_deref().unwrap_or_default())
-            .await?;
+        // One that it has already may be known no more: merged, then its folder removed by hand.
+        let had = self.kept_tickets().after(name).to_vec();
+        let mut new = edit.after.clone().unwrap_or_default();
+
+        new.retain(|name| !had.contains(name));
+        self.refuse_unknown(&new).await?;
 
         let apart = self.map_apart();
         let mut tickets = self.kept_tickets().clone();
@@ -373,6 +377,7 @@ impl<R: Runner> Runs<R> {
         let cleaned = self.folder.join(CLEANED);
         let (name, folder) =
             new_folder_but(&self.folder, &name_of(&opening), Some(&cleaned), None).await?;
+        let before = self.kept_tickets().clone();
         let created = async {
             // Before the run is there: a stop of flow between the two must not leave one that starts without the user.
             self.change_tickets(queuing, |tickets| tickets.add(&name, after))
@@ -391,8 +396,10 @@ impl<R: Runner> Runs<R> {
             Err(error) => {
                 // It is empty when nothing of the run was written. Else the run may be there at the next start of flow,
                 // and must still be to sort. The error to tell is the first one.
-                if tokio::fs::remove_dir(&folder).await.is_ok() {
-                    self.forget_ticket(queuing, &name).await;
+                if tokio::fs::remove_dir(&folder).await.is_ok()
+                    && let Err(error) = self.keep_tickets(queuing, before).await
+                {
+                    tracing::error!("{name}: {error}");
                 }
 
                 return Err(error);
@@ -667,7 +674,7 @@ impl<R: Runner> Runs<R> {
     }
 
     /// The first run of the queue in its order, when there is a place for it, and how many times the tickets were written
-    /// before the pick. A ticket that is not free is not in the queue yet.
+    /// before the pick. A ticket may not be in the queue yet, as `is_in_queue` says.
     async fn next(&self) -> Option<(String, Shared<R>, u64)> {
         let writes = self.kept_tickets().writes();
         let mut taken = 0;
@@ -680,7 +687,7 @@ impl<R: Runner> Runs<R> {
             match run.status() {
                 // What stops one, such as a limit of the API, may stop each one: the rest of the queue waits with it.
                 status if status.takes_place() => taken += 1,
-                Status::Queued if !run.is_ticket() || self.kept_tickets().is_free(&name) => {
+                Status::Queued if self.detail(&name).is_some() => {
                     queue.push((run.queued(), name, Arc::clone(&shared)));
                 }
                 _ => {}
@@ -776,7 +783,7 @@ impl<R: Runner> Runs<R> {
     }
 
     /// The view of each run of the list, in order, without the lock of the run, as `Apart` says. A ticket that is not
-    /// free is left out: it is not in the queue yet, and [`Runs::tickets`] gives it.
+    /// in the queue yet is left out, and [`Runs::tickets`] gives it.
     pub fn views(&self) -> Vec<flow_api::Run> {
         let (apart, tickets) = (self.map_apart(), self.kept_tickets());
 
@@ -860,11 +867,12 @@ impl<R: Runner> Runs<R> {
         {
             let apart = self.map_apart();
 
-            // One that was stopped does not go in the queue.
+            let tickets = self.kept_tickets();
+
             freed.retain(|name| {
                 let apart = apart.get(name);
 
-                apart.is_some_and(|apart| lock(&apart.view).ticket.is_some())
+                apart.is_some_and(|apart| is_in_queue(&lock(&apart.view), &tickets))
             });
         }
 
@@ -1239,12 +1247,19 @@ fn ticket_of(view: &Shown, tickets: &Tickets) -> Option<Ticket> {
         to_sort: tickets.is_to_sort(name),
         after: tickets.after(name).to_vec(),
         waits_for: tickets.waits_for(name),
+        problem: view.problem.clone(),
     })
 }
 
-/// What `view` shows in the list of the runs, `None` for a ticket that is not free: it is not in the queue yet.
+/// Whether the run of `view` is a ticket in the queue: it is not to sort, waits for nothing, and its workflow was read.
+/// The one place that says so.
+fn is_in_queue(view: &Shown, tickets: &Tickets) -> bool {
+    view.ticket.is_some() && view.problem.is_none() && tickets.is_free(&view.detail.run.name)
+}
+
+/// What `view` shows in the list of the runs, `None` for a ticket that is not in the queue yet.
 fn listed<'a>(view: &'a Shown, tickets: &Tickets) -> Option<&'a RunDetail> {
-    let is_listed = view.ticket.is_none() || tickets.is_free(&view.detail.run.name);
+    let is_listed = view.ticket.is_none() || is_in_queue(view, tickets);
 
     is_listed.then_some(&view.detail)
 }

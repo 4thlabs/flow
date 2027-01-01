@@ -45,11 +45,11 @@ quoll::api! {
         /// Changes how many runs work at once, from now on and after flow restarts. With no `count`, it is the number of
         /// the settings again. A smaller one stops no run, and 0 only keeps the queue from going on.
         PUT "/parallel?count={count}" => set_parallel(count: Option<u32>) -> Parallel;
-        /// Every run, the ended ones too, but the tickets that are to sort or wait for another run: `runs_tickets` gives
-        /// them.
+        /// Every run, the ended ones too, but the tickets that are not in the queue, as they are to sort, wait for
+        /// another run or have a problem: `runs_tickets` gives them.
         GET "/runs" => list() -> Vec<Run>;
-        /// A run, with the last report of its agents and the questions that wait for the maintainer. A ticket that is to
-        /// sort or waits for another run is not found: `runs_tickets` gives it.
+        /// A run, with the last report of its agents and the questions that wait for the maintainer. A ticket that is
+        /// not in the queue is not found: `runs_tickets` gives it.
         GET "/runs/{run}" => show(run: String) -> RunDetail;
         /// Reads the journal of a run, under way, ended or cleaned, in parts: every report of its agents, every message
         /// of the user and every conversation lost, in order, each numbered by `n` from 1, as flow wrote them. It
@@ -99,6 +99,7 @@ quoll::api! {
         POST "/runs/{run}/clean" => clean(run: String) -> String;
         /// Every ticket, in the order in which they start: a ticket is a run that is not started yet, those of the queue
         /// too. Each says whether it is to sort, the runs that it comes after, and those of them that it still waits for.
+        /// One that cannot start, such as for a workflow that is wrong, says why in `problem`.
         GET "/tickets" => tickets() -> Vec<Ticket>;
         /// Writes a ticket: a run that flow keeps, and does not start. It is to sort until `runs_change_ticket` lets it
         /// start, which you do only when the user says so, never by yourself. `run` is what `runs_start` takes. `after`
