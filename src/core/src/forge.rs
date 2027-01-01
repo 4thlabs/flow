@@ -40,7 +40,7 @@ pub trait Forge: Clone + Send + Sync + 'static {
 pub enum PullStatus {
     /// A check is not over, or the forge does not know yet whether the branch can be merged.
     Waiting,
-    /// No check has reported: one may still come, or the repository has none.
+    /// It can be merged, and no check has reported: one may still come, or the repository has none.
     NoCheck,
     /// It cannot be merged as it is, with why, for the agent: a conflict, or the checks that failed.
     Red(String),

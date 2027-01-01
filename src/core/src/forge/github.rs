@@ -113,9 +113,10 @@ impl CheckRun {
     }
 }
 
-/// The statuses of a commit, the last one of each context.
+/// A page of the statuses of a commit, the last one of each context.
 #[derive(Debug, Deserialize)]
 struct CombinedStatus {
+    total_count: usize,
     statuses: Vec<CommitStatus>,
 }
 
@@ -178,8 +179,8 @@ quoll::api! {
     group Checks {
         GET "/repos/{owner}/{repo}/commits/{sha}/check-runs?per_page={per_page}&page={page}"
             => runs(owner: &str, repo: &str, sha: &str, per_page: u8, page: u32) -> CheckRuns;
-        GET "/repos/{owner}/{repo}/commits/{sha}/status?per_page={per_page}"
-            => status(owner: &str, repo: &str, sha: &str, per_page: u8) -> CombinedStatus;
+        GET "/repos/{owner}/{repo}/commits/{sha}/status?per_page={per_page}&page={page}"
+            => status(owner: &str, repo: &str, sha: &str, per_page: u8, page: u32) -> CombinedStatus;
         /// It redirects to another host, which the token must not reach.
         GET "/repos/{owner}/{repo}/actions/jobs/{id}/logs" => log(owner: &str, repo: &str, id: u64) -> Bytes;
     }
@@ -283,18 +284,7 @@ impl GitHub {
         }
 
         let runs = self.check_runs(owner, repo, &pull.head.sha).await?;
-        let statuses = self
-            .api
-            .checks()
-            .status(owner, repo, &pull.head.sha, PAGE)
-            .await
-            .map_err(|error| self.failure(&error))?
-            .statuses;
-
-        if runs.is_empty() && statuses.is_empty() {
-            return Ok(PullStatus::NoCheck);
-        }
-
+        let statuses = self.statuses(owner, repo, &pull.head.sha).await?;
         let is_over = runs.iter().all(CheckRun::is_over)
             && statuses.iter().all(|status| status.state != "pending");
 
@@ -309,8 +299,9 @@ impl GitHub {
         }
 
         Ok(match pull.mergeable {
-            Some(_) => PullStatus::Ready,
             None => PullStatus::Waiting,
+            Some(_) if runs.is_empty() && statuses.is_empty() => PullStatus::NoCheck,
+            Some(_) => PullStatus::Ready,
         })
     }
 
@@ -342,6 +333,36 @@ impl GitHub {
         }
 
         Ok(runs)
+    }
+
+    /// Every status of the commit `sha`, page by page.
+    async fn statuses(
+        &self,
+        owner: &str,
+        repo: &str,
+        sha: &str,
+    ) -> Result<Vec<CommitStatus>, ForgeError> {
+        let checks = self.api.checks();
+        let mut all = Vec::new();
+
+        for page in 1.. {
+            let CombinedStatus {
+                total_count,
+                statuses,
+            } = checks
+                .status(owner, repo, sha, PAGE, page)
+                .await
+                .map_err(|error| self.failure(&error))?;
+            let is_empty = statuses.is_empty();
+
+            all.extend(statuses);
+
+            if is_empty || all.len() >= total_count {
+                break;
+            }
+        }
+
+        Ok(all)
     }
 
     /// The red ones of `runs` and `statuses`, each with its link, and the end of the log of the first jobs.
@@ -602,7 +623,7 @@ mod tests {
             (
                 "GET /repos/o/r/commits/abc/status".to_owned(),
                 200,
-                json!({ "state": "pending", "statuses": statuses }),
+                json!({ "state": "pending", "total_count": statuses.len(), "statuses": statuses }),
             ),
         ]
     }
@@ -714,6 +735,7 @@ mod tests {
             ),
             // GitHub has not worked out yet whether it can be merged.
             (open(None), vec![green.clone()], vec![], PullStatus::Waiting),
+            (open(None), vec![], vec![], PullStatus::Waiting),
             (
                 open(Some(true)),
                 vec![
@@ -819,6 +841,25 @@ mod tests {
         let why = red(server.status().await);
 
         assert!(why.contains("- job 101:"), "{why}");
+    }
+
+    #[tokio::test]
+    async fn the_statuses_are_read_on_every_page() {
+        let green = vec![commit_status("success"); 100];
+        let page = |statuses: &[Value]| json!({ "total_count": 101, "statuses": statuses });
+        let path = "GET /repos/o/r/commits/abc/status?per_page=100&page=";
+        let status = async |last: &str| {
+            let mut answers = answers(pull("open", false, Some(true)), &[], &[]);
+
+            answers.insert(0, (format!("{path}1"), 200, page(&green)));
+            answers.insert(1, (format!("{path}2"), 200, page(&[commit_status(last)])));
+
+            Server::new(answers).await.status().await
+        };
+
+        assert!(red(status("failure").await).contains("- deploy:"));
+        assert_eq!(status("pending").await, Ok(PullStatus::Waiting));
+        assert_eq!(status("success").await, Ok(PullStatus::Ready));
     }
 
     #[tokio::test]
