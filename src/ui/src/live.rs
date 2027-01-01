@@ -9,6 +9,7 @@ use futures_util::StreamExt;
 use nsh_core::prelude::*;
 use quoll::client::{self, Followed};
 
+use crate::components::refused;
 use crate::store::{self, Feed};
 use crate::{address, runs, token};
 
@@ -158,6 +159,15 @@ async fn read_parallel(api: &ApiClient) {
         Ok(parallel) => store::set_parallel(parallel),
         Err(error) if is_refused(&error) => token::refused(&said(&error)),
         Err(_) => read_all(api).await,
+    }
+}
+
+/// Tells the user of a call that flow refused or did not answer: a refused token asks for another one, and any other
+/// refusal is a toast, as flow says it.
+pub(crate) fn refusal(error: &quoll::Error) {
+    match is_refused(error) {
+        true => token::refused(&said(error)),
+        false => refused(said(error)),
     }
 }
 

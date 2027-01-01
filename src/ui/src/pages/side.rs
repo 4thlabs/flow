@@ -24,17 +24,20 @@ pub(crate) enum Section {
     Runs,
     /// The workflows that flow lists.
     Workflows,
+    /// The settings.
+    Settings,
 }
 
 impl Section {
     /// The sections, in the order of the menu.
-    const ALL: [Self; 2] = [Self::Runs, Self::Workflows];
+    const ALL: [Self; 3] = [Self::Runs, Self::Workflows, Self::Settings];
 
     /// The name of its entry.
     fn name(self) -> &'static str {
         match self {
             Self::Runs => "Runs",
             Self::Workflows => "Workflows",
+            Self::Settings => "Settings",
         }
     }
 
@@ -42,7 +45,7 @@ impl Section {
     fn waits(self) -> usize {
         match self {
             Self::Runs => waiting(&store::runs()),
-            Self::Workflows => 0,
+            Self::Workflows | Self::Settings => 0,
         }
     }
 
@@ -50,7 +53,7 @@ impl Section {
     fn column(self) -> ColumnVisibility {
         match self {
             Self::Runs => ColumnVisibility::DoubleColumn,
-            Self::Workflows => ColumnVisibility::DetailOnly,
+            Self::Workflows | Self::Settings => ColumnVisibility::DetailOnly,
         }
     }
 }

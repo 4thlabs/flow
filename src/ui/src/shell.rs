@@ -7,9 +7,9 @@ use nsh_core::element::NavStack;
 use nsh_core::platform::SizeClass;
 use nsh_core::prelude::*;
 
-use crate::components::search;
+use crate::components::{refusals, search};
 use crate::look;
-use crate::pages::{Section, list, run, side, workflows};
+use crate::pages::{Section, list, run, settings, side, workflows};
 use crate::runs::holds;
 use crate::store;
 use crate::theme::colour;
@@ -18,8 +18,8 @@ use crate::theme::colour;
 const SIDEBAR: f32 = 224.0;
 const CONTENT: f32 = 300.0;
 
-/// The shell, on what the store holds. Nothing in it changes flow: opening a run only reads, so all of it works while
-/// the stream is lost.
+/// The shell, on what the store holds, and the refusals of flow above it. Opening a run only reads, so it works while
+/// the stream is lost: what changes flow takes nothing then.
 pub(crate) fn shell() -> impl IntoElement {
     // What the user chose, which the views alone read: not flow's. The text of the search, the repository that filters
     // the runs, and the section of the page open.
@@ -45,20 +45,21 @@ pub(crate) fn shell() -> impl IntoElement {
 
     // A column of the split view is given once: a section with no column of its own between the side bar and the
     // detail leaves it out, so the view is made again as the section changes.
-    dynamic(move || {
+    let frame = dynamic(move || {
         let shown = section.get();
         // On a compact window, the way back from the detail: to the runs from the run open, else to the side bar.
         let back = move || match shown {
             Section::Runs => {
                 look::way("Runs").on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn))
             }
-            Section::Workflows => {
+            Section::Workflows | Section::Settings => {
                 look::way("Menu").on_press(move |_: &()| column.set(ColumnVisibility::All))
             }
         };
         let detail = match shown {
             Section::Runs => run().into_element(),
             Section::Workflows => workflows().into_element(),
+            Section::Settings => settings().into_element(),
         };
         let columns = split_view()
             .flex_1()
@@ -108,9 +109,11 @@ pub(crate) fn shell() -> impl IntoElement {
                     .child(search(typed))
                     .child(list(typed, repo, column)),
             )),
-            Section::Workflows => columns,
+            Section::Workflows | Section::Settings => columns,
         }
-    })
+    });
+
+    view().flex_1().child(frame).child(refusals())
 }
 
 /// A column of the split view, named `id` for the tests: a stack of one page, on `ground`, with no header, which

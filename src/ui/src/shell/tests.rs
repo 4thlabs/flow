@@ -866,3 +866,128 @@ fn on_a_narrow_window_an_arrow_in_the_menu_opens_the_next_section() -> Result<()
     assert!(app.shows("Menu"));
     Ok(())
 }
+
+#[test]
+fn the_menu_has_the_runs_the_workflows_and_the_settings() -> Result<(), String> {
+    let mut app = start(
+        WIDE,
+        SceneProps {
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    app.wait_for("role:tab[Settings]")?;
+
+    assert_eq!(app.screen().count("role:tab")?, 3);
+    assert_eq!(
+        shown(&app, &["Runs", "Workflows", "Settings"]),
+        ["Runs", "Workflows", "Settings"]
+    );
+    Ok(())
+}
+
+/// The scene on the settings, with `parallel`.
+fn settings(width: f32, parallel: Parallel) -> Result<Headless, String> {
+    let mut app = start(
+        width,
+        SceneProps {
+            runs: runs(),
+            parallel: Some(parallel),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    if width == NARROW {
+        app.wait_for("text:Menu")?;
+        app.press("text:Menu")?;
+    }
+
+    app.wait_for("role:tab[Settings]")?;
+    app.press("role:tab[Settings]")?;
+    app.wait_for("role:spinbutton[Runs at once]")?;
+    Ok(app)
+}
+
+#[test]
+fn the_settings_show_the_count_of_runs_at_once_and_the_way_back_to_the_default()
+-> Result<(), String> {
+    let app = settings(
+        WIDE,
+        Parallel {
+            count: 3,
+            default: 2,
+        },
+    )?;
+
+    assert_eq!(
+        app.screen().input_text("role:spinbutton[Runs at once]")?,
+        Some("3")
+    );
+    assert!(app.shows("Back to 2"));
+    assert!(!app.shows("Waits for you"));
+    assert!(app.shows("Forget the token"));
+
+    let mut app = settings(
+        WIDE,
+        Parallel {
+            count: 2,
+            default: 2,
+        },
+    )?;
+
+    assert!(!app.shows("Back to 2"));
+    app.press(RUNS)?;
+    app.wait_for("text:Waits for you")?;
+    Ok(())
+}
+
+#[test]
+fn a_refusal_of_flow_is_a_toast_until_it_is_dismissed() -> Result<(), String> {
+    let mut app = settings(
+        WIDE,
+        Parallel {
+            count: 3,
+            default: 2,
+        },
+    )?;
+
+    // Nothing answers the client of the scene.
+    app.press("text:Back to 2")?;
+    app.wait_for("role:button[Dismiss]")?;
+
+    assert_eq!(app.screen().count("role:button[Dismiss]")?, 1);
+
+    app.press("role:button[Dismiss]")?;
+    app.wait_until("the toast gone", WAIT, |screen| {
+        screen.count("role:button[Dismiss]") == Ok(0)
+    })?;
+
+    // The count stays: only the stream changes it.
+    assert_eq!(
+        app.screen().input_text("role:spinbutton[Runs at once]")?,
+        Some("3")
+    );
+    Ok(())
+}
+
+#[test]
+fn on_a_narrow_window_the_settings_show_alone_and_menu_goes_back() -> Result<(), String> {
+    let mut app = settings(
+        NARROW,
+        Parallel {
+            count: 1,
+            default: 1,
+        },
+    )?;
+
+    assert!(!app.shows("flow"));
+    assert!(app.shows("Settings"));
+
+    app.press("role:button[Menu]")?;
+    app.wait_for("role:tab[Settings]")?;
+
+    assert!(!app.shows("Runs at once"));
+    Ok(())
+}

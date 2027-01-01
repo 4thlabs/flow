@@ -264,6 +264,48 @@ fn a_wrong_token_is_refused_and_another_is_given() -> Result<(), String> {
 }
 
 #[test]
+fn the_settings_change_the_runs_at_once_of_flow_and_go_back_to_the_default() -> Result<(), String> {
+    let served = Served::start();
+    let mut page = served.open();
+    let count = |served: &Served| {
+        served
+            .runtime
+            .block_on(async { served.ui.runs().parallel().await })
+            .map(|parallel| parallel.count)
+            .map_err(|error| error.to_string())
+    };
+
+    give(&mut page, &served.flow.token)?;
+    live(&mut page)?;
+    page.press("role:tab[Settings]")?;
+    // The flow of the test takes no place: 0, where its settings say 1.
+    page.wait_for("text:Back to 1")?;
+
+    assert_eq!(
+        page.screen().input_text("role:spinbutton[Runs at once]")?,
+        Some("0")
+    );
+
+    page.press("text:Back to 1")?;
+    // The stream brings the count that flow took, and the way back goes.
+    page.wait_until("the count of the settings", WAIT, |screen| {
+        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("1"))
+    })?;
+    page.wait_until("no way back", WAIT, |screen| !screen.shows("Back to 1"))?;
+
+    assert_eq!(count(&served)?, 1);
+
+    page.press("text:+")?;
+    page.wait_for("text:Back to 1")?;
+    page.wait_until("the count of the page", WAIT, |screen| {
+        screen.input_text("role:spinbutton[Runs at once]") == Ok(Some("2"))
+    })?;
+
+    assert_eq!(count(&served)?, 2);
+    Ok(())
+}
+
+#[test]
 fn the_page_is_drawn_with_the_theme_of_flow() -> Result<(), String> {
     let working: Colour = "#2a2b30".parse().map_err(|_| "a colour")?;
     let served = Served::start_with(|place| {

@@ -1,8 +1,11 @@
 //! The look of nsh-base's components in flow, each written once from the theme: nsh gives them none. A part takes its
 //! titles, its buttons, its rows, its entries of a menu, its options and its dots from here, and only lays them out.
 
-use nsh_base::{ButtonElement, RadioElement, TabElement, button, radio, tab};
+use nsh_base::{
+    ButtonElement, NumberInputElement, RadioElement, TabElement, button, number_input, radio, tab,
+};
 use nsh_core::LineHeight;
+use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
 use crate::theme::colour;
@@ -34,6 +37,82 @@ pub(crate) fn way(label: &'static str) -> ButtonElement {
                 .font_weight(FontWeight::BOLD)
                 .text_color(colour(|theme| theme.working)),
         )
+}
+
+/// The button of another action: `label`, in `text`, in an edge, on no ground of its own. It is dimmed while it takes
+/// no press.
+pub(crate) fn quiet(label: impl IntoReactive<SharedString>) -> ButtonElement {
+    button()
+        .min_h(px(PRESS))
+        .px(px(18.0))
+        .justify_center()
+        .rounded(px(CORNER))
+        .border_1()
+        .border_color(colour(|theme| theme.edge))
+        .active(|style| style.opacity(0.85))
+        .disabled_style(|style| style.opacity(0.6))
+        .child(
+            text(label)
+                .font_weight(FontWeight::BOLD)
+                .text_color(colour(|theme| theme.text)),
+        )
+}
+
+/// The panel of what waits for the user, such as a refusal: on `panel`, in an edge of `attention`.
+pub(crate) fn waits() -> View {
+    view()
+        .gap(px(14.0))
+        .p(px(20.0))
+        .rounded(px(14.0))
+        .bg(colour(|theme| theme.panel))
+        .border_2()
+        .border_color(colour(|theme| theme.attention))
+}
+
+/// A whole number, nsh-base's `number_input`: its field, on `ground` in an edge, between a button `−` and a button
+/// `+`, in `text`. It is dimmed while it takes nothing.
+pub(crate) fn count() -> NumberInputElement {
+    let (ground, edge) = (colour(|theme| theme.ground), colour(|theme| theme.edge));
+    let text_ink = colour(|theme| theme.text);
+    let step = |sign: &'static str| {
+        text(sign)
+            .text_size(px(20.0))
+            .font_weight(FontWeight::BOLD)
+            .text_color(text_ink)
+    };
+    let button = move |style: StyleRefinement| {
+        style
+            .w(px(PRESS))
+            .h(px(PRESS))
+            .items_center()
+            .justify_center()
+            .rounded(px(CORNER))
+            .border_1()
+            .border_color(edge)
+    };
+
+    number_input()
+        .step(1.0)
+        .flex_row()
+        .items_center()
+        .gap(px(6.0))
+        .disabled_style(|style| style.opacity(0.6))
+        .input_style(move |style: StyleRefinement| {
+            style
+                .w(px(72.0))
+                .h(px(PRESS))
+                .px(px(12.0))
+                .rounded(px(CORNER))
+                .bg(ground)
+                .border_1()
+                .border_color(edge)
+                .text_color(text_ink)
+                .text_size(px(18.0))
+        })
+        .decrement_button_style(button)
+        .increment_button_style(button)
+        .decrement_button(step("−"))
+        .increment_button(step("+"))
 }
 
 /// A row of a list, nsh-base's `button`, which a press opens: on no ground of its own, on `selected` under the pointer

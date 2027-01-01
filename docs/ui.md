@@ -52,9 +52,9 @@ which fills the height and scrolls on its own.
 
 - **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
   - the mark `flow`;
-  - the menu, nsh's `tabs`, upright: an entry for each section of the page, which opens it, `Runs`, then
-    `Workflows`. The section open is the shell's own, and the column of the runs shows while it is `Runs`. `Runs` has
-    a badge in `attention`: how many runs wait for the user, whatever the repository chosen, while there are. An entry
+  - the menu, nsh's `tabs`, upright: an entry for each section of the page, which opens it, `Runs`, `Workflows`, then
+    `Settings`. The section open is the shell's own, and the column of the runs shows while it is `Runs`. `Runs` has a
+    badge in `attention`: how many runs wait for the user, whatever the repository chosen, while there are. An entry
     says its name in `quiet`, and once open, in `text`, on `selected`;
   - `Repositories`, nsh's `radio_group`, upright: `All`, then each repository of the runs with its number of runs, in
     the order of what shows of them. A repository shows by the last part of its name, such as `flow` for `4thlabs/flow`,
@@ -109,6 +109,18 @@ which fills the height and scrolls on its own.
   does. The page reads `GET /workflows` through the client as it opens, while the stream is live, and again each time
   the stream is live again. Before flow answers, it says so in `quiet`, and when the read fails, why, in `attention`.
   Starting a run of a workflow is not here yet.
+- **The settings**, `pages/settings.rs`: the title `Settings`, then each setting in a row over a line, its name in
+  bold and what it is in `quiet`, then what changes it. `Runs at once`, nsh's `number_input`, from 0 by 1, shows the
+  count of the places, `store::parallel().count`, and a change calls `set_parallel` with the new count, once it is a
+  whole number. While the count is not the one of the settings, a button `Back to <default>` calls it with none. Both
+  take nothing while the stream is not live; before flow answers, the count says it is known once the stream is live.
+  The answer of a call changes nothing that is shown: the stream does, as it reads the places again. `The token` says
+  that the page keeps it, and a button `Forget the token` forgets it from nsh's storage, so that the page asks for it
+  again. A window launched with its client has no token of its own, and shows no `The token`.
+- **A refusal of flow**, when a call of the user fails, shows in nsh's `toast_stack`, at the bottom right, as flow says
+  it, in a panel in an edge of `attention`, until its button `Dismiss`, a swipe or Escape takes it away. A refused token
+  asks for another one instead. `components/refusals.rs` shows them, and `act.rs` calls flow, under the owner of the
+  shell, so that a call outlives the part that made it.
 - **On a compact window**, narrower than 600 points, as nsh's `horizontal_size_class` says, the split view shows one
   column at a time, and the menu does not push the runs down. The shell keeps which one, and tells it to the split view
   by its `column_visibility`: the runs first. A press on a run shows the open run alone, and a button `Runs`, at its
@@ -131,7 +143,8 @@ A page that the program `flow` did not launch asks for the token first: a field,
 prefix of the app's id, `nsh:io.github.fourthlabs.flow:`; on a desktop, the app's `storage.json`, in its data folder.
 A token that is not written as one, letters, digits, `-._~+/`, and `=` at its end, is refused at once, as the client
 would not send it. When flow answers 401, the UI forgets the token and asks again, with why under the field, in
-`attention`. A window that `flow window` launches has its client, and its token, and never asks.
+`attention`. The settings forget it, as the user asks. A window that `flow window` launches has its client, and its
+token, and never asks.
 
 Then the UI calls flow, at the address it was built with, `FLOW_URL`, else at the origin of its page. It reads the
 theme first: until flow answers, the frame is drawn with `Theme::default()`, and its side bar says why, as it calls
@@ -242,9 +255,9 @@ src/ui/
   src/lib.rs          the crate: its modules, and the components that nsh describes
   src/app.rs          the root: the theme, the fonts, the clock, and the window `main`, which shows the page of the
                       token, or the shell once flow has answered, with the caller of its parts
-  src/act.rs          what the parts call flow with, beside the stream: the client
+  src/act.rs          what the parts call flow with, beside the stream: the client, and the calls of the user
   src/address.rs      where the UI calls flow: the client a window was launched with, `FLOW_URL`, or its page
-  src/token.rs        the token, in nsh's storage, and why it was refused
+  src/token.rs        the token, in nsh's storage, why it was refused, and its forgetting
   src/live.rs         what feeds the store: the call that waits for flow, then the stream of the runs, and the
                       workflows they follow
   src/clock.rs        the time that the age of a run counts to, moved on each minute
@@ -253,8 +266,9 @@ src/ui/
   src/pages/          the panes, one file each: `side.rs`, the side bar, with its places and its state of the stream
                       in `side/`; `list.rs`, the runs in their groups, with the row of a run in `list/`;
                       `run.rs`, the open run; `workflows.rs`, the workflows;
+                      `settings.rs`, the settings;
                       `token.rs`, the page that asks for the token
-  src/components/     what two places share: the search, and the map of a workflow
+  src/components/     what two places share: the search, the refusals of flow, and the map of a workflow
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
@@ -307,8 +321,8 @@ what is on the screen. Every made-up run comes from the one function
 
 The UI on a real flow is tested in `src/server/tests/page.rs`: each test starts the program, with settings, a token and
 runs of its own, and opens the UI as a page of its address, on nsh's headless engine, in a browser of a desktop 1440
-wide, where every column shows. It types the token, wrong then right, sees the runs, a change that flow makes, and the
-theme of the settings:
+wide, where every column shows. It types the token, wrong then right, sees the runs, a change that flow makes, the theme
+of the settings, and the count of runs at once that the settings change:
 
 ```bash
 cargo test -p flow-server --test page
