@@ -138,6 +138,8 @@ struct State {
     at_rest: bool,
     /// What last went wrong, as its program says.
     failed: Option<String>,
+    /// What its program said when it had no conversation of the id that it was told to go on with.
+    no_conversation: Option<String>,
     /// The end of what it wrote on its errors.
     stderr: Stderr,
 }
@@ -475,11 +477,26 @@ impl Runner for Process {
         };
 
         // A start error says that the agent does not run.
-        match self.stop(&spawned).await {
-            Ok(()) => Err(RunnerError::Start(why)),
-            Err(error) => Err(RunnerError::NoAnswer(format!(
+        if let Err(error) = self.stop(&spawned).await {
+            return Err(RunnerError::NoAnswer(format!(
                 "the agent did not start: {why}; and it may still be there: {error}"
+            )));
+        }
+
+        // On a resume, a start error says that the conversation is lost, and a new one takes its place: only when the
+        // program says so. A timeout, or a server that did not start, costs no conversation.
+        let has_it = start.resume && {
+            let state = live.state();
+            let errors = state.stderr.tail();
+
+            state.no_conversation.is_none() && !dialect::of(live.cli).has_no_conversation(&errors)
+        };
+
+        match has_it {
+            true => Err(RunnerError::NoAnswer(format!(
+                "the agent did not go on with its conversation: {why}"
             ))),
+            false => Err(RunnerError::Start(why)),
         }
     }
 
@@ -758,6 +775,7 @@ async fn read_out(stdout: ChildStdout, live: Arc<Live>) {
             }
         }
         Event::Failed(why) => live.state().failed = Some(why),
+        Event::NoConversation(why) => live.state().no_conversation = Some(why),
         Event::Other => {}
     })
     .await;

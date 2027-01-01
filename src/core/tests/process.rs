@@ -376,6 +376,45 @@ async fn a_start_that_fails_says_why() {
 }
 
 #[tokio::test]
+async fn a_resume_that_fails_otherwise_keeps_its_conversation() {
+    let place = Place::new();
+    let process = place.process().await;
+
+    for (conversation, modes, why) in [
+        (
+            "1-write",
+            "broken",
+            "it wrote: Error: the configuration cannot be read",
+        ),
+        (
+            "2-write",
+            "mcp",
+            "its MCP server of flow did not start: failed",
+        ),
+    ] {
+        let error = place
+            .start_again(&process, conversation, modes, "Write.", true)
+            .await
+            .expect_err("it does not go on");
+
+        // The run waits for a restart, which goes on with the same conversation.
+        assert!(
+            matches!(&error, RunnerError::NoAnswer(said) if said.contains("did not go on with its conversation") && said.contains(why)),
+            "{error}"
+        );
+    }
+
+    // None is left.
+    let left = fs::read_dir(place.path("process")).expect("the folder");
+    let left: Vec<_> = left
+        .map(|entry| entry.expect("an entry").file_name())
+        .filter(|name| name != "lock")
+        .collect();
+
+    assert!(left.is_empty(), "{left:?}");
+}
+
+#[tokio::test]
 async fn a_close_stops_every_agent() {
     let place = Place::new();
     let process = place.process().await;

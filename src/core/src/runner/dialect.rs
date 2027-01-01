@@ -29,6 +29,10 @@ pub(crate) trait Dialect: Send + Sync {
 
     /// What a line of its output says.
     fn read(&self, line: &[u8]) -> Event;
+
+    /// Whether `errors`, the end of what it wrote on its errors, says that it has no conversation of the id that it was
+    /// told to go on with.
+    fn has_no_conversation(&self, errors: &str) -> bool;
 }
 
 /// What a line of the output of an agent says.
@@ -45,6 +49,8 @@ pub(crate) enum Event {
     TurnEnded(Option<String>),
     /// Something went wrong, and the program may try again, such as a call of the API.
     Failed(String),
+    /// It has no conversation of the id that it was told to go on with, and ends, with what it says.
+    NoConversation(String),
     /// Anything else: its messages, its tools and their results.
     Other,
 }

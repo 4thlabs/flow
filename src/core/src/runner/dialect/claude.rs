@@ -15,6 +15,9 @@ use crate::runner::{RunnerError, Start, encode_conversation};
 const HOOK: Duration = Duration::from_secs(600);
 
 /// The program.
+/// What Claude writes on its errors when it has no conversation of the id of `--resume`.
+const NO_CONVERSATION: &str = "No conversation found with session ID";
+
 pub(crate) const PROGRAM: &str = "claude";
 
 /// Claude Code, as the process runner speaks to it: its prompts on its input, and its events on its output, each a line
@@ -144,6 +147,15 @@ impl Dialect for Claude {
                     "a call of the API failed, and is tried again: {error}"
                 ))
             }
+            // It ends before its `system/init`, and says it on its errors too.
+            (Some("result"), _)
+                if text("startup_failure_reason") == Some("resume_target_not_found") =>
+            {
+                let errors = event.get("errors").and_then(Value::as_array);
+                let why: Vec<String> = errors.into_iter().flatten().map(said).collect();
+
+                Event::NoConversation(why.join("; "))
+            }
             (Some("result"), subtype) => {
                 let is_error = event.get("is_error").and_then(Value::as_bool) == Some(true);
                 let why = event
@@ -156,6 +168,10 @@ impl Dialect for Claude {
             }
             _ => Event::Other,
         }
+    }
+
+    fn has_no_conversation(&self, errors: &str) -> bool {
+        errors.contains(NO_CONVERSATION)
     }
 }
 
@@ -196,6 +212,17 @@ mod tests {
             Claude.read(br#"{"type":"result","subtype":"error_during_execution","is_error":true}"#),
             Event::TurnEnded(Some("error_during_execution".to_owned()))
         );
+        // As Claude 2.1.358 writes it, for `--resume` of an id that it does not have.
+        assert_eq!(
+            Claude.read(br#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["No conversation found with session ID: cdae11ed-f51e-43d8-b428-65710f511c5f"],"startup_failure_reason":"resume_target_not_found"}"#),
+            Event::NoConversation(
+                "No conversation found with session ID: cdae11ed-f51e-43d8-b428-65710f511c5f".to_owned()
+            )
+        );
+        assert!(Claude.has_no_conversation(
+            "x / No conversation found with session ID: cdae11ed-f51e-43d8-b428-65710f511c5f"
+        ));
+        assert!(!Claude.has_no_conversation("Error: the API is down"));
         assert_eq!(
             Claude.read(br#"{"type":"system","subtype":"api_retry","attempt":1,"error":{"type":"overloaded_error"}}"#),
             Event::Failed(

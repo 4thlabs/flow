@@ -5,7 +5,8 @@
 # answer was read.
 #
 # What it does else is in the modes of its model, such as `--model loud,child`:
-# - `gone`: a `--resume` ends at once, as for a conversation that Claude does not have;
+# - `gone`: a `--resume` ends at once, as Claude does for a conversation that it does not have;
+# - `broken`: a `--resume` ends at once, with another error;
 # - `loud`: it writes much more than a pipe holds, on its output in a line too long to be read, and on its errors;
 # - `child`: it starts a `sleep` in the background, whose pid is in the file `child.pid`;
 # - `mcp`: its MCP server of flow failed;
@@ -40,8 +41,14 @@ init() {
 }
 
 if [ -n "$resume" ] && has gone; then
+  printf '{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"errors":["No conversation found with session ID: %s"],"startup_failure_reason":"resume_target_not_found"}\n' "$resume"
   echo "No conversation found with session ID: $resume" >&2
   exit 1
+fi
+
+if [ -n "$resume" ] && has broken; then
+  echo "Error: the configuration cannot be read" >&2
+  exit 2
 fi
 
 if has loud; then
