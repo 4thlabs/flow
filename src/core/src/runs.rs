@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::{Mutex as AsyncMutex, Notify, OwnedMutexGuard, broadcast, watch};
 use uuid::Uuid;
 
-use crate::conversation::Following;
+use crate::conversation::{Following, Voices};
 use crate::journal::{self, Journal};
 use crate::news::News;
 use crate::run::{
@@ -71,6 +71,8 @@ struct Apart {
     /// Its conversations, which the run keeps as they are: a read of one must not wait for the turn of an agent, nor
     /// keep a start from going on.
     talks: Arc<Mutex<Talks>>,
+    /// The words that it sends to an agent, until its journal holds them.
+    saying: Arc<Mutex<Vec<String>>>,
 }
 
 impl Apart {
@@ -83,6 +85,7 @@ impl Apart {
             journal: run.shared_journal(),
             view,
             talks,
+            saying: run.saying(),
         }
     }
 }
@@ -535,7 +538,15 @@ impl<R: Runner> Runs<R> {
     pub fn conversations(&self, name: &str) -> Option<Vec<Conversation>> {
         let apart = self.map_apart();
 
-        Some(lock(&apart.get(name)?.talks).conversations.clone())
+        let talks = lock(&apart.get(name)?.talks);
+
+        Some(
+            talks
+                .conversations
+                .iter()
+                .map(|(talk, _)| talk.clone())
+                .collect(),
+        )
     }
 
     /// A part of the conversation `id` of the run `name`, from `from`, safe to serve. `None` when the run is not in the
@@ -573,22 +584,27 @@ impl<R: Runner> Runs<R> {
         let apart = self.map_apart();
         let apart = apart.get(name)?;
         let talks = lock(&apart.talks);
-        let began = talks.conversations.iter().find(|began| began.id == id);
-        let Some(id) = began.and_then(|began| began.id.parse::<Uuid>().ok()) else {
+        let began = talks.conversations.iter().find(|(began, _)| began.id == id);
+        let Some((id, worktree)) =
+            began.and_then(|(began, worktree)| Some((began.id.parse::<Uuid>().ok()?, worktree)))
+        else {
             return Some(Err(RunError::NoConversation(id.to_owned())));
         };
 
-        let Some(worktree) = talks.worktree.clone() else {
+        let Some(worktree) = worktree.clone() else {
             return Some(Err(RunError::NotNow("the run has no worktree".to_owned())));
         };
 
-        let journal = Arc::clone(&apart.journal);
+        let voices = Voices {
+            journal: Arc::clone(&apart.journal),
+            saying: Arc::clone(&apart.saying),
+        };
 
         Some(Ok(Following::new(
             self.runner.clone(),
             worktree,
             id,
-            journal,
+            voices,
             from,
         )))
     }

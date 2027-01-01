@@ -53,6 +53,10 @@ pub struct Run<R: Runner> {
     told: Option<Told>,
     /// How its file holds it while a start or an answer is under way, as [`Run::hold_in_file`] says.
     holding: Option<Holding>,
+    /// The words of the user that it sends to an agent, trimmed, from before the send until its journal holds them, as
+    /// [`crate::Runs`] reads them to tell the user's words in a conversation. Words that the journal could not take stay:
+    /// they reached the agent.
+    saying: Arc<Mutex<Vec<String>>>,
 }
 
 /// How the file of a run holds it while a start or an answer is under way.
@@ -77,10 +81,9 @@ struct Told {
 /// What a run shows of the conversations of its agents, which [`crate::Runs`] reads without the lock of the run.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Talks {
-    /// The folder where its agents work, once it is there.
-    pub(crate) worktree: Option<PathBuf>,
-    /// Each conversation that it began, in order, as [`Run::conversations`] gives them.
-    pub(crate) conversations: Vec<Conversation>,
+    /// Each conversation that it began, in order, as [`Run::conversations`] gives them, with the worktree where the
+    /// program of its agent keeps it: the run may have forgotten it since, and the file is still there.
+    pub(crate) conversations: Vec<(Conversation, Option<PathBuf>)>,
 }
 
 /// What a run works on.
@@ -244,6 +247,8 @@ struct Began {
     id: Uuid,
     /// When its agent started.
     at: SystemTime,
+    /// The worktree of its agent, by which its program finds it.
+    worktree: PathBuf,
 }
 
 /// A start of an agent, under way.
@@ -340,6 +345,7 @@ impl<R: Runner> Run<R> {
             turns: Turns::default(),
             told: None,
             holding: None,
+            saying: Arc::default(),
         };
 
         run.save().await?;
@@ -460,6 +466,7 @@ impl<R: Runner> Run<R> {
             turns: Turns::default(),
             told: None,
             holding: None,
+            saying: Arc::default(),
         };
 
         // The report of an agent of a paused run starts it again, and flow stopped before it kept that.
@@ -576,39 +583,48 @@ impl<R: Runner> Run<R> {
     /// agent runs: it is the last one of its agent, whose agent is at work or keeps its conversation. A run kept before
     /// flow kept them gives first the conversations that its kept agents go on with, with no time.
     pub fn conversations(&self) -> Vec<Conversation> {
+        let talks = self.talks().conversations;
+
+        talks.into_iter().map(|(talk, _)| talk).collect()
+    }
+
+    /// What it shows of the conversations of its agents: each one, with the worktree of its agent, where the program of
+    /// the agent keeps it. A conversation that the run began before flow kept its worktree is in the one of the run.
+    fn talks(&self) -> Talks {
         let began = &self.kept.began;
         let older = self.kept.conversations.iter();
         let older = older.filter(|(_, id)| !began.iter().any(|began| began.id == **id));
-        let all: Vec<(&str, Uuid, Option<SystemTime>)> = older
-            .map(|(agent, id)| (agent.as_str(), *id, None))
-            .chain(
-                began
-                    .iter()
-                    .map(|began| (began.agent.as_str(), began.id, Some(began.at))),
-            )
-            .collect();
+        let older =
+            older.map(|(agent, id)| (agent.as_str(), *id, None, self.kept.worktree.as_deref()));
+        let began = began.iter().map(|began| {
+            let worktree = Some(began.worktree.as_path());
 
-        all.iter()
+            (began.agent.as_str(), began.id, Some(began.at), worktree)
+        });
+        let all: Vec<_> = older.chain(began).collect();
+        let conversations = all
+            .iter()
             .enumerate()
-            .map(|(i, &(agent, id, at))| {
+            .map(|(i, &(agent, id, at, worktree))| {
                 let is_last = !all[i + 1..].iter().any(|later| later.0 == agent);
-
-                Conversation {
+                let talk = Conversation {
                     id: id.to_string(),
                     agent: agent.to_owned(),
                     began: at.map(moment),
                     live: is_last && self.kept.sessions.contains_key(agent),
-                }
-            })
-            .collect()
+                };
+
+                (talk, worktree.map(Path::to_owned))
+            });
+
+        Talks {
+            conversations: conversations.collect(),
+        }
     }
 
-    /// What it shows of the conversations of its agents.
-    fn talks(&self) -> Talks {
-        Talks {
-            worktree: self.kept.worktree.clone(),
-            conversations: self.conversations(),
-        }
+    /// The words of the user that it sends, which [`crate::Runs`] reads without the lock of the run.
+    pub(crate) fn saying(&self) -> Arc<Mutex<Vec<String>>> {
+        Arc::clone(&self.saying)
     }
 
     /// Its journal, which [`crate::Runs`] reads without the lock of the run.
@@ -979,17 +995,30 @@ impl<R: Runner> Run<R> {
         let is_answer = self.kept.status == Status::Asking;
 
         let is_there = self.is_there(&agent).await?;
+        let said = words.trim().to_owned();
 
-        if is_there {
-            self.reach(&task, &agent, true, Some(words)).await?;
-        } else if self.resumable(&agent).is_some() {
-            let why = format!(
-                "flow stopped while the agent of {task} started again: it may be there, unknown to flow: restart its task"
-            );
+        // The agent may write the words in its conversation before the journal holds them.
+        lock(&self.saying).push(said.clone());
 
-            self.start_again(&task, &agent, words, why).await??;
-        } else {
-            return Err(self.not_now("its agent has ended, restart its task or stop the run"));
+        let reached = async {
+            if is_there {
+                self.reach(&task, &agent, true, Some(words)).await
+            } else if self.resumable(&agent).is_some() {
+                let why = format!(
+                    "flow stopped while the agent of {task} started again: it may be there, unknown to flow: restart its task"
+                );
+
+                self.start_again(&task, &agent, words, why).await?
+            } else {
+                Err(self.not_now("its agent has ended, restart its task or stop the run"))
+            }
+        };
+
+        if let Err(error) = reached.await {
+            // They did not reach the agent.
+            self.unsay(&said);
+
+            return Err(error);
         }
 
         self.reminders = 0;
@@ -1006,7 +1035,17 @@ impl<R: Runner> Run<R> {
 
         self.push(crate::journal::MAINTAINER.to_owned(), what)
             .await?;
+        self.unsay(&said);
         self.set(Status::Working).await
+    }
+
+    /// Takes `said` out of the words being sent, once.
+    fn unsay(&self, said: &str) {
+        let mut saying = lock(&self.saying);
+
+        if let Some(at) = saying.iter().position(|words| words == said) {
+            saying.remove(at);
+        }
     }
 
     /// Sees whether the agent is still there, and pauses the run when it is not. The first times after [`Run::open`], asks an
@@ -1442,6 +1481,7 @@ impl<R: Runner> Run<R> {
             prompt: &prompt,
         };
         let is_kept = !settings.stateless;
+        let worktree = start.worktree.to_owned();
         let started = self.runner.start(start).await;
 
         // After another error, the agent may run.
@@ -1461,6 +1501,7 @@ impl<R: Runner> Run<R> {
                 agent: agent.to_owned(),
                 id,
                 at: SystemTime::now(),
+                worktree,
             });
         }
 

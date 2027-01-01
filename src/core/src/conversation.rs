@@ -113,8 +113,17 @@ fn scrubbed(text: &str) -> String {
     }
 }
 
+/// Where a run keeps the words of its user: its journal, and the words being sent, until the journal holds them.
+#[derive(Debug, Clone)]
+pub(crate) struct Voices {
+    pub(crate) journal: Arc<Mutex<Journal>>,
+    /// The words that the run sends to an agent, trimmed, from before the send until the journal holds them: the
+    /// agent may write them in its conversation before.
+    pub(crate) saying: Arc<Mutex<Vec<String>>>,
+}
+
 /// The part of the conversation `id` of an agent in `worktree` from `from`, as `runner` reads it, safe to serve, with
-/// the words of the user in `journal` told from flow's own.
+/// the words of the user in `voices` told from flow's own.
 ///
 /// # Errors
 ///
@@ -123,7 +132,7 @@ async fn part<R: Runner>(
     runner: &R,
     worktree: &Path,
     id: Uuid,
-    journal: Arc<Mutex<Journal>>,
+    voices: Voices,
     from: u64,
 ) -> Result<ConversationPart, RunError> {
     let part = runner.read(worktree, id, from).await;
@@ -133,17 +142,20 @@ async fn part<R: Runner>(
         .iter()
         .any(|entry| matches!(entry.what, ConversationEvent::Words { .. }));
     let words = match has_words {
-        true => users_words(journal).await,
+        true => users_words(voices).await,
         false => Vec::new(),
     };
 
     Ok(safe(part, &words))
 }
 
-/// The words of the user in `journal`, trimmed: their messages, their answers, and what they said with a restart.
-async fn users_words(journal: Arc<Mutex<Journal>>) -> Vec<String> {
+/// The words of the user in `voices`, trimmed: their messages, their answers, and what they said with a restart, and
+/// those being sent.
+async fn users_words(voices: Voices) -> Vec<String> {
     let words = blocking(move || {
-        let journal = lock(&journal);
+        // Those being sent first: words that leave them are in the journal already.
+        let saying = lock(&voices.saying).clone();
+        let journal = lock(&voices.journal);
         let entries = journal.entries().iter();
         let by_user = entries.filter(|entry| entry.from == MAINTAINER);
         let words = by_user.filter_map(|entry| match &entry.what {
@@ -153,7 +165,9 @@ async fn users_words(journal: Arc<Mutex<Journal>>) -> Vec<String> {
             What::Report { .. } | What::Lost { .. } => None,
         });
 
-        Ok(words.filter(|words| !words.is_empty()).collect())
+        let words = words.filter(|words| !words.is_empty());
+
+        Ok(saying.into_iter().chain(words).collect())
     });
 
     words
@@ -171,7 +185,7 @@ pub struct Following<R> {
     runner: R,
     worktree: PathBuf,
     id: Uuid,
-    journal: Arc<Mutex<Journal>>,
+    voices: Voices,
     /// Where the next part begins.
     from: u64,
     /// Whether the conversation gave all that it holds: the next read waits for [`AGAIN`] first.
@@ -181,18 +195,12 @@ pub struct Following<R> {
 }
 
 impl<R: Runner> Following<R> {
-    pub(crate) fn new(
-        runner: R,
-        worktree: PathBuf,
-        id: Uuid,
-        journal: Arc<Mutex<Journal>>,
-        from: u64,
-    ) -> Self {
+    pub(crate) fn new(runner: R, worktree: PathBuf, id: Uuid, voices: Voices, from: u64) -> Self {
         Self {
             runner,
             worktree,
             id,
-            journal,
+            voices,
             from,
             is_read: false,
             is_over: false,
@@ -205,9 +213,14 @@ impl<R: Runner> Following<R> {
     ///
     /// When the runner cannot read the conversation.
     pub(crate) async fn read(&self) -> Result<ConversationPart, RunError> {
-        let journal = Arc::clone(&self.journal);
-
-        part(&self.runner, &self.worktree, self.id, journal, self.from).await
+        part(
+            &self.runner,
+            &self.worktree,
+            self.id,
+            self.voices.clone(),
+            self.from,
+        )
+        .await
     }
 
     /// The next part that holds entries, safe to serve: at once while the conversation holds more than one part gave,

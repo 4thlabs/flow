@@ -5026,3 +5026,69 @@ async fn a_run_kept_before_the_list_gives_its_kept_conversations() {
         ("writer", &None, true)
     );
 }
+
+// Claude's file stays where the agent worked, when the run forgets a worktree that was removed.
+#[tokio::test]
+async fn a_conversation_is_read_once_its_worktree_is_forgotten() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let opening = Opening {
+        worktree: None,
+        ..place.opening()
+    };
+
+    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+
+    let name = start(&runs, opening).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+
+    {
+        let mut run = runs.run(&name).await.expect("it is there");
+
+        give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+        give(&mut run, &place, "read", Outcome::NothingToDo, vec![]).await;
+        assert_eq!(run.status(), &Status::Ended);
+        fs::remove_dir_all(place.path("worktree")).expect("it is removed");
+        run.restart_at("Write", "")
+            .await
+            .expect_err("it has no worktree");
+        assert_eq!(run.worktree(), None);
+    }
+
+    let part = runs.conversation(&name, &id, 0).await.expect("the run");
+
+    assert_eq!(
+        entries_of(&[part.expect("it reads")]),
+        [(0, words("Write #12 on issue-12."))]
+    );
+}
+
+#[tokio::test]
+async fn words_being_sent_are_the_users_already() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0.to_string();
+    let by_user = ConversationEvent::Words {
+        text: piece("Look at x."),
+        by: By::User,
+    };
+    let read = async || {
+        let part = runs.conversation(&name, &id, 1).await.expect("the run");
+
+        entries_of(&[part.expect("it reads")])
+    };
+
+    stage.scene.lock().expect("the scene").is_slow = true;
+
+    let mut run = runs.run(&name).await.expect("it is there");
+    let said = tokio::spawn(async move { run.say("Look at x.").await });
+
+    // The agent has them, and the journal does not yet.
+    stage.sends.notified().await;
+    assert_eq!(read().await, [(1, by_user.clone())]);
+
+    stage.goes_on.notify_one();
+    said.await.expect("it ends").expect("it is said");
+    assert_eq!(read().await, [(1, by_user)]);
+}
