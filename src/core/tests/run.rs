@@ -4906,50 +4906,81 @@ async fn the_words_of_the_user_are_in_the_conversation_once_as_theirs() {
     );
 }
 
+/// A conversation is not a log: names that the scrubber of the logs masks are code here, which the user reads.
 #[tokio::test]
-async fn a_conversation_is_served_with_no_secret_and_cut() {
+async fn code_that_names_secrets_is_served_as_it_is() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = open(&place, &stage).await;
     let name = start(&runs, place.opening()).await.expect("it starts");
     let id = stage.ids()[0].0;
-    let secret =
-        "url: https://ana:pw1@h.example/p password=hunter2 Authorization: Bearer abc.def.ghi";
+    let code = "let token = read_token(path)?;\n    password: String,\nAuthorization: Bearer abc\n\
+                https://ana:pw@host.example/\n";
+    let patch = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,2 +1,2 @@\n\
+                 -let token = read_token(path)?;\n+    password: String,\n Authorization: Bearer abc\n\
+                 +https://ana:pw@host.example/\n";
+    let said = [
+        ConversationEvent::Text { text: piece(code) },
+        ConversationEvent::Tool {
+            id: "t-1".to_owned(),
+            name: "Edit".to_owned(),
+            input: piece(&serde_json::json!({ "new_string": code, "password": "p" }).to_string()),
+        },
+        ConversationEvent::Result {
+            tool: "t-1".to_owned(),
+            text: piece(code),
+            error: false,
+        },
+        ConversationEvent::Edit {
+            tool: "t-1".to_owned(),
+            file: EditedFile {
+                path: "src/a.rs".to_owned(),
+                change: Edited::Changed,
+                added: 2,
+                removed: 1,
+                patch: Some(patch.to_owned()),
+            },
+        },
+    ];
 
+    stage.say(id, said.clone());
+
+    let mut served = Vec::new();
+
+    for from in [1, 4] {
+        let part = runs.conversation(&name, &id.to_string(), from).await;
+
+        served.extend(part.expect("the run").expect("it reads").entries);
+    }
+
+    let served: Vec<_> = served.into_iter().map(|entry| entry.what).collect();
+
+    assert_eq!(served, said);
+}
+
+#[tokio::test]
+async fn a_long_text_is_cut_at_a_character() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let runs = open(&place, &stage).await;
+    let name = start(&runs, place.opening()).await.expect("it starts");
+    let id = stage.ids()[0].0;
+
+    // A character of two bytes lies across the bound.
     stage.say(
         id,
-        [
-            ConversationEvent::Result {
-                tool: "t-1".to_owned(),
-                text: piece(secret),
-                error: false,
-            },
-            ConversationEvent::Text {
-                text: piece(&"é".repeat(10_000)),
-            },
-        ],
+        [ConversationEvent::Text {
+            text: piece(&format!("a{}", "é".repeat(10_000))),
+        }],
     );
 
     let part = runs.conversation(&name, &id.to_string(), 1).await;
     let part = part.expect("the run").expect("it reads");
-    let ConversationEvent::Result { text, .. } = &part.entries[0].what else {
+    let ConversationEvent::Text { text } = &part.entries[0].what else {
         panic!("{:?}", part.entries[0]);
-    };
-
-    for shown in ["ana", "pw1", "hunter2", "abc.def.ghi"] {
-        assert!(!text.text.contains(shown), "{}", text.text);
-    }
-
-    assert!(text.text.contains("password=REDACTED"), "{}", text.text);
-    assert!(text.text.contains("Bearer REDACTED"), "{}", text.text);
-
-    // A text is cut at a character.
-    let ConversationEvent::Text { text } = &part.entries[1].what else {
-        panic!("{:?}", part.entries[1]);
     };
 
     assert_eq!(
         (text.text.len(), text.left_out),
-        (16 * 1024, 20_000 - 16 * 1024)
+        (16 * 1024 - 1, 20_001 - (16 * 1024 - 1))
     );
 }
 

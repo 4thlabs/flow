@@ -166,8 +166,8 @@ workflow, with the guards of its ways out, and the tasks that its tasks may ask:
 A UI also reads the conversation of each agent of a run, live: what the model writes, each tool that it uses with what it
 was given and what came back, each file that it changes, the words that it gets, yours and flow's apart, and the end of
 each turn. Each conversation of a run is listed, those whose task ended too: an agent that does not keep its conversation
-has one for each task. A long text or result comes cut, and says how much was left out, and a secret that flow's logs
-would mask is masked there too. These routes are no tools of your session: a conversation would fill its context. A
+has one for each task. A long text or result comes cut, and says how much was left out. Nothing is masked in it: a
+secret that an agent read shows, to whoever has the token. These routes are no tools of your session: a conversation would fill its context. A
 cleaned run's conversations are not served.
 
 The tools of your session are routes too, under `/api`, for a UI that calls them over HTTP with the same token, and

@@ -1,13 +1,11 @@
-//! The conversation of an agent as flow serves it, whatever runner gives it: made safe, with the words of the user
-//! told from flow's own, and followed as it grows.
+//! The conversation of an agent as flow serves it, whatever runner gives it: its texts bounded, with the words of
+//! the user told from flow's own, and followed as it grows. Nothing in it is masked, and flow never logs it.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 use flow_api::{By, ConversationEntry, ConversationEvent, ConversationPart, EditedFile, Piece};
-use quoll::log::Scrubbed;
 use uuid::Uuid;
 
 use crate::journal::{Journal, MAINTAINER, What};
@@ -23,14 +21,13 @@ pub const PATCH: usize = 64 * 1024;
 /// The time between two reads of a conversation that is followed, once it has given what it holds.
 pub const AGAIN: Duration = Duration::from_millis(250);
 
-/// `part`, safe to serve. Each of its texts goes through the scrubber, which takes its secrets out, then is cut past
-/// [`TEXT`], at a character: the scrubber reads a secret whole, and a cut could leave a part of it that it would not
-/// see. A patch is left out past [`PATCH`] instead, as a part of a patch is not one. Words whose text, trimmed, is one
-/// of `words`, the user's, are theirs, and so are those that end with them after a blank line: the first message of a
-/// new conversation that goes on with the user's words.
-pub(crate) fn safe(part: ConversationPart, words: &[String]) -> ConversationPart {
+/// `part` with its texts bounded, and the words of the user told from flow's own. Each text is cut past [`TEXT`], at a
+/// character. A patch is left out past [`PATCH`] instead, as a part of a patch is not one. Words whose text, trimmed,
+/// is one of `words`, the user's, are theirs, and so are those that end with them after a blank line: the first message
+/// of a new conversation that goes on with the user's words.
+pub(crate) fn bound(part: ConversationPart, words: &[String]) -> ConversationPart {
     let entries = part.entries.into_iter().map(|entry| ConversationEntry {
-        what: safe_event(entry.what, words),
+        what: bound_event(entry.what, words),
         ..entry
     });
 
@@ -40,7 +37,7 @@ pub(crate) fn safe(part: ConversationPart, words: &[String]) -> ConversationPart
     }
 }
 
-fn safe_event(event: ConversationEvent, words: &[String]) -> ConversationEvent {
+fn bound_event(event: ConversationEvent, words: &[String]) -> ConversationEvent {
     match event {
         ConversationEvent::Text { text } => ConversationEvent::Text { text: cut(text) },
         ConversationEvent::Tool { id, name, input } => ConversationEvent::Tool {
@@ -55,7 +52,7 @@ fn safe_event(event: ConversationEvent, words: &[String]) -> ConversationEvent {
         },
         ConversationEvent::Edit { tool, file } => ConversationEvent::Edit {
             tool,
-            file: safe_file(file),
+            file: bound_file(file),
         },
         ConversationEvent::Words { text, by } => {
             let said = text.text.trim();
@@ -79,23 +76,21 @@ fn safe_event(event: ConversationEvent, words: &[String]) -> ConversationEvent {
     }
 }
 
-fn safe_file(file: EditedFile) -> EditedFile {
-    let patch = file.patch.map(|patch| scrubbed(&patch));
-
+fn bound_file(file: EditedFile) -> EditedFile {
     EditedFile {
         path: cut(Piece {
             text: file.path,
             left_out: 0,
         })
         .text,
-        patch: patch.filter(|patch| patch.len() <= PATCH),
+        patch: file.patch.filter(|patch| patch.len() <= PATCH),
         ..file
     }
 }
 
-/// `piece` scrubbed, then cut past [`TEXT`] at a character, with what the runner cut already.
+/// `piece` cut past [`TEXT`] at a character, with what the runner cut already.
 fn cut(piece: Piece) -> Piece {
-    let mut text = scrubbed(&piece.text);
+    let mut text = piece.text;
     let end = text.floor_char_boundary(TEXT);
     let left_out = (text.len() - end) as u64;
 
@@ -104,20 +99,6 @@ fn cut(piece: Piece) -> Piece {
     Piece {
         text,
         left_out: piece.left_out + left_out,
-    }
-}
-
-/// `text` with its secrets masked, as `quoll`'s scrubber masks those of a log.
-fn scrubbed(text: &str) -> String {
-    let mut scrubbed = Scrubbed::new(Vec::new());
-
-    scrubbed
-        .write_all(text.as_bytes())
-        .expect("a write to a vector takes every byte");
-
-    match String::from_utf8(scrubbed.into_inner()) {
-        Ok(text) => text,
-        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
     }
 }
 
@@ -130,8 +111,8 @@ pub(crate) struct Voices {
     pub(crate) saying: Arc<Mutex<Vec<String>>>,
 }
 
-/// The part of the conversation `id` of an agent in `worktree` from `from`, as `runner` reads it, safe to serve, with
-/// the words of the user in `voices` told from flow's own.
+/// The part of the conversation `id` of an agent in `worktree` from `from`, as `runner` reads it, its texts
+/// bounded, with the words of the user in `voices` told from flow's own.
 ///
 /// # Errors
 ///
@@ -154,7 +135,7 @@ async fn part<R: Runner>(
         false => Vec::new(),
     };
 
-    Ok(safe(part, &words))
+    Ok(bound(part, &words))
 }
 
 /// The words of the user in `voices`, trimmed: their messages, their answers, and what they said with a restart, and
@@ -226,7 +207,7 @@ impl<R: Runner> Following<R> {
         }
     }
 
-    /// The part from where it is, safe to serve, with no wait: it may hold no entry. It does not move on.
+    /// The part from where it is, with no wait: it may hold no entry. It does not move on.
     ///
     /// # Errors
     ///
@@ -257,7 +238,7 @@ impl<R: Runner> Following<R> {
         Ok(Some(part).filter(|part| !part.entries.is_empty()))
     }
 
-    /// The next part that holds entries, safe to serve: at once while the conversation holds more than one part gave,
+    /// The next part that holds entries: at once while the conversation holds more than one part gave,
     /// then once it grows, which it sees by reading it again every [`AGAIN`]. A part with no entry, such as one of lines
     /// that the runner leaves out, is not given, but the next one goes on after it. `None` after an error, which ends
     /// the following. It can be dropped at any time, and misses nothing: the next one goes on from the `next` of the
@@ -312,8 +293,8 @@ mod tests {
         }
     }
 
-    fn safe_one(what: ConversationEvent, words: &[String]) -> ConversationEvent {
-        let mut part = safe(entry(what), words);
+    fn bound_one(what: ConversationEvent, words: &[String]) -> ConversationEvent {
+        let mut part = bound(entry(what), words);
 
         part.entries.remove(0).what
     }
@@ -324,7 +305,7 @@ mod tests {
             text: "a".repeat(TEXT + 10),
             left_out: 5,
         };
-        let ConversationEvent::Text { text } = safe_one(ConversationEvent::Text { text }, &[])
+        let ConversationEvent::Text { text } = bound_one(ConversationEvent::Text { text }, &[])
         else {
             panic!("a text");
         };
@@ -333,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn a_patch_past_its_bound_is_left_out_and_a_secret_in_it_masked() {
+    fn a_patch_past_its_bound_is_left_out() {
         let edit = |patch: String| ConversationEvent::Edit {
             tool: "t".to_owned(),
             file: EditedFile {
@@ -350,10 +331,10 @@ mod tests {
         };
 
         assert_eq!(
-            patch(safe_one(edit("+password=hunter2\n".to_owned()), &[])).as_deref(),
-            Some("+password=REDACTED\n")
+            patch(bound_one(edit("+a\n".to_owned()), &[])).as_deref(),
+            Some("+a\n")
         );
-        assert_eq!(patch(safe_one(edit("+a\n".repeat(PATCH)), &[])), None);
+        assert_eq!(patch(bound_one(edit("+a\n".repeat(PATCH)), &[])), None);
     }
 
     #[test]
@@ -371,20 +352,20 @@ mod tests {
         };
         let users = ["Look at x.".to_owned()];
 
-        assert_eq!(by(safe_one(words("\nLook at x. "), &users)), By::User);
-        assert_eq!(by(safe_one(words("Look at x. Then y."), &users)), By::Flow);
+        assert_eq!(by(bound_one(words("\nLook at x. "), &users)), By::User);
+        assert_eq!(by(bound_one(words("Look at x. Then y."), &users)), By::Flow);
 
         // After the prompt of a task, in a new conversation, and never at the end of another text.
         assert_eq!(
-            by(safe_one(words("Write.\n\nLook at x.\n"), &users)),
+            by(bound_one(words("Write.\n\nLook at x.\n"), &users)),
             By::User
         );
-        assert_eq!(by(safe_one(words("Write. Look at x."), &users)), By::Flow);
-        assert_eq!(by(safe_one(words("Write.\nLook at x."), &users)), By::Flow);
+        assert_eq!(by(bound_one(words("Write. Look at x."), &users)), By::Flow);
+        assert_eq!(by(bound_one(words("Write.\nLook at x."), &users)), By::Flow);
 
         // Words that begin with blanks, which a trim of their own takes away.
         assert_eq!(
-            by(safe_one(words("Write.\n\n \tLook at x."), &users)),
+            by(bound_one(words("Write.\n\n \tLook at x."), &users)),
             By::User
         );
     }

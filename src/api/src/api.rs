@@ -104,7 +104,7 @@ quoll::api! {
         /// the client reads from 0. A part reads at most 256 KiB of the file that the program of the agent keeps, and
         /// never splits an entry; `more` says that more is there already, from `next`. A text holds 16 KiB at most,
         /// and its `left_out` says how many bytes were cut; a patch past 64 KiB is left out, and `added` and `removed`
-        /// still count. Every text goes through the scrubber of flow's logs first.
+        /// still count. Nothing in it is masked, and flow never logs its text.
         GET "/runs/{run}/conversations/{id}?from={from}"
             => conversation(run: String, id: String, from: Option<u64>) -> ConversationPart;
         /// A conversation of a run followed live, for the UI: no tool, as a conversation would fill the context of a

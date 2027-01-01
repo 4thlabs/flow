@@ -2384,6 +2384,10 @@ fn claude_line(kind: &str, content: Value, stop: Option<&str>) -> Value {
     })
 }
 
+/// Code whose names the scrubber of the logs masks: a conversation gives it byte for byte.
+const CODE: &str = "let token = read_token(path)?;\n    password: String,\nAuthorization: Bearer abc\n\
+                    https://ana:pw@host.example/\n";
+
 #[tokio::test]
 async fn the_ui_follows_a_conversation_and_finds_it_again_after_a_cut() {
     let place = Place::new();
@@ -2414,25 +2418,25 @@ async fn the_ui_follows_a_conversation_and_finds_it_again_after_a_cut() {
     };
     let mut result = claude_line(
         "user",
-        json!([{ "type": "tool_result", "tool_use_id": "t-1", "content": "done" }]),
+        json!([{ "type": "tool_result", "tool_use_id": "t-1", "content": CODE }]),
         None,
     );
 
     result["toolUseResult"] = json!({
         "filePath": worktree.join("src/a.rs"),
-        "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-a", "+b"] }],
+        "structuredPatch": [{ "oldStart": 1, "oldLines": 1, "newStart": 1, "newLines": 1, "lines": ["-let token = read_token(path)?;", "+    password: String,"] }],
     });
     fs::create_dir_all(&folder).expect("a folder");
     add(&[
         claude_line("user", json!("Write."), None),
         claude_line(
             "assistant",
-            json!([{ "type": "text", "text": "I look." }]),
+            json!([{ "type": "text", "text": CODE }]),
             Some("tool_use"),
         ),
         claude_line(
             "assistant",
-            json!([{ "type": "tool_use", "id": "t-1", "name": "Edit", "input": { "file_path": "src/a.rs" } }]),
+            json!([{ "type": "tool_use", "id": "t-1", "name": "Edit", "input": { "new_string": CODE } }]),
             Some("tool_use"),
         ),
         result,
@@ -2480,9 +2484,21 @@ async fn the_ui_follows_a_conversation_and_finds_it_again_after_a_cut() {
             "words", "text", "tool", "result", "edit", "text", "end", "words"
         ]
     );
+
+    // From the file to the answer, nothing is masked.
+    let served = |n: usize| serde_json::to_value(&followed[n]).expect("JSON");
+
+    assert_eq!(served(1)["text"]["text"], CODE);
     assert_eq!(
-        serde_json::to_value(&followed[4]).expect("JSON")["file"]["path"],
-        "src/a.rs"
+        served(2)["input"]["text"],
+        json!({ "new_string": CODE }).to_string()
+    );
+    assert_eq!(served(3)["text"]["text"], CODE);
+    assert_eq!(served(4)["file"]["path"], "src/a.rs");
+    assert_eq!(
+        served(4)["file"]["patch"],
+        "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -1,1 +1,1 @@\n\
+         -let token = read_token(path)?;\n+    password: String,\n"
     );
 
     // A place that is none, an id that the run did not begin, and a run that is not there.

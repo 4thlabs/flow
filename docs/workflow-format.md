@@ -610,11 +610,9 @@ a browser, and needs no route.
 - **What is cut says so.** Each text holds 16 KiB at most, cut at a character, and its `left_out` says how many bytes
   were cut. A patch past 64 KiB is left out, and `added` and `removed` still count. `more` says that a part stopped at
   its budget.
-- **Every text of a conversation goes through the scrubber of the logs** before it leaves flow, then is cut, so that
-  a cut never leaves part of a secret that the scrubber would not see: a password in a URL, the value of a sensitive
-  name such as `password=` or `token:`, and a `Bearer` token come as `REDACTED`. A secret under a name that the
-  scrubber does not know, such as `GITHUB_TOKEN=...`, or a bare token, is not masked. No text of a conversation is
-  logged.
+- **A conversation is served as it is, with nothing masked**, behind the token: the scrubber is for the logs alone, as
+  on code it would change what the user reads, such as `let token = read_token(path)?;`. flow never logs the text of a
+  conversation.
 - **The user's words are theirs**: words that an agent got are `by: user` when they are the words of the user, sent
   with `runs_say`, as the journal holds them, or while they are being sent. So are words that end with them after a
   blank line: a new conversation that begins with the user's words reads the prompt of its task first, in the same

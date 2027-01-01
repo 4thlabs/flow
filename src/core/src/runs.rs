@@ -549,7 +549,7 @@ impl<R: Runner> Runs<R> {
         )
     }
 
-    /// A part of the conversation `id` of the run `name`, from `from`, safe to serve. `None` when the run is not in the
+    /// A part of the conversation `id` of the run `name`, from `from`. `None` when the run is not in the
     /// list.
     ///
     /// # Errors
