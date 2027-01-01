@@ -5,9 +5,14 @@ use nsh_engine::geometry::{px, size};
 use nsh_engine::{EngineConfig, Idiom, Os, Root};
 use nsh_testing::{Headless, Screen, WAIT};
 
-/// The UI, launched by no program, before it has a token.
+/// The UI, launched by no program, before it has a token, in a page of a browser on a desktop, with room for every
+/// column: the headless engine is a phone of iOS by default.
 fn start() -> Headless {
-    let config = EngineConfig::new(Root::of::<flow_ui::App>());
+    let mut config = EngineConfig::new(Root::of::<flow_ui::App>());
+
+    config.environment.os = Os::Web;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport = size(px(1440.0), px(960.0));
 
     Headless::start(config).expect("the UI starts")
 }
@@ -41,15 +46,7 @@ fn with_a_token_and_no_flow_to_call_the_frame_says_why() -> Result<(), String> {
 
 #[test]
 fn a_token_forgotten_in_the_settings_is_asked_for_again() -> Result<(), String> {
-    let mut config = EngineConfig::new(Root::of::<flow_ui::App>());
-
-    // A page of a browser on a desktop, wide enough for the side bar: the headless engine is a phone of iOS by default,
-    // whose split view is the system's.
-    config.environment.os = Os::Web;
-    config.environment.idiom = Idiom::Desktop;
-    config.viewport = size(px(1440.0), px(960.0));
-
-    let mut app = Headless::start(config).expect("the UI starts");
+    let mut app = start();
 
     app.wait_for("label:The token")?;
     app.type_text("label:The token", "atoken")?;

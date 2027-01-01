@@ -7,7 +7,7 @@ use nsh_testing::Headless;
 
 use crate::scene::{SceneProps, entry, kinds, reports, start};
 
-/// The tab on `entries`, in a window as wide as the mock-up.
+/// The tab on `entries`, in a window with room for every column.
 fn on(entries: Vec<Entry>) -> Headless {
     reads(1440.0, vec![entries])
 }

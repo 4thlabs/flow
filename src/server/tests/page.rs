@@ -418,11 +418,12 @@ fn the_tab_of_the_changes_shows_what_the_branch_changes() -> Result<(), String> 
     page.wait_for("label:added.rs")?;
     page.wait_for("text:notes.md")?;
 
-    // The tab is as wide as its column, and both its panes reach the bottom of the window.
+    // The tab is as wide as its column, after the two others and their lines, and both its panes reach the bottom of
+    // the window.
     for (pane, left) in [
-        ("id:changes", 524.0),
-        ("id:files", 524.0),
-        ("id:file", 744.0),
+        ("id:changes", 526.0),
+        ("id:files", 526.0),
+        ("id:file", 746.0),
     ] {
         let at = page.screen().layout(pane)?.ok_or(pane)?.bounds;
 

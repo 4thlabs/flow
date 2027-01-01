@@ -6,7 +6,7 @@ use nsh_testing::{Headless, Screen, WAIT};
 use crate::scene::{SceneProps, question, run, shown, start};
 use crate::store::Feed;
 
-/// The width of the mock-up.
+/// The width of a window with room for every column.
 const WIDE: f32 = 1440.0;
 
 /// The scene, with the run open that asks `questions`, its stream `feed`.

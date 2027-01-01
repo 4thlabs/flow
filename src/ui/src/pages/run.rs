@@ -30,7 +30,7 @@ use crate::store;
 use crate::theme::colour;
 use crate::{clock, look};
 
-/// The width that the heading takes beside what ends the run when there is room, the one of the mock-up.
+/// The width that the heading takes beside what ends the run when there is room.
 const HEADING: f32 = 380.0;
 
 /// The open run, or what to do while none is open, with what the user does with its questions, `asking`, and with its

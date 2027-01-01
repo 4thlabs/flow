@@ -5,7 +5,8 @@ use std::net::TcpListener;
 
 use flow_api::Runs as _;
 use flow_server::{Flow, Settings};
-use nsh_engine::{EngineConfig, Root};
+use nsh_engine::geometry::{px, size};
+use nsh_engine::{EngineConfig, Idiom, Os, Root};
 use nsh_testing::Headless;
 use tokio::runtime::Runtime;
 use tokio::sync::watch;
@@ -43,8 +44,15 @@ fn the_window_shows_the_runs_of_its_flow_live_and_asks_no_token() -> Result<(), 
         .map_err(said)?;
     flow_ui::launched_with(api.clone())?;
 
-    let mut window =
-        Headless::start(EngineConfig::new(Root::of::<flow_ui::App>())).expect("the window starts");
+    let mut config = EngineConfig::new(Root::of::<flow_ui::App>());
+
+    // A window of a desktop, as `flow window` opens on Linux, with room for every column: the headless engine is a
+    // phone of iOS by default.
+    config.environment.os = Os::Linux;
+    config.environment.idiom = Idiom::Desktop;
+    config.viewport = size(px(1440.0), px(960.0));
+
+    let mut window = Headless::start(config).expect("the window starts");
 
     window.wait_for("label:Find a run")?;
     window.wait_for("text:Live")?;

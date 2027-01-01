@@ -2,9 +2,9 @@
 
 mod row;
 
-use nsh_base::ColumnVisibility;
 use nsh_core::prelude::*;
 
+use crate::columns::Column;
 use crate::look;
 use crate::runs::{Group, grouped};
 use crate::store::{self, Feed};
@@ -17,7 +17,7 @@ use row::row;
 pub(crate) fn list(
     search: Signal<String>,
     repo: Signal<Option<String>>,
-    column: Signal<ColumnVisibility>,
+    column: Signal<Column>,
 ) -> View {
     let attention = colour(|theme| theme.attention);
     let groups = move || repo.with(|repo| grouped(&store::runs(), &search.get(), repo.as_deref()));

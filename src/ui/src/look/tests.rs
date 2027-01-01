@@ -791,10 +791,20 @@ fn one_line_parts_the_runs_from_the_open_run() -> Result<(), String> {
     let (app, given) = open_run(Idiom::Desktop)?;
     let (runs, open) = (bounds(&app, "id:runs")?, bounds(&app, "id:open")?);
 
-    // The point between them shows the ground below, in `line`: the runs have no line of their own beside it.
+    // The handle draws the point between them, in `line`: the runs have no line of their own beside it.
     assert_eq!((open.origin.x - runs.right()).0, 1.0);
 
     let given = given.lock().expect("no panic with them");
+    let drawn: Vec<u32> = app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .filter(|node| node.bounds.left() == runs.right() && node.bounds.right() == open.left())
+        .filter_map(|node| Some(given.styles.get(&node.id)?.background_color.0))
+        .collect();
+
+    assert!(drawn.contains(&packed(Theme::default().line)), "{drawn:x?}");
+
     let lined = app
         .screen()
         .layout_nodes()

@@ -1,10 +1,10 @@
 //! The row of a run in the list.
 
 use flow_api::{Run, Status};
-use nsh_base::ColumnVisibility;
 use nsh_core::prelude::*;
 
 use crate::clock;
+use crate::columns::Column;
 use crate::look;
 use crate::runs::{Group, age, called, doing, tone};
 use crate::store;
@@ -13,7 +13,7 @@ use crate::theme::colour;
 /// A run, which a press opens: the mark of its status, in its tone, a dot while it works and a ring otherwise, then
 /// what it is called, its name and for how long it is in its status, or, while it works, at the task of its state, then
 /// what it does, in `attention` while it waits. A press shows the open run alone in `column`, on a compact window.
-pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> impl IntoElement {
+pub(super) fn row(run: ReadSignal<Run>, column: Signal<Column>) -> impl IntoElement {
     let name = run.with_untracked(|run| run.name.clone());
     let is_open = {
         let name = name.clone();
@@ -31,7 +31,7 @@ pub(super) fn row(run: ReadSignal<Run>, column: Signal<ColumnVisibility>) -> imp
         })
         .on_press(move |_: &()| {
             store::open(name.clone());
-            column.set(ColumnVisibility::DetailOnly);
+            column.set(Column::Open);
         })
         .flex_row()
         .items_start()

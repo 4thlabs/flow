@@ -800,14 +800,14 @@ fn made_up(
         .expect("a client of the made-up flow")
 }
 
-/// The engine's settings for the scene with `props`, in a window `width` wide and as high as the mock-up: 1440 is the
-/// width of the mock-up, and 480 one of a phone.
+/// The engine's settings for the scene with `props`, in a window `width` wide and 960 high: 1440 has room for every
+/// column, and 480 is one of a phone.
 pub(crate) fn config(width: f32, props: SceneProps) -> EngineConfig {
     let root = windowed_root_with::<Scene>(move || props.clone());
     let mut config = EngineConfig::new(root);
 
     config.viewport = size(px(width), px(960.0));
-    // A page, in a browser: the headless engine is an iOS by default, whose split view is the system's.
+    // A page, in a browser: the headless engine is a phone of iOS by default.
     config.environment.os = Os::Web;
     config.environment.idiom = Idiom::Desktop;
     config

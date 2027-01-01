@@ -6,7 +6,7 @@ use nsh_testing::{Headless, WAIT};
 use crate::scene::{SceneProps, question, run, shown, start};
 use crate::store::Feed;
 
-/// The width of the mock-up.
+/// The width of a window with room for every column.
 const WIDE: f32 = 1440.0;
 
 /// Why the run of the scene is paused: longer than a line, to be shown whole.

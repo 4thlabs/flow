@@ -83,13 +83,13 @@ each module of `look/` says from which files. They are under the Apache License 
   of a text, take their colours from nsh's tokens: `look::dress` gives each token a colour of the theme, at the root,
   with the families of the fonts, as nsh takes its tokens whole. It gives the scroll bars, thin and in `quiet`: one
   shows while what it is on scrolls, and while the mouse is where it is, which can drag it. The one of a column whose
-  line the user pulls is 5 points from that line, as nsh's handle takes the mouse there. It has the code of a text all
+  line the user pulls is 4 points from that line, as nsh's handle takes the mouse there. It has the code of a text all
   in `text`, as the changes of a run are. nsh lets no style reach two colours: the sign in the ring of an alert of a
   text, such as `[!NOTE]`, and the ground of the web page until the UI draws.
 
 | For | nsh's component | In flow now |
 | --- | --- | --- |
-| the three columns | `split_view`, `nav_stack` | `split_view`, a `nav_stack` of one `nav_page` each |
+| the three columns | `resizable` | `h_resizable`, a `resizable_panel` each, at every width of the window, its handles dressed by `look::hairline`, `look::THUMB` and `look::thumb` |
 | the menu | `tabs` | `tabs` and `tab`, dressed by `look::entry` |
 | the repositories | `radio_group` | `radio_group` and `radio`, dressed by `look::filter` |
 | a run, a way to a column, an action, `New run` | `button` | `button`, dressed by `look::row`, `look::way`, `look::action` and `look::quiet` |
@@ -125,14 +125,33 @@ Where nsh has no component that fits, the UI draws its own views, and says why:
 
 ## The frame
 
-The frame is nsh's `split_view`, in three columns: the side bar, about 224 points wide, the runs, about 300, and the
-open run, which takes the rest, 300 at least. While another section than `Runs` is open, it has two: the side bar, and
-the page of the section as its detail, with no column between them, 300 wide at least too. The user pulls the line at
-the right of the side bar, and of the runs, as far as `shell::widest` says: with three columns, each of the two has half
-of what the window has to spare, so that neither depends on the other, and a narrower window takes back what it lacks.
-Each column is a `nav_stack` of one `nav_page`, with no header, which fills the height and scrolls on its own. One line
-in `line` parts two columns: the one of the side bar is its own edge, and the one of the runs is the point that nsh
-leaves between them and the open run, where the ground of the shell shows.
+The frame is one group of nsh's resizable panels, `h_resizable`, with three columns: the side bar, the runs, and the
+last one, which is the open run, or the page of another section than `Runs`, with no column of the runs then. The three
+panels are always there, and `columns::shows` says which ones show, for the room of the window, the section and the
+column that the user is at: a panel that does not show is hidden, and not taken away. So the side bar keeps the keys as
+the section changes, and the open run stays where it was scrolled as the window changes. nsh's `split_view`, which shows
+one column at a time on a narrow window, is not used: its columns are given once, so a section with no column of the
+runs would make them all again.
+
+Each column fills the height and scrolls on its own. The user pulls the line between two of them:
+
+| Column | To begin with | At least | At most |
+| --- | --- | --- | --- |
+| the side bar | 224 | 180 | 360 |
+| the runs | 300 | 240 | 520 |
+| the last one | what the others leave | 300 | |
+
+- **nsh holds the limits**: a line pulled stops where a column has no more to give, and the two first columns shrink in
+  a window that has no room for their widths, which come back with the room. What the side bar takes, it takes from the
+  column beside it first: the runs, down to their least, then the open run.
+- **The line** is a point in `line`, `look::hairline`, in the room that nsh leaves between two columns. Its thumb,
+  `look::THUMB`, a pill in `quiet`, comes under the pointer, and is long and solid while the user pulls it or has the
+  keys on it, where the left and the right arrow move it by 10 points. nsh gives one name to every line of a group:
+  `Resize the columns`, and the value of each is the width of the column before it.
+- **The widths are kept**, `layout::Widths`, in nsh's storage, under `widths`, beside the token: the one of the side
+  bar, then the one of the runs, such as `224 300`, written as the user lets a line go. A window that changes writes
+  nothing. Two widths that cannot be read, or that the user could not give, are as if there were none. A storage that
+  refuses them is a warning in the log, and the widths hold until the UI closes.
 
 - **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
   - the mark `flow`;
@@ -226,38 +245,28 @@ leaves between them and the open run, where the ground of the shell shows.
   its two sides, until its button `Dismiss`, a swipe or Escape takes it away. A refused token asks for another one
   instead. `components/refusals.rs` shows them, and `act.rs` calls flow, under the owner of the shell, so that a call
   outlives the part that made it.
-- **On a compact window**, narrower than 600 points, as nsh's `horizontal_size_class` says, the split view shows one
-  column at a time, and the menu does not push the runs down. The shell keeps which one, and tells it to the split view
-  by its `column_visibility`: the runs first. A press on a run shows the open run alone, and a button `Runs`, at its
-  top, goes back to the runs. A button `Menu`, at the top of the runs, and at the top of the page of another section,
-  which shows alone, shows the side bar, where a press on `New run` or on an entry of the menu opens its section and
-  shows it. nsh's tab sends its press for the entry already open too, which is the way back to the runs, and for the
-  entry that an arrow key moves the focus to, with nothing to tell the two apart: an arrow key in the menu opens the
-  next section, as a tab opens its panel, and the button `Menu` is the way back. A radio has no press of its own, and
-  checks as an arrow key moves the focus: checking a repository opens the runs, and keeps the side bar. nsh shows the
-  way back on iOS alone: elsewhere it is the app's.
-- **Between 600 and 900 points**, three columns do not hold: `Runs` shows the runs and the open run, by nsh's
-  `DoubleColumn`. A button `Menu`, at the top of the runs, shows the side bar in their place, in the same column: a page
-  over theirs in the same `nav_stack`, so that both the runs and the open run stay as they are. An entry of the menu,
-  `New run` or a press that checks another repository closes it. With nothing chosen, the button `Runs` at its top, the
-  entry `Runs`, Escape and the way back of a browser go back to the runs. An arrow key in the repositories keeps it
-  open, and so does a press on the repository already checked, as a radio reports neither as a press. It closes as the
-  window gets room for three columns, and a side bar shown alone on a compact window does not come there as the window
-  widens. The other sections keep the side bar beside their page, where a press on a repository shows its runs.
-- **On a compact window while the stream is not live**, the column open says it at its top, the runs, the run open and
-  the page of each other section, as the side bar does at its bottom, with the same view, `components/stream.rs`:
+- **On a compact window**, narrower than 600 points, as nsh's `horizontal_size_class` says, one column shows at a time,
+  as wide as the window, with no line to pull. The shell keeps which one, `columns::Column`: the runs first. A press on
+  a run shows the open run alone, and a button `Runs`, at its top, goes back to the runs. A button `Menu`, at the top of
+  the runs, and at the top of the page of another section, which shows alone, shows the side bar, where a press on `New
+  run` or on an entry of the menu opens its section and shows it. nsh's tab sends its press for the entry already open
+  too, which is the way back to the runs, and for the entry that an arrow key moves the focus to: an arrow key in the
+  menu opens the next section, as a tab opens its panel, and the button `Menu` is the way back. A radio has no press of
+  its own, and checks as an arrow key moves the focus: checking a repository opens the runs, and keeps the side bar.
+- **Between 600 and 900 points**, three columns do not hold: `Runs` shows the runs and the open run. A button `Menu`, at
+  the top of the runs, shows the side bar in their place, as wide as them, so that the open run stays as it is: the line
+  then gives the width of the runs. An entry of the menu, `New run` or a press that checks another repository closes it.
+  With nothing chosen, the button `Runs` at its top, the entry `Runs` and Escape go back to the runs. From `Menu` and
+  from `Runs`, a key goes on from one button to the other. An arrow key in the repositories keeps the side bar, from the
+  page of another section too, and so does a press on the repository already checked, which a radio does not report. It
+  closes as the window gets room for three columns, and a side bar shown alone on a compact window does not come there
+  as the window widens. The other sections keep the side bar beside their page, where a press on a repository shows its
+  runs.
+- **From 900 points**, `columns::room` has room for the three.
+- **On a compact window while the stream is not live**, the column that shows says it at its top, the runs, the run open
+  and the page of each other section, as the side bar does at its bottom, with the same view, `components/stream.rs`:
   `Connecting…`, or `Not live`, with why below it, in full. Once the stream is live, nothing shows there. Between 600
-  and 900 points, the runs alone say it, while the side bar has no column. Elsewhere the side bar alone says it.
-- **From 900 points**, `shell::THREE`, the shell gives the split view `automatic`, as it does from 600 for the two
-  columns of another section than `Runs`: off iOS it shows every column, and on iOS it follows what the user shows. iOS
-  was not tried. A column of the split view is given once, so the shell makes it again as the section changes: a section
-  with no column between the side bar and the detail leaves it out. The side bar is made again with it, and the entry of
-  the menu that had the focus loses it: an arrow key opens the next section, and the second one does nothing until Tab
-  comes back to the menu. nsh gives no way to keep it: a slot of its components is filled once, from Rust, so the column
-  of the runs can neither come nor go in the same split view; none of the visibilities of three columns shows the side
-  bar and the detail without the runs; an element is a value that goes where it is placed, and nsh has nothing that
-  moves a side bar made once into the split view made again; and a tab focuses through its own `ElementRef`, which an
-  app cannot reach to give it the focus back.
+  and 900 points, the runs alone say it, while the side bar does not show. Elsewhere the side bar alone says it.
 - **While the stream is lost**, the runs stay, and a run can still be opened, which only reads.
 
 ## The open run
@@ -329,7 +338,7 @@ place. A read that fails keeps what the last one gave, with why above it in `att
 no worktree, until one works. A 401 forgets the token, as every other read does.
 
 With nobody on the run, such a tab reads nothing of flow, and flow calls no git for it. So it is while a compact window
-shows another column, as nsh keeps the one of the run, and while nsh's `lifecycle()` is `Background`: the page is in a
+shows another column, as the one of the run is hidden, and while nsh's `lifecycle()` is `Background`: the page is in a
 hidden tab of the browser, or the window is minimized. A window that only lost the focus still shows, and reads. The
 shell alone knows it, in one value, `is_seen`, that goes down to the read, whose source is then none: that holds for a
 change that the stream tells as for a wait, and drops the read on its way. The view stays, with what the user opened in
@@ -474,10 +483,11 @@ token, and never asks.
 Then the UI calls flow, at the address it was built with, `FLOW_URL`, else at the origin of its page. It reads the theme
 first: until flow answers, the frame is drawn with `Theme::default()`, and its side bar says why, as it calls again each
 second. Where the user is then, the section and the column open, and the run that they type stay as flow answers: the
-root makes them, `shell::At`, and gives them to the shell drawn before and to the one drawn after. A call does not
-outlive its shell. Once it has, the UI follows the stream of the runs, `/api/events`. At each connection it reads the
-places, the runs and the run open again, then it is live. A change of a run reads that run, which leaves the list when
-flow no longer has it. A change of the places reads them. A read that fails reads everything again.
+root makes them, `shell::At`, with the widths of the columns, and gives them to the shell drawn before and to the one
+drawn after. A call does not outlive its shell. Once it has, the UI follows the stream of the runs, `/api/events`. At
+each connection it reads the places, the runs and the run open again, then it is live. A change of a run reads that run,
+which leaves the list when flow no longer has it. A change of the places reads them. A read that fails reads everything
+again.
 
 The map of a run needs its workflow, `GET /api/workflows/{workflow}`, as its files may have changed. Each time the UI
 reads all the runs, it reads again each workflow that they follow. A run read alone has its workflow read when the UI
@@ -591,8 +601,9 @@ src/ui/
                       and its story, and the workflows they follow
   src/clock.rs        the time that the age of a run and the time of an entry count to, moved on each minute
   src/kept.rs         what the user does about each thing of a run, kept while another section or another run is open
-  src/shell.rs        the shell, with no logic of a page: nsh's split view, its three columns and the column shown on
-                      a compact window
+  src/layout.rs       how the user laid out the window, in nsh's storage: the widths of the columns
+  src/columns.rs      the columns, with no view: which ones show in the room of the window, and the widths they take
+  src/shell.rs        the shell, with no logic of a page: nsh's resizable panels, one for each column
   src/pages/          the panes, one file each: `side.rs`, the side bar, with its places in `side/`; `list.rs`, the runs
                       in their groups, with the row of a run in `list/`; `run.rs`, the open run; `workflows.rs`, the
                       workflows; `settings.rs`, the settings; `start.rs`, the page that starts a run; `token.rs`, the
@@ -612,8 +623,8 @@ src/ui/
                       `changes/`; `findings.rs`, the tab of the findings
   src/look.rs         the look of nsh's components, each written once from the theme, in `look/`: `sizes.rs`, the two
                       sizes; `finish.rs`, the glass, the veil, the ring and the shadow; then `button.rs`, `field.rs`,
-                      `choice.rs`, `row.rs`, `tabs.rs`, `text.rs`, `surface.rs`, `overlay.rs`, `space.rs`, `icon.rs`
-                      and `diff.rs`; `dress.rs`, what nsh draws by itself
+                      `choice.rs`, `row.rs`, `tabs.rs`, `text.rs`, `surface.rs`, `overlay.rs`, `handle.rs`,
+                      `space.rs`, `icon.rs` and `diff.rs`; `dress.rs`, what nsh draws by itself
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
                       them, the runs that wait, the places taken, what a run is called, what its row says, its age,
                       the tone of a run, the task asked that the map lights, whether a workflow can show a run, what

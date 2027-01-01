@@ -70,10 +70,10 @@ pub(crate) fn dress(theme: Theme) {
     set_scrollbar_theme(Some(bars("right-0")));
 }
 
-/// The scroll bars of a column whose right edge the user pulls: nsh's handle takes the mouse on its last 5 points, and
+/// The scroll bars of a column whose right edge the user pulls: nsh's handle takes the mouse on its last 4 points, and
 /// the bar is beside them.
 pub(crate) fn bars_by_a_line() -> ScrollbarTheme {
-    bars("right-[5px]")
+    bars("right-[4px]")
 }
 
 /// The scroll bars: a thin thumb in `quiet`, seen while what it is on scrolls, and while the pointer is where it is: a
