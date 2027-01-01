@@ -550,8 +550,8 @@ impl<R: Runner> Run<R> {
     /// The task that the agent of the state asked, while the task asked is the one under way: once the run has acted on
     /// the report that asks, until a task reports its end, such as the answer, or the user sends the run to a state.
     /// None while no agent has the run, as when it is paused or over.
-    pub fn asked(&self) -> Option<String> {
-        let (under_way, _) = self.floor().ok().filter(|_| self.has_agent())?;
+    fn asked(&self) -> Option<String> {
+        let (under_way, _) = self.under_way()?;
         let (of_state, _) = self.task().ok()?;
 
         (under_way != of_state).then_some(under_way)
@@ -1718,11 +1718,16 @@ impl<R: Runner> Run<R> {
         self.save().await
     }
 
+    /// The task under way and its agent, as [`Run::floor`] gives them, while an agent has the run.
+    fn under_way(&self) -> Option<(String, String)> {
+        self.floor().ok().filter(|_| self.has_agent())
+    }
+
     /// Tells who is at work.
     fn tell(&self) {
-        let agent = self.floor().ok().filter(|_| self.has_agent());
-        let session =
-            agent.and_then(|(_, agent)| Some(self.kept.sessions.get(&agent)?.session.clone()));
+        let session = self
+            .under_way()
+            .and_then(|(_, agent)| Some(self.kept.sessions.get(&agent)?.session.clone()));
 
         self.at_work.send_replace(session);
     }
