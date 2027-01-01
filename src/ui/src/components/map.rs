@@ -11,7 +11,7 @@ use flow_api::{Run, Status, WorkflowDetail};
 use flow_map::{Map, Rect, Text, lay_out};
 use nsh_core::element::FONT_SANS;
 use nsh_core::prelude::*;
-use nsh_core::{LayoutCurve, LayoutTransition};
+use nsh_core::{LayoutCurve, LayoutTransition, TransformKind};
 
 use crate::runs::{lit, tone};
 use crate::theme::colour;
@@ -24,9 +24,15 @@ const HALO: (f32, f32) = (8.0, 8.0);
 /// How long the train takes from one station to the next, in milliseconds.
 const SLIDE_MS: f32 = 800.0;
 
-/// The map of `workflow`, at its full size, in a view that scrolls sideways when it is wider: the lines on a canvas
-/// that says the map in words, and the stations and the stops above it. When the workflow cannot be laid out, it says
-/// why. It is laid out again when the font of the UI changes, as its boxes are measured in it.
+/// How far beyond the train each side of its ring grows, while the run works.
+const RING: f32 = 18.0;
+
+/// How long the ring takes to grow and fade, in milliseconds.
+const RING_MS: f32 = 1800.0;
+
+/// The map of `workflow`, at its full size, in the middle of a view that scrolls sideways when it is wider: the lines on
+/// a canvas that says the map in words, and the stations and the stops above it. When the workflow cannot be laid out,
+/// it says why. It is laid out again when the font of the UI changes, as its boxes are measured in it.
 ///
 /// `run` gives the run on the map, read again as it changes: a train around the station of its state, in the tone of
 /// what it does, and the stop of the task that it asked lit, its tie flowing. `|| None` draws the map alone.
@@ -149,22 +155,30 @@ fn drawn(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
         })
     });
 
-    scroll().test_id("map").horizontal().child(
-        view()
-            .relative()
-            .w(size.width)
-            .h(size.height)
+    // In the middle when it is narrower than its place, and from its left edge when it is wider.
+    view().items_center().child(
+        scroll()
+            .test_id("map")
+            .horizontal()
+            .max_w(relative(1.0))
             .child(
-                canvas(drawing(map))
+                view()
+                    .test_id("drawn")
+                    .relative()
                     .w(size.width)
                     .h(size.height)
-                    .role(AccessibilityRole::Image)
-                    .label(label),
-            )
-            .child(wired)
-            .child(train(map, run))
-            .children(stations)
-            .children(stops),
+                    .child(
+                        canvas(drawing(map))
+                            .w(size.width)
+                            .h(size.height)
+                            .role(AccessibilityRole::Image)
+                            .label(label),
+                    )
+                    .child(wired)
+                    .child(train(map, run))
+                    .children(stations)
+                    .children(stops),
+            ),
     )
 }
 
@@ -188,6 +202,25 @@ fn train(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
         })
     });
     let shown = computed(move || frame.with(Option::is_some));
+    let rings = computed(move || {
+        !reduce_motion()
+            && run.with(|run| {
+                run.as_ref()
+                    .is_some_and(|run| run.status == Status::Working)
+            })
+    });
+    // How far the ring has grown, from 0 to 1, over and over.
+    let grown = animated_value(0.0);
+    let ringing =
+        Animation::timing(&grown, 1.0, Timing::new(RING_MS, Easing::EaseOut)).looped(None);
+
+    effect(move || {
+        if rings.get() {
+            let _ = ringing.start();
+        } else {
+            ringing.stop();
+        }
+    });
 
     dynamic(move || {
         if !shown.get() {
@@ -202,13 +235,6 @@ fn train(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
                     colour(tone(&run.status)).opacity(0.32)
                 })
             })
-        };
-        let rings = move || {
-            !reduce_motion()
-                && run.with(|run| {
-                    run.as_ref()
-                        .is_some_and(|run| run.status == Status::Working)
-                })
         };
 
         effect(move || {
@@ -241,17 +267,32 @@ fn train(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
                 .bg(ground)
                 .accessibility_elements_hidden(true)
                 .child(dynamic(move || {
-                    rings().then(|| {
-                        view()
-                            .test_id("ring")
-                            .size_full()
-                            .rounded_full()
-                            .bg(ground)
-                            .animate_ping()
-                    })
+                    let at = frame.get().filter(|_| rings.get())?;
+
+                    Some(ring(at.size, &grown))
                 })),
         )
     })
+}
+
+/// The ring of a train of `size`, as `grown` goes from 0 to 1: each of its sides `RING` further out, as it fades.
+fn ring(size: Size<Points>, grown: &AnimatedValue) -> View {
+    let wider = |side: Points| 1.0 + 2.0 * RING / side.0;
+
+    view()
+        .test_id("ring")
+        .size_full()
+        .rounded_full()
+        .bg(colour(|theme| theme.working).opacity(0.5))
+        .bind_opacity(&grown.interpolate(&[0.0, 1.0], &[1.0, 0.0]))
+        .bind_transform(
+            TransformKind::ScaleX,
+            &grown.interpolate(&[0.0, 1.0], &[1.0, wider(size.width)]),
+        )
+        .bind_transform(
+            TransformKind::ScaleY,
+            &grown.interpolate(&[0.0, 1.0], &[1.0, wider(size.height)]),
+        )
 }
 
 /// The frame of the train around a station at `at`.

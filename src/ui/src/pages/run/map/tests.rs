@@ -129,7 +129,47 @@ fn on_a_phone_the_map_scrolls_sideways() -> Result<(), String> {
         .ok_or("no content size")?;
 
     assert!(node.bounds.size.width < content.width);
+    assert_eq!(drawn(&app)?.left(), node.bounds.left(), "cut on its left");
     scrolled_into_view(&mut app, "merged")
+}
+
+/// Where the map is drawn, in the window.
+fn drawn(app: &Headless) -> Result<Bounds<Points>, String> {
+    Ok(app.screen().layout("id:drawn")?.ok_or("no drawing")?.bounds)
+}
+
+#[test]
+fn a_map_narrower_than_its_view_is_in_its_middle() -> Result<(), String> {
+    let mut app = opened(
+        run("flow-2", "#2", Status::Working),
+        vec![workflow()],
+        1440.0,
+        1080.0,
+    )?;
+
+    app.wait_for("text:merged")?;
+
+    let nodes = app.screen().layout_nodes();
+    let map = nodes
+        .iter()
+        .find(|node| node.test_id.as_deref() == Some("map"))
+        .ok_or("no map")?;
+    let place = nodes
+        .iter()
+        .find(|node| node.id == map.parent)
+        .ok_or("no place")?
+        .bounds;
+    let map = map.bounds;
+
+    assert!(map.size.width < place.size.width);
+    assert!(
+        (map.left() - place.left() - (place.right() - map.right()))
+            .0
+            .abs()
+            <= 1.0,
+        "{map:?} in {place:?}"
+    );
+    Ok(())
 }
 
 #[test]
@@ -143,7 +183,7 @@ fn a_row_of_ten_states_is_drawn_at_full_size_at_1280_and_scrolls() -> Result<(),
             app.screen()
                 .span_style(&format!("id:map >> text:/^{name}$/"))?
                 .font_size,
-            px(17.0)
+            px(16.0)
         );
     }
 
@@ -233,6 +273,10 @@ fn the_train_is_around_the_station_of_the_run_in_the_tone_of_what_it_does() -> R
             usize::from(status == Status::Working),
             "{status:?}"
         );
+
+        if status == Status::Working {
+            assert_eq!(ground(&app, "id:ring")? >> 8, packed(theme.working) >> 8);
+        }
     }
 
     Ok(())

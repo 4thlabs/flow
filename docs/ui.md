@@ -92,17 +92,18 @@ opens, `flow_ui::launched_with` gives the UI its client, so it never asks for a 
 The map draws what `flow_map::lay_out` gives. The UI measures each text first, in the font of the UI, and lays the
 map out again once the font is registered.
 
-- **Its states are stations**: a pill in `text`, with its name in `ground`, 17 px at the weight 800.
-- **Its ways out are lines** with round corners: on the main line and above it in `track`, 10 px wide; below it, the
-  ways back, in `track` drawn toward `attention`, 7 px wide.
-- **The tasks that a state may ask are stops** on the left of its station: a box in `panel`, with an inner edge in
-  `edge` and its name in `quiet`, 15 px at the weight 700. A dotted line in `edge` ties it to its station.
-- **It is drawn at its full size, never scaled**: when it is wider than its place, on a phone or for a long workflow,
-  it scrolls sideways.
+- **Its states are stations**: a pill in `text`, 32 px high, with its name in `ground`, 16 px at the weight 800.
+- **Its ways out are lines** with round corners, the ways back too, in `track`, 7 px wide.
+- **The tasks that a state may ask are stops** on the left of its station: a box in `panel`, 30 px high, with an inner
+  edge in `edge` and its name in `quiet`, 14 px at the weight 700. A dotted line in `edge`, 2.5 px wide, ties it to its
+  station.
+- **It is drawn at its full size, never scaled**, in the middle of its place. When it is wider, on a phone or for a
+  long workflow, it scrolls sideways, from its left edge.
 - **The train is the run on the map**: a halo around the station of its state, 8 px beyond it on each side, in the
   tone of what the run does at 0.32 opacity. The tone is `working` while the run works, `attention` while it waits for
   the user, asking or paused, and `quiet` otherwise. The station of the run takes the tone as its ground, its name in
-  `ground`. While the run works, the train rings. When the state changes, it slides to the next station in 800 ms.
+  `ground`. While the run works, the train rings: a ring in `working` at 0.5 opacity, whose sides grow 18 px beyond
+  the halo as it fades, in 1.8 s, over and over. When the state changes, it slides to the next station in 800 ms.
 - **The stop of the task asked is lit** while the run works: a run says in `asked` the task that the agent of its state
   asked, until the answer. The stop of that task at the station of the run takes `working` as its ground and its
   edge, its name in `ground`, and its tie is a wire over the dotted line, in `working`, 4 px wide, dashed, whose dashes

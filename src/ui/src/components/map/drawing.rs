@@ -1,39 +1,28 @@
 //! The lines and the ties of a map, drawn on a canvas below its stations and its stops, and the wire of the stop at
 //! work.
 
-use flow_map::{Map, Side};
+use flow_map::Map;
 use nsh_core::canvas::LineCap;
 use nsh_core::prelude::*;
 
 use super::geometry;
 use crate::theme::colour;
 
-/// The lines of `map`, then the ties of its stops, dotted. The lines on the main line and above it are in `track`;
-/// those below it, the ways back, in `track` drawn toward `attention`, and thinner.
+/// The lines of `map` in `track`, the ways back too, then the ties of its stops, dotted in `edge`.
 pub(super) fn drawing(map: &Map) -> Painter {
-    let track = colour(|theme| theme.track).dark;
-    let back = track.mix_oklab(colour(|theme| theme.attention).dark, 0.72);
     let radius = px(map.radius);
-    let lines = |side: fn(Side) -> bool| {
-        map.lines
-            .iter()
-            .filter(move |line| side(line.side))
-            .map(|line| line.points.as_slice())
-    };
-
     let painter = Painter::new()
         .line_cap(LineCap::Round)
-        .stroke_color(track)
-        .line_width(px(10.0));
-    let painter = lines(|side| side != Side::Below)
-        .fold(painter, |painter, points| path(painter, points, radius));
-    let painter = painter.stroke_color(back).line_width(px(7.0));
-    let painter = lines(|side| side == Side::Below)
-        .fold(painter, |painter, points| path(painter, points, radius));
+        .stroke_color(colour(|theme| theme.track).dark)
+        .line_width(px(7.0));
+    let painter = map
+        .lines
+        .iter()
+        .fold(painter, |painter, line| path(painter, &line.points, radius));
     let painter = painter
         .stroke_color(colour(|theme| theme.edge).dark)
-        .line_width(px(3.0))
-        .line_dash(&[px(2.0), px(9.0)]);
+        .line_width(px(2.5))
+        .line_dash(&[px(2.0), px(8.0)]);
 
     map.stops
         .iter()

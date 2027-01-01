@@ -18,18 +18,20 @@ pub(super) struct Look {
 
 /// The name of a state, in its station.
 const STATION: Look = Look {
-    size: 17.0,
+    size: 16.0,
     weight: FontWeight::EXTRA_BOLD,
     pad_x: 18.0,
-    pad_y: 8.0,
+    // 32 points high in Overpass, whose line is 1.266 of its size.
+    pad_y: 5.9,
 };
 
 /// The name of a task asked, in its stop.
 const STOP: Look = Look {
-    size: 15.0,
+    size: 14.0,
     weight: FontWeight::BOLD,
     pad_x: 14.0,
-    pad_y: 8.0,
+    // 30 points high in Overpass.
+    pad_y: 6.15,
 };
 
 /// How `text` looks.
