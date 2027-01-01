@@ -300,6 +300,11 @@ keys.also     = "refs finding?: The other findings that it answers."
   workflow where the forge has one, and its id when two still share it. A `reply` answers a blocker, and any agent
   writes it: `to`, `ref blocker`, and `text`, which flow posts in the thread of that blocker, then resolves it where the
   forge can. flow refuses, as a rule of its own, a `reply` whose blocker is neither `on = thread` nor `on = review`.
+- **A review that flow answered is no blocker**, as a thread whose last comment has a marker of flow: once flow has
+  posted a `reply` to it after it was given. flow knows it from the journal, by the `to` of the reply and the id of the
+  review that its blocker names, and from the marker `<!-- flow <n>.<place> -->` of its comment on the pull request. A
+  new review of the same reviewer that asks for changes again is a new blocker. So an agent that answers a review with
+  no fix does not send the run round.
 - **A workflow declares which key names which kind**, and flow checks only that the name exists. It never decides
   that two points are the same thing, such as a finding found again: that takes a model, so a task. The rules of a
   kind hold what the guards count on.
@@ -455,7 +460,8 @@ agent: see "The forge task".
   only its link.
 - **`answer(repo, pull request, to, text)` posts the text in the thread `to`, and resolves it** where the forge can.
   Where it cannot, it only posts: the engine never knows which. To a review, it posts a comment on the pull request:
-  flow dismisses no review, and once a fix pushes a new head, the review is of an older commit.
+  flow dismisses no review: once a fix pushes a new head, the review is of an older commit, and once flow has
+  answered it, it is no blocker either.
 
 **Push, behind and conflict are not the forge's: they are git's**, the same for the three, in `src/core/src/git.rs`.
 git pushes with the credentials that it has already, the user's helper or SSH key, as an agent pushes: flow gives git
@@ -553,8 +559,8 @@ Where a forge lacks something:
   a policy that expires when the base moves is pending again, and flow waits for it as for any check.
 - **A status of an outside CI has no log**, on any forge: its blocker gives its link.
 - **A title or a description longer than the forge takes is cut to it**, the description with a last line that says so.
-- **A vote of Azure DevOps has no commit**: it is a blocker until the reviewer changes it, or a push resets it, where a
-  policy of the branch says so.
+- **A vote of Azure DevOps has no commit**: it is a blocker until the reviewer changes it, flow answers it, or a push
+  resets it, where a policy of the branch says so.
 - **GitHub gives the log of a job at another origin**, which quoll follows with no credential.
 
 What quoll lacks for these routes, each with what flow does until it has it:
@@ -606,9 +612,8 @@ next = [
   once for a conflict. A required check that is pending holds the report, with no limit; the wait for the review of a
   bot ends 30 minutes after the push. A required check that has not reported an hour after the push is told to the user
   once, with its name, and the run keeps waiting. Once the run is `ready`, it reports any blocker at once: a check
-  turned red, a conflict, a new thread, a review that asks for changes. A report with no blocker comes at the merge
-  only. A pull
-  request closed with no merge stops the run, as `runs_stop` does, and the user is told why.
+  turned red, a conflict, a new thread, a new review that asks for changes. A report with no blocker comes at the
+  merge only. A pull request closed with no merge stops the run, as `runs_stop` does, and the user is told why.
 - **It reports the required checks only** when the forge says which, and every check otherwise: a red check that is
   not required would else send the run round for ever.
 - **flow writes its report**, `from: "flow"` in the journal, `done`. Its `head` is the commit pushed, the worktree's
@@ -644,7 +649,7 @@ either, as no agent is there. It has one of two statuses of its own:
 | What happens | What flow does |
 | --- | --- |
 | the base moves, with no conflict | on a forge that is `strict`, with the branch behind: only the oldest `ready` run of the repository is rebased and pushed, and is `waiting` again, while the others wait for it. On one that is not: nothing is pushed, and git looks for a conflict at each round |
-| a check turns red, a conflict, a new thread, a review that asks for changes | the task reports its blockers, and the guards send the run to who fixes |
+| a check turns red, a conflict, a new thread, a new review that asks for changes | the task reports its blockers, and the guards send the run to who fixes |
 | someone pushes commits to the branch | the task takes them, and waits for the checks again |
 | the user merges the pull request | the task reports no blocker, the guards take the run to its end, and it is cleaned on its own, with no force |
 | the user closes it with no merge | the run stops, and says so |
