@@ -657,7 +657,8 @@ next = [
   forge"; `publish` of `Forge`; then it posts each `reply` of the reports `done` or `nothing_to_do` since its last
   report; then it looks, again and again, until it has something to report. When a look still has a head that is not
   the worktree's `HEAD` at the next round, someone pushed to the branch: flow calls `publish` of `SourceControl` again,
-  git refuses, and the agent takes the commit.
+  git refuses, and the agent takes the commit. A forge slow to see a push for two looks has `publish` called once more
+  too, which rebases and pushes when the base moved, so the CI runs once again.
 - **It gets no notice of a send, nor the list of the tasks that it may ask**, as no agent reads them. A run sent to a
   forge state starts its task at once, with no place.
 - **It reports its blockers once the required checks have ended** and no review asked of a bot is pending, and at once
@@ -703,7 +704,7 @@ either, as no agent is there. It has one of two statuses of its own:
 
 | What happens | What flow does |
 | --- | --- |
-| the base moves, with no conflict | on a forge that is `strict`, with the branch behind: only the oldest `ready` run of the repository whose `merge` asks nothing but to be up to date has `publish` of `SourceControl` called again, and is `waiting` again, while the others wait for it. On one that is not: nothing is pushed, and the forge says a conflict at each look |
+| the base moves, with no conflict | on a forge that is `strict`, with the branch behind: only the oldest `ready` run of the repository whose `merge` asks nothing but to be up to date has `publish` of `SourceControl` called again, and is `waiting` again, while the others wait for it. On one that is not: nothing is pushed, except once by a forge slow to see a push, as "The forge task" says, and the forge says a conflict at each look |
 | a check turns red, a conflict, a new thread, a new review that asks for changes | the task reports its blockers, and the guards send the run to who fixes |
 | someone pushes commits to the branch | git refuses the next push, and the task reports a blocker `on = branch`: the agent takes them |
 | the user merges the pull request | the task reports no blocker, the guards take the run on, and once it has ended, it is cleaned on its own, with no force |
