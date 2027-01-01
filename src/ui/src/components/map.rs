@@ -4,11 +4,14 @@
 mod drawing;
 mod geometry;
 mod look;
+mod panel;
 
 use std::cell::Cell;
+use std::rc::Rc;
 
 use flow_api::{Run, Status, WorkflowDetail};
 use flow_map::{Map, Rect, Text, lay_out};
+use nsh_base::{PopoverEvent, button, popover};
 use nsh_core::element::FONT_SANS;
 use nsh_core::prelude::*;
 use nsh_core::{LayoutCurve, LayoutTransition, TransformKind};
@@ -17,6 +20,7 @@ use crate::runs::{lit, tone};
 use crate::theme::colour;
 use drawing::{drawing, wire};
 use look::look;
+use panel::panel;
 
 /// How far the train reaches beyond the station of the run, on its left and its right, then above and below it.
 const HALO: (f32, f32) = (8.0, 8.0);
@@ -40,7 +44,7 @@ pub(crate) fn map<R>(workflow: &WorkflowDetail, run: R) -> impl IntoElement + us
 where
     R: Fn() -> Option<Run> + Copy + 'static,
 {
-    let workflow = workflow.clone();
+    let workflow = Rc::new(workflow.clone());
     let run = computed(run);
 
     dynamic(move || {
@@ -49,7 +53,7 @@ where
             .map_or_else(|| "sans-serif".to_owned(), ToString::to_string);
 
         match lay_out(&workflow, |text, kind| look(kind).measure(&family, text)) {
-            Ok(map) => drawn(&map, run).into_element(),
+            Ok(map) => drawn(&map, &workflow, run).into_element(),
             Err(error) => text(error.to_string())
                 .text_color(colour(|theme| theme.quiet))
                 .into_element(),
@@ -57,9 +61,9 @@ where
     })
 }
 
-/// `map`, drawn with `run` on it: the canvas, the wire of the lit stop and the train, then a view for each station
-/// and each stop, where the map puts its box.
-fn drawn(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
+/// `map` of `workflow`, drawn with `run` on it: the canvas, the wire of the lit stop and the train, then a button for
+/// each station, whose press shows its state, and a view for each stop, where the map puts its box.
+fn drawn(map: &Map, workflow: &Rc<WorkflowDetail>, run: Memo<Option<Run>>) -> impl IntoElement {
     let size = geometry::size(&map.size);
     let radius = px(map.radius);
     let words = map.words.clone();
@@ -94,32 +98,73 @@ fn drawn(map: &Map, run: Memo<Option<Run>>) -> impl IntoElement {
     });
 
     let (text_ink, ground) = (colour(|theme| theme.text), colour(|theme| theme.ground));
-    let (working, panel, edge) = (
+    let (working, plain, edge) = (
         colour(|theme| theme.working),
         colour(|theme| theme.panel),
         colour(|theme| theme.edge),
     );
     let quiet = colour(|theme| theme.quiet);
+    // The station whose state is shown, if any: one at a time.
+    let shown = signal(None::<String>);
     let stations = map.stations.iter().map(|station| {
         let name = station.state.clone();
-        let tone = move || {
-            run.with(|run| match run {
-                Some(run) if run.state == name => colour(tone(&run.status)),
-                _ => text_ink,
-            })
+        let tone = {
+            let name = name.clone();
+
+            move || {
+                run.with(|run| match run {
+                    Some(run) if run.state == name => colour(tone(&run.status)),
+                    _ => text_ink,
+                })
+            }
+        };
+        let state = workflow.states.iter().find(|state| state.name == name);
+        let at = geometry::bounds(&station.at);
+        let is_shown = {
+            let name = name.clone();
+
+            move || shown.with(|shown| shown.as_ref() == Some(&name))
         };
 
-        placed(&station.at, &station.state, Text::Station)
-            .rounded_full()
-            .bg(tone)
-            .text_color(ground)
+        view().absolute().left(at.origin.x).top(at.origin.y).child(
+            popover()
+                .open(move || Some(is_shown()))
+                .margin(px(8.0))
+                .offset(px(6.0))
+                .on_open_change(move |event: &PopoverEvent| {
+                    let PopoverEvent::OpenChange(open, _) = event else {
+                        return;
+                    };
+
+                    shown.update(|shown| {
+                        if *open {
+                            *shown = Some(name.clone());
+                        } else if shown.as_ref() == Some(&name) {
+                            *shown = None;
+                        }
+                    });
+                })
+                .trigger(
+                    named(button(), &station.at, &station.state, Text::Station)
+                        .accessibility_label(station.state.clone())
+                        .rounded_full()
+                        .bg(tone)
+                        .text_color(ground),
+                )
+                .children(state.map(|state| panel(workflow, state))),
+        )
     });
     let stops = map.stops.iter().enumerate().map(|(i, stop)| {
         let on = move || lit_stop.get() == Some(i);
 
-        placed(&stop.at, &stop.task, Text::Stop)
+        let at = geometry::bounds(&stop.at);
+
+        named(view(), &stop.at, &stop.task, Text::Stop)
+            .absolute()
+            .left(at.origin.x)
+            .top(at.origin.y)
             .rounded(px(8.0))
-            .bg(move || if on() { working } else { panel })
+            .bg(move || if on() { working } else { plain })
             .inset_ring(px(1.5))
             .inset_ring_color(move || if on() { working } else { edge })
             .text_color(move || if on() { ground } else { quiet })
@@ -306,17 +351,14 @@ fn halo(at: &Rect) -> Bounds<Points> {
     )
 }
 
-/// A box of the map at `at`, with `name` in its middle, in the look of `kind`: `at` is already measured with it.
-fn placed(at: &Rect, name: &str, kind: Text) -> View {
-    let at = geometry::bounds(at);
+/// `element` as a box of the map at `at`, of its size, with `name` in its middle, in the look of `kind`: `at` is
+/// already measured with it.
+fn named<E: Styled + ParentElement>(element: E, at: &Rect, name: &str, kind: Text) -> E {
     let look = look(kind);
 
-    view()
-        .absolute()
-        .left(at.origin.x)
-        .top(at.origin.y)
-        .w(at.size.width)
-        .h(at.size.height)
+    element
+        .w(px(at.size.width))
+        .h(px(at.size.height))
         .items_center()
         .justify_center()
         .child(

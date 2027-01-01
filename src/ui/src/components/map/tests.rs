@@ -1,7 +1,9 @@
 //! The map of a workflow alone, with no run, on nsh's headless engine.
 
-use flow_api::WorkflowDetail;
+use flow_api::{WorkflowAgent, WorkflowDetail};
 use flow_map::lay_out;
+use nsh_core::element::FONT_MONO;
+use nsh_core::platform::{Idiom, Os};
 use nsh_core::prelude::*;
 use nsh_core::{ApproxPrepared, ApproxTextEngine, AttributedText, TextEngine, TextLayout};
 use nsh_testing::{Headless, Screen, WAIT};
@@ -18,6 +20,19 @@ fn alone(workflow: WorkflowDetail) -> Headless {
         alone: Some(workflow),
         ..SceneProps::default()
     })
+}
+
+/// The map of `workflow` alone, on a desktop, where a press outside a popover goes on to what is under it. The
+/// headless engine is a phone otherwise.
+fn on_a_desktop(workflow: WorkflowDetail) -> Headless {
+    let mut config = config(SceneProps {
+        alone: Some(workflow),
+        ..SceneProps::default()
+    });
+
+    config.environment.os = Os::Linux;
+    config.environment.idiom = Idiom::Desktop;
+    Headless::start(config).expect("the scene starts")
 }
 
 #[test]
@@ -168,5 +183,137 @@ fn a_workflow_that_cannot_be_laid_out_says_why() -> Result<(), String> {
     app.wait_for("text:the workflow cannot be laid out: the first state `nowhere` is no state")?;
 
     assert_eq!(app.screen().count("id:map")?, 0);
+    Ok(())
+}
+
+/// The made-up workflow, whose state `write` has an agent, a guard on its first way out, and asks `search` three
+/// times and `design`, which says what it is for.
+fn told() -> WorkflowDetail {
+    let mut workflow = workflow();
+    let write = workflow
+        .states
+        .iter_mut()
+        .find(|state| state.name == "write")
+        .expect("the made-up workflow has write");
+
+    write.next[0].guard =
+        Some("report.outcome == \"done\" && size(report.findings) == 0".to_owned());
+
+    for task in &mut workflow.tasks {
+        match task.name.as_str() {
+            "write" => task.asks[1].times = 3,
+            "design" => task.about = Some("Draws the change first".to_owned()),
+            _ => {}
+        }
+    }
+
+    workflow.agents.push(WorkflowAgent {
+        name: "agent".to_owned(),
+        cli: "cli".to_owned(),
+        model: "model".to_owned(),
+        effort: "high".to_owned(),
+        stateless: true,
+    });
+    workflow
+}
+
+/// How many panels of a state are shown.
+fn panels(app: &Headless) -> Result<usize, String> {
+    app.screen().count("id:panel")
+}
+
+#[test]
+fn a_press_on_a_station_shows_its_state() -> Result<(), String> {
+    let mut app = alone(told());
+
+    app.wait_for("label:write")?;
+    app.press("label:write")?;
+
+    for shown in [
+        "text:Task write · agent agent",
+        "text:cli · model · high",
+        "text:A new conversation for each task",
+        "text:done",
+        "text:to check",
+        "text:report.outcome == \"done\" && size(report.findings) == 0",
+        "text:blocked",
+        "text:to wait",
+        "text:otherwise",
+        "label:design may be asked once in one turn",
+        "label:search may be asked 3 times in one turn",
+        "text:×3",
+        "text:Draws the change first",
+    ] {
+        app.wait_for(&format!("id:panel >> {shown}"))?;
+    }
+
+    let guard = app
+        .screen()
+        .span_style("id:panel >> text:otherwise")?
+        .font_family
+        .ok_or("the guard has no family")?;
+
+    // The token names the family, and is none itself.
+    assert_ne!(&*guard.name(), FONT_MONO);
+    assert_eq!(panels(&app)?, 1);
+    Ok(())
+}
+
+#[test]
+fn a_second_press_on_the_station_closes_its_state() -> Result<(), String> {
+    let mut app = on_a_desktop(told());
+
+    app.wait_for("label:write")?;
+    app.press("label:write")?;
+    app.wait_for("id:panel")?;
+    app.press("label:write")?;
+    app.wait_until("the panel closed", WAIT, |screen| {
+        screen.count("id:panel").is_ok_and(|count| count == 0)
+    })?;
+
+    Ok(())
+}
+
+#[test]
+fn a_press_on_another_station_shows_that_one() -> Result<(), String> {
+    let mut app = on_a_desktop(told());
+
+    app.wait_for("label:write")?;
+    app.press("label:write")?;
+    app.wait_for("id:panel >> text:Task write · agent agent")?;
+    app.press("label:check")?;
+    app.wait_for("id:panel >> text:Task check · agent agent")?;
+    app.wait_until("one panel", WAIT, |screen| {
+        screen.count("id:panel").is_ok_and(|count| count == 1)
+    })?;
+
+    assert!(!app.shows("Task write · agent agent"));
+    Ok(())
+}
+
+#[test]
+fn escape_closes_the_state_shown() -> Result<(), String> {
+    let mut app = alone(told());
+
+    app.wait_for("label:write")?;
+    app.press("label:write")?;
+    app.wait_for("id:panel")?;
+    app.press_key("escape")?;
+    app.wait_until("the panel closed", WAIT, |screen| {
+        screen.count("id:panel").is_ok_and(|count| count == 0)
+    })?;
+
+    Ok(())
+}
+
+#[test]
+fn a_state_that_ends_the_run_says_so() -> Result<(), String> {
+    let mut app = alone(told());
+
+    app.wait_for("label:merged")?;
+    app.press("label:merged")?;
+    app.wait_for("id:panel >> text:A run ends here.")?;
+
+    assert!(!app.shows("Ways out, in the order they are tried"));
     Ok(())
 }

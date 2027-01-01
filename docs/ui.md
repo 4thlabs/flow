@@ -110,6 +110,12 @@ map out again once the font is registered.
   flow toward the station.
 - **With less motion**, as the user asks the system, the train is at its station at once, nothing rings, and the wire
   stays still.
+- **A press on a station shows its state**, in a popover of nsh-base beside the station, which is a button named by
+  its state: its task and its agent, with how the agent runs, or that the state ends the run; its ways out, in the
+  order they are tried, each with its guard whole in Overpass Mono, or `otherwise`; and the tasks that its task may
+  ask, with how many times and what each is for. It is drawn in `panel`, its text in `text` and `quiet`. One state is
+  shown at a time, and the map keeps which: a second press on its station, Escape, or a press outside it closes it.
+  On a desktop, a press on another station shows that one; on a touch screen, it only closes the one shown.
 - **A screen reader reads it in words**, the words that `lay_out` gives, then where the run is: `<name> is at <state>,
   <what it does>`, and `, with <task>` while a stop is lit. The drawing is one image with them as its label. The
   stops and the train are hidden from it, as the words say them.
@@ -175,7 +181,8 @@ src/ui/
                       the map of a workflow
   src/components/map/ the map: `look.rs`, the font and the padding of its texts, which measure their boxes;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
-                      `drawing.rs`, its lines, its ties and the wire on canvases
+                      `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
+                      station shows
   src/pages/run/      the parts of the open run under its heading: `map.rs`, the map of its workflow
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the places taken, what a card says,
                       its age, the tone of a run and the task asked that the map lights
@@ -232,7 +239,8 @@ engine.
 
 The headless engine measures every family alike, each character 0.55 of the size of its font. The test that the map is
 measured again in the fonts of the UI starts the scene from `scene::config` with an engine of its own, a tenth wider in
-Overpass.
+Overpass. The headless engine is a phone: the tests of a press on a station, which goes on to what is under it on a
+desktop only, start the scene from `scene::config` on Linux, in the desktop idiom.
 
 The code for the web is linked with this lint, with flow-map, which the UI draws, and without `--all-targets`, as
 nsh's headless engine is not built for the web:
