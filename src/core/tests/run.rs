@@ -13,7 +13,7 @@ use flow_api::{
 };
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
-use flow_core::runner::{RunnerError, Start};
+use flow_core::runner::{Pair, RunnerError, Side, Start};
 use flow_core::turns::Turn;
 use flow_core::workflow::{Loaded, list};
 use flow_core::{Journal, News, Reading, Run, Runner, Runs};
@@ -128,6 +128,10 @@ struct Scene {
     kept: BTreeMap<u32, Uuid>,
     /// The worktree of each read of a conversation.
     reads: Vec<PathBuf>,
+    /// Whether its agents end with flow.
+    ends_with_flow: bool,
+    /// Why an agent ended, as the runner knows it.
+    why: Option<String>,
 }
 
 impl Scene {
@@ -207,6 +211,20 @@ impl Stage {
     /// The id of the conversation of each start, and whether it went on with it.
     fn ids(&self) -> Vec<(Uuid, bool)> {
         self.scene.lock().expect("the scene").ids.clone()
+    }
+
+    /// A stage whose agents end with flow, and that knows why one ended.
+    fn ending_with_flow() -> Self {
+        let stage = Self::default();
+
+        stage.scene.lock().expect("the scene").ends_with_flow = true;
+        stage.tell_why("it exited with 1: the limit of use is reached");
+        stage
+    }
+
+    /// Why an agent ended, as the runner tells it.
+    fn tell_why(&self, why: &str) {
+        self.scene.lock().expect("the scene").why = Some(why.to_owned());
     }
 
     /// The agent of the conversation `id` adds `events` to it.
@@ -412,6 +430,14 @@ impl Runner for Stage {
         Ok(())
     }
 
+    fn ends_with_flow(&self, _: &u32) -> bool {
+        self.scene.lock().expect("the scene").ends_with_flow
+    }
+
+    async fn why_ended(&self, _: &u32) -> Option<String> {
+        self.scene.lock().expect("the scene").why.clone()
+    }
+
     async fn read(
         &self,
         worktree: &Path,
@@ -503,11 +529,11 @@ impl Place {
         }
     }
 
-    async fn start(&self, stage: &Stage) -> Result<Run<Stage>, RunError> {
+    async fn start<R: Runner>(&self, runner: &R) -> Result<Run<R>, RunError> {
         let opening = self.opening();
 
         let run = Run::create(
-            stage.clone(),
+            runner.clone(),
             self.0.path(),
             self.path("run"),
             opening,
@@ -520,8 +546,8 @@ impl Place {
         Ok(run)
     }
 
-    async fn reopen(&self, stage: &Stage) -> Run<Stage> {
-        let run = Run::open(stage.clone(), self.0.path(), self.path("run")).await;
+    async fn reopen<R: Runner>(&self, runner: &R) -> Run<R> {
+        let run = Run::open(runner.clone(), self.0.path(), self.path("run")).await;
 
         run.unwrap_or_else(|error| panic!("{error}"))
     }
@@ -576,8 +602,8 @@ fn question() -> Point {
 }
 
 /// Gives the report of the task `task`, and lets the run act on it.
-async fn give(
-    run: &mut Run<Stage>,
+async fn give<R: Runner>(
+    run: &mut Run<R>,
     place: &Place,
     task: &str,
     outcome: Outcome,
@@ -597,7 +623,7 @@ async fn give(
 }
 
 /// The conversation that has the task.
-fn conversation(run: &Run<Stage>) -> String {
+fn conversation<R: Runner>(run: &Run<R>) -> String {
     run.conversation().expect("an agent").to_owned()
 }
 
@@ -5337,4 +5363,276 @@ async fn the_following_of_a_cleaned_run_ends() {
     let ended = tokio::time::timeout(Duration::from_secs(5), following.next()).await;
 
     assert!(ended.expect("it ends").is_none());
+}
+
+/// What flow kept of the run.
+fn run_json(place: &Place) -> serde_json::Value {
+    let text = fs::read_to_string(place.path("run").join("run.json")).expect("it is there");
+
+    serde_json::from_str(&text).expect("JSON")
+}
+
+/// Two stages as one, called `one` and `two`, with `new` for new runs.
+fn pair(one: &Stage, two: &Stage, new: Side) -> Pair<Stage, Stage> {
+    Pair::new(
+        ("one".to_owned(), one.clone()),
+        ("two".to_owned(), two.clone()),
+        new,
+    )
+}
+
+#[tokio::test]
+async fn a_run_keeps_the_runner_that_it_started_with() {
+    let (place, one, two) = (Place::new(), Stage::default(), Stage::default());
+    let run = place
+        .start(&pair(&one, &two, Side::Second))
+        .await
+        .expect("it starts");
+    let kept = run_json(&place);
+
+    assert_eq!(kept["runner"], "two");
+    assert_eq!(
+        kept["sessions"]["writer"]["session"],
+        serde_json::json!({"runner": "two", "session": 1})
+    );
+    assert_eq!((one.calls().len(), two.calls().len()), (0, 1));
+    drop(run);
+
+    // New runs now go to the other one.
+    let mut run = place.reopen(&pair(&one, &two, Side::First)).await;
+
+    run.look().await.expect("it looks");
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!(one.calls(), Vec::<String>::new());
+    assert_eq!(two.calls(), ["start 2 [4thlabs/flow #12 read] Read."]);
+    assert_eq!(run.status(), &Status::Working);
+}
+
+#[tokio::test]
+async fn a_run_kept_with_no_runner_has_the_first() {
+    let (place, one, two) = (Place::new(), Stage::default(), Stage::default());
+    let run = place.start(&one).await.expect("it starts");
+    let kept = run_json(&place);
+
+    // As flow kept it before it had two runners.
+    assert!(kept.get("runner").is_none(), "{kept}");
+    assert_eq!(kept["sessions"]["writer"]["session"], 1);
+    one.calls();
+    drop(run);
+
+    let mut run = place.reopen(&pair(&one, &two, Side::Second)).await;
+
+    run.look().await.expect("it looks");
+    assert_eq!(run.status(), &Status::Working);
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    assert_eq!(one.calls(), ["start 2 [4thlabs/flow #12 read] Read."]);
+    assert_eq!(two.calls(), Vec::<String>::new());
+    assert!(run_json(&place).get("runner").is_none());
+}
+
+#[tokio::test]
+async fn a_run_whose_runner_flow_no_longer_has_is_not_opened() {
+    let (place, one, two) = (Place::new(), Stage::default(), Stage::default());
+    let run = place
+        .start(&pair(&one, &two, Side::Second))
+        .await
+        .expect("it starts");
+
+    drop(run);
+
+    let other = Pair::new(
+        ("one".to_owned(), one.clone()),
+        ("three".to_owned(), two),
+        Side::First,
+    );
+    let opened = Run::open(other, place.0.path(), place.path("run")).await;
+    let error = opened.expect_err("flow has no runner two");
+
+    assert!(error.to_string().contains("unknown_runner"), "{error}");
+}
+
+#[tokio::test]
+async fn an_agent_that_ended_with_flow_is_taken_on_again_with_its_turn_cut() {
+    let (place, stage) = (Place::new(), Stage::ending_with_flow());
+    let run = place.start(&stage).await.expect("it starts");
+
+    // It keeps its conversation.
+    stage.calls();
+    drop(run);
+    stage.crash(1);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.look().await.expect("it looks");
+
+    let calls = stage.calls();
+
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with("resume 2 [4thlabs/flow #12 write] (Be brief.) flow stopped during this task, and the turn"),
+        "{calls:?}"
+    );
+    assert_eq!(run.status(), &Status::Working);
+    assert_eq!(run.conversation(), Some("1-write-2"));
+
+    let ids = stage.ids();
+
+    assert_eq!(ids[1], (ids[0].0, true));
+
+    // It keeps none: its task starts again, then it reads it.
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    stage.calls();
+    drop(run);
+    stage.crash(3);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.look().await.expect("it looks");
+
+    let calls = stage.calls();
+
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0]
+            .starts_with("start 4 [4thlabs/flow #12 read] Read.\n\nflow stopped during this task"),
+        "{calls:?}"
+    );
+    assert_eq!(run.status(), &Status::Working);
+    assert!(!stage.ids()[3].1);
+
+    // Once the run is open, one that ends pauses it, with why it ended.
+    stage.crash(4);
+    run.look().await.expect("it looks");
+    assert_eq!(
+        run.status(),
+        &paused(
+            "the agent of read ended with no report: it exited with 1: the limit of use is reached"
+        )
+    );
+    assert_eq!(stage.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_agent_that_does_not_end_with_flow_pauses_its_run_with_why_it_ended() {
+    let (place, stage) = (Place::new(), Stage::default());
+    let run = place.start(&stage).await.expect("it starts");
+
+    stage.calls();
+    stage.tell_why("it was killed");
+    drop(run);
+    stage.crash(1);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.look().await.expect("it looks");
+    assert_eq!(
+        run.status(),
+        &paused("the agent of write ended with no report: it was killed")
+    );
+    assert_eq!(stage.calls(), Vec::<String>::new());
+}
+
+#[tokio::test]
+async fn an_agent_that_asked_and_ended_with_flow_reads_the_answer() {
+    let (place, stage) = (Place::new(), Stage::ending_with_flow());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    // It keeps its conversation.
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    stage.calls();
+    drop(run);
+    stage.crash(1);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.look().await.expect("it looks");
+    assert_eq!(run.status(), &Status::Asking);
+    run.say("a").await.expect("it is an answer");
+    assert_eq!(
+        stage.calls(),
+        ["resume 2 [4thlabs/flow #12 write] (Be brief.) a"]
+    );
+    assert_eq!(run.status(), &Status::Working);
+
+    // It keeps none: its task starts again, with what it asked and the answer.
+    give(&mut run, &place, "write", Outcome::Done, vec![]).await;
+    give(
+        &mut run,
+        &place,
+        "read",
+        Outcome::NeedsDecision,
+        vec![question()],
+    )
+    .await;
+    stage.calls();
+    drop(run);
+    stage.crash(3);
+
+    let mut run = place.reopen(&stage).await;
+
+    run.look().await.expect("it looks");
+    run.look().await.expect("it looks");
+    assert_eq!(run.status(), &Status::Asking);
+    run.say("b").await.expect("it is an answer");
+
+    let calls = stage.calls();
+
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert!(
+        calls[0].starts_with(
+            "start 4 [4thlabs/flow #12 read] Read.\n\nThe agent of this task asked the user, then ended before their \
+             answer:\n\nIt is so.\n\n[{\"kind\":\"question\""
+        ),
+        "{calls:?}"
+    );
+    assert!(
+        calls[0].ends_with("The answer of the user:\n\nb\n\nGo on with your task."),
+        "{calls:?}"
+    );
+    assert_eq!(run.status(), &Status::Working);
+    assert!(
+        matches!(&run.entries().last().expect("an entry").what, What::Answer { answers, words } if answers == "reader" && words == "b")
+    );
+}
+
+/// The agent that asked ends with flow before the answer, and flow has no id of its conversation: its task starts again at
+/// once, and reads the answer in the memory.
+#[tokio::test]
+async fn the_task_that_asked_and_ended_with_flow_starts_again_with_the_answer() {
+    let (place, stage) = (team(), Stage::ending_with_flow());
+    let mut run = place.start(&stage).await.expect("it starts");
+
+    give(
+        &mut run,
+        &place,
+        "write",
+        Outcome::NeedsAnswer,
+        asks("advise"),
+    )
+    .await;
+    drop(run);
+    forget_conversations(&place);
+
+    let mut run = place.reopen(&stage).await;
+
+    stage.calls();
+    stage.crash(1);
+    give(&mut run, &place, "advise", Outcome::Done, vec![]).await;
+    assert_eq!(run.status(), &Status::Working);
+
+    let calls = stage.calls();
+
+    assert!(
+        calls[0]
+            .starts_with("start 3 [4thlabs/flow #12 write] (Be brief.) Write, with 1 advice.\n\n"),
+        "{calls:?}"
+    );
+    assert_eq!(run.conversation(), Some("3-write"));
 }

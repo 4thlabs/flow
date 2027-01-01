@@ -194,6 +194,10 @@ const LOOKS: u32 = 2;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Kept<S> {
     opening: Opening,
+    /// The name of the runner of its agents, which [`Runner::of_kind`] binds to when the run is opened again. A run kept
+    /// with none, as before flow had more than one runner, has the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    runner: Option<String>,
     /// The folder where the agents work, once it is there.
     worktree: Option<PathBuf>,
     state: String,
@@ -316,8 +320,12 @@ impl<R: Runner> Run<R> {
             )));
         }
 
+        // Bound, so that the run keeps its runner while the one of new runs changes.
+        let kind = runner.kind().map(str::to_owned);
+        let runner = runner.of_kind(kind.as_deref()).map_err(RunError::Runner)?;
         let queued = SystemTime::now();
         let kept = Kept {
+            runner: kind,
             worktree: opening.worktree.clone(),
             opening,
             state: loaded.workflow.first.clone(),
@@ -380,6 +388,9 @@ impl<R: Runner> Run<R> {
         let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
         let mut kept: Kept<R::Session> =
             serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
+        let runner = runner
+            .of_kind(kept.runner.as_deref())
+            .map_err(RunError::Runner)?;
         let is_over = matches!(kept.status, Status::Ended | Status::Stopped);
         // One that is over needs it only to go on, and the maintainer can still clean it.
         let loaded = match load(&workflows, &kept.opening.workflow).await {
@@ -826,17 +837,10 @@ impl<R: Runner> Run<R> {
             let What::Report { report, .. } = &entry.what else {
                 unreachable!("an answer is a report");
             };
-            let points = match report.points.is_empty() {
-                true => String::new(),
-                false => {
-                    let points = serde_json::to_string(&report.points).expect("points are texts");
-
-                    format!("\n\n{points}")
-                }
-            };
             let text = format!(
-                "The task `{}` answers your question:\n\n{}{points}\n\nGo on with your task.",
-                report.task, report.summary
+                "The task `{}` answers your question:\n\n{}\n\nGo on with your task.",
+                report.task,
+                said(report)
             );
 
             (entry.from.clone(), text)
@@ -857,15 +861,27 @@ impl<R: Runner> Run<R> {
             Err(error) => return self.hold(error.to_string()).await,
         };
 
-        // Its task starts again in a new conversation, which reads the answer in the memory.
+        // Its task starts again in a new conversation, which reads the answer in the memory: at once when it ended with
+        // flow, else at a restart.
         if !is_there && self.resumable(&asker).is_none() {
+            let ended_with_flow = self
+                .kept
+                .sessions
+                .get(&asker)
+                .is_some_and(|talk| self.runner.ends_with_flow(&talk.session));
+            let why = self.why_ended(&asker).await;
+
             self.kept.sessions.remove(&asker);
             self.kept.seen = n;
             self.kept.given = false;
 
+            if ended_with_flow {
+                return self.enter().await;
+            }
+
             return self
                 .pause(format!(
-                    "the agent of {task} ended before the answer to its question: restart its task"
+                    "the agent of {task} ended before the answer to its question{why}: restart its task"
                 ))
                 .await;
         }
@@ -972,7 +988,8 @@ impl<R: Runner> Run<R> {
 
     /// Gives the words of the maintainer to the agent: the answer to its question, or a message while it works. A paused run
     /// whose agent is still there goes on with it. So does one whose agent keeps its conversation, and has ended: a new
-    /// process goes on with it, with the words as its first message.
+    /// process goes on with it, with the words as its first message. A stateless one that asked, then ended, starts its
+    /// task again, and reads what it asked, then the words.
     ///
     /// # Errors
     ///
@@ -1004,12 +1021,18 @@ impl<R: Runner> Run<R> {
         let reached = async {
             if is_there {
                 self.reach(&task, &agent, true, Some(words)).await
-            } else if self.resumable(&agent).is_some() {
+            } else if self.resumable(&agent).is_some() || is_answer {
+                // A stateless one that asked, then ended, as at a stop of flow, starts its task again, and reads what it
+                // asked, then the words.
                 let why = format!(
                     "flow stopped while the agent of {task} started again: it may be there, unknown to flow: restart its task"
                 );
+                let first = match self.resumable(&agent) {
+                    Some(_) => words.to_owned(),
+                    None => self.asked_again(words),
+                };
 
-                self.start_again(&task, &agent, words, why).await?
+                self.start_again(&task, &agent, &first, why).await?
             } else {
                 Err(self.not_now("its agent has ended, restart its task or stop the run"))
             }
@@ -1058,8 +1081,10 @@ impl<R: Runner> Run<R> {
         }
     }
 
-    /// Sees whether the agent is still there, and pauses the run when it is not. The first times after [`Run::open`], asks an
-    /// agent at rest for its report, as the end of its turn came while flow was not there.
+    /// Sees whether the agent is still there, and pauses the run when it is not, with why it ended when the runner knows
+    /// it. The first times after [`Run::open`], asks an agent at rest for its report, as the end of its turn came while
+    /// flow was not there, and takes on again one that ended with flow, as its turn was cut. One that asked, and ended
+    /// with flow, waits for the answer.
     ///
     /// # Errors
     ///
@@ -1076,9 +1101,72 @@ impl<R: Runner> Run<R> {
             return self.ask_if_stopped(&task, &agent).await;
         }
 
+        let ended = self
+            .kept
+            .sessions
+            .get(&agent)
+            .map(|talk| talk.session.clone());
+        let ended_with_flow = ended
+            .as_ref()
+            .is_some_and(|session| self.runner.ends_with_flow(session));
+
+        // It asked, and its turn ended: the words of the user take it on again, as `say` does.
+        if self.kept.status == Status::Asking && (ended.is_none() || ended_with_flow) {
+            if self.kept.sessions.remove(&agent).is_some() {
+                self.tell();
+                self.save().await?;
+            }
+
+            return Ok(());
+        }
+
+        // The first looks after flow started again: its agent ended with flow, in the middle of its turn.
+        if self.looks > 0 && ended_with_flow {
+            let why = format!(
+                "flow stopped while the agent of {task}, which had ended with flow, started again: it may be there, \
+                 unknown to flow: restart its task"
+            );
+
+            self.kept.sessions.remove(&agent);
+
+            if self.start_again(&task, &agent, CUT, why).await?.is_ok() {
+                self.reminders = 0;
+                self.looks = 0;
+                self.tell();
+                self.save().await?;
+            }
+
+            return Ok(());
+        }
+
+        let why = self.why_ended(&agent).await;
+
         self.kept.sessions.remove(&agent);
-        self.pause(format!("the agent of {task} ended with no report"))
+        self.pause(format!("the agent of {task} ended with no report{why}"))
             .await
+    }
+
+    /// The first message of a new conversation of the task under way, whose agent asked the user, then ended: what it
+    /// asked, then the `words` of the user.
+    fn asked_again(&self, words: &str) -> String {
+        let asked = self
+            .last_report()
+            .map_or_else(String::new, |report| said(&report));
+
+        format!(
+            "The agent of this task asked the user, then ended before their answer:\n\n{asked}\n\nThe answer of the \
+             user:\n\n{words}\n\nGo on with your task."
+        )
+    }
+
+    /// What the runner knows of why `agent`, which has ended, has ended, after `: `, or nothing.
+    async fn why_ended(&self, agent: &str) -> String {
+        let Some(talk) = self.kept.sessions.get(agent) else {
+            return String::new();
+        };
+        let why = self.runner.why_ended(&talk.session).await;
+
+        why.map_or_else(String::new, |why| format!(": {why}"))
     }
 
     /// Asks `agent` for the report of `task`, when it is at rest and nothing told flow so. It never pauses the run: a command
@@ -1934,6 +2022,22 @@ impl<R: Runner> Run<R> {
     }
 }
 
+/// The summary of `report`, then its points, when it has some.
+fn said(report: &Report) -> String {
+    if report.points.is_empty() {
+        return report.summary.clone();
+    }
+
+    let points = serde_json::to_string(&report.points).expect("points are texts");
+
+    format!("{}\n\n{points}", report.summary)
+}
+
+/// The first message of an agent that ended with flow in the middle of its turn, and that flow takes on again at its next
+/// start: in its conversation, or after the prompt of its task when it keeps none.
+const CUT: &str = "flow stopped during this task, and the turn that worked on it was cut there: a command that it ran then \
+                   may not have ended, and what it wrote may be half done. Look at the worktree, then go on with your task.";
+
 /// What an agent reads when it stopped with no report of `task`.
 fn reminder(task: &str) -> String {
     format!(
@@ -1954,11 +2058,15 @@ pub(crate) async fn clean_unread<R: Runner>(runner: &R, folder: &Path) -> Result
     let kept: serde_json::Value =
         serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
     let is_given = !kept["opening"]["worktree"].is_null();
+    let Some(made) = kept["worktree"].as_str().filter(|_| !is_given) else {
+        return Ok(());
+    };
+    // The runner that made it removes it.
+    let runner = runner
+        .of_kind(kept["runner"].as_str())
+        .map_err(RunError::Runner)?;
 
-    match kept["worktree"].as_str() {
-        Some(made) if !is_given => remove_made(runner, Path::new(made)).await,
-        _ => Ok(()),
-    }
+    remove_made(&runner, Path::new(made)).await
 }
 
 /// Removes `made`, a worktree that flow made, without force, unless it is gone already.

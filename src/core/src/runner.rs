@@ -1,7 +1,9 @@
-//! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, how a conversation names
-//! itself in the calls of its agent, and how the file that Claude Code keeps of it is read.
+//! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, [`Pair`], which has two
+//! runners as one, how a conversation names itself in the calls of its agent, and how the file that Claude Code keeps
+//! of it is read.
 
 mod orca;
+mod pair;
 mod transcript;
 
 use std::error::Error;
@@ -17,6 +19,7 @@ use crate::conversation::Reading;
 use crate::workflow::Agent;
 
 pub use orca::{Orca, Terminal};
+pub use pair::{Pair, Paired, Side};
 
 /// Starts agents, talks to them and stops them. The rest of flow knows no other way to reach one.
 pub trait Runner: Clone + Send + Sync + 'static {
@@ -141,6 +144,40 @@ pub trait Runner: Clone + Send + Sync + 'static {
         id: Uuid,
         reading: Reading,
     ) -> impl Future<Output = Result<ConversationPart, RunnerError>> + Send;
+    /// The name of the runner that starts the agents of a new run, which the run keeps. `None` for a runner that has no
+    /// name, as when flow has one runner only.
+    fn kind(&self) -> Option<&str> {
+        None
+    }
+
+    /// This runner, bound to the runner called `kind`, which a run kept: the one that started its agents, whatever the
+    /// runner of new runs is now. `None` is a run kept with no name, before flow had more than one runner.
+    ///
+    /// # Errors
+    ///
+    /// A [`RunnerError::Refused`] when it has no runner of that name.
+    fn of_kind(&self, kind: Option<&str>) -> Result<Self, RunnerError> {
+        match kind {
+            Some(kind) if Some(kind) != self.kind() => Err(RunnerError::unknown(kind)),
+            _ => Ok(self.clone()),
+        }
+    }
+
+    /// Whether the agent ends when flow stops. flow then takes it on again at its next start, with a first message
+    /// that says that its turn was cut.
+    fn ends_with_flow(&self, session: &Self::Session) -> bool {
+        let _ = session;
+
+        false
+    }
+
+    /// What the runner knows of why an agent that has ended has ended, such as its exit status and the end of what it
+    /// wrote on its errors, for the user. It holds no secret: the runner removes them. `None` when it knows nothing.
+    fn why_ended(&self, session: &Self::Session) -> impl Future<Output = Option<String>> + Send {
+        let _ = session;
+
+        async { None }
+    }
 }
 
 /// An agent to start.
@@ -196,6 +233,16 @@ impl fmt::Display for RunnerError {
 }
 
 impl Error for RunnerError {}
+
+impl RunnerError {
+    /// The refusal of a runner called `kind` that is not there.
+    pub(crate) fn unknown(kind: &str) -> Self {
+        Self::Refused {
+            code: "unknown_runner".to_owned(),
+            message: format!("flow has no runner called {kind:?}"),
+        }
+    }
+}
 
 /// The name of a conversation as the value of the header [`CONVERSATION`](flow_api::CONVERSATION), and as one part of the path of a URL: an ASCII letter, a
 /// digit, `-` and `_` stay, and every other byte of its UTF-8 is `%` and two hexadecimal digits. A header may hold no

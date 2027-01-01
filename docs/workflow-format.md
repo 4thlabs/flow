@@ -366,9 +366,22 @@ What the maintainer said: {{all.maintainer}}
 ## The agents
 
 flow reaches an agent only through the trait `Runner`: start it, send it a message, tell whether it runs, whether it is at
-rest and when it ends, stop it, and read its conversation. It makes the worktrees too. `Orca` is its one runner, which
-runs each agent in a terminal, in the worktree of its run, through the program `orca`. Each choice here was tried in Orca
-1.4.310:
+rest and when it ends, stop it, and read its conversation. It makes the worktrees too. `Orca` is its one runner, which runs each agent in a
+terminal, in the worktree of its run, through the program `orca`.
+
+flow may have more than one runner, each with its name. A run keeps in its `run.json` the name of the runner that
+started it, and goes on with that one, whatever runner new runs take since: a run kept with no name has the first one.
+A runner that flow no longer has keeps the run from opening, as a wrong file does. What each agent keeps names its
+runner too.
+
+A runner may have its agents end when flow stops. flow then takes each one on again at its next start, when its run was
+at work: in its conversation when it keeps it, with a first message that says that its turn was cut there, and that
+what it ran then may not have ended. A stateless agent starts its task again, and reads that message after its prompt.
+An agent that had asked the user waits for the answer, which its next process reads: a stateless one reads what it had
+asked first. When an agent ends with no report, the user reads why, when its runner knows it, such as its exit status.
+The runner removes the secrets from it.
+
+Each choice of `Orca` here was tried in Orca 1.4.310:
 
 - **The terminal ends with its agent**, as flow runs `exec claude`. `orca agent launch` starts an agent with less work,
   but leaves a shell when the agent ends, and still says that it runs: the next message would be run as a command.
@@ -960,7 +973,8 @@ While a task answers:
 
 An agent can end with no report that a guard reads: it crashed, its terminal was closed, the API cut it, such as at a
 limit, or its report is `failed`. flow then pauses the run and tells the maintainer why, with the last report. It is a
-fact, not a question: flow starts nothing on its own. The maintainer either:
+fact, not a question: flow starts nothing on its own, but an agent that ended with flow, as "The agents" says. The
+maintainer either:
 
 - **speaks to the agent**: when it has ended, and kept its conversation, a new process goes on with it, with the words
   as its first message. When that process does not start, the words are not in the journal, and the run waits for a
