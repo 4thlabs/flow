@@ -10,11 +10,12 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use uuid::Uuid;
 
-use super::{Runner, RunnerError, Start, encode_conversation, transcript};
 use crate::conversation::Reading;
 use crate::orca::{
     Program, TIMEOUT, find, flag, in_worktree, is_gone, is_worktree_gone, text, value, yes,
 };
+use crate::runner::harness::claude::transcript;
+use crate::runner::{Runner, RunnerError, Start, encode_conversation};
 use crate::workflow::{Agent, Cli};
 
 /// The time that one wait for the end of an agent lasts, before the next one.

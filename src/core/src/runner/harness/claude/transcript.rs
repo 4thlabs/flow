@@ -17,9 +17,9 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::RunnerError;
 use crate::conversation::Reading;
 use crate::journal::{moment, read_moment};
+use crate::runner::RunnerError;
 
 /// What a part reads of the file at most, past its first line.
 const BUDGET: u64 = 256 * 1024;

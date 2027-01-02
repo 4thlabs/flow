@@ -424,7 +424,7 @@ choice here was tried in Orca 1.4.310:
   character that is not an ASCII letter or digit written `-`. flow keeps that real path when the agent starts, so that a
   link that is gone since still finds the file. A name past 200 characters is cut by Claude, which adds a hash: flow
   then looks for the file in the folders whose name begins the same. The reading of that file is in
-  `src/core/src/runner/transcript.rs`, apart from Orca, for any runner that starts Claude. It holds a JSON object on
+  `src/core/src/runner/harness/claude/transcript.rs`, apart from Orca, for any runner that starts Claude. It holds a JSON object on
   each line, appended as the conversation goes, after a resume and through a compaction too, with no line written twice.
   flow takes the messages of the user and of the model, and leaves out the rest: the lines of the program's own, the
   thinking of the model, the summary of a compaction, the messages of the program such as the notice that a command

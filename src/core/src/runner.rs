@@ -1,8 +1,8 @@
 //! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, how a conversation names
 //! itself in the calls of its agent, and how the file that Claude Code keeps of it is read.
 
-mod orca;
-mod transcript;
+mod harness;
+mod host;
 
 use std::error::Error;
 use std::fmt;
@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::conversation::Reading;
 use crate::workflow::Agent;
 
-pub use orca::{Orca, Terminal};
+pub use host::orca::{Orca, Terminal};
 
 /// Starts agents, talks to them and stops them. The rest of flow knows no other way to reach one.
 pub trait Runner: Clone + Send + Sync + 'static {
