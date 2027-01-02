@@ -10,9 +10,10 @@ use std::pin::pin;
 use std::process::Command;
 use std::time::Duration;
 
-use flow_core::Runner;
+use flow_core::run::Status;
 use flow_core::runner::{Orca, RunnerError, Start, Terminal};
 use flow_core::workflow::{Agent, Cli, Effort};
+use flow_core::{Git, Run, Runner};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -29,8 +30,34 @@ const TOOLS: &str = "http://127.0.0.1:9/mcp";
 /// The id of the conversation of the agent.
 const ID: Uuid = Uuid::from_u128(0x67e5_5044_10b1_426f_9247_bb68_0e5f_e0c8);
 
+/// The id of the conversation that the agent of `orca/before.json` keeps.
+const KEPT: &str = "113855d3-5cd8-48fd-b759-ff80be4123b2";
+
 /// A prompt that a shell would change if it read it.
 const PROMPT: &str = "- it's $HOME `id` \"{{x}}\" \\ é\n\n  the end";
+
+/// A workflow whose agent keeps its conversation from a task to the next one.
+const WORKFLOW: &str = r#"
+description = "Writes."
+first = "Write"
+
+[agents]
+writer = { cli = "claude", model = "claude-haiku-5-5", effort = "low", stateless = false }
+
+[tasks]
+write = { prompt = "write.md", agent = "writer" }
+mend = { prompt = "mend.md", agent = "writer" }
+
+[state.Write]
+do = "write"
+next = [{ id = "W", to = "Mend" }]
+
+[state.Mend]
+do = "mend"
+next = [{ id = "M", to = "End" }]
+
+[state.End]
+"#;
 
 /// A worktree with the files of an agent, and what `orca` answers there.
 struct Desk {
@@ -103,9 +130,15 @@ impl Desk {
 
     /// The arguments of each call since the last time.
     fn calls(&self) -> Vec<String> {
-        let calls = fs::read_to_string(self.path("calls")).expect("a call");
+        self.calls_in("")
+    }
 
-        fs::remove_file(self.path("calls")).expect("it is there");
+    /// As [`Desk::calls`], for the calls in `folder`, one of its folders.
+    fn calls_in(&self, folder: &str) -> Vec<String> {
+        let file = self.path(folder).join("calls");
+        let calls = fs::read_to_string(&file).expect("a call");
+
+        fs::remove_file(file).expect("it is there");
         calls.lines().map(str::to_owned).collect()
     }
 }
@@ -551,6 +584,75 @@ async fn an_orca_that_does_not_answer_is_told() {
         .await;
 
     assert!(matches!(error, Err(RunnerError::NoAnswer(_))), "{error:?}");
+}
+
+/// A run that flow kept in `before.json` and `before.jsonl`, as it wrote them while one trait, `Runner`, was the program
+/// of an agent and where it runs. Its agent is at work on its second task, in the conversation of the first.
+#[tokio::test]
+async fn a_run_kept_before_goes_on_with_its_agent() {
+    let desk = Desk::new();
+    let root = desk.folder.path();
+
+    for folder in ["workflow", "worktree", "terminal", "flow-12"] {
+        fs::create_dir(desk.path(folder)).expect("a folder");
+    }
+
+    let kept = include_str!("orca/before.json").replace("ROOT", &root.display().to_string());
+
+    for (file, text) in [
+        ("workflow/workflow.toml", WORKFLOW),
+        ("workflow/write.md", "Write."),
+        ("workflow/mend.md", "Mend."),
+        ("flow-12/run.json", &kept),
+        ("flow-12/journal.jsonl", include_str!("orca/before.jsonl")),
+    ] {
+        fs::write(desk.path(file), text).expect("it writes");
+    }
+
+    // The agent of the file, then the one that a start gives.
+    desk.answers(
+        "worktree/agent-list",
+        r#"{"result": {"agents": [{"paneKey": "tab:leaf", "state": "working"}, {"paneKey": "pane", "state": "working"}]}}"#,
+    );
+
+    let run = Run::open(orca(), Git::default(), root, desk.path("flow-12")).await;
+    let mut run = run.expect("it opens");
+
+    assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
+    run.advance().await.expect("it has nothing to act on");
+    run.look().await.expect("its agent is there");
+    assert_eq!(*run.status(), Status::Working);
+
+    // It looked at its agent, and nothing more.
+    let terminal = format!("--terminal={}", desk.path("terminal").display());
+    let worktree = format!("--worktree=path:{}", desk.path("worktree").display());
+
+    assert_eq!(
+        desk.calls_in("terminal"),
+        ["terminal", "show", &terminal, "--json"]
+    );
+    assert_eq!(
+        desk.calls_in("worktree"),
+        ["agent", "list", &worktree, "--json"]
+    );
+
+    run.say("go on").await.expect("it is sent");
+
+    let sent = ["terminal", "send", &terminal, "--text=go on", "--enter"];
+
+    assert_eq!(desk.calls_in("terminal")[4..9], sent);
+    assert!(!desk.path("worktree/calls").exists());
+
+    // Its agent ends.
+    desk.answers("terminal/terminal-show", GONE);
+    run.say("go on again").await.expect("a new one starts");
+
+    let calls = desk.calls_in("worktree");
+    let command = calls.iter().find_map(|arg| arg.strip_prefix("--command="));
+    let goes_on = format!(" --resume {KEPT} ");
+
+    assert!(command.expect("a start").contains(&goes_on), "{calls:?}");
+    assert_eq!(*run.status(), Status::Working);
 }
 
 /// Waits for the agent to call `listener`, and gives the path that it asks for.
