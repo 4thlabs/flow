@@ -13,6 +13,7 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 use pty_process::{Command, OwnedReadPty, OwnedWritePty, Pty};
+use rustix::termios::{InputModes, OptionalActions, tcgetattr, tcsetattr};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -31,6 +32,9 @@ pub const GRACE: Duration = Duration::from_secs(5);
 /// the output comes while a command in the background still holds the terminal.
 const LAST: Duration = Duration::from_millis(250);
 
+/// The variables that describe the terminal where flow was started, which is not the one of the program.
+const OTHER_TERMINAL: [&str; 4] = ["COLUMNS", "LINES", "TERM_PROGRAM", "TERM_PROGRAM_VERSION"];
+
 /// What a terminal starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
@@ -41,7 +45,7 @@ pub struct Program {
     /// The folder where it starts.
     pub folder: PathBuf,
     /// The names of the variables of flow's environment that it does not get. It gets the others, with the `TERM` and
-    /// the `COLORTERM` of the terminal.
+    /// the `COLORTERM` of the terminal, and without those that describe the terminal where flow was started.
     pub without: Vec<OsString>,
 }
 
@@ -186,7 +190,13 @@ impl Terminal {
             .send(write)
             .await
             .map_err(|_| TerminalError::Unread)?;
-        is_done.await.map_err(|_| TerminalError::Unread)
+
+        tokio::select! {
+            // First: a write that is done is so, whatever came after it.
+            biased;
+            written = is_done => written.map_err(|_| TerminalError::Unread),
+            () = self.writes.closed() => Err(TerminalError::Unread),
+        }
     }
 
     /// Changes its size, which the system tells to the program. It does nothing once the program has ended.
@@ -222,6 +232,9 @@ impl Terminal {
     /// Ends its program as the close of any terminal does, with `SIGHUP`, kills it when it has not ended after
     /// [`GRACE`], and waits for its end. The program ends even when this is dropped. It does nothing once the program has
     /// ended.
+    ///
+    /// When flow itself was started with `SIGHUP` ignored, as by `nohup`, so does its program, as the system keeps it
+    /// so: it is then killed after [`GRACE`], and a command that it started may stay.
     pub async fn close(&self) {
         // It fails only once the program has ended.
         let _ = self.requests.send(Request::Close);
@@ -232,6 +245,9 @@ impl Terminal {
 }
 
 /// The output of a terminal, followed from a place. It holds back neither the program, nor the end of the terminal.
+///
+/// Once the program and its commands have all closed their terminal, flow lets it go, even if one of them opens it
+/// again: nothing more is read, nor written, until the program ends.
 #[derive(Debug)]
 pub struct Output {
     kept: watch::Receiver<Kept>,
@@ -242,8 +258,8 @@ pub struct Output {
 impl Output {
     /// The next piece: at once while there is more, then once the program prints. It begins where the one before it
     /// ends, but when that is no longer kept, as for who reads slower than the program prints: it is then the first
-    /// piece kept, and its place tells it. `None` after the last byte of a program that has ended. Dropped while it
-    /// waits, it misses nothing.
+    /// piece kept, and its place tells it. `None` after the last byte of a program that has ended: the close of the
+    /// terminal drops what was printed and not read yet. Dropped while it waits, it misses nothing.
     pub async fn next(&mut self) -> Option<Printed> {
         loop {
             {
@@ -360,11 +376,16 @@ fn start(program: &Program, size: Size) -> pty_process::Result<(Pty, Child)> {
     let (pty, pts) = pty_process::open()?;
 
     pty.resize(size.into())?;
+    erase_whole_characters(&pty)?;
 
     let mut command = Command::new(&program.name)
         .args(&program.arguments)
         .current_dir(&program.folder)
         .kill_on_drop(true);
+
+    for name in OTHER_TERMINAL {
+        command = command.env_remove(name);
+    }
 
     for name in &program.without {
         command = command.env_remove(name);
@@ -376,6 +397,15 @@ fn start(program: &Program, size: Size) -> pty_process::Result<(Pty, Child)> {
         .spawn(pts)?;
 
     Ok((pty, child))
+}
+
+/// Has the system erase a whole character of UTF-8, not its last byte, where it edits the line itself, as for `cat`.
+fn erase_whole_characters(pty: &Pty) -> io::Result<()> {
+    let mut modes = tcgetattr(pty)?;
+
+    modes.input_modes |= InputModes::IUTF8;
+    tcsetattr(pty, OptionalActions::Now, &modes)?;
+    Ok(())
 }
 
 /// Holds a terminal, which nothing else does, until its program has ended, on its own or as it is asked to close.
@@ -413,8 +443,13 @@ async fn hold(
                 }
                 Some(Request::Close) | None => break,
             },
-            goes_on = read(&mut reader, &mut buffer, output), if !is_let_go => is_let_go = !goes_on,
-            write = writes.recv(), if writing.is_none() => writing = write,
+            goes_on = read(&mut reader, &mut buffer, output), if !is_let_go => if !goes_on {
+                // Linux would take a part of a write, then be ready for the rest for ever, and never take it.
+                is_let_go = true;
+                writing = None;
+                writes.close();
+            },
+            write = writes.recv(), if writing.is_none() && !is_let_go => writing = write,
             () = write(&mut writer, &mut writing), if writing.is_some() => {}
         }
     }
@@ -599,6 +634,19 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_erase_takes_a_whole_character() {
+        let (terminal, mut output) = open("stty -echo; echo ready; read x; printf '[%s]' \"$x\"");
+
+        until(&mut output, "ready\r\n").await;
+        terminal
+            .write("é\x7f\n".into())
+            .await
+            .expect("the program reads");
+
+        assert_eq!(rest_as_text(&mut output).await, "[]");
+    }
+
+    #[tokio::test]
     async fn a_program_is_told_its_new_size() {
         let (terminal, mut output) =
             open("trap 'stty size; exit' WINCH; sleep 1000 & echo ready; wait");
@@ -713,6 +761,25 @@ mod tests {
         let (written, ()) = tokio::join!(terminal.write(vec![b'a'; KEPT]), others);
 
         assert!(matches!(written, Err(TerminalError::Unread)));
+        assert_eq!(terminal.end(), Some(End::Signal(1)));
+    }
+
+    #[tokio::test]
+    async fn a_write_to_a_program_that_closed_its_terminal_is_unread() {
+        let (terminal, mut output) =
+            open("stty raw -echo; echo ready; exec sleep 1000 <&- >&- 2>&-");
+
+        until(&mut output, "ready").await;
+
+        // The program still runs: only its terminal is closed.
+        let long = terminal.write(vec![b'a'; KEPT]).await;
+        let next = terminal.write(b"a".to_vec()).await;
+
+        assert!(matches!(long, Err(TerminalError::Unread)));
+        assert!(matches!(next, Err(TerminalError::Unread)));
+        assert_eq!(terminal.end(), None);
+
+        terminal.close().await;
         assert_eq!(terminal.end(), Some(End::Signal(1)));
     }
 

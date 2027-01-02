@@ -983,6 +983,7 @@ dependencies = [
  "jiff",
  "pty-process",
  "quoll",
+ "rustix",
  "serde",
  "serde_json",
  "tempfile",
