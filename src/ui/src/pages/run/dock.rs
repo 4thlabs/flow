@@ -81,7 +81,8 @@ pub(super) fn dock(
         })
         .flex_1();
 
-    // Out of the flow, the panels give the dock no height: it has the one that the column leaves it.
+    // Out of the flow, the panels give the dock no height: groups with a height, in columns below the map, would hold it
+    // open in a lower window, and its room is what cuts them.
     view()
         .test_id("dock")
         .relative()

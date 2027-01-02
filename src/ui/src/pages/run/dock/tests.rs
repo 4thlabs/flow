@@ -976,6 +976,106 @@ fn a_map_pulled_high_gives_way_to_a_lower_window() -> Result<(), String> {
     Ok(())
 }
 
+/// A line pulled gives every group the size that it has then, the last one too, which has more in a higher window.
+#[test]
+fn a_panel_pulled_below_the_last_one_shares_what_it_has_now() -> Result<(), String> {
+    let mut app = opened(WIDE, &empty())?;
+
+    app.press("role:button[Where does the token stay?]")?;
+    app.wait_for_gone("id:words-0", nsh_testing::WAIT)?;
+    app.set_viewport(size(px(WIDE), px(520.0)))?;
+    pull_line(&mut app, -30.0)?;
+    app.set_viewport(size(px(WIDE), px(1100.0)))?;
+
+    let dock = bounds(&app, "id:dock")?;
+
+    pull(
+        &mut app,
+        "Findings",
+        point(dock.center().x, dock.bottom() - px(12.0)),
+    )?;
+
+    let story = bounds(&app, &tab("Story"))?.top();
+    let findings = bounds(&app, &tab("Findings"))?.top();
+    let (above, below) = (findings - story, dock.bottom() - findings);
+
+    assert!(
+        above > px(200.0) && (above - below).abs() < px(20.0),
+        "{above:?} {below:?}"
+    );
+    Ok(())
+}
+
+/// Two columns below the map, whose lines the user pulled, are lower with the window too.
+#[test]
+fn columns_below_the_map_give_way_to_a_lower_window() -> Result<(), String> {
+    let mut app = opened(WIDE, &empty())?;
+
+    app.press("role:button[Where does the token stay?]")?;
+    app.wait_for_gone("id:words-0", nsh_testing::WAIT)?;
+    app.set_viewport(size(px(WIDE), px(1100.0)))?;
+
+    let dock = bounds(&app, "id:dock")?;
+    let quarter = dock.size.width / 4.0;
+
+    for (name, to) in [
+        (
+            "Findings",
+            point(dock.right() - px(12.0), dock.bottom() - px(150.0)),
+        ),
+        (
+            "Details",
+            point(dock.right() - quarter, dock.bottom() - px(12.0)),
+        ),
+        (
+            "Changes",
+            point(dock.left() + quarter, dock.bottom() - px(12.0)),
+        ),
+    ] {
+        pull(&mut app, name, to)?;
+    }
+
+    assert_eq!(
+        rows(&app)?,
+        [
+            vec!["Map"],
+            vec!["Story", "Findings"],
+            vec!["Changes", "Details"]
+        ]
+    );
+
+    // The line above the changes, down.
+    let changes = bounds(&app, &tab("Changes"))?.top();
+    let line = (0..app.screen().count("role:splitter[Resize the panels]")?)
+        .map(|nth| format!("role:splitter[Resize the panels] >> nth={nth}"))
+        .find(|line| {
+            bounds(&app, line).is_ok_and(|at| {
+                at.left() < dock.center().x
+                    && at.size.width > at.size.height
+                    && (at.center().y - changes).0.abs() < 12.0
+            })
+        })
+        .ok_or("no line above the changes")?;
+
+    app.drag(&line, point(px(0.0), px(150.0)), DragOptions::default())?;
+    assert!(bounds(&app, &tab("Changes"))?.top() > changes + px(140.0));
+
+    for height in [800.0, 640.0] {
+        app.set_viewport(size(px(WIDE), px(height)))?;
+
+        let low = bounds(&app, "id:dock")?;
+        let changes = bounds(&app, &tab("Changes"))?.top();
+
+        assert!(low.bottom() <= px(height), "{height}: {low:?}");
+        assert!(
+            changes <= low.bottom() - px(60.0),
+            "{height}: {changes:?} in {low:?}"
+        );
+    }
+
+    Ok(())
+}
+
 /// A question takes its place above the dock: the map gives way to it, and has its height again as it folds.
 #[test]
 fn a_map_pulled_high_gives_way_to_a_question() -> Result<(), String> {

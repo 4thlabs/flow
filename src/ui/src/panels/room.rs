@@ -28,27 +28,18 @@ pub(crate) fn fitted(kept: &DockAreaLayout, room: Size<Points>) -> DockAreaLayou
 
 /// The layout to keep once the user has changed the one that shows of `kept`, in this `room`, to `changed`. A group
 /// whose size is still the one that showed keeps the size that the user chose for it: it only gave way to the room. But
-/// where a line was pulled, what shows once it is let go stays as it is.
+/// the split where a line was pulled keeps what shows once it is let go: a group that took its size back would move it.
 pub(crate) fn given(
     kept: &DockAreaLayout,
     changed: &DockAreaLayout,
     room: Size<Points>,
 ) -> DockAreaLayout {
-    let (chosen, shown) = (slots(&kept.center), slots(&fitted(kept, room).center));
+    let chosen = splits(&kept.center);
+    let shown = splits(&fitted(kept, room).center);
+    let before: Vec<_> = chosen.into_iter().zip(shown).collect();
     let mut given = changed.clone();
 
-    give_back(&mut given.center, &chosen, &shown);
-
-    let (now, next) = (slots(&changed.center), slots(&fitted(&given, room).center));
-    let has_same_groups = now
-        .iter()
-        .map(|slot| slot.id)
-        .eq(chosen.iter().map(|slot| slot.id));
-
-    if has_same_groups && !now.iter().zip(&next).all(|(now, next)| now.is_same(next)) {
-        return changed.clone();
-    }
-
+    give_back(&mut given.center, &before);
     given
 }
 
@@ -56,44 +47,52 @@ pub(crate) fn given(
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Slot {
     id: Option<NodeId>,
-    /// None for the last one of its split: it takes what the others leave, whatever its size.
+    /// None for the last one of its split, which takes what the others leave.
     size: Option<Points>,
 }
 
 impl Slot {
-    /// Whether both show at the same size.
+    /// Whether both are of the same group, at the same size.
     fn is_same(&self, other: &Self) -> bool {
-        match (self.size, other.size) {
+        let has_same_size = match (self.size, other.size) {
             (Some(one), Some(other)) => (one - other).0.abs() < SAME,
             (one, other) => one == other,
-        }
+        };
+
+        self.id.is_some() && self.id == other.id && has_same_size
     }
 }
 
-/// Every place of the splits under `node`, in their order.
-fn slots(node: &DockNode) -> Vec<Slot> {
+/// The places of `children`, which have these `sizes`.
+fn slots(children: &[DockNode], sizes: &[Option<Points>]) -> Vec<Slot> {
+    children
+        .iter()
+        .enumerate()
+        .map(|(at, child)| Slot {
+            id: child.id(),
+            size: (sizes.get(at).copied().flatten()).filter(|_| at + 1 < children.len()),
+        })
+        .collect()
+}
+
+/// The places of each split under `node`, split by split.
+fn splits(node: &DockNode) -> Vec<Vec<Slot>> {
     let DockNode::Split {
         children, sizes, ..
     } = node
     else {
         return Vec::new();
     };
-    let last = children.len().saturating_sub(1);
 
-    children
-        .iter()
-        .enumerate()
-        .flat_map(|(at, child)| {
-            let size = sizes.get(at).copied().flatten().filter(|_| at < last);
-            let id = child.id();
-
-            [Slot { id, size }].into_iter().chain(slots(child))
-        })
+    [slots(children, sizes)]
+        .into_iter()
+        .chain(children.iter().flat_map(splits))
         .collect()
 }
 
-/// Gives each place under `node` its size of `chosen`, where it still has the one of `shown`.
-fn give_back(node: &mut DockNode, chosen: &[Slot], shown: &[Slot]) {
+/// Gives each place under `node` the size that the user chose for it, where it still has the one that showed. `before`
+/// has the places of each split as the user chose them, then as they showed.
+fn give_back(node: &mut DockNode, before: &[(Vec<Slot>, Vec<Slot>)]) {
     let DockNode::Split {
         children, sizes, ..
     } = node
@@ -101,19 +100,29 @@ fn give_back(node: &mut DockNode, chosen: &[Slot], shown: &[Slot]) {
         return;
     };
 
-    for (child, size) in children.iter().zip(sizes) {
-        let (id, now) = (child.id(), *size);
-        let chosen = chosen.iter().zip(shown).find_map(|(chosen, shown)| {
-            let is_it = id.is_some() && shown.id == id && shown.is_same(&Slot { id, size: now });
+    leave_last(sizes, children.len());
 
-            is_it.then_some(chosen.size).flatten()
-        });
+    let now = slots(children, sizes);
+    let is_pulled = before.iter().any(|(_, shown)| {
+        now.iter()
+            .map(|slot| slot.id)
+            .eq(shown.iter().map(|slot| slot.id))
+            && !now.iter().zip(shown).all(|(now, shown)| now.is_same(shown))
+    });
 
-        *size = chosen.or(now);
+    if !is_pulled {
+        for (size, now) in sizes.iter_mut().zip(&now) {
+            let chosen = (before.iter())
+                .flat_map(|(chosen, shown)| chosen.iter().zip(shown))
+                .find(|(_, shown)| shown.is_same(now))
+                .and_then(|(chosen, _)| chosen.size);
+
+            *size = chosen.or(*size);
+        }
     }
 
     for child in children {
-        give_back(child, chosen, shown);
+        give_back(child, before);
     }
 }
 
@@ -128,32 +137,44 @@ fn fit(node: &mut DockNode, room: Size<Points>) {
     else {
         return;
     };
-    let all = room.along(*axis).0;
-    let Some(last) = children.len().checked_sub(1) else {
-        return;
-    };
 
-    sizes.resize(children.len(), None);
-    cut(&mut sizes[..last], all);
+    leave_last(sizes, children.len());
+    *sizes = cut(sizes, room.along(*axis).0);
 
-    let taken: f32 = sizes[..last].iter().flatten().map(|size| size.0).sum();
-    let sharing = 1 + sizes[..last].iter().filter(|size| size.is_none()).count();
-    let left = (all - taken - LINE * last as f32).max(0.0) / sharing as f32;
-
-    for (at, child) in children.iter_mut().enumerate() {
-        let along = sizes[at].filter(|_| at < last).unwrap_or(px(left));
-        let room = match axis {
-            Axis::Horizontal => size(along, room.height),
-            Axis::Vertical => size(room.width, along),
-        };
-
+    for (child, room) in children.iter_mut().zip(rooms(*axis, sizes, room)) {
         fit(child, room);
     }
 }
 
-/// Cuts `sizes`, those of a split that has `all` points but the one of its last group, so that it has its room.
-fn cut(sizes: &mut [Option<Points>], all: f32) {
-    let taken: f32 = sizes
+/// Makes `sizes` those of `count` groups, the last one with none. Once a line is pulled, nsh gives the last one the
+/// size that it has then, which is wrong in another room, and which nsh shares when a panel is dropped beside it.
+fn leave_last(sizes: &mut Vec<Option<Points>>, count: usize) {
+    sizes.truncate(count.saturating_sub(1));
+    sizes.resize(count, None);
+}
+
+/// The room of each group of a split along `axis`, which has this `room`: its size, and an even part of what is left
+/// for those that have none.
+fn rooms(axis: Axis, sizes: &[Option<Points>], room: Size<Points>) -> Vec<Size<Points>> {
+    let taken: f32 = sizes.iter().flatten().map(|size| size.0).sum();
+    let lines = LINE * sizes.len().saturating_sub(1) as f32;
+    let sharing = sizes.iter().filter(|size| size.is_none()).count().max(1);
+    let left = px((room.along(axis).0 - taken - lines).max(0.0) / sharing as f32);
+
+    sizes
+        .iter()
+        .map(|along| match axis {
+            Axis::Horizontal => size(along.unwrap_or(left), room.height),
+            Axis::Vertical => size(room.width, along.unwrap_or(left)),
+        })
+        .collect()
+}
+
+/// `sizes`, those of a split that has `all` points, cut so that its last group, which has none, has its room.
+fn cut(sizes: &[Option<Points>], all: f32) -> Vec<Option<Points>> {
+    let mut sizes = sizes.to_vec();
+    let others = sizes.len().saturating_sub(1);
+    let taken: f32 = sizes[..others]
         .iter()
         .map(|size| size.map_or(LEAST, |size| size.0.max(LEAST)) + LINE)
         .sum();
@@ -167,6 +188,8 @@ fn cut(sizes: &mut [Option<Points>], all: f32) {
             over -= gives;
         }
     }
+
+    sizes
 }
 
 #[cfg(test)]
@@ -194,10 +217,21 @@ mod tests {
         )
     }
 
+    /// The sizes of the groups, split by split, without those that have none. The last one of a split never has one.
     fn heights(layout: &DockAreaLayout) -> Vec<f32> {
-        let slots = slots(&layout.center).into_iter();
+        fn under(node: &DockNode) -> Vec<f32> {
+            let DockNode::Split {
+                children, sizes, ..
+            } = node
+            else {
+                return Vec::new();
+            };
+            let own = sizes.iter().flatten().map(|size| size.0);
 
-        slots.filter_map(|slot| Some(slot.size?.0)).collect()
+            own.chain(children.iter().flat_map(under)).collect()
+        }
+
+        under(&layout.center)
     }
 
     /// `layout` once the user pulled its lines to these `heights`, which nsh reports for every group.
@@ -284,6 +318,95 @@ mod tests {
                 to[..2],
                 "it does not move once it is let go"
             );
+        }
+    }
+
+    /// The split under `node` at `at`, one of its children, whose sizes become `to`.
+    fn pulled_in(layout: &DockAreaLayout, at: usize, to: &[f32]) -> DockAreaLayout {
+        let mut layout = layout.clone();
+
+        if let DockNode::Split { children, .. } = &mut layout.center
+            && let DockNode::Split { sizes, .. } = &mut children[at]
+        {
+            *sizes = to.iter().map(|&size| Some(px(size))).collect();
+        }
+
+        layout
+    }
+
+    /// Side by side: the map over the story, then three groups.
+    fn two_columns() -> DockAreaLayout {
+        let tabs = |panel: Panel| DockLayout::tabs().panel(panel.id());
+        let left = DockLayout::v_split()
+            .child(tabs(Panel::Map), Some(px(700.0)))
+            .child(tabs(Panel::Story), None);
+        let right = DockLayout::v_split()
+            .child(tabs(Panel::Changes), Some(px(300.0)))
+            .child(tabs(Panel::Findings), Some(px(300.0)))
+            .child(tabs(Panel::Details), None);
+
+        DockAreaLayout::new(
+            DockLayout::h_split()
+                .child(left, Some(px(350.0)))
+                .child(right, None),
+        )
+    }
+
+    #[test]
+    fn a_line_pulled_in_a_column_leaves_the_heights_of_the_other_one() {
+        let (kept, low) = (two_columns(), room(700.0));
+        let shown = fitted(&kept, low);
+
+        assert_eq!(heights(&shown), [350.0, 539.0, 300.0, 238.0]);
+
+        // The second one of the right would take more than it shows, if it was given back.
+        let changed = pulled_in(&shown, 1, &[200.0, 238.0, 260.0]);
+        let given_back = given(&kept, &changed, low);
+
+        assert_eq!(heights(&given_back), [350.0, 700.0, 200.0, 238.0]);
+
+        // As the line between the columns is pulled, neither of them is.
+        let changed = pulled(&shown, &[200.0, 499.0]);
+
+        assert_eq!(
+            heights(&given(&kept, &changed, low)),
+            [200.0, 700.0, 300.0, 300.0]
+        );
+    }
+
+    #[test]
+    fn a_split_in_a_split_keeps_its_sizes_as_its_own_room_changes() {
+        let tabs = |panel: Panel| DockLayout::tabs().panel(panel.id());
+        let side_by_side = DockLayout::h_split()
+            .child(tabs(Panel::Changes), Some(px(300.0)))
+            .child(tabs(Panel::Findings), None);
+        let right = DockLayout::v_split()
+            .child(side_by_side, Some(px(200.0)))
+            .child(tabs(Panel::Details), None);
+        let kept = DockAreaLayout::new(
+            DockLayout::h_split()
+                .child(tabs(Panel::Map), Some(px(350.0)))
+                .child(right, None),
+        );
+        let low = room(700.0);
+        let shown = fitted(&kept, low);
+
+        assert_eq!(heights(&shown), [350.0, 200.0, 188.0]);
+
+        // The line of the map goes to the left: what gave way there has more room, and no line of it was pulled.
+        let changed = pulled(&shown, &[250.0, 449.0]);
+
+        assert_eq!(heights(&given(&kept, &changed, low)), [250.0, 200.0, 300.0]);
+    }
+
+    #[test]
+    fn the_last_group_has_no_size_in_what_is_kept_and_in_what_shows() {
+        // As nsh writes it once a line was pulled, and as a UI may have kept it.
+        let old = pulled(&split(Axis::Vertical, &[200.0]), &[200.0, 300.0]);
+        let all = room(900.0);
+
+        for layout in [fitted(&old, all), given(&old, &old, all)] {
+            assert_eq!(heights(&layout), [200.0]);
         }
     }
 }

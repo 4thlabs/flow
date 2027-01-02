@@ -381,7 +381,10 @@ The panels are in nsh's `dock_area`, each behind a tab, in groups that the user 
 - **The heights that show** are those that the user gave, as long as the dock has the room, and `panels/room.rs` cuts
   them where it has not, as in a lower window or under a question: a group with a height leaves 160 points to the last
   one of its column, or half of the dock where it has less than 320. The same goes for groups side by side. The sizes
-  that the user chose stay the ones kept, and come back with the room.
+  that the user chose stay the ones kept, and come back with the room. Where the user pulls a line then, its column
+  keeps what they see, and the other columns keep the sizes chosen. The last group of a column, or of a row, has no
+  size, in what shows and in what is kept: it takes what the others leave. nsh gives it one as a line is pulled, and
+  would share that one, not its room, when a panel is dropped beside it.
 - **The layout is the one of every run.** Another run keeps the dock and the tabs that show, and each panel begins at
   its top.
 - **The layout is kept**, in nsh's storage, under `panels`, as the JSON that nsh makes of it, written as the user lets a
