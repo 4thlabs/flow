@@ -12,6 +12,9 @@ cel = { version = "0.16.1", default-features = false, features = ["json"] }
 flow-api = { path = "../api" }
 # The time flow writes each entry of the journal.
 jiff = { version = "1.1.1", default-features = false, features = ["std"] }
+# The pseudo-terminals. Giving one to a child needs `unsafe`, which flow forbids: this does it on Linux and macOS, with
+# tokio and no thread, where `portable-pty` blocks a thread for each read.
+pty-process = { version = "0.5.4", default-features = false, features = ["async"] }
 # `client`: the clients of the forges, each made from a contract of the routes it uses.
 quoll = { workspace = true, features = ["client"] }
 # The form of a workflow file, of the journal, and of what a forge says.

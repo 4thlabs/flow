@@ -1,5 +1,5 @@
 //! The engine of flow: the workflows, their guards and the journal, what runs the agents, what reaches a source control
-//! and a forge, and the runs.
+//! and a forge, the runs, and the terminals.
 
 mod changes;
 pub mod channel;
@@ -17,6 +17,7 @@ mod runs;
 pub mod source_control;
 pub mod subject;
 mod tail;
+pub mod terminal;
 pub mod theme;
 mod tickets;
 pub mod turns;
