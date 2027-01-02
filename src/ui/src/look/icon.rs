@@ -18,6 +18,12 @@ pub(super) const LESS: &str = "M3.6 9H14.4";
 /// One more.
 pub(super) const MORE: &str = "M9 3.6V14.4M3.6 9H14.4";
 
+/// What closes a panel.
+pub(super) const CLOSE: &str = "M5.25 5.25 12.75 12.75M12.75 5.25 5.25 12.75";
+
+/// The panels of a page: one on top, and two below it.
+pub(super) const PANELS: &str = "M4.75 3.25H13.25A1.5 1.5 0 0 1 14.75 4.75V13.25A1.5 1.5 0 0 1 13.25 14.75H4.75A1.5 1.5 0 0 1 3.25 13.25V4.75A1.5 1.5 0 0 1 4.75 3.25ZM3.25 7.75H14.75M9 7.75V14.75";
+
 /// An icon, `side` points wide and high: a line along `path`, an SVG path in a box of 18 points, in the colour of its
 /// text, `currentColor`. Screen readers do not hear it: the label beside it says what it is for.
 pub(super) fn drawn(path: &str, side: f32) -> Svg {

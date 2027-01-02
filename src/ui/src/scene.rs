@@ -1,5 +1,5 @@
-//! What the tests give the UI: made-up runs, workflows, changes, kinds of points and reports, and a scene that draws the
-//! shell on them, as the stream would give them, or a part alone.
+//! What the tests give the UI: made-up runs, workflows, changes, kinds of points and reports, and a scene that draws
+//! the shell on them, as the stream would give them, or a part alone.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ use nsh_testing::{Headless, windowed_root_with};
 use quoll::{Authenticate, Bearer, Error, Response, client, server};
 
 use crate::act::Caller;
-use crate::components::map;
+use crate::components::{Opened, map};
 use crate::fonts;
 use crate::live::{self, Reader};
 use crate::look;
@@ -286,8 +286,8 @@ pub(crate) fn changes() -> Changes {
     }
 }
 
-/// Made-up kinds of points, with neutral names: `issue`, with an id, a level and texts, `note`, with no id, and `reply`,
-/// which names issues.
+/// Made-up kinds of points, with neutral names: `issue`, with an id, a level and texts, `note`, with no id, and
+/// `reply`, which names issues.
 pub(crate) fn kinds() -> Vec<WorkflowPoint> {
     let key = |name: &str, required: bool, form: Form| WorkflowKey {
         name: name.to_owned(),
@@ -454,11 +454,11 @@ pub(crate) struct SceneProps {
     pub(crate) workflows: Vec<WorkflowDetail>,
     /// A workflow whose map is drawn alone in place of the shell, with no run.
     pub(crate) alone: Option<WorkflowDetail>,
-    /// Changes of a branch, as its reads give them: the tab of the changes is drawn alone on the first ones, in place of
-    /// the shell, and a button `Read again` gives the next ones at each press.
+    /// Changes of a branch, as its reads give them: the panel of the changes is drawn alone on the first ones, in place
+    /// of the shell, and a button `Read again` gives the next ones at each press.
     pub(crate) changes: Vec<Changes>,
-    /// Kinds of points, and the entries of a journal, as its reads give them: the tab of the findings is drawn alone on
-    /// the first ones, in place of the shell, and a button `Read again` gives the next ones at each press.
+    /// Kinds of points, and the entries of a journal, as its reads give them: the panel of the findings is drawn alone
+    /// on the first ones, in place of the shell, and a button `Read again` gives the next ones at each press.
     pub(crate) points: (Vec<WorkflowPoint>, Vec<Vec<Entry>>),
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
@@ -481,8 +481,8 @@ pub(crate) struct SceneProps {
     pub(crate) follows: Option<Places>,
     /// Whether the made-up flow refuses each call that lists them, in order: past the last, it lists them.
     pub(crate) refuses: Vec<bool>,
-    /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the focus,
-    /// as a cut does not.
+    /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the
+    /// focus, as a cut does not.
     pub(crate) cuts: bool,
     /// Whether these two buttons change it [`LATE`] after the press: a dialog, once open, covers them.
     pub(crate) late: bool,
@@ -587,13 +587,15 @@ impl Component for Scene {
             map(&workflow, || None).into_element()
         } else if !props.changes.is_empty() {
             read_again(props.changes, |changes| {
-                pages::changes(changes).into_element()
+                pages::changes(changes, pages::Pressed::new()).into_element()
             })
         } else if !props.points.1.is_empty() {
             let (kinds, read) = props.points;
             let told = read.iter().map(|entries| fold(&kinds, entries)).collect();
 
-            read_again(told, |told| pages::findings(told).into_element())
+            read_again(told, |told| {
+                pages::findings(told, Opened::new()).into_element()
+            })
         } else {
             store::set_runs(props.runs);
 

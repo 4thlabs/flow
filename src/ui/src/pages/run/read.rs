@@ -1,5 +1,5 @@
-//! What a tab of the open run reads of flow on its own, beside what the stream feeds: its read, made while someone can
-//! see the tab, and what it draws of it, which stays while it is read again.
+//! What a panel of the open run reads of flow on its own, beside what the stream feeds: its read, made while someone
+//! can see the panel, and what it draws of it, which stays while it is read again.
 
 use std::future::Future;
 
@@ -12,14 +12,14 @@ use crate::store;
 use crate::theme::colour;
 use crate::{live, token};
 
-/// What a tab reads of its run, or why it did not read it.
+/// What a panel reads of its run, or why it did not read it.
 pub(super) type Read<T> = Resource<T, String>;
 
-/// The read of `run` by `load`, made as the tab shows, then again at each change of that run that the stream tells. nsh
-/// keeps what the last one gave meanwhile, and after a failure. While the run is not `is_seen`, nothing is read, not
-/// even by a `refetch`: the read on its way is dropped, and the tab reads again once the run is seen. A token that flow
-/// refuses is forgotten, and the UI asks for another one. With no caller of flow, as before flow has answered, nothing
-/// is read.
+/// The read of `run` by `load`, made as the panel shows, then again at each change of that run that the stream tells.
+/// nsh keeps what the last one gave meanwhile, and after a failure. While the run is not `is_seen`, nothing is read,
+/// not even by a `refetch`: the read on its way is dropped, and the panel reads again once the run is seen. A token
+/// that flow refuses is forgotten, and the UI asks for another one. With no caller of flow, as before flow has
+/// answered, nothing is read.
 pub(super) fn read<T, Fut>(
     run: Run,
     is_seen: Memo<bool>,

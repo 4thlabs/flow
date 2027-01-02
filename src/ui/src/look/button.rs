@@ -8,12 +8,12 @@ use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;
 
 use super::finish::{DIMMED, Finish, PRESSED, clear, lit, ring, ringed, veil};
-use super::icon::drawn;
+use super::icon::{DOWN, PANELS, drawn};
 use super::sizes::{CORNER, Control, EDGE, sizes};
 use crate::theme::colour;
 
-/// A button of `size`, its ends round, with no ground and no edge: what it shows is in its middle. It is higher when the
-/// system makes its label larger.
+/// A button of `size`, its ends round, with no ground and no edge: what it shows is in its middle. It is higher when
+/// the system makes its label larger.
 fn pill(size: Control) -> ButtonElement {
     button()
         .flex_row()
@@ -89,6 +89,21 @@ pub(crate) fn quiet(label: impl IntoReactive<SharedString>) -> ButtonElement {
         .child(text(label))
 }
 
+/// The button of another action that an icon says, the one of the panels, named `name` for the screen readers: as wide
+/// as it is high, on the glass of [`quiet`].
+pub(crate) fn panels(name: &'static str) -> ButtonElement {
+    let size = Control {
+        pad: 0.0,
+        ..sizes().button
+    };
+
+    glazed(pill(size), clear())
+        .w(px(size.height))
+        .accessibility_label(name)
+        .text_color(colour(|theme| theme.text))
+        .child(drawn(PANELS, sizes().icon))
+}
+
 /// Where a region folds, which gives the look of the button that shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fold {
@@ -124,4 +139,38 @@ pub(crate) fn fold(label: impl IntoReactive<SharedString>, fold: Fold) -> Button
             .text_color(colour(|theme| theme.quiet))
             .child(text(label)),
     }
+}
+
+/// The line at the top of a panel that folds: what it says is the caller's, and a mark at its end points up while the
+/// panel `is_open`, down else.
+pub(crate) fn folds(
+    is_open: impl Fn() -> bool + Copy + 'static,
+    said: impl IntoElement,
+) -> ButtonElement {
+    let sizes = sizes();
+    let text_ink = colour(|theme| theme.text);
+    let quiet = colour(|theme| theme.quiet);
+    let around = Control {
+        height: sizes.icon,
+        ..sizes.button
+    };
+
+    button()
+        .expanded(move || Some(is_open()))
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .rounded(px(CORNER))
+        .hit_slop(around.slop())
+        .text_color(quiet)
+        .transition()
+        .hover(move |style| style.text_color(text_ink))
+        .active(|style| style.opacity(PRESSED))
+        .focus_visible(|style| ring(style, 4.0))
+        .child(view().flex_1().min_w(px(0.0)).child(said))
+        .child(
+            drawn(DOWN, sizes.icon)
+                .transition_transform()
+                .rotate(move || deg(if is_open() { 180.0 } else { 0.0 })),
+        )
 }

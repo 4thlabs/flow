@@ -1,11 +1,11 @@
-//! The tab of the findings of the open run: each kind of point that its workflow declares, with what the finished
+//! The panel of the findings of the open run: each kind of point that its workflow declares, with what the finished
 //! reports of its journal told of it, as `points::fold` gives it.
 
 use flow_api::{ApiClient, Run, Runs as _, Workflows as _};
 use nsh_core::prelude::*;
 
 use super::read::{read, shown};
-use crate::components::folded;
+use crate::components::{Opened, folded};
 use crate::look::{self, Fold};
 use crate::points::{Shown, Told, Tone, fold};
 use crate::theme::colour;
@@ -18,8 +18,8 @@ const LONG: usize = 280;
 type Kept = (Result<String, usize>, Shown);
 
 /// The points of `run`, read while the run `is_seen`, and again once the stream tells a change of it: they change only
-/// by a report, which the stream tells.
-pub(super) fn findings(run: Run, is_seen: Memo<bool>) -> AnyElement {
+/// by a report, which the stream tells. What it gives draws them, as many times as the panel is placed.
+pub(super) fn findings(run: Run, is_seen: Memo<bool>) -> impl Fn() -> AnyElement {
     let read = read(run, is_seen, async |api: ApiClient, run: Run| {
         // Not the workflow of the store, which is read again only once it cannot show the run: it may lack a kind that
         // its file declares now, and the store does not say why it has none.
@@ -49,12 +49,14 @@ pub(super) fn findings(run: Run, is_seen: Memo<bool>) -> AnyElement {
         Ok(fold(&workflow.points, &entries))
     });
 
-    shown(read, drawn)
+    let opened = Opened::new();
+
+    move || shown(read, move |told| drawn(told, opened))
 }
 
 /// Each kind of `told`, under its name and what it is, with its points, or `None yet.`. It is made once, and follows
-/// `told`: a text that the user opened stays open.
-pub(crate) fn drawn(told: Memo<Vec<Told>>) -> impl IntoElement {
+/// `told`: a text that the user opened, which `opened` holds, stays open.
+pub(crate) fn drawn(told: Memo<Vec<Told>>, opened: Opened) -> impl IntoElement {
     view()
         .test_id("findings")
         .px(px(look::MARGIN))
@@ -68,12 +70,12 @@ pub(crate) fn drawn(told: Memo<Vec<Told>>) -> impl IntoElement {
         .child(each(
             told,
             |kind| kind.name.clone(),
-            |kind, _| of_kind(kind),
+            move |kind, _| of_kind(kind, opened),
         ))
 }
 
 /// A kind: its name, what it is, then its points, each over a line.
-fn of_kind(kind: ReadSignal<Told>) -> impl IntoElement {
+fn of_kind(kind: ReadSignal<Told>, opened: Opened) -> impl IntoElement {
     let points = move || {
         kind.with(|kind| {
             let points = kind.points.iter().cloned().enumerate();
@@ -95,13 +97,21 @@ fn of_kind(kind: ReadSignal<Told>) -> impl IntoElement {
         .child(each(
             points,
             |(by, _)| by.clone(),
-            |point, _| of_point(point),
+            move |point, _| {
+                let at = (
+                    kind.with_untracked(|kind| kind.name.clone()),
+                    point.with_untracked(|(by, _)| by.clone()),
+                );
+
+                of_point(point, format!("{at:?}"), opened)
+            },
         ))
 }
 
 /// A point: its levels at the left, in their colours, when it has any, then its title and its other texts, and what
-/// became of it. On a narrow screen its levels come above its text. Each text wraps within its column.
-fn of_point(point: ReadSignal<Kept>) -> impl IntoElement {
+/// became of it. `opened` holds the long ones that the user opened, by the place `at` of the point. On a narrow screen
+/// its levels come above its text. Each text wraps within its column.
+fn of_point(point: ReadSignal<Kept>, at: String, opened: Opened) -> impl IntoElement {
     look::lined_below()
         .flex_row()
         .flex_wrap()
@@ -119,7 +129,7 @@ fn of_point(point: ReadSignal<Kept>) -> impl IntoElement {
                 .child(each(
                     move || point.with(|(_, point)| point.texts.clone()),
                     |(key, _)| key.clone(),
-                    |text, _| other(text),
+                    move |text, _| other(text, &at, opened),
                 ))
                 .child(dynamic(move || {
                     let became = point.with(|(_, point)| point.became.clone());
@@ -174,13 +184,24 @@ fn title(point: &Shown) -> Option<Text> {
 }
 
 /// Another text of a point, after the name of its key, in `quiet`: folded when it is long as it is first shown.
-fn other(said: ReadSignal<(String, String)>) -> AnyElement {
+fn other(said: ReadSignal<(String, String)>, at: &str, opened: Opened) -> AnyElement {
     let (key, is_long) =
         said.with_untracked(|(key, text)| (key.clone(), text.chars().count() > LONG));
     let words = move || said.with(|(_, text)| text.clone());
 
     match is_long {
-        true => folded(move || key.clone(), look::aside(words), Fold::Line).into_element(),
+        true => {
+            let by = format!("{at} {key}");
+
+            folded(
+                opened,
+                by,
+                move || key.clone(),
+                look::aside(words),
+                Fold::Line,
+            )
+            .into_element()
+        }
         false => look::aside(move || format!("{key}: {}", words())).into_element(),
     }
 }

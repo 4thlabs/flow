@@ -375,11 +375,11 @@ fn commit_file(place: &Place, name: &str, text: &str) {
     ]);
 }
 
-/// The tab of the changes of the open run reads them from git, in its worktree, against main, and again at a change of
-/// the run. Another run, whose branch changes the same files, opens at its first one, and a run with no worktree says
-/// why it has none.
+/// The panel of the changes of the open run reads them from git, in its worktree, against main, and again at a change
+/// of the run. Another run, whose branch changes the same files, opens at its first one, and a run with no worktree
+/// says why it has none.
 #[test]
-fn the_tab_of_the_changes_shows_what_the_branch_changes() -> Result<(), String> {
+fn the_panel_of_the_changes_shows_what_the_branch_changes() -> Result<(), String> {
     let served = Served::start_with(|place| {
         place.git_in(
             "worktree",
@@ -418,7 +418,7 @@ fn the_tab_of_the_changes_shows_what_the_branch_changes() -> Result<(), String> 
     page.wait_for("label:added.rs")?;
     page.wait_for("text:notes.md")?;
 
-    // The tab is as wide as its column, after the two others and their lines, and both its panes reach the bottom of
+    // The panel is as wide as its column, after the two others and their lines, and both its panes reach the bottom of
     // the window.
     for (pane, left) in [
         ("id:changes", 526.0),
@@ -431,7 +431,7 @@ fn the_tab_of_the_changes_shows_what_the_branch_changes() -> Result<(), String> 
         assert_eq!(at.origin.y.0 + at.size.height.0, 960.0, "{pane}: {at:?}");
     }
 
-    // A commit changes nothing that flow tells; the stop of the run does, and the tab reads the changes again.
+    // A commit changes nothing that flow tells; the stop of the run does, and the panel reads the changes again.
     commit_file(&served.place, "second.rs", "fn second() {}\n");
     served
         .place
@@ -493,7 +493,7 @@ fn a_patch_that_the_user_reads_stays_at_its_place_as_the_changes_are_read_again(
 
     let before = top(&page)?;
 
-    // A new file, the first one of the list. flow tells the start of the run, and the tab reads the changes again.
+    // A new file, the first one of the list. flow tells the start of the run, and the panel reads the changes again.
     commit_file(&served.place, "a first one.txt", "first\n");
     served
         .runtime
@@ -536,9 +536,9 @@ fn a_patch_that_the_user_reads_stays_at_its_place_as_the_changes_are_read_again(
     Ok(())
 }
 
-/// The tab of the findings shows the points of a report that flow took, under the kind that the workflow declares.
+/// The panel of the findings shows the points of a report that flow took, under the kind that the workflow declares.
 #[test]
-fn the_tab_of_the_findings_shows_the_points_of_the_reports() -> Result<(), String> {
+fn the_panel_of_the_findings_shows_the_points_of_the_reports() -> Result<(), String> {
     let served = Served::start();
     let agent = Caller::Agent(Some(("flow-12", "1-write")));
 
@@ -564,7 +564,7 @@ fn the_tab_of_the_findings_shows_the_points_of_the_reports() -> Result<(), Strin
     give(&mut page, &served.flow.token)?;
     live(&mut page)?;
     page.press("label:flow-12, Read, at work")?;
-    page.press("label:Findings")?;
+    page.press("role:tab[Findings]")?;
     page.wait_for("text:F1  A press is lost.")?;
     page.wait_for("text:Something to fix.")
 }

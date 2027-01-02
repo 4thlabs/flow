@@ -1060,6 +1060,7 @@ dependencies = [
  "nsh-engine",
  "nsh-testing",
  "quoll",
+ "serde_json",
  "skrifa",
  "url",
  "wasm-bindgen",

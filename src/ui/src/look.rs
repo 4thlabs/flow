@@ -8,35 +8,37 @@
 mod button;
 mod choice;
 mod diff;
+mod dock;
 mod dress;
 mod field;
 mod finish;
 mod handle;
 mod icon;
+mod menu;
 mod overlay;
 mod row;
 mod sizes;
 mod space;
 mod surface;
-mod tabs;
 #[cfg(test)]
 mod tests;
 mod text;
 
-pub(crate) use button::{Fold, action, fold, quiet, way};
+pub(crate) use button::{Fold, action, fold, folds, panels, quiet, way};
 pub(crate) use choice::{filter, option};
 pub(crate) use diff::{diff, diff_head, diff_inset};
+pub(crate) use dock::{dock, dragged, tab};
 pub(crate) use dress::{bars_by_a_line, dress};
 pub(crate) use field::{Step, area, choice, count, field, lines, step, stepper};
 pub(crate) use handle::{THUMB, hairline, thumb};
+pub(crate) use menu::{apart, item, opens};
 pub(crate) use overlay::{card, scrim};
 pub(crate) use row::{entry, file, row};
-pub(crate) use space::{MARGIN, NAMED, PARTS, ROW, SIDE, TOP, entry_inset};
+pub(crate) use space::{MARGIN, NAMED, PARTS, ROW, SIDE, TOP, entry_inset, inside};
 pub(crate) use surface::{
     badge, dot, dot_by_name, floating, lined, lined_below, lined_right, panel, place, root, thread,
     waits,
 };
-pub(crate) use tabs::{part, parts};
 pub(crate) use text::{
     aside, code, heading, mark, markdown, name, note, plain, section, title, words,
 };

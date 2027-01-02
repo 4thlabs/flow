@@ -7,6 +7,7 @@ use nsh_core::prelude::*;
 use crate::act::{self, Caller, Sending};
 use crate::kept::Kept;
 use crate::look;
+use crate::pages::run::waiting::waiting;
 use crate::store;
 
 /// The words for the agent of a run that flow has not taken: those that the user types while the run is paused, and an
@@ -70,6 +71,8 @@ pub(crate) struct Stuck {
     unsent: Unsent,
     restarting: Signal<Sending>,
     saying: Signal<Sending>,
+    /// Whether the user has not folded it.
+    is_open: Signal<bool>,
 }
 
 /// What keeps the open run paused, none while it is not. The shell makes it, and keeps what the user does about each
@@ -93,6 +96,7 @@ pub(crate) fn stuck(words: Kept<String, Unsent>) -> Memo<Option<Stuck>> {
                 unsent,
                 restarting: signal(Sending::Not),
                 saying: signal(Sending::Not),
+                is_open: signal(true),
             }),
         )
     })
@@ -113,6 +117,7 @@ fn says(stuck: Stuck) -> impl IntoElement {
         unsent,
         restarting,
         saying,
+        is_open,
     } = stuck;
     let Unsent { words, .. } = unsent;
     let caller = use_context::<Caller>();
@@ -161,10 +166,9 @@ fn says(stuck: Stuck) -> impl IntoElement {
         }
     };
 
-    look::waits()
-        .test_id("paused")
-        .mt(px(12.0))
-        .child(look::heading("Paused"))
+    let brief = format!("Paused: {why}");
+    let said = view()
+        .gap(px(12.0))
         .child(look::plain(why))
         .child(
             look::action(
@@ -214,7 +218,9 @@ fn says(stuck: Stuck) -> impl IntoElement {
                     .disabled(cannot_say)
                     .on_press(move |_: &()| say()),
                 ),
-        )
+        );
+
+    waiting("paused", "Paused".to_owned(), brief, is_open, said)
 }
 
 #[cfg(test)]

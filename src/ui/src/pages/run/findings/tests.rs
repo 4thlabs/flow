@@ -106,7 +106,7 @@ fn a_text_that_the_user_opened_stays_open_when_a_report_comes() -> Result<(), St
     Ok(())
 }
 
-/// Each text of a point wraps within the tab, a word with no space too, on a wide window and on a phone.
+/// Each text of a point wraps within the panel, a word with no space too, on a wide window and on a phone.
 #[test]
 fn a_long_text_wraps_within_the_tab() -> Result<(), String> {
     let text = |said: &str| Said::Text(said.to_owned());
@@ -140,7 +140,8 @@ fn a_long_text_wraps_within_the_tab() -> Result<(), String> {
 
         app.wait_for("text:issue")?;
 
-        // The texts of the tab, from its margin, each in the box it was laid out in, and the long ones on several lines.
+        // The texts of the panel, from its margin, each in the box it was laid out in, and the long ones on several
+        // lines.
         let nodes = app.screen().layout_nodes();
         let texts: Vec<_> = nodes
             .iter()

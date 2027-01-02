@@ -772,7 +772,10 @@ fn the_bar_of_a_column_is_beside_the_handle_that_resizes_it() -> Result<(), Stri
 
     for (column, handle) in [("id:side", "nth=0"), ("id:runs", "nth=1")] {
         let end = bar(&app, column)?;
-        let handle = bounds(&app, &format!("role:splitter >> {handle}"))?;
+        let handle = bounds(
+            &app,
+            &format!("role:splitter[Resize the columns] >> {handle}"),
+        )?;
         let under = (bounds(&app, column)?.right() - handle.left()).0;
 
         assert!(
@@ -1034,8 +1037,8 @@ fn a_ring_shows_the_station_that_the_keyboard_is_on() -> Result<(), String> {
     Ok(())
 }
 
-/// A mouse whose wheel goes one way has nothing else to see the end of a wide map. The headless engine lets no step reach
-/// a view that has faded, so this reads what the bar takes.
+/// A mouse whose wheel goes one way has nothing else to see the end of a wide map. The headless engine lets no step
+/// reach a view that has faded, so this reads what the bar takes.
 #[test]
 fn a_bar_that_has_faded_still_takes_the_mouse() -> Result<(), String> {
     let (mut app, given) = watched(

@@ -1,7 +1,7 @@
 //! The UI of flow in nsh: one source for the window and the page. `nsh run`, `nsh package` and `nsh test` make the
 //! runner of each target, and mount [`App`], which `nsh.json` names. Every colour comes from the theme that flow gives,
-//! and the UI shows the runs as flow-api gives them, live, from the stream of flow. A program that opens the UI in a window
-//! gives it its client first, with [`launched_with`].
+//! and the UI shows the runs as flow-api gives them, live, from the stream of flow. A program that opens the UI in a
+//! window gives it its client first, with [`launched_with`].
 
 mod act;
 mod address;
@@ -15,6 +15,7 @@ mod layout;
 mod live;
 mod look;
 mod pages;
+mod panels;
 mod points;
 mod runs;
 #[cfg(test)]

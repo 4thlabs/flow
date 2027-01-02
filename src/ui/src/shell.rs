@@ -11,17 +11,17 @@ use crate::act::Caller;
 use crate::columns::{self, Column, OPEN, Room, Width, fitted, given, shows};
 use crate::components::{confirm, refusals, search, stream};
 use crate::kept::Kept;
-use crate::layout::Widths;
+use crate::layout::{Layout, Widths};
 use crate::look;
 use crate::pages::{
-    Draft, Section, asking, form, list, run, settings, side, start, stuck, workflows,
+    Draft, Place, Section, asking, form, list, run, settings, side, start, stuck, workflows,
 };
 use crate::runs::holds;
 use crate::store::{self, Feed};
 use crate::theme::colour;
 
-/// Where the user is, the run that they type, and how wide their columns are. The root makes it, above the shell drawn
-/// while flow is called and the one drawn once it has answered, so that nothing of it goes as flow answers.
+/// Where the user is, the run that they type, and how they laid out the window. The root makes it, above the shell
+/// drawn while flow is called and the one drawn once it has answered, so that nothing of it goes as flow answers.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct At {
     /// The section of the page open.
@@ -30,17 +30,17 @@ pub(crate) struct At {
     /// this one.
     column: Signal<Column>,
     draft: Draft,
-    widths: Signal<Widths>,
+    layout: Layout,
 }
 
 impl At {
-    /// At the runs, with nothing typed, in the columns as the user left them.
+    /// At the runs, with nothing typed, in the layout that the user left.
     pub(crate) fn first() -> Self {
         Self {
             section: signal(Section::Runs),
             column: signal(Column::Runs),
             draft: Draft::new(),
-            widths: signal(Widths::kept()),
+            layout: Layout::kept(),
         }
     }
 }
@@ -53,8 +53,9 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         section,
         column,
         draft,
-        widths,
+        layout,
     } = at;
+    let widths = layout.widths;
     // What the user chose, which the views alone read: not flow's. The text of the search, and the repository that
     // filters the runs.
     let typed = signal(String::new());
@@ -63,7 +64,8 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
     let words = Kept::here();
     let (asked, paused, new) = (asking(words.clone()), stuck(words), form(draft));
     let room = computed(columns::room);
-    let compact = move || room.get() == Room::One;
+    let is_compact = computed(move || room.get() == Room::One);
+    let compact = move || is_compact.get();
     let has_runs = computed(move || section.get() == Section::Runs);
     let is_shown =
         move |shown| computed(move || shows(shown, room.get(), column.get(), has_runs.get()));
@@ -180,14 +182,26 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         ))
         .child(search(typed))
         .child(list(typed, repo, column));
-    // Each section has a page of its own, which begins at its top.
+    // Each section has a page of its own, which begins at its top. The one of the runs is as high as the window, and
+    // its parts scroll on their own, from one edge of the column to the other.
     let open = dynamic(move || {
+        let is_run = section.get() == Section::Runs;
+        let margin = if is_run { 0.0 } else { look::MARGIN };
         let shown = match section.get() {
-            Section::Runs => run(is_seen, asked, paused).into_element(),
+            Section::Runs => {
+                let place = Place {
+                    is_seen,
+                    is_compact,
+                    layout,
+                };
+
+                run(place, back(), asked, paused).into_element()
+            }
             Section::Start => start(new).into_element(),
             Section::Workflows => workflows().into_element(),
             Section::Settings => settings().into_element(),
         };
+        let stream = move || view().px(px(look::MARGIN - margin)).child(stream());
 
         page(
             "open",
@@ -195,12 +209,12 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
             colour(|theme| theme.ground),
             view()
                 .flex_grow(1.0)
-                .px(px(look::MARGIN))
+                .px(px(margin))
                 .pt(px(look::TOP))
-                .pb(px(look::MARGIN))
+                .pb(px(margin))
                 .gap(px(12.0))
                 .child(when(cut, stream))
-                .child(when(compact, back))
+                .child(when(move || compact() && !is_run, back))
                 .child(shown),
         )
     });
@@ -215,8 +229,7 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
             let wide = window().width.0;
             let to_keep = of_columns.with(|show| given(widths.get(), show, wide, &sizes));
 
-            widths.set(to_keep);
-            to_keep.keep();
+            layout.set_widths(to_keep);
         })
         .child(sized(has_side, side_width).child(page(
             "side",

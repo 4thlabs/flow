@@ -1,4 +1,4 @@
-//! The tab of the changes of the open run: its files, then the file that is open, as flow reads them from git in its
+//! The panel of the changes of the open run: its files, then the file that is open, as flow reads them from git in its
 //! worktree, against main.
 
 mod patch;
@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 
 use self::patch::patch;
 use super::read::{read, shown};
-use crate::components::folded;
+use crate::components::{Opened, folded};
 use crate::look::{self, Fold};
 use crate::runs::counts;
 use crate::store;
@@ -19,8 +19,8 @@ use crate::theme::colour;
 /// The lines added and removed past which a patch opens folded: the user presses to see it.
 const LONG: u32 = 400;
 
-/// The width that the files take beside the file open, and the least that it takes beside them: in a tab narrower than
-/// both, the files come above it.
+/// The width that the files take beside the file open, and the least that it takes beside them: in a panel narrower
+/// than both, the files come above it.
 const FILES: f32 = 220.0;
 const FILE: f32 = 380.0;
 
@@ -29,8 +29,8 @@ const FILE: f32 = 380.0;
 const AGAIN: Duration = Duration::from_secs(10);
 
 /// The changes of `run`, read while the run `is_seen`: again once the stream tells a change of it, and every [`AGAIN`]
-/// while it works.
-pub(super) fn changes(run: Run, is_seen: Memo<bool>) -> AnyElement {
+/// while it works. What it gives draws them, as many times as the panel is placed.
+pub(super) fn changes(run: Run, is_seen: Memo<bool>) -> impl Fn() -> AnyElement {
     let read = read(run, is_seen, async |api: ApiClient, run: Run| {
         api.runs().changes(run.name).await
     });
@@ -49,20 +49,41 @@ pub(super) fn changes(run: Run, is_seen: Memo<bool>) -> AnyElement {
         }
     });
 
-    shown(read, drawn)
+    let pressed = Pressed::new();
+
+    move || shown(read, move |changes| drawn(changes, pressed))
+}
+
+/// What the user pressed in the changes of a run.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Pressed {
+    /// The path of the file open. It stays open as long as the branch changes it, whether the user pressed it or not: a
+    /// new file that comes first does not take its place. The first one opens otherwise.
+    open: Signal<Option<String>>,
+    /// The long patches that they opened, by the path of their file.
+    patches: Opened,
+}
+
+impl Pressed {
+    /// Nothing is pressed yet.
+    pub(crate) fn new() -> Self {
+        Self {
+            open: signal(None),
+            patches: Opened::new(),
+        }
+    }
 }
 
 /// The files of `changes`, each a press that opens it, the paths held in no commit, then the file open, on `well`, down
-/// to the bottom of the tab. On a narrow screen the files come above the file. It is made once, and follows `changes`.
-pub(crate) fn drawn(changes: Memo<Changes>) -> impl IntoElement {
+/// to the bottom of the panel. On a narrow screen the files come above the file. It is made once, and follows
+/// `changes`.
+pub(crate) fn drawn(changes: Memo<Changes>, pressed: Pressed) -> impl IntoElement {
+    let Pressed { open, patches } = pressed;
     let is_empty = computed(move || {
         changes.with(|changes| {
             changes.files.is_empty() && changes.uncommitted.is_empty() && changes.left_out == 0
         })
     });
-    // The path of the file open. It stays open as long as the branch changes it, whether the user pressed it or not: a
-    // new file that comes first does not take its place. The first one opens otherwise.
-    let open = signal(None::<String>);
 
     effect(move || {
         let first = changes.with(|changes| {
@@ -123,7 +144,7 @@ pub(crate) fn drawn(changes: Memo<Changes>) -> impl IntoElement {
                     .flex_grow(999.0)
                     .flex_shrink(1.0)
                     .min_w(px(0.0))
-                    .child(file(changes, open)),
+                    .child(file(changes, open, patches)),
             )
     })
 }
@@ -248,7 +269,7 @@ impl Pane {
 
 /// The pane of the file of `changes` at `open`: made again only when another file opens, or when it shows something
 /// else, so that what the user opened stays open, at its place, while the changes are read again.
-fn file(changes: Memo<Changes>, open: Signal<Option<String>>) -> AnyElement {
+fn file(changes: Memo<Changes>, open: Signal<Option<String>>, patches: Opened) -> AnyElement {
     let file = computed(move || {
         open.with(|open| {
             changes.with(|changes| {
@@ -269,15 +290,20 @@ fn file(changes: Memo<Changes>, open: Signal<Option<String>>) -> AnyElement {
     });
 
     dynamic(move || {
-        let (_, pane) = pane.get()?;
+        let (path, pane) = pane.get()?;
 
-        Some(untracked(|| filled(pane, file)))
+        Some(untracked(|| filled(pane, file, path, patches)))
     })
 }
 
-/// What `pane` shows of `file`, which it follows: its patch, folded when it is long as the pane is made, or why it has
-/// none.
-fn filled(pane: Pane, file: Memo<Option<ChangedFile>>) -> AnyElement {
+/// What `pane` shows of `file`, which it follows: its patch, folded when it is long as the pane is made and `patches`
+/// does not hold its `path`, or why it has none.
+fn filled(
+    pane: Pane,
+    file: Memo<Option<ChangedFile>>,
+    path: String,
+    patches: Opened,
+) -> AnyElement {
     let counted = move || {
         file.with(|file| {
             file.as_ref()
@@ -309,7 +335,7 @@ fn filled(pane: Pane, file: Memo<Option<ChangedFile>>) -> AnyElement {
 
             // A patch that grows past it while it shows does not fold under the user.
             match lines > LONG {
-                true => folded(counted, shown, Fold::Pane).into_element(),
+                true => folded(patches, path, counted, shown, Fold::Pane).into_element(),
                 false => shown.into_element(),
             }
         }

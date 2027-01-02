@@ -7,8 +7,9 @@ use nsh_base::{ButtonElement, Input, SelectElement, SelectEntry, button, input, 
 use nsh_core::element::StyleRefinement;
 use nsh_core::prelude::*;
 
-use super::finish::{DIMMED, raised, veil};
+use super::finish::{DIMMED, veil};
 use super::icon::{CHOSEN, DOWN, LESS, MORE, drawn};
+use super::menu::{behind, popup};
 use super::sizes::{CORNER, sizes};
 use crate::theme::colour;
 
@@ -49,7 +50,6 @@ pub(crate) fn area() -> Input {
 pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
     let sizes = sizes();
     let quiet = colour(|theme| theme.quiet);
-    let scrim = colour(|theme| theme.well).opacity(0.6);
     let item = sizes.item;
 
     select()
@@ -66,7 +66,7 @@ pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
         )
         .offset(px(4.0))
         .margin(px(8.0))
-        .backdrop_style(move |style| if is_desktop() { style } else { style.bg(scrim) })
+        .backdrop_style(behind)
         .popup_style(popup)
         // nsh's `focus:` is the item that the keys or the pointer are on.
         .item_class(
@@ -91,29 +91,6 @@ pub(crate) fn choice(said: impl IntoReactive<SharedString>) -> SelectElement {
                     SharedString::from("opacity-0 group-selected:opacity-100"),
                 )))
         })
-}
-
-/// The surface of the list of a choice: a popup beside its trigger, or a sheet at the bottom of a touch screen.
-fn popup(style: StyleRefinement) -> StyleRefinement {
-    let style = style
-        .bg(colour(|theme| theme.panel))
-        .text_color(colour(|theme| theme.text))
-        .border_color(veil(0.1));
-
-    if is_desktop() {
-        style
-            .border_1()
-            .rounded(px(12.0))
-            .p(px(6.0))
-            .shadow(raised())
-    } else {
-        style
-            .border_t_1()
-            .rounded_t(px(20.0))
-            .px(px(10.0))
-            .pt(px(10.0))
-            .pb(px(34.0))
-    }
 }
 
 /// The frame of a field, a text, a choice or a count: a veil of its edge, in this edge, its text in `text`.

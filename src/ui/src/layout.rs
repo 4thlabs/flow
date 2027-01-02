@@ -1,12 +1,99 @@
 //! How the user laid out the window, kept in the app's storage, nsh's, for the next time the UI opens, beside the
-//! token. What cannot be read there is as if it was not: the UI begins with its own.
+//! token: the widths of the columns, and the panels of the open run. What cannot be read there is as if it was not: the
+//! UI begins with its own.
 
+use nsh_base::dock::{DockAreaLayout, DockAreaState, PanelKeys, PanelState};
+use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
 
 use crate::columns::Width;
+use crate::panels::{self, Panel};
 
 /// The key of the widths of the columns in the storage.
 const WIDTHS: &str = "widths";
+
+/// The key of the panels of the open run in the storage.
+const PANELS: &str = "panels";
+
+/// The layout of the window, which the views read.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Layout {
+    /// The widths of the columns.
+    pub(crate) widths: Signal<Widths>,
+    /// The panels of the open run, whichever it is.
+    pub(crate) panels: Signal<DockAreaLayout>,
+}
+
+impl Layout {
+    /// The one that the storage keeps, else the first one.
+    pub(crate) fn kept() -> Self {
+        let panels = Storage::get_item(PANELS).and_then(|kept| read_panels(&kept));
+
+        Self {
+            widths: signal(Widths::kept()),
+            panels: signal(panels.unwrap_or_else(panels::first)),
+        }
+    }
+
+    /// Gives the columns these `widths`, and keeps them for the next time.
+    pub(crate) fn set_widths(self, widths: Widths) {
+        self.widths.set(widths);
+        widths.keep();
+    }
+
+    /// Lays the panels out as `panels`, and keeps them for the next time.
+    pub(crate) fn set_panels(self, panels: DockAreaLayout) {
+        match serde_json::to_string(&panels.to_state(&PanelKeys)) {
+            Ok(state) => keep(PANELS, &state),
+            Err(why) => log::warn!("the {PANELS} are not kept for the next time: {why}"),
+        }
+
+        self.panels.set(panels);
+    }
+
+    /// Gives back the first layout, of the panels and of the columns.
+    pub(crate) fn reset(self) {
+        self.set_widths(Widths::FIRST);
+        self.set_panels(panels::first());
+    }
+}
+
+/// The panels that `kept` lays out, as [`Layout::set_panels`] wrote them: in the middle, one at least of those that the
+/// user opens and closes, and no other. The chat has its place at the right, and takes it again if it is missing. nsh
+/// reads more than it writes, and what flow does not write is not read here.
+fn read_panels(kept: &str) -> Option<DockAreaLayout> {
+    let state: DockAreaState = serde_json::from_str(kept).ok()?;
+    let right = state.right_dock.as_ref();
+    let is_finite = has_finite_sizes(&state.center)
+        && right.is_none_or(|dock| dock.size().is_finite() && has_finite_sizes(dock.panel()));
+
+    if !is_finite || state.left_dock.is_some() || state.bottom_dock.is_some() {
+        return None;
+    }
+
+    let mut layout = DockAreaLayout::from_state(&state, &mut PanelKeys);
+    let has_screens = panels::open(&layout).all(|panel| Panel::of(panel).is_some());
+
+    if !has_screens || panels::open(&layout).next().is_none() {
+        return None;
+    }
+
+    match &layout.right {
+        Some(right) if panels::under(&right.layout).ne([&Panel::Chat.id()]) => return None,
+        Some(_) => {}
+        None => layout.right = Some(panels::chat()),
+    }
+
+    Some(layout)
+}
+
+/// Whether every size under `state` is a number of points.
+fn has_finite_sizes(state: &PanelState) -> bool {
+    let sizes = state.info.sizes().into_iter().flatten();
+
+    sizes.copied().all(|size: Points| size.is_finite())
+        && state.children.iter().all(has_finite_sizes)
+}
 
 /// The widths that the user gives the side bar and the runs, in points.
 #[derive(Debug, Clone, Copy, PartialEq)]

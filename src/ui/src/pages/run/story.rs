@@ -1,9 +1,10 @@
-//! The tab of the story of the open run: the entries of its journal, the newest first, each with who it is from, when,
-//! and what it says.
+//! The panel of the story of the open run: the entries of its journal, the newest first, each with who it is from,
+//! when, and what it says.
 
 use flow_api::{Entry, What};
 use nsh_core::prelude::*;
 
+use crate::components::Opened;
 use crate::live::Reader;
 use crate::points::one_text;
 use crate::runs;
@@ -12,8 +13,8 @@ use crate::theme::colour;
 use crate::{clock, look};
 
 /// The entries read of the journal of the open run, the newest first, and the button that reads those before them
-/// while there are: nothing while nothing is read.
-pub(super) fn story() -> AnyElement {
+/// while there are: nothing while nothing is read. `opened` holds the long ones that the user opened.
+pub(super) fn story(opened: Opened) -> AnyElement {
     let story = computed(store::open_story);
     let newest = move || {
         let mut entries = story.get().unwrap_or_default();
@@ -43,7 +44,7 @@ pub(super) fn story() -> AnyElement {
         .child(each(
             newest,
             |entry| entry.n,
-            |entry, _| one(entry.get_untracked()),
+            move |entry, _| one(entry.get_untracked(), opened),
         ))
         .child(when(has_older, move || {
             let reader = reader.clone();
@@ -63,12 +64,17 @@ pub(super) fn story() -> AnyElement {
 /// One entry: a dot on the line of the story, then who it is from and when, what it is, its text, in Markdown for the
 /// summary of a report and as it was written else, folded when it is long, and the points of a report, each key that
 /// holds something, a list on one line.
-fn one(entry: Entry) -> impl IntoElement {
+fn one(entry: Entry, opened: Opened) -> impl IntoElement {
     let (line, whole) = runs::said(&entry.what);
     let whole = whole.to_owned();
     let folded = runs::beginning(&whole);
     let markdown = runs::in_markdown(&entry.what);
-    let open = signal(false);
+    let key = entry.n.to_string();
+    let open = {
+        let key = key.clone();
+
+        computed(move || opened.has(&key))
+    };
     let points = match &entry.what {
         What::Report { report, .. } => report.points.clone(),
         _ => Vec::new(),
@@ -119,12 +125,12 @@ fn one(entry: Entry) -> impl IntoElement {
                         }
                     }
                 }))
-                .children(folded.map(|_| {
+                .children(folded.map(move |_| {
                     look::quiet(move || match open.get() {
                         false => "Show all",
                         true => "Show less",
                     })
-                    .on_press(move |_: &()| open.update(|open| *open = !*open))
+                    .on_press(move |_: &()| opened.toggle(&key))
                     .self_start()
                 }))
                 .children(points.into_iter().map(|point| {

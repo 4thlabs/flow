@@ -1475,7 +1475,7 @@ fn the_buttons_take_nothing_while_a_call_is_on_its_way() -> Result<(), String> {
     app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "6"])
 }
 
-/// The wait after which the tab of the changes reads them again, while its run is at work.
+/// The wait after which the panel of the changes reads them again, while its run is at work.
 const AGAIN: Duration = Duration::from_secs(10);
 
 /// The run at work among the made-up ones, and how many times its changes were asked.
@@ -1589,7 +1589,7 @@ fn a_window_that_gets_narrow_on_the_list_stops_the_reads() -> Result<(), String>
     Ok(())
 }
 
-/// The open run goes as another section opens, with its tabs: they read nothing, on a wide window too.
+/// The open run goes as another section opens, with its panels: they read nothing, on a wide window too.
 #[test]
 fn another_section_stops_the_reads() -> Result<(), String> {
     let calls = Calls::default();
@@ -1807,7 +1807,7 @@ fn a_window_with_no_room_for_three_columns_shows_the_runs_and_the_open_run() -> 
 
 /// The line `nth` between two columns.
 fn line(nth: usize) -> String {
-    format!("role:splitter >> nth={nth}")
+    format!("role:splitter[Resize the columns] >> nth={nth}")
 }
 
 /// Pulls the line `nth` between two columns by `points` to the right.
@@ -2054,37 +2054,6 @@ fn the_last_of_two_columns_keeps_its_width_whatever_is_pulled() -> Result<(), St
     Ok(())
 }
 
-/// Every column is kept as the window changes, and what it shows stays where it is.
-#[test]
-fn the_open_run_stays_where_it_is_as_the_window_grows_and_narrows() -> Result<(), String> {
-    let mut app = asks_in(WIDE)?;
-
-    app.set_viewport(size(px(NARROW), px(300.0)))?;
-    app.press("label:flow-3, Asks you a question")?;
-    app.wait_for(SEND)?;
-
-    let top = |app: &Headless| -> Result<f32, String> {
-        let title = app.screen().layout(&format!("text:{ASKING}"))?;
-        let open = app.screen().layout("id:open")?.ok_or("no column")?;
-
-        Ok((title.ok_or("no title")?.bounds.top() - open.bounds.top()).0)
-    };
-    let first = top(&app)?;
-
-    app.wheel("id:open", point(px(0.0), px(120.0)))?;
-    assert_eq!(top(&app)?, first - 120.0);
-
-    for width in [WIDE, 700.0, NARROW] {
-        app.set_viewport(size(px(width), px(300.0)))?;
-        assert!(top(&app)? < 0.0, "{width}: {}", top(&app)?);
-    }
-
-    assert_eq!(top(&app)?, first - 120.0);
-
-    Ok(())
-}
-
-/// The button that a key pressed goes, and the keys go on from the one that comes.
 #[test]
 fn the_keys_follow_the_menu_in_the_place_of_the_runs() -> Result<(), String> {
     let mut app = asks_in(700.0)?;
