@@ -10,8 +10,8 @@ use anyhow::{Context, bail};
 use axum::Router;
 use flow_api::{Api, ApiClient};
 use flow_core::channel::OrcaMail;
-use flow_core::runner::Orca;
-use flow_core::{Forges, OrcaWorktrees, Runs};
+use flow_core::runner::{Claude, Orca};
+use flow_core::{Forges, OrcaWorktrees, Runner, Runs};
 use quoll::client;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
@@ -58,11 +58,11 @@ impl Flow {
         };
         let mail = OrcaMail::new(&settings.orca, settings.runs.join("maintainer"));
         let source = OrcaWorktrees::new(&settings.orca);
-        let orca = Orca::new(
-            settings.orca,
+        let claude = Claude::new(
             format!("{url}{}", crate::AGENTS),
             format!("{url}{}", crate::TURNS),
         );
+        let runner = Runner::new(claude, Orca::new(settings.orca));
         let forges = settings
             .forges
             .into_iter()
@@ -70,7 +70,7 @@ impl Flow {
             .collect();
         let (tell, news) = mpsc::unbounded_channel();
         let (runs, failures) = Runs::open_with(
-            orca,
+            runner,
             source,
             Forges::new(forges),
             &settings.workflows,

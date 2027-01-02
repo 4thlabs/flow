@@ -11,7 +11,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use flow_core::run::Status;
-use flow_core::runner::{Orca, RunnerError, Start, Terminal};
+use flow_core::runner::{Claude, Host, Orca, RunnerError, Start, Terminal};
 use flow_core::workflow::{Agent, Cli, Effort};
 use flow_core::{Git, Run, Runner};
 use tempfile::TempDir;
@@ -114,7 +114,7 @@ impl Desk {
             prompt: &self.path(prompt),
         };
 
-        orca().start(start).await
+        claude_in(&orca()).start(start).await
     }
 
     /// How many times `orca agent list` was called since the last [`Desk::calls`].
@@ -144,11 +144,12 @@ impl Desk {
 }
 
 fn orca() -> Orca {
-    Orca::new(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orca.sh"),
-        TOOLS,
-        TURNS,
-    )
+    Orca::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/orca.sh"))
+}
+
+/// Claude in `orca`.
+fn claude_in(orca: &Orca) -> Runner<Orca> {
+    Runner::new(Claude::new(TOOLS, TURNS), orca.clone())
 }
 
 /// The words of the command that the agent of `desk` was started with, each on its line.
@@ -229,7 +230,10 @@ async fn an_agent_that_cannot_start_is_refused_before_orca() {
         system: None,
         prompt: Path::new("Cargo.toml"),
     };
-    let error = orca().start(start).await.expect_err("a relative path");
+    let error = claude_in(&orca())
+        .start(start)
+        .await
+        .expect_err("a relative path");
 
     assert!(error.to_string().contains("not absolute"), "{error}");
 
@@ -579,9 +583,7 @@ async fn an_orca_that_does_not_answer_is_told() {
     assert!(matches!(error, RunnerError::NoAnswer(_)), "{error}");
 
     let terminal = Desk::new().start("it's.md").await.expect("it starts");
-    let error = Orca::new("/nowhere/orca", TOOLS, TURNS)
-        .is_running(&terminal)
-        .await;
+    let error = Orca::new("/nowhere/orca").is_running(&terminal).await;
 
     assert!(matches!(error, Err(RunnerError::NoAnswer(_))), "{error:?}");
 }
@@ -615,7 +617,13 @@ async fn a_run_kept_before_goes_on_with_its_agent() {
         r#"{"result": {"agents": [{"paneKey": "tab:leaf", "state": "working"}, {"paneKey": "pane", "state": "working"}]}}"#,
     );
 
-    let run = Run::open(orca(), Git::default(), root, desk.path("flow-12")).await;
+    let run = Run::open(
+        claude_in(&orca()),
+        Git::default(),
+        root,
+        desk.path("flow-12"),
+    )
+    .await;
     let mut run = run.expect("it opens");
 
     assert_eq!((run.state(), run.status()), ("Mend", &Status::Working));
@@ -699,7 +707,7 @@ async fn the_end_of_an_agent_is_told() {
 #[ignore = "it starts a Claude in the real Orca, from a worktree that Orca knows"]
 async fn a_claude_in_orca_works_reads_a_message_and_stops() {
     let program = std::env::var("ORCA_CLI_COMMAND").unwrap_or_else(|_| "orca".to_owned());
-    let orca = Orca::new(program, TOOLS, TURNS);
+    let orca = Orca::new(program);
     let desk = Desk::new();
     let worktree = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
@@ -719,7 +727,7 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
         system: Some(&desk.path("system.md")),
         prompt: &desk.path("prompt.md"),
     };
-    let terminal = orca.start(start).await.expect("it starts");
+    let terminal = claude_in(&orca).start(start).await.expect("it starts");
     let found = orca.find(start.worktree, start.conversation).await;
     let message = format!("Then run `curl -s http://{address}/second`, then stop.");
     // At once: an agent that has not begun would lose it. It reads the message with its prompt, before its first
@@ -756,7 +764,7 @@ async fn a_claude_in_orca_works_reads_a_message_and_stops() {
 #[ignore = "it starts a Claude in the real Orca, from a worktree that Orca knows"]
 async fn a_claude_in_orca_goes_on_with_its_conversation() {
     let program = std::env::var("ORCA_CLI_COMMAND").unwrap_or_else(|_| "orca".to_owned());
-    let orca = Orca::new(program, TOOLS, TURNS);
+    let orca = Orca::new(program);
     let desk = Desk::new();
     let worktree = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
@@ -792,7 +800,7 @@ async fn a_claude_in_orca_goes_on_with_its_conversation() {
                 prompt: &prompt,
             };
 
-            orca.start(start).await.expect("it starts")
+            claude_in(orca).start(start).await.expect("it starts")
         }
     };
     let rests = async |terminal: &Terminal| {
@@ -824,7 +832,7 @@ async fn a_claude_in_orca_goes_on_with_its_conversation() {
 #[ignore = "it starts a Claude in the real Orca, from a worktree that Orca knows"]
 async fn a_claude_in_orca_does_not_go_on_with_a_conversation_that_it_does_not_have() {
     let program = std::env::var("ORCA_CLI_COMMAND").unwrap_or_else(|_| "orca".to_owned());
-    let orca = Orca::new(&program, TOOLS, TURNS);
+    let orca = Orca::new(&program);
     let desk = Desk::new();
     let worktree = Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2);
     let worktree = worktree.expect("the worktree");
@@ -844,7 +852,7 @@ async fn a_claude_in_orca_does_not_go_on_with_a_conversation_that_it_does_not_ha
         system: Some(&desk.path("system.md")),
         prompt: &desk.path("prompt.md"),
     };
-    let started = orca.start(start).await;
+    let started = claude_in(&orca).start(start).await;
 
     // A terminal left by a start that went wrong is closed before the checks.
     if let Ok(terminal) = &started {

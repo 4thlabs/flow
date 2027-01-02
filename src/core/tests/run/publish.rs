@@ -232,7 +232,7 @@ fn ready() -> Status {
 /// Starts the run of `place`.
 async fn launched(place: &Place, stage: &Stage, outside: &Outside) -> Published {
     let run = Run::create_with(
-        stage.clone(),
+        stage.runner(),
         outside.clone(),
         outside.clone(),
         place.0.path(),
@@ -248,7 +248,7 @@ async fn launched(place: &Place, stage: &Stage, outside: &Outside) -> Published 
 /// Opens the run of `place` again.
 async fn reopened(place: &Place, stage: &Stage, outside: &Outside) -> Published {
     let run = Run::open_with(
-        stage.clone(),
+        stage.runner(),
         outside.clone(),
         outside.clone(),
         place.0.path(),
@@ -628,7 +628,7 @@ async fn a_run_may_begin_with_a_task_with_no_agent() {
         ..place.opening()
     };
     let run = Run::create_with(
-        stage.clone(),
+        stage.runner(),
         outside.clone(),
         outside.clone(),
         place.0.path(),
@@ -776,7 +776,7 @@ async fn runs(
 ) -> PublishedRuns {
     let folder = place.path("runs");
     let runs = Runs::open_with(
-        stage.clone(),
+        stage.runner(),
         outside.clone(),
         outside.clone(),
         place.0.path(),

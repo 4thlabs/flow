@@ -1,5 +1,5 @@
-//! What runs the agents: the trait [`Runner`], [`Orca`], which runs them in its terminals, how a conversation names
-//! itself in the calls of its agent, and how the file that Claude Code keeps of it is read.
+//! What runs the agents: a [`Runner`] joins a [`Harness`], the program of an agent, and a [`Host`], where that program
+//! runs. And how a conversation names itself in the calls of its agent.
 
 mod harness;
 mod host;
@@ -7,117 +7,72 @@ mod host;
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
+use std::sync::Arc;
 
 use flow_api::ConversationPart;
-use serde::Serialize;
-use serde::de::DeserializeOwned;
 use uuid::Uuid;
 
 use crate::conversation::Reading;
 use crate::workflow::Agent;
 
-pub use host::orca::{Orca, Terminal};
+pub use harness::{Claude, Command, Harness};
+pub use host::{Host, Launch, Orca, Terminal};
 
-/// Starts agents, talks to them and stops them. The rest of flow knows no other way to reach one.
-pub trait Runner: Clone + Send + Sync + 'static {
-    /// An agent that was started. flow keeps it on the disk, to find the agent again after a stop.
-    type Session: Clone + fmt::Debug + Serialize + DeserializeOwned + Send + Sync + 'static;
+/// Starts the agents and reads their conversations: their program is its [`Harness`], and its [`Host`] runs it. The
+/// engine reaches an agent that runs through the host.
+#[derive(Debug, Clone)]
+pub struct Runner<H> {
+    pub(crate) harness: Arc<dyn Harness>,
+    pub(crate) host: H,
+}
 
-    /// Starts an agent, and returns once it has begun its first prompt. Its files are no longer read then.
-    ///
-    /// With [`Start::resume`], the agent goes on with the conversation that its program kept under [`Start::id`], and
-    /// its first prompt is the next message of it. Else it begins a new conversation, kept under that id.
-    ///
-    /// flow keeps that a start is under way, with its conversation, until it returns. When flow stopped during it, or it
-    /// gave no answer, flow has [`Runner::find`] the agent that it may have left, and stops it before any new start, or
-    /// any stop of the agents of the run: the agent must be found by its worktree and [`Start::conversation`] alone.
+impl<H: Host> Runner<H> {
+    /// Runs the agents of `harness` in `host`.
+    pub fn new(harness: impl Harness, host: H) -> Self {
+        Self {
+            harness: Arc::new(harness),
+            host,
+        }
+    }
+
+    /// Starts an agent, as [`Host::start`] does, with the command that its program gives for it.
     ///
     /// # Errors
     ///
-    /// When one of its files is wrong, or the agent does not begin: it is then stopped. A [`RunnerError::Start`] says
-    /// that the agent does not run. After another error, it may have started all the same.
-    fn start(
-        &self,
-        start: Start<'_>,
-    ) -> impl Future<Output = Result<Self::Session, RunnerError>> + Send;
+    /// When one of its files is wrong, or as [`Host::start`].
+    pub async fn start(&self, start: Start<'_>) -> Result<H::Session, RunnerError> {
+        check_files(start).await?;
 
-    /// The agent that a [`Runner::start`] of `conversation` in `worktree` left running, when that start was cut or gave no
-    /// answer. `None` when none runs: a worktree that is gone has none. A runner whose agents end with flow gives `None`
-    /// once flow has started again.
+        let command = self.harness.command(&start);
+        let launch = Launch {
+            title: start.title,
+            conversation: start.conversation,
+            worktree: start.worktree,
+            command: &command,
+            prompt: start.prompt,
+        };
+
+        self.host.start(launch).await
+    }
+
+    /// The part of the conversation `id` of an agent in `worktree` that `reading` says, as [`Harness::read`] gives it.
     ///
     /// # Errors
     ///
-    /// When the runner cannot say.
-    fn find(
-        &self,
-        worktree: &Path,
-        conversation: &str,
-    ) -> impl Future<Output = Result<Option<Self::Session>, RunnerError>> + Send;
-
-    /// Sends `text` to an agent. One that works reads it without stopping.
-    ///
-    /// # Errors
-    ///
-    /// When the agent has ended, or the text did not reach it.
-    fn send(
-        &self,
-        session: &Self::Session,
-        text: &str,
-    ) -> impl Future<Output = Result<(), RunnerError>> + Send;
-
-    /// Whether an agent still runs, at work or not.
-    ///
-    /// # Errors
-    ///
-    /// When the runner cannot say.
-    fn is_running(
-        &self,
-        session: &Self::Session,
-    ) -> impl Future<Output = Result<bool, RunnerError>> + Send;
-
-    /// Whether an agent that runs has ended its turn, and does nothing until a message comes. A command that it started may
-    /// still wake it.
-    ///
-    /// # Errors
-    ///
-    /// When the runner cannot say.
-    fn is_at_rest(
-        &self,
-        session: &Self::Session,
-    ) -> impl Future<Output = Result<bool, RunnerError>> + Send;
-
-    /// Returns once an agent has ended, whatever ended it. It may take days, and can be dropped at any time.
-    ///
-    /// # Errors
-    ///
-    /// When the runner can no longer tell.
-    fn ended(
-        &self,
-        session: &Self::Session,
-    ) -> impl Future<Output = Result<(), RunnerError>> + Send;
-
-    /// Stops an agent, at work or not, and returns once it has ended. One that has ended already is stopped.
-    ///
-    /// # Errors
-    ///
-    /// When the agent may still run.
-    fn stop(&self, session: &Self::Session)
-    -> impl Future<Output = Result<(), RunnerError>> + Send;
-
-    /// The conversation that the program of an agent in `worktree` keeps under `id`, the part that `reading` says.
-    /// It can be read once the agent has ended too, and the engine follows it as it grows by reading it again from the
-    /// `next` of the last part. A conversation that the program has not written yet is an empty part.
-    ///
-    /// # Errors
-    ///
-    /// A [`RunnerError::Refused`] when the place of `reading` is none of the conversation: it is read again from 0, or
-    /// from its last part. Another one when it cannot be read.
-    fn read(
+    /// As [`Harness::read`].
+    pub async fn read(
         &self,
         worktree: &Path,
         id: Uuid,
         reading: Reading,
-    ) -> impl Future<Output = Result<ConversationPart, RunnerError>> + Send;
+    ) -> Result<ConversationPart, RunnerError> {
+        let (harness, worktree) = (Arc::clone(&self.harness), worktree.to_owned());
+        let read = tokio::task::spawn_blocking(move || harness.read(&worktree, id, reading));
+
+        read.await.map_err(|error| {
+            RunnerError::NoAnswer(format!("the conversation was not read: {error}"))
+        })?
+    }
 }
 
 /// An agent to start.
@@ -125,7 +80,7 @@ pub trait Runner: Clone + Send + Sync + 'static {
 pub struct Start<'a> {
     /// The name of its run, which the agent gives to flow with its report.
     pub run: &'a str,
-    /// Its title, for the maintainer.
+    /// Its title, for the user.
     pub title: &'a str,
     /// The folder it works in.
     pub worktree: &'a Path,
@@ -141,6 +96,28 @@ pub struct Start<'a> {
     pub system: Option<&'a Path>,
     /// The file of its first prompt, by its absolute path.
     pub prompt: &'a Path,
+}
+
+/// Checks what a program may not tell: without its prompt, an agent starts and waits for ever.
+async fn check_files(start: Start<'_>) -> Result<(), RunnerError> {
+    for file in start.system.into_iter().chain([start.prompt]) {
+        let refused = |why: String| RunnerError::Start(format!("{}: {why}", file.display()));
+
+        // The agent reads it from its worktree.
+        if !file.is_absolute() {
+            return Err(refused("the path is not absolute".to_owned()));
+        }
+
+        let text = tokio::fs::read_to_string(file)
+            .await
+            .map_err(|error| refused(error.to_string()))?;
+
+        if file == start.prompt && text.trim().is_empty() {
+            return Err(refused("the prompt has no text".to_owned()));
+        }
+    }
+
+    Ok(())
 }
 
 /// Why a runner did not do what it was asked.

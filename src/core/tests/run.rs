@@ -13,7 +13,7 @@ use flow_api::{
 };
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
-use flow_core::runner::{RunnerError, Start};
+use flow_core::runner::{self, Harness, Host, Launch, RunnerError, Start};
 use flow_core::source_control::{SourceError, UpToDate};
 use flow_core::turns::Turn;
 use flow_core::workflow::{Loaded, list};
@@ -77,7 +77,11 @@ keys = { text = "text: What was seen." }
 /// The most entries that a part of a conversation of the [`Stage`] holds.
 const PART: usize = 3;
 
-/// A runner whose agents do nothing, and the source control of their runs. An agent is its number, from 1.
+/// What the command of the [`Stage`] begins with, for a process that goes on with a conversation.
+const RESUME: &str = "resume";
+
+/// A program whose agents do nothing, the host where they run, and the source control of their runs. An agent is its
+/// number, from 1.
 #[derive(Debug, Clone, Default)]
 struct Stage {
     scene: Arc<Mutex<Scene>>,
@@ -137,30 +141,32 @@ struct Scene {
 }
 
 impl Scene {
-    /// Has a new process of `start`, with `prompt` and the files of its agent's own in `system`.
-    fn count(&mut self, start: &Start<'_>, prompt: &str, system: Option<&str>) -> u32 {
+    /// Has a new process of `launch`, with `prompt` and the files of its agent's own in `system`. It `starts` the
+    /// conversation `id`, or goes on with it.
+    fn count(
+        &mut self,
+        launch: &Launch<'_>,
+        starts: &str,
+        id: Uuid,
+        prompt: &str,
+        system: Option<&str>,
+    ) -> u32 {
         self.started += 1;
-        self.ids.push((start.id, start.resume));
+        self.ids.push((id, starts == RESUME));
 
         let session = self.started;
 
         self.there.insert(session);
-        self.names.insert(start.conversation.to_owned(), session);
-        self.kept.insert(session, start.id);
+        self.names.insert(launch.conversation.to_owned(), session);
+        self.kept.insert(session, id);
         self.conversations
-            .entry(start.id)
+            .entry(id)
             .or_default()
             .push(words(prompt));
 
-        // A process that goes on with a conversation is told from one that begins it.
-        let starts = match start.resume {
-            true => "resume",
-            false => "start",
-        };
-
         self.calls.push(format!(
             "{starts} {session} [{}] {}{prompt}",
-            start.title,
+            launch.title,
             system.map_or_else(String::new, |system| format!("({system}) "))
         ));
         session
@@ -168,6 +174,11 @@ impl Scene {
 }
 
 impl Stage {
+    /// Its agents, which run in it.
+    fn runner(&self) -> Runner<Self> {
+        Runner::new(self.clone(), self.clone())
+    }
+
     /// What was asked since the last time.
     fn calls(&self) -> Vec<String> {
         std::mem::take(&mut self.scene.lock().expect("the scene").calls)
@@ -265,24 +276,83 @@ impl SourceControl for Stage {
     }
 }
 
-impl Runner for Stage {
-    type Session = u32;
-
-    async fn start(&self, start: Start<'_>) -> Result<u32, RunnerError> {
-        for path in [start.worktree, start.prompt] {
-            assert!(path.is_absolute(), "{}", path.display());
-        }
-
-        let prompt = fs::read_to_string(start.prompt).expect("the prompt");
-
-        // As Orca, which would else start an agent that waits for ever.
-        if prompt.trim().is_empty() {
-            return Err(RunnerError::Start("the prompt has no text".to_owned()));
-        }
-
+impl Harness for Stage {
+    /// Whether it starts a conversation or goes on with it, its id, and the file of the system prompt.
+    fn command(&self, start: &Start<'_>) -> runner::Command {
+        let starts = match start.resume {
+            true => RESUME,
+            false => "start",
+        };
         let system = start
             .system
             .expect("a system prompt, with the points at least");
+
+        runner::Command {
+            program: "stage",
+            args: vec![starts.into(), start.id.to_string().into(), system.into()],
+        }
+    }
+
+    fn read(
+        &self,
+        worktree: &Path,
+        id: Uuid,
+        reading: Reading,
+    ) -> Result<ConversationPart, RunnerError> {
+        let mut scene = self.scene.lock().expect("the scene");
+
+        scene.reads.push(worktree.to_owned());
+
+        let said = scene.conversations.get(&id).map_or(&[][..], Vec::as_slice);
+        let len = said.len();
+        let place = |place| usize::try_from(place).ok().filter(|&place| place <= len);
+        let range = match reading {
+            Reading::From(from) => place(from).map(|start| start..len.min(start + PART)),
+            Reading::Before(before) => place(before).map(|end| end.saturating_sub(PART)..end),
+            Reading::Last => Some(len.saturating_sub(PART)..len),
+        };
+
+        assert!(worktree.is_absolute(), "{}", worktree.display());
+
+        let Some(range) = range else {
+            return Err(RunnerError::Refused {
+                code: "no_such_place".to_owned(),
+                message: format!("{reading:?} is no place of {id}"),
+            });
+        };
+
+        let (first, next) = (range.start as u64, range.end as u64);
+        let entries = (first..).zip(&said[range]);
+
+        Ok(ConversationPart {
+            entries: entries
+                .map(|(place, what)| ConversationEntry {
+                    place,
+                    at: None,
+                    what: what.clone(),
+                })
+                .collect(),
+            first,
+            next,
+            more: next < len as u64,
+        })
+    }
+}
+
+impl Host for Stage {
+    type Session = u32;
+
+    async fn start(&self, launch: Launch<'_>) -> Result<u32, RunnerError> {
+        for path in [launch.worktree, launch.prompt] {
+            assert!(path.is_absolute(), "{}", path.display());
+        }
+
+        let [starts, id, system] = &launch.command.args[..] else {
+            panic!("no command of the stage: {:?}", launch.command);
+        };
+        let starts = starts.to_str().expect("UTF-8");
+        let id = id.to_str().and_then(|id| id.parse().ok()).expect("an id");
+        let prompt = fs::read_to_string(launch.prompt).expect("the prompt");
         let system = fs::read_to_string(system).expect("the system");
         // Every agent reads the kinds of points of its workflow, after the files of its own.
         let (own, points) = system
@@ -301,7 +371,7 @@ impl Runner for Stage {
 
             (
                 scene.is_slow,
-                is_early.then(|| scene.count(&start, &prompt, system)),
+                is_early.then(|| scene.count(&launch, starts, id, &prompt, system)),
             )
         };
 
@@ -316,7 +386,7 @@ impl Runner for Stage {
             return Err(scene.fails.remove(0));
         }
 
-        Ok(early.unwrap_or_else(|| scene.count(&start, &prompt, system)))
+        Ok(early.unwrap_or_else(|| scene.count(&launch, starts, id, &prompt, system)))
     }
 
     async fn find(&self, worktree: &Path, conversation: &str) -> Result<Option<u32>, RunnerError> {
@@ -328,7 +398,7 @@ impl Runner for Stage {
             return Err(RunnerError::NoAnswer("it cannot tell".to_owned()));
         }
 
-        // As the runner says: a worktree that is gone has no agent.
+        // As the host says: a worktree that is gone has no agent.
         if !worktree.exists() {
             return Ok(None);
         }
@@ -428,51 +498,6 @@ impl Runner for Stage {
         scene.calls.push(format!("stop {session}"));
         Ok(())
     }
-
-    async fn read(
-        &self,
-        worktree: &Path,
-        id: Uuid,
-        reading: Reading,
-    ) -> Result<ConversationPart, RunnerError> {
-        let mut scene = self.scene.lock().expect("the scene");
-
-        scene.reads.push(worktree.to_owned());
-
-        let said = scene.conversations.get(&id).map_or(&[][..], Vec::as_slice);
-        let len = said.len();
-        let place = |place| usize::try_from(place).ok().filter(|&place| place <= len);
-        let range = match reading {
-            Reading::From(from) => place(from).map(|start| start..len.min(start + PART)),
-            Reading::Before(before) => place(before).map(|end| end.saturating_sub(PART)..end),
-            Reading::Last => Some(len.saturating_sub(PART)..len),
-        };
-
-        assert!(worktree.is_absolute(), "{}", worktree.display());
-
-        let Some(range) = range else {
-            return Err(RunnerError::Refused {
-                code: "no_such_place".to_owned(),
-                message: format!("{reading:?} is no place of {id}"),
-            });
-        };
-
-        let (first, next) = (range.start as u64, range.end as u64);
-        let entries = (first..).zip(&said[range]);
-
-        Ok(ConversationPart {
-            entries: entries
-                .map(|(place, what)| ConversationEntry {
-                    place,
-                    at: None,
-                    what: what.clone(),
-                })
-                .collect(),
-            first,
-            next,
-            more: next < len as u64,
-        })
-    }
 }
 
 /// The folders of a test: the workflow, a worktree and the run.
@@ -524,7 +549,7 @@ impl Place {
         let opening = self.opening();
 
         let run = Run::create(
-            stage.clone(),
+            stage.runner(),
             stage.clone(),
             self.0.path(),
             self.path("run"),
@@ -539,7 +564,7 @@ impl Place {
 
     async fn reopen(&self, stage: &Stage) -> Run<Stage, Stage> {
         let run = Run::open(
-            stage.clone(),
+            stage.runner(),
             stage.clone(),
             self.0.path(),
             self.path("run"),
@@ -682,10 +707,7 @@ async fn the_stage_keeps_the_conversation_of_an_agent() {
     stage.say(id, [text("a"), text("b"), ConversationEvent::End]);
     stage.send(&1, "Go on.").await.expect("it is sent");
 
-    let first = stage
-        .read(&worktree, id, Reading::From(0))
-        .await
-        .expect("a part");
+    let first = stage.read(&worktree, id, Reading::From(0)).expect("a part");
     let places: Vec<u64> = first.entries.iter().map(|entry| entry.place).collect();
 
     assert_eq!((places, first.next, first.more), (vec![0, 1, 2], 3, true));
@@ -693,7 +715,6 @@ async fn the_stage_keeps_the_conversation_of_an_agent() {
 
     let rest = stage
         .read(&worktree, id, Reading::From(first.next))
-        .await
         .expect("a part");
     let what: Vec<_> = rest.entries.into_iter().map(|entry| entry.what).collect();
 
@@ -702,7 +723,6 @@ async fn the_stage_keeps_the_conversation_of_an_agent() {
 
     let error = stage
         .read(&worktree, id, Reading::From(6))
-        .await
         .expect_err("no place");
 
     assert!(matches!(error, RunnerError::Refused { code, .. } if code == "no_such_place"));
@@ -1169,7 +1189,7 @@ async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
     let made = Run::create(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         place.path("run"),
@@ -1208,7 +1228,7 @@ async fn a_stop_stops_the_process_that_a_cut_start_left() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
     let made = Run::create(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         place.path("run"),
@@ -1235,7 +1255,7 @@ async fn a_run_whose_cut_start_lost_its_worktree_is_stopped() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
     let made = Run::create(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         place.path("run"),
@@ -1828,7 +1848,7 @@ async fn a_relative_folder_is_made_absolute() {
         language: "French".to_owned(),
     };
     let run = Run::create(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         relative("run"),
@@ -1854,7 +1874,7 @@ async fn runs_are_named_found_again_and_watched() {
     };
     let open = async || {
         let opened = Runs::open(
-            stage.clone(),
+            stage.runner(),
             stage.clone(),
             workflows,
             &folder,
@@ -1948,7 +1968,7 @@ async fn runs_are_named_found_again_and_watched() {
     fs::write(place.path("workflow").join("workflow.toml"), "").expect("it writes");
 
     let error = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         workflows,
         &folder,
@@ -1996,7 +2016,7 @@ async fn is_paused(runs: &Runs<Stage, Stage>, name: &str) {
 async fn a_run_sees_its_agent_end() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &place.path("runs"),
@@ -2374,7 +2394,7 @@ async fn an_agent_that_asked_is_not_asked_by_a_second_look() {
 async fn open(place: &Place, stage: &Stage) -> Runs<Stage, Stage> {
     let folder = place.path("runs");
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -2675,7 +2695,7 @@ async fn the_queue_goes_on_when_there_is_a_place() {
     let folder = place.path("runs");
     let open = async |parallel| {
         let opened = Runs::open(
-            stage.clone(),
+            stage.runner(),
             stage.clone(),
             place.0.path(),
             &folder,
@@ -2791,7 +2811,7 @@ async fn the_queue_goes_on_alone() {
     let folder = place.path("runs");
     let (tell, mut news) = unbounded_channel();
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -2848,7 +2868,7 @@ async fn no_run_leaves_the_queue_once_flow_stops() {
     let (place, stage) = (Place::new(), Stage::default());
     let folder = place.path("runs");
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -2898,7 +2918,7 @@ async fn flow_makes_the_worktree_and_removes_it_once_cleaned() {
     };
     let folder = place.path("runs");
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -3076,7 +3096,7 @@ async fn a_run_that_flow_left_out_is_no_earlier_run() {
 
     let folder = place.path("runs");
     let opened = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -3268,7 +3288,7 @@ async fn an_ended_run_keeps_its_place_in_the_order_of_the_queue() {
 
     let folder = place.path("runs");
     let opened = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -3330,7 +3350,7 @@ async fn the_news_of_a_run_are_told_once() {
     let (tell, mut news) = unbounded_channel();
     let folder = place.path("runs");
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -3420,7 +3440,7 @@ async fn the_news_of_a_run_are_told_once() {
 async fn a_report_waits_for_the_start_of_its_run() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &place.path("runs"),
@@ -3646,7 +3666,7 @@ async fn the_maintainer_sends_a_run_to_a_state() {
 async fn an_ended_run_goes_on_in_its_worktree() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &place.path("runs"),
@@ -3709,7 +3729,7 @@ async fn an_ended_run_goes_on_in_its_worktree() {
 async fn an_ended_run_does_not_take_back_a_worktree_of_another_run() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &place.path("runs"),
@@ -3761,7 +3781,7 @@ async fn a_worktree_that_is_gone_is_not_made_again() {
     }
 
     let run = Run::create(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         place.path("run"),
@@ -3979,7 +3999,7 @@ async fn a_run_whose_workflow_is_gone_is_there_until_it_is_cleaned() {
 
     let folder = place.path("runs");
     let opened = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -4052,7 +4072,7 @@ async fn a_run_that_flow_cannot_read_is_cleaned_all_the_same() {
 
     let folder = place.path("runs");
     let opened = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,
@@ -4077,7 +4097,7 @@ async fn a_run_that_flow_cannot_read_is_cleaned_all_the_same() {
     drop(runs);
 
     let opened = Runs::open(
-        stage.clone(),
+        stage.runner(),
         stage.clone(),
         place.0.path(),
         &folder,

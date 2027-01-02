@@ -25,7 +25,7 @@ use crate::run::{
     JOURNAL, KEPT, Opening, Run, RunError, Shown, Status, Talks, absolute, blocking, clean_unread,
     in_file, lock, new_folder_but, replace, was_over,
 };
-use crate::runner::Runner;
+use crate::runner::{Host, Runner};
 use crate::source_control::SourceControl;
 use crate::tickets::{TicketEdit, Tickets};
 use crate::turns::{Turn, Turns};
@@ -33,14 +33,14 @@ use crate::workflow;
 
 /// The runs of a folder, by name. A run is named after its folder.
 #[derive(Debug)]
-pub struct Runs<R: Runner, S, F = Forges> {
-    runner: R,
+pub struct Runs<H: Host, S, F = Forges> {
+    runner: Runner<H>,
     /// What makes the worktrees, and does the tasks with no agent, with `forge`.
     source: S,
     forge: F,
     workflows: PathBuf,
     folder: PathBuf,
-    runs: Mutex<BTreeMap<String, Shared<R, S, F>>>,
+    runs: Mutex<BTreeMap<String, Shared<H, S, F>>>,
     /// One run is put in the queue at a time, so that two never have one worktree. Who writes the `tickets` holds it
     /// too, so that they are written one at a time.
     queuing: AsyncMutex<()>,
@@ -63,10 +63,10 @@ pub struct Runs<R: Runner, S, F = Forges> {
     changes: broadcast::Sender<Change>,
 }
 
-type Shared<R, S, F> = Arc<AsyncMutex<Run<R, S, F>>>;
+type Shared<H, S, F> = Arc<AsyncMutex<Run<H, S, F>>>;
 
 /// A run that one caller has alone, until it drops it.
-pub type Held<R, S, F = Forges> = OwnedMutexGuard<Run<R, S, F>>;
+pub type Held<H, S, F = Forges> = OwnedMutexGuard<Run<H, S, F>>;
 
 /// The hold of `queuing`, which who writes the tickets shows.
 type Queuing<'a> = tokio::sync::MutexGuard<'a, ()>;
@@ -90,8 +90,8 @@ struct Apart {
 }
 
 impl Apart {
-    fn of<R: Runner, S: SourceControl, F: Forge>(
-        run: &Run<R, S, F>,
+    fn of<H: Host, S: SourceControl, F: Forge>(
+        run: &Run<H, S, F>,
         (view, talks): (Arc<Mutex<Shown>>, Arc<Mutex<Talks>>),
     ) -> Self {
         Self {
@@ -139,14 +139,14 @@ const CHANGES: usize = 256;
 /// The time before flow looks again at an agent, when the runner could not tell how it is, or not for sure.
 const AGAIN: Duration = Duration::from_secs(60);
 
-impl<R: Runner, S: SourceControl> Runs<R, S> {
+impl<H: Host, S: SourceControl> Runs<H, S> {
     /// [`Runs::open_with`], with the forges that flow knows, and the token of none.
     ///
     /// # Errors
     ///
     /// As [`Runs::open_with`].
     pub async fn open(
-        runner: R,
+        runner: Runner<H>,
         source: S,
         workflows: &Path,
         folder: &Path,
@@ -159,7 +159,7 @@ impl<R: Runner, S: SourceControl> Runs<R, S> {
     }
 }
 
-impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
+impl<H: Host, S: SourceControl, F: Forge> Runs<H, S, F> {
     /// Opens each run of `folder`, which is created when it is not there, with the workflows of the folder `workflows`.
     /// Each one then goes on alone, and tells its news to `news`. `parallel` runs work at once, unless the maintainer wanted
     /// another number. `source` makes the worktrees, and does the tasks with no agent, with `forge`. A run that is over
@@ -170,7 +170,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     /// When `folder` cannot be created or read, or a run that is not over cannot be opened: its agent may still be at
     /// work, and flow would not know it. Or when the file of the tickets is wrong: one to sort would start.
     pub async fn open_with(
-        runner: R,
+        runner: Runner<H>,
         source: S,
         forge: F,
         workflows: &Path,
@@ -255,7 +255,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     /// # Errors
     ///
     /// When another run works in the same worktree, or the run cannot be made.
-    pub async fn queue(&self, opening: Opening) -> Result<(String, Held<R, S, F>), RunError> {
+    pub async fn queue(&self, opening: Opening) -> Result<(String, Held<H, S, F>), RunError> {
         let queuing = self.queuing.lock().await;
 
         self.make(&queuing, opening, None).await
@@ -408,7 +408,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
         queuing: &Queuing<'_>,
         mut opening: Opening,
         after: Option<&[String]>,
-    ) -> Result<(String, Held<R, S, F>), RunError> {
+    ) -> Result<(String, Held<H, S, F>), RunError> {
         if let Some(worktree) = &mut opening.worktree {
             *worktree = absolute(worktree)?;
             self.refuse_taken(worktree, None).await?;
@@ -598,7 +598,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
         name: &str,
         state: Option<&str>,
         words: Option<&str>,
-    ) -> Option<Result<Held<R, S, F>, RunError>> {
+    ) -> Option<Result<Held<H, S, F>, RunError>> {
         // Before the run, as a run put in the queue takes it first, then looks at the others.
         let queuing = self.queuing.lock().await;
         let mut run = self.run(name).await?;
@@ -644,7 +644,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     async fn send_on(
         &self,
         name: &str,
-        run: &mut Run<R, S, F>,
+        run: &mut Run<H, S, F>,
         state: Option<&str>,
         words: Option<&str>,
     ) -> Result<(), RunError> {
@@ -718,7 +718,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
 
     /// The first run of the queue in its order, when there is a place for it, and how many times the tickets were written
     /// before the pick. A ticket may not be in the queue yet, as `is_in_queue` says.
-    async fn next(&self) -> Option<(String, Shared<R, S, F>, u64)> {
+    async fn next(&self) -> Option<(String, Shared<H, S, F>, u64)> {
         let writes = self.kept_tickets().writes();
         let mut taken = 0;
         let mut queue = Vec::new();
@@ -935,7 +935,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     }
 
     /// The run `name`, for the caller alone until it drops it. It waits for who has it.
-    pub async fn run(&self, name: &str) -> Option<Held<R, S, F>> {
+    pub async fn run(&self, name: &str) -> Option<Held<H, S, F>> {
         let run = Arc::clone(self.map().get(name)?);
 
         Some(run.lock_owned().await)
@@ -1024,7 +1024,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
         name: &str,
         id: &str,
         from: u64,
-    ) -> Option<Result<Following<R>, RunError>> {
+    ) -> Option<Result<Following<H>, RunError>> {
         let apart = self.map_apart();
         let apart = apart.get(name)?;
         let talks = lock(&apart.talks);
@@ -1193,11 +1193,12 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
     fn watch(
         &self,
         name: &str,
-        run: &Shared<R, S, F>,
-        mut at_work: watch::Receiver<Option<R::Session>>,
+        run: &Shared<H, S, F>,
+        mut at_work: watch::Receiver<Option<H::Session>>,
         mut told: Mark,
     ) {
-        let (name, runner, run) = (name.to_owned(), self.runner.clone(), Arc::downgrade(run));
+        let (name, host) = (name.to_owned(), self.runner.host.clone());
+        let run = Arc::downgrade(run);
         let (news, moved) = (self.news.clone(), Arc::clone(&self.moved));
 
         tokio::spawn(async move {
@@ -1216,7 +1217,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
                         return std::future::pending().await;
                     };
 
-                    if let Err(error) = runner.ended(&session).await {
+                    if let Err(error) = host.ended(&session).await {
                         tracing::error!("{name}: {error}");
                         // Two looks in a row would see the same.
                         tokio::time::sleep(AGAIN).await;
@@ -1258,7 +1259,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
         }
     }
 
-    fn all(&self) -> Vec<(String, Shared<R, S, F>)> {
+    fn all(&self) -> Vec<(String, Shared<H, S, F>)> {
         let runs = self.map();
 
         runs.iter()
@@ -1279,7 +1280,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Runs<R, S, F> {
         self.apart.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn map(&self) -> MutexGuard<'_, BTreeMap<String, Shared<R, S, F>>> {
+    fn map(&self) -> MutexGuard<'_, BTreeMap<String, Shared<H, S, F>>> {
         // The map is whole at each step, whatever panicked.
         self.runs.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1327,9 +1328,9 @@ async fn wanted(file: &Path) -> Result<Option<u32>, RunError> {
 
 /// Has the run `name` look at its agent, when it is still there, and act before on its last report when it `is_new` to flow.
 /// What goes wrong is logged, as nobody asked for it. Says whether there is no need to look again.
-async fn act<R: Runner, S: SourceControl, F: Forge>(
+async fn act<H: Host, S: SourceControl, F: Forge>(
     name: &str,
-    run: &Weak<AsyncMutex<Run<R, S, F>>>,
+    run: &Weak<AsyncMutex<Run<H, S, F>>>,
     is_new: bool,
 ) -> bool {
     let Some(run) = run.upgrade() else {
@@ -1355,16 +1356,16 @@ async fn act<R: Runner, S: SourceControl, F: Forge>(
 /// Where a run is: its status, and the length of its journal, as it may ask twice.
 type Mark = (Status, usize);
 
-fn mark<R: Runner, S: SourceControl, F: Forge>(run: &Run<R, S, F>) -> Mark {
+fn mark<H: Host, S: SourceControl, F: Forge>(run: &Run<H, S, F>) -> Mark {
     (run.status().clone(), run.entries().len())
 }
 
 /// Tells the news of the run `name` when it went on since `told`. That it is ready is told once in a stay at its state,
 /// and again after a pause: `ready` is the length of its journal the last time, which grows only when the run leaves
 /// the state. Gives when to look at its pull request, `None` when there is nothing to look at.
-async fn tell<R: Runner, S: SourceControl, F: Forge>(
+async fn tell<H: Host, S: SourceControl, F: Forge>(
     name: &str,
-    run: &Weak<AsyncMutex<Run<R, S, F>>>,
+    run: &Weak<AsyncMutex<Run<H, S, F>>>,
     told: &mut Mark,
     ready: &mut Option<usize>,
     news: &UnboundedSender<News>,

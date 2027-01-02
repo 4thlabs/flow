@@ -23,7 +23,7 @@ use crate::forge::{Forge, Forges};
 use crate::git::{self, GitError};
 use crate::journal::{Entry, Journal, What, asked, moment, read_moment};
 use crate::news::News;
-use crate::runner::{Runner, RunnerError, Start};
+use crate::runner::{Host, Runner, RunnerError, Start};
 use crate::source_control::{SourceControl, SourceError};
 use crate::subject::{Brief, Subject, Title};
 use crate::turns::{Turn, Turns};
@@ -37,8 +37,8 @@ pub(crate) const KEPT: &str = "run.json";
 ///
 /// A method that is dropped before its end may leave an agent that flow does not know: let each one end.
 #[derive(Debug)]
-pub struct Run<R: Runner, S, F = Forges> {
-    runner: R,
+pub struct Run<H: Host, S, F = Forges> {
+    runner: Runner<H>,
     /// What makes its worktree, and shares its work.
     source: S,
     /// What does the tasks with no agent.
@@ -50,8 +50,8 @@ pub struct Run<R: Runner, S, F = Forges> {
     loaded: Result<Loaded, String>,
     folder: PathBuf,
     journal: Arc<Mutex<Journal>>,
-    kept: Kept<R::Session>,
-    at_work: watch::Sender<Option<R::Session>>,
+    kept: Kept<H::Session>,
+    at_work: watch::Sender<Option<H::Session>>,
     /// How many times the agent at work was asked for its report.
     reminders: u32,
     /// How many more times to look whether the agent at work ended its turn while flow was not there to take it.
@@ -348,14 +348,14 @@ struct Talk<S> {
     session: S,
 }
 
-impl<R: Runner, S: SourceControl> Run<R, S> {
+impl<H: Host, S: SourceControl> Run<H, S> {
     /// [`Run::create_with`], with the forges that flow knows, and the token of none.
     ///
     /// # Errors
     ///
     /// As [`Run::create_with`].
     pub async fn create(
-        runner: R,
+        runner: Runner<H>,
         source: S,
         workflows: &Path,
         folder: PathBuf,
@@ -372,7 +372,7 @@ impl<R: Runner, S: SourceControl> Run<R, S> {
     ///
     /// As [`Run::open_with`].
     pub async fn open(
-        runner: R,
+        runner: Runner<H>,
         source: S,
         workflows: &Path,
         folder: PathBuf,
@@ -381,7 +381,7 @@ impl<R: Runner, S: SourceControl> Run<R, S> {
     }
 }
 
-impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
+impl<H: Host, S: SourceControl, F: Forge> Run<H, S, F> {
     /// Makes a run in `folder`, which is created, with one of the workflows of the folder `workflows`. It is in the queue
     /// until [`Run::launch`]. `source` makes its worktree, and does its tasks with no agent, with `forge`.
     ///
@@ -389,7 +389,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
     ///
     /// When the workflow is wrong, `folder` has a run already, the worktree has no branch, or a file cannot be written.
     pub async fn create_with(
-        runner: R,
+        runner: Runner<H>,
         source: S,
         forge: F,
         workflows: &Path,
@@ -572,7 +572,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
     /// ended. A ticket opens all the same: it has no agent at work, and does not start until its workflow is read. One
     /// that the user sent to no state takes the first one of its workflow as it is now.
     pub async fn open_with(
-        runner: R,
+        runner: Runner<H>,
         source: S,
         forge: F,
         workflows: &Path,
@@ -583,7 +583,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
         let journal = open_journal(&folder).await?;
         let file = folder.join(KEPT);
         let text = tokio::fs::read(&file).await.map_err(in_file(&file))?;
-        let mut kept: Kept<R::Session> =
+        let mut kept: Kept<H::Session> =
             serde_json::from_slice(&text).map_err(|error| in_file(&file)(error.into()))?;
         let last = lock(&journal).entries().last().cloned();
 
@@ -816,7 +816,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
 
     /// The agent at work, on the task of the state or on one that its agent asked, while it works or waits for an answer.
     /// It tells each change.
-    pub fn at_work(&self) -> watch::Receiver<Option<R::Session>> {
+    pub fn at_work(&self) -> watch::Receiver<Option<H::Session>> {
         self.at_work.subscribe()
     }
 
@@ -1344,7 +1344,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
         }
 
         let talk = &self.kept.sessions[agent];
-        let is_at_rest = self.runner.is_at_rest(&talk.session).await;
+        let is_at_rest = self.runner.host.is_at_rest(&talk.session).await;
 
         if is_at_rest.map_err(RunError::Runner)? {
             // Before, as the agent may read it, and end its turn, while the runner still sends it.
@@ -1854,10 +1854,10 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
     }
 
     /// Sends `text` to an agent, in a turn of its own after a report.
-    async fn send(&self, talk: &Talk<R::Session>, text: &str) -> Result<(), RunError> {
+    async fn send(&self, talk: &Talk<H::Session>, text: &str) -> Result<(), RunError> {
         self.turns.ended(&talk.name).await;
 
-        let sent = self.runner.send(&talk.session, text).await;
+        let sent = self.runner.host.send(&talk.session, text).await;
 
         sent.map_err(RunError::Runner)
     }
@@ -1979,6 +1979,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
         match self.kept.sessions.get(agent) {
             Some(talk) => self
                 .runner
+                .host
                 .is_running(&talk.session)
                 .await
                 .map_err(RunError::Runner),
@@ -2000,10 +2001,10 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
         else {
             return Ok(());
         };
-        let found = self.runner.find(self.desk()?, &conversation).await;
+        let found = self.runner.host.find(self.desk()?, &conversation).await;
 
         if let Some(session) = found.map_err(RunError::Runner)? {
-            let stopped = self.runner.stop(&session).await;
+            let stopped = self.runner.host.stop(&session).await;
 
             stopped.map_err(|error| RunError::Stop(vec![(agent, error)]))?;
             self.turns.end(&conversation);
@@ -2036,7 +2037,7 @@ impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
                 continue;
             };
 
-            match self.runner.stop(&talk.session).await {
+            match self.runner.host.stop(&talk.session).await {
                 Ok(()) => {
                     self.turns.end(&talk.name);
                     self.kept.sessions.remove(&agent);

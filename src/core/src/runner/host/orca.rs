@@ -1,22 +1,17 @@
-//! [`Orca`], the runner of the agents in Orca: each one runs in a terminal of its own, through the program `orca`.
+//! [`Orca`], the host of the agents in Orca: each one runs in a terminal of its own, through the program `orca`.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use flow_api::{CONVERSATION, ConversationPart, RUN};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::time::timeout;
-use uuid::Uuid;
 
-use crate::conversation::Reading;
 use crate::orca::{
     Program, TIMEOUT, find, flag, in_worktree, is_gone, is_worktree_gone, text, value, yes,
 };
-use crate::runner::harness::claude::transcript;
-use crate::runner::{Runner, RunnerError, Start, encode_conversation};
-use crate::workflow::{Agent, Cli};
+use crate::runner::{Command, Host, Launch, RunnerError};
 
 /// The time that one wait for the end of an agent lasts, before the next one.
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
@@ -24,22 +19,16 @@ const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The longest before an agent has taken its first prompt.
 const START: Duration = Duration::from_secs(60);
 
-/// The longest that an agent waits for flow at the end of its turn. flow may be busy with the run, for some calls of Orca,
-/// and an answer that comes too late is lost.
-const HOOK: Duration = Duration::from_secs(600);
-
 /// The time between two looks at an agent that starts.
 const LOOK: Duration = Duration::from_millis(250);
 
 /// The longest prompt, in bytes. The agent gets it in one argument, and Linux takes none over 128 KiB.
-const LONGEST_PROMPT: usize = 120 * 1024;
+const LONGEST_PROMPT: u64 = 120 * 1024;
 
-/// The runner that starts each agent in a terminal of Orca. Each worktree must be one that Orca knows.
+/// The host that starts each agent in a terminal of Orca. Each worktree must be one that Orca knows.
 #[derive(Debug, Clone)]
 pub struct Orca {
     program: Program,
-    tools: String,
-    turns: String,
 }
 
 /// The terminal of an agent. It ends with the agent.
@@ -56,17 +45,10 @@ pub struct Terminal {
 }
 
 impl Orca {
-    /// Calls `program`: `orca`, or its path. The agents get their tools of flow at the URL `tools`, by MCP.
-    /// Their program tells the end of their turns at the URL `turns`, followed by `/` and the name of the conversation.
-    pub fn new(
-        program: impl Into<PathBuf>,
-        tools: impl Into<String>,
-        turns: impl Into<String>,
-    ) -> Self {
+    /// Calls `program`: `orca`, or its path.
+    pub fn new(program: impl Into<PathBuf>) -> Self {
         Self {
             program: Program(program.into()),
-            tools: tools.into(),
-            turns: turns.into(),
         }
     }
 
@@ -87,8 +69,8 @@ impl Orca {
                 match (state.as_deref(), last.and_then(Value::as_str)) {
                     // With a last message, its first turn ended between two looks.
                     (Some("working"), _) | (Some("done"), Some(_)) => return Ok(None),
-                    // Orca lists nothing before its SessionStart, and `done` from it until it has taken its prompt. It
-                    // may end meanwhile, and Orca may keep its row.
+                    // Orca lists nothing before the program tells it that it is there, and `done` from then until it has
+                    // taken its prompt. It may end meanwhile, and Orca may keep its row.
                     (None | Some("done"), None) => {
                         if !self.is_running(terminal).await? {
                             return Ok(Some("it ended at once"));
@@ -96,7 +78,7 @@ impl Orca {
 
                         tokio::time::sleep(LOOK).await;
                     }
-                    // Such as whether it can trust the folder, when Claude was never opened in the repository.
+                    // Such as whether it can trust the folder, when the program was never opened in the repository.
                     _ => return Ok(Some("it asks something in its terminal")),
                 }
             }
@@ -177,20 +159,20 @@ impl Orca {
     }
 }
 
-impl Runner for Orca {
+impl Host for Orca {
     type Session = Terminal;
 
-    async fn start(&self, start: Start<'_>) -> Result<Terminal, RunnerError> {
-        check_files(start).await?;
+    async fn start(&self, launch: Launch<'_>) -> Result<Terminal, RunnerError> {
+        check_size(launch.prompt).await?;
 
         // The name of the conversation finds the agent again, when flow stops before Orca has told its terminal.
         let args = [
-            in_worktree(start.worktree),
+            in_worktree(launch.worktree),
             flag(
                 "--title=",
-                format!("{} ({})", start.title, start.conversation),
+                format!("{} ({})", launch.title, launch.conversation),
             ),
-            flag("--command=", command(start, &self.tools, &self.turns)?),
+            flag("--command=", command(launch)?),
         ];
         let result = self.program.call(["terminal", "create"], &args).await?;
         let read = |key: &str| text(&result, &format!("/terminal/{key}"));
@@ -198,7 +180,7 @@ impl Runner for Orca {
             handle: read("handle")?,
             pane: read("paneKey")?,
             incarnation: read("incarnationId")?,
-            worktree: start.worktree.to_owned(),
+            worktree: launch.worktree.to_owned(),
         };
 
         let Err(why) = self.begun(&terminal).await else {
@@ -315,49 +297,6 @@ impl Runner for Orca {
                 .ok_or_else(|| RunnerError::NoAnswer("the agent has not ended".to_owned())),
         }
     }
-
-    async fn read(
-        &self,
-        worktree: &Path,
-        id: Uuid,
-        reading: Reading,
-    ) -> Result<ConversationPart, RunnerError> {
-        transcript::read(worktree, id, reading).await
-    }
-}
-
-/// Checks what the shell of the terminal would not tell: without its prompt, an agent starts and waits for ever.
-async fn check_files(start: Start<'_>) -> Result<(), RunnerError> {
-    for file in start.system.into_iter().chain([start.prompt]) {
-        let refused = |why: String| RunnerError::Start(format!("{}: {why}", file.display()));
-
-        // The agent reads it from its worktree.
-        if !file.is_absolute() {
-            return Err(refused("the path is not absolute".to_owned()));
-        }
-
-        let text = tokio::fs::read_to_string(file)
-            .await
-            .map_err(|error| refused(error.to_string()))?;
-
-        if file != start.prompt {
-            continue;
-        }
-
-        if text.trim().is_empty() {
-            return Err(refused("the prompt has no text".to_owned()));
-        }
-
-        if text.len() > LONGEST_PROMPT {
-            let size = text.len();
-
-            return Err(refused(format!(
-                "the prompt has {size} bytes, over {LONGEST_PROMPT}"
-            )));
-        }
-    }
-
-    Ok(())
 }
 
 /// What the terminal of an agent runs.
@@ -365,50 +304,38 @@ async fn check_files(start: Start<'_>) -> Result<(), RunnerError> {
 /// With `exec`, the terminal ends with the agent. Else a shell would take its place, and run the next message as a
 /// command, while Orca still says that the agent runs. `orca agent launch` leaves such a shell. When `exec` itself fails,
 /// the shell stays too, hence `exit`.
-fn command(start: Start<'_>, tools: &str, turns: &str) -> Result<String, RunnerError> {
-    let Agent {
-        cli, model, effort, ..
-    } = start.agent;
-    let program = match cli {
-        // Nobody is at its terminal, to allow a command or to answer a dialog: without these tools, it asks by its report.
-        // A rule in its prompt is not enough: the first real run opened a dialog, and flow took it for an agent at work.
-        Cli::Claude => {
-            "claude --permission-mode bypassPermissions --disallowedTools=AskUserQuestion,EnterPlanMode"
-        }
-    };
-    let system = match start.system {
-        Some(system) => format!(" --append-system-prompt-file {}", quote(system)?),
-        None => String::new(),
-    };
-    // Alone: the other servers of the maintainer may hold the tools that answer an agent.
-    // The hook has its conversation in its URL.
-    let conversation = encode_conversation(start.conversation);
-    let headers = json!({RUN: start.run});
-    let named = json!({RUN: start.run, CONVERSATION: conversation});
-    let tools = json!({"mcpServers": {"flow": {"type": "http", "url": tools, "headers": named}}});
-    let hook = json!([{"hooks": [{
-        "type": "http",
-        "url": format!("{turns}/{conversation}"),
-        "headers": headers,
-        "timeout": HOOK.as_secs(),
-    }]}]);
-    let settings = json!({"hooks": {"Stop": hook, "StopFailure": hook}});
-    let settings = quote(settings.to_string())?;
-    let tools = quote(tools.to_string())?;
-    let (model, prompt) = (quote(model)?, quote(start.prompt)?);
-    // Claude keeps the conversation under this id, and takes it again from there.
-    let id = match start.resume {
-        true => format!("--resume {}", start.id),
-        false => format!("--session-id {}", start.id),
-    };
+fn command(launch: Launch<'_>) -> Result<String, RunnerError> {
+    let Command { program, args } = launch.command;
+    let mut words = vec![quote(program)?];
+
+    for arg in args {
+        words.push(quote(arg)?);
+    }
 
     Ok(format!(
-        "exec {program} --model {model} --effort {effort}{system} --settings {settings} --strict-mcp-config \
-         --mcp-config {tools} {id} -- \"$(cat {prompt})\" || exit 127"
+        "exec {} \"$(cat {})\" || exit 127",
+        words.join(" "),
+        quote(launch.prompt)?
     ))
 }
 
-/// `text` as one word of a shell.
+/// Refuses a prompt that Linux would not take in one argument.
+async fn check_size(prompt: &Path) -> Result<(), RunnerError> {
+    let refused = |why: String| RunnerError::Start(format!("{}: {why}", prompt.display()));
+    let size = tokio::fs::metadata(prompt)
+        .await
+        .map_err(|error| refused(error.to_string()))?
+        .len();
+
+    match size > LONGEST_PROMPT {
+        true => Err(refused(format!(
+            "the prompt has {size} bytes, over {LONGEST_PROMPT}"
+        ))),
+        false => Ok(()),
+    }
+}
+
+/// `text` as one word of a shell. One that no shell changes stays as it is.
 fn quote(text: impl AsRef<OsStr>) -> Result<String, RunnerError> {
     let text = text.as_ref();
 
@@ -422,5 +349,32 @@ fn quote(text: impl AsRef<OsStr>) -> Result<String, RunnerError> {
         )));
     };
 
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || "-_=,./:".contains(c);
+
+    if !typed.is_empty() && typed.chars().all(is_plain) {
+        return Ok(typed.to_owned());
+    }
+
     Ok(format!("'{}'", typed.replace('\'', r"'\''")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_word_is_quoted_when_a_shell_may_change_it() {
+        for (word, quoted) in [
+            ("--tools=A,B_c", "--tools=A,B_c"),
+            ("http://127.0.0.1:9/mcp", "http://127.0.0.1:9/mcp"),
+            ("claude-opus-5-6[1m]", "'claude-opus-5-6[1m]'"),
+            ("it's", r"'it'\''s'"),
+            ("é", "'é'"),
+            ("", "''"),
+        ] {
+            assert_eq!(quote(word).as_deref(), Ok(quoted));
+        }
+
+        quote("a\nb").expect_err("a line break");
+    }
 }
