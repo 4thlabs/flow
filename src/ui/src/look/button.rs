@@ -8,9 +8,22 @@ use nsh_base::{ButtonElement, button};
 use nsh_core::prelude::*;
 
 use super::finish::{DIMMED, Finish, PRESSED, clear, lit, ring, ringed, veil};
-use super::icon::{DOWN, PANELS, drawn};
+use super::icon::{CLOSE, DOWN, PANELS, drawn};
 use super::sizes::{CORNER, Control, EDGE, sizes};
 use crate::theme::colour;
+
+/// What is at the left of buttons, on their line: `said` is in its middle, and goes lower when it takes more lines.
+pub(crate) fn beside(said: impl IntoElement) -> View {
+    view()
+        .flex_1()
+        .min_w(px(0.0))
+        .min_h(px(sizes().button.height))
+        .justify_center()
+        .child(said)
+}
+
+/// How much of its icon a cross takes, its line included.
+const CROSS: f32 = 0.5;
 
 /// A button of `size`, its ends round, with no ground and no edge: what it shows is in its middle. It is higher when
 /// the system makes its label larger.
@@ -102,6 +115,25 @@ pub(crate) fn panels(name: &'static str) -> ButtonElement {
         .accessibility_label(name)
         .text_color(colour(|theme| theme.text))
         .child(drawn(PANELS, sizes().icon))
+}
+
+/// The button on no ground that closes what it is beside, a cross named `name` for the screen readers.
+pub(crate) fn close(name: impl Into<SharedString>) -> ButtonElement {
+    let size = Control {
+        pad: 0.0,
+        ..sizes().small
+    };
+
+    bare(size)
+        .w(px(size.height))
+        .accessibility_label(name.into())
+        .text_color(colour(|theme| theme.quiet))
+        .child(drawn(CLOSE, sizes().icon))
+}
+
+/// How far from the edge of the button of [`close`] its cross is drawn.
+pub(super) fn ink_inset() -> f32 {
+    (sizes().small.height - CROSS * sizes().icon) / 2.0
 }
 
 /// Where a region folds, which gives the look of the button that shows it.

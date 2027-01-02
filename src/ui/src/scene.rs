@@ -586,15 +586,19 @@ impl Component for Scene {
         let content = if let Some(workflow) = props.alone {
             map(&workflow, || None).into_element()
         } else if !props.changes.is_empty() {
-            read_again(props.changes, |changes| {
-                pages::changes(changes, pages::Pressed::new()).into_element()
+            let pressed = pages::Pressed::new();
+
+            read_again(props.changes, move |changes| {
+                pages::changes(changes, pressed).into_element()
             })
         } else if !props.points.1.is_empty() {
             let (kinds, read) = props.points;
             let told = read.iter().map(|entries| fold(&kinds, entries)).collect();
 
-            read_again(told, |told| {
-                pages::findings(told, Opened::new()).into_element()
+            let opened = Opened::new();
+
+            read_again(told, move |told| {
+                pages::findings(told, opened).into_element()
             })
         } else {
             store::set_runs(props.runs);
@@ -683,23 +687,33 @@ impl Component for Scene {
 }
 
 /// What `drawn` makes of the first of `values`, in a scroll view as the column of the open run, above a button `Read
-/// again`, which gives the next one at each press, as another read of flow would.
+/// again`, which gives the next one at each press, as another read of flow would, and a button `Draw again`, which
+/// draws it anew, as the dock does where the user moves the panel.
 fn read_again<T: Clone + PartialEq + 'static>(
     values: Vec<T>,
-    drawn: impl FnOnce(Memo<T>) -> AnyElement,
+    drawn: impl Fn(Memo<T>) -> AnyElement + 'static,
 ) -> AnyElement {
-    let at = signal(0);
+    let (at, times) = (signal(0), signal(0));
     let last = values.len() - 1;
     let value = computed(move || values[at.get()].clone());
 
     view()
         .flex_1()
-        .child(scroll().test_id("open").flex_1().child(drawn(value)))
+        .child(scroll().test_id("open").flex_1().child(dynamic(move || {
+            times.get();
+            untracked(|| drawn(value))
+        })))
         .child(
             button()
                 .accessibility_label("Read again")
                 .on_press(move |_: &()| at.update(|at| *at = last.min(*at + 1)))
                 .child(text("Read again")),
+        )
+        .child(
+            button()
+                .accessibility_label("Draw again")
+                .on_press(move |_: &()| times.update(|times| *times += 1))
+                .child(text("Draw again")),
         )
         .into_element()
 }

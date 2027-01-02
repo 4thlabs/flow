@@ -2,17 +2,24 @@
 
 use std::sync::Arc;
 
-use flow_api::Status;
+use flow_api::{FileChange, Status};
+use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
 use nsh_testing::{DragOptions, Headless, MemoryStorage};
 
 use crate::panels::Panel;
-use crate::scene::{Calls, SceneProps, changes, config, question, runs, says, shown};
+use crate::scene::{Calls, SceneProps, adding, changes, config, file, question, runs, says, shown};
 use crate::store::Feed;
 
 /// The windows of the two forms of the dock: the columns leave it its room, or less than its compact form takes.
 const WIDE: f32 = 1440.0;
 const COMPACT: f32 = 900.0;
+
+/// What the group of the story keeps under a map pulled high, from the top of its tabs: they are 4 points in it.
+const LAST: Points = px(156.0);
+
+/// The height of the window of a scene.
+const HIGH: f32 = 960.0;
 
 const PANELS: &str = "role:button[Panels]";
 const CHANGES: &str = "runs_changes";
@@ -105,6 +112,35 @@ fn rows(app: &Headless) -> Result<Vec<Vec<&'static str>>, String> {
         .collect())
 }
 
+/// Whether every tab of the dock is in the window, from its top to its bottom, and there is one.
+fn in_window(app: &Headless) -> Result<bool, String> {
+    let mut tabs = Vec::new();
+
+    for panel in Panel::SHOWN {
+        if app.screen().matches(&tab(panel.name()))? {
+            tabs.push(bounds(app, &tab(panel.name()))?);
+        }
+    }
+
+    let is_in = |tab: &Bounds<Points>| tab.top() >= px(0.0) && tab.bottom() <= px(HIGH);
+
+    Ok(!tabs.is_empty() && tabs.iter().all(is_in))
+}
+
+/// Pulls the line under the map by `down`.
+fn pull_line(app: &mut Headless, down: f32) -> Result<(), String> {
+    let line = "role:splitter[Resize the panels]";
+
+    app.drag(line, point(px(0.0), px(down)), DragOptions::default())
+}
+
+/// How high the group of the map is, its tab included.
+fn map_height(app: &Headless) -> Result<f32, String> {
+    let top = bounds(app, &tab("Map"))?.top();
+
+    Ok((bounds(app, &tab("Story"))?.top() - top).0.round())
+}
+
 /// Pulls the tab `name` to `to`, a point of the window.
 fn pull(app: &mut Headless, name: &str, to: Point<Points>) -> Result<(), String> {
     let from = bounds(app, &tab(name))?.center();
@@ -149,7 +185,7 @@ fn the_user_moves_a_panel_closes_it_opens_it_again_and_finds_it_the_next_time() 
     assert!(app.screen().selected(&tab("Details"))?);
     assert_eq!(rows(&opened(WIDE, &storage)?)?, moved);
 
-    // By the cross of its tab.
+    // By the cross of its group.
     app.press("role:button[Close Details]")?;
 
     let closed: [&[&str]; 2] = [&["Map"], &["Story", "Changes", "Findings"]];
@@ -270,6 +306,9 @@ fn a_layout_that_cannot_be_read_gives_the_first_one() -> Result<(), String> {
         area(&tabs(&[])),
         area(&split("1e39,300.0")),
         area(&split("NaN,300.0")),
+        area(&split("-150.0,300.0")),
+        area(&split("10001.0,300.0")),
+        area(&split("3e38,3e38")),
         format!(
             r#"{{"center":{},"left_dock":{{"panel":{},"placement":"left","size":300.0,"open":true}}}}"#,
             tabs(&["story"]),
@@ -343,8 +382,8 @@ fn no_layout_kept_stops_the_ui() -> Result<(), String> {
                 },
             )?;
 
-            // A panel shows, whatever was read, and all of them open.
-            assert!(!rows(&app)?.is_empty(), "{width}: {center}");
+            // A panel shows, whatever was read, in the window, and all of them open.
+            assert!(in_window(&app)?, "{width}: {center}");
 
             for panel in Panel::SHOWN {
                 if !app.screen().matches(&tab(panel.name()))? {
@@ -717,5 +756,235 @@ fn the_dock_keeps_a_height_in_a_low_window() -> Result<(), String> {
         point(px(0.0), px(120.0)),
     )?;
     assert_eq!(bounds(&app, "id:dock")?.top(), top - px(120.0));
+    Ok(())
+}
+
+/// A press twice at one place of a tab, as a finger does, is never on a cross: none is in a tab, no tab moves as
+/// another one shows, and the one cross of the row is out of them, with all that a finger reaches of it.
+#[test]
+fn a_tab_pressed_twice_closes_nothing() -> Result<(), String> {
+    for (idiom, width) in [
+        (Idiom::Phone, 390.0),
+        (Idiom::Phone, COMPACT),
+        (Idiom::Phone, WIDE),
+        (Idiom::Desktop, WIDE),
+    ] {
+        let mut config = config(width, props());
+
+        config.environment.idiom = idiom;
+
+        let mut app = Headless::start(config).map_err(|why| why.to_string())?;
+
+        app.wait_for("label:flow-3, Asks you a question")?;
+        app.press("label:flow-3, Asks you a question")?;
+        app.wait_for("id:dock")?;
+
+        let laid_out = |app: &Headless| -> Result<Vec<Bounds<Points>>, String> {
+            let tabs = Panel::SHOWN.iter();
+
+            tabs.map(|panel| bounds(app, &tab(panel.name()))).collect()
+        };
+        let before = laid_out(&app)?;
+
+        for (panel, at) in Panel::SHOWN.iter().zip(&before) {
+            for part in [0.3, 0.5, 0.7] {
+                let on = point(at.size.width * part, at.size.height / 2.0);
+
+                for _ in 0..2 {
+                    app.press_at(&tab(panel.name()), on)?;
+                    assert!(app.screen().selected(&tab(panel.name()))?);
+                }
+
+                let now = laid_out(&app)?;
+                let sizes = |tabs: &[Bounds<Points>]| -> Vec<_> {
+                    tabs.iter().map(|tab| tab.size).collect()
+                };
+
+                assert_eq!(sizes(&now), sizes(&before), "{idiom:?} {width}: {panel:?}");
+
+                let row = bounds(&app, "role:tablist >> nth=0")?;
+
+                for nth in 0..app.screen().count("role:button[Close]")? {
+                    let cross = bounds(&app, &format!("role:button[Close] >> nth={nth}"))?;
+                    let reach = (44.0 - cross.size.width.0) / 2.0;
+
+                    assert!(cross.right() <= row.right() && reach < 8.0, "{cross:?}");
+                }
+            }
+        }
+
+        // The name of a tab is its own, and its group has one cross.
+        for panel in Panel::SHOWN {
+            let name = app.screen().match_texts(&tab(panel.name()))?;
+
+            assert_eq!(name, [panel.name()], "{idiom:?} {width}");
+        }
+    }
+
+    Ok(())
+}
+
+/// The cross of a group closes the panel in front, then the next one: the keys stay on it, until the group has none.
+#[test]
+fn a_panel_closed_with_the_keyboard_leaves_the_keys_on_the_next_cross() -> Result<(), String> {
+    // The cross of the story, from the last stop of the keys: the lines come after it, one more where the groups show.
+    for (width, back) in [(WIDE, 4), (COMPACT, 3)] {
+        let mut app = opened(width, &empty())?;
+
+        app.press(&tab("Story"))?;
+
+        for _ in 0..back {
+            app.press_key("shift+tab")?;
+        }
+
+        app.press_key("enter")?;
+        assert!(!app.screen().matches(&tab("Story"))?, "{width}");
+
+        // Each of the others comes in front in its turn, and its cross has the keys.
+        let left = app.screen().count("role:tab[Changes]")?
+            + app.screen().count("role:tab[Findings]")?
+            + app.screen().count("role:tab[Details]")?;
+
+        assert_eq!(left, 3, "{width}");
+
+        for _ in 0..3 {
+            app.press_key("enter")?;
+        }
+
+        assert_eq!(rows(&app)?, [["Map"]], "{width}");
+        assert!(!app.screen().matches("role:menu")?);
+
+        // The group is gone, or its last panel stays: the button that opens them again has the keys.
+        app.press_key("enter")?;
+        app.wait_for("role:menu")?;
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_map_pulled_high_gives_way_to_a_lower_window() -> Result<(), String> {
+    let storage = empty();
+    let mut app = opened(WIDE, &storage)?;
+
+    // Folded, the question leaves its room to the dock.
+    app.press("role:button[Where does the token stay?]")?;
+    app.wait_for_gone("id:words-0", nsh_testing::WAIT)?;
+
+    let high = bounds(&app, "id:dock")?.size.height.0;
+
+    pull_line(&mut app, 250.0)?;
+    assert_eq!(map_height(&app)?, 455.0);
+
+    let kept = storage.entries();
+
+    for height in [800.0, 700.0, 620.0] {
+        app.set_viewport(size(px(WIDE), px(height)))?;
+
+        let dock = bounds(&app, "id:dock")?;
+        let story = bounds(&app, &tab("Story"))?;
+
+        assert!(dock.bottom() <= px(height), "{height}: {dock:?}");
+        assert!(
+            story.top() <= dock.bottom() - LAST,
+            "{height}: {story:?} in {dock:?}"
+        );
+
+        // The line is still on the edge that it moves.
+        let line = bounds(&app, "role:splitter[Resize the panels]")?;
+
+        assert!((line.center().y - story.top()).0.abs() < 12.0, "{height}");
+    }
+
+    assert_eq!(storage.entries(), kept, "a window writes nothing");
+
+    // The next UI opens in the low window: what is kept does not push the other panels out of it.
+    let mut next = config(WIDE, props());
+
+    next.viewport = size(px(WIDE), px(620.0));
+    next.storage = Some(storage.clone());
+
+    let mut next = Headless::start(next).map_err(|why| why.to_string())?;
+
+    next.wait_for("id:dock")?;
+    next.press("role:button[Where does the token stay?]")?;
+    next.wait_for_gone("id:words-0", nsh_testing::WAIT)?;
+    assert!(bounds(&next, "id:dock")?.bottom() <= px(620.0));
+    assert!(bounds(&next, &tab("Story"))?.top() <= px(620.0) - LAST);
+
+    // Another panel in front, in the low window: the height chosen stays the one kept.
+    app.press(&tab("Details"))?;
+    app.set_viewport(size(px(WIDE), px(HIGH)))?;
+    assert_eq!(bounds(&app, "id:dock")?.size.height.0, high);
+    app.press(&tab("Story"))?;
+    assert_eq!(map_height(&app)?, 455.0);
+    Ok(())
+}
+
+/// A question takes its place above the dock: the map gives way to it, and has its height again as it folds.
+#[test]
+fn a_map_pulled_high_gives_way_to_a_question() -> Result<(), String> {
+    let title = "role:button[Where does the token stay?]";
+    let storage = empty();
+    let mut app = opened(WIDE, &storage)?;
+
+    app.set_viewport(size(px(WIDE), px(800.0)))?;
+    app.press(title)?;
+    app.wait_for_gone("id:words-0", nsh_testing::WAIT)?;
+    pull_line(&mut app, 400.0)?;
+
+    let chosen = map_height(&app)?;
+
+    app.press(title)?;
+    app.wait_for("id:words-0")?;
+
+    let dock = bounds(&app, "id:dock")?;
+
+    assert!(map_height(&app)? < chosen);
+    assert!(bounds(&app, &tab("Story"))?.top() <= dock.bottom() - LAST);
+    app.press(title)?;
+    app.wait_for_gone("id:words-0", nsh_testing::WAIT)?;
+    assert_eq!(map_height(&app)?, chosen);
+    Ok(())
+}
+
+/// A patch grows past the lines that open folded while the user reads it, and a text of a point past its characters:
+/// the dock draws both again, in its other form, and they are still open.
+#[test]
+fn what_grew_long_under_the_user_stays_open_in_the_other_form() -> Result<(), String> {
+    let branch = |added: u32| {
+        let mut changes = changes();
+
+        changes.files = vec![file(
+            "added.rs",
+            FileChange::Added,
+            added,
+            0,
+            Some(adding("added.rs", added)),
+        )];
+        changes
+    };
+    let mut app = scene(
+        WIDE,
+        &empty(),
+        SceneProps {
+            then: vec![runs(); 9],
+            branch: vec![branch(390), branch(430)],
+            ..props()
+        },
+    )?;
+
+    app.press(&tab("Changes"))?;
+    app.wait_for("text:+390")?;
+    app.press("label:Change the runs")?;
+    app.wait_for("text:+430")?;
+
+    for width in [COMPACT, WIDE] {
+        app.set_viewport(size(px(width), px(HIGH)))?;
+        app.press(&tab("Changes"))?;
+        assert!(app.shows("line 2"), "{width}");
+        assert!(!app.shows("+430: press to show it."), "{width}");
+    }
+
     Ok(())
 }

@@ -1,9 +1,13 @@
 //! The panels of the open run: what each one is called, how they are laid out at first, and where one that the user
 //! closed comes back.
 
+mod room;
+
 use nsh_base::dock::{DockAreaLayout, DockLayout, DockNode, DockRegion, DockTarget, PanelId};
 use nsh_core::overlay::Placement;
 use nsh_core::prelude::*;
+
+pub(crate) use room::{fitted, given};
 
 /// How high the map is at first, and as it comes back, its tab included.
 const MAP: f32 = 204.0;
@@ -123,6 +127,13 @@ pub(crate) fn is_open(layout: &DockAreaLayout, panel: Panel) -> bool {
 /// Whether the user can close `panel`, open in `layout`: the last one open stays.
 pub(crate) fn closes(layout: &DockAreaLayout, panel: Panel) -> bool {
     is_open(layout, panel) && open(layout).count() > 1
+}
+
+/// Whether `layout` still has the `group`, by the id that nsh gave it.
+pub(crate) fn has_group(layout: &DockAreaLayout, group: u64) -> bool {
+    groups(&layout.center)
+        .iter()
+        .any(|(id, _)| *id == Some(group))
 }
 
 /// Where `panel` comes back in `layout`, which lacks it: the map on top of the others, in a group of its own, and

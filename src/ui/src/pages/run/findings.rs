@@ -55,7 +55,7 @@ pub(super) fn findings(run: Run, is_seen: Memo<bool>) -> impl Fn() -> AnyElement
 }
 
 /// Each kind of `told`, under its name and what it is, with its points, or `None yet.`. It is made once, and follows
-/// `told`: a text that the user opened, which `opened` holds, stays open.
+/// `told`: a text that the user saw open, which `opened` holds, stays open.
 pub(crate) fn drawn(told: Memo<Vec<Told>>, opened: Opened) -> impl IntoElement {
     view()
         .test_id("findings")
@@ -183,27 +183,23 @@ fn title(point: &Shown) -> Option<Text> {
         })
 }
 
-/// Another text of a point, after the name of its key, in `quiet`: folded when it is long as it is first shown.
+/// Another text of a point, after the name of its key, in `quiet`: folded when it is long, unless `opened` holds it, by
+/// its key and the place `at` of its point.
 fn other(said: ReadSignal<(String, String)>, at: &str, opened: Opened) -> AnyElement {
     let (key, is_long) =
         said.with_untracked(|(key, text)| (key.clone(), text.chars().count() > LONG));
     let words = move || said.with(|(_, text)| text.clone());
+    let by = format!("{at} {key}");
 
-    match is_long {
-        true => {
-            let by = format!("{at} {key}");
+    if is_long {
+        let words = look::aside(words);
 
-            folded(
-                opened,
-                by,
-                move || key.clone(),
-                look::aside(words),
-                Fold::Line,
-            )
-            .into_element()
-        }
-        false => look::aside(move || format!("{key}: {}", words())).into_element(),
+        return folded(opened, by, move || key.clone(), words, Fold::Line).into_element();
     }
+
+    // One that grows long while it shows does not fold under the user, nor as the panel is made again.
+    opened.open(&by);
+    look::aside(move || format!("{key}: {}", words())).into_element()
 }
 
 #[cfg(test)]

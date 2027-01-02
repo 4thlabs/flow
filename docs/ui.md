@@ -98,7 +98,7 @@ each module of `look/` says from which files. They are under the Apache License 
 | the runs at once | `button` | two `button`, dressed by `look::step`, around flow's count, in the one field of `look::stepper`: `number_input` is a field that takes keys |
 | a refusal of flow | `toast_stack` | `toast_stack` and `toast`, in `components/refusals.rs` |
 | a station of the map, the state it shows | `button`, `popover` | `button` and `popover`, in `components/map.rs` |
-| the panels of the open run | `dock_area` | `dock_area`, dressed by `look::dock`, `look::tab` and `look::dragged`, in `pages/run/dock.rs` |
+| the panels of the open run | `dock_area` | `dock_area`, dressed by `look::dock`, `look::tab`, `look::close` and `look::dragged`, in `pages/run/dock.rs` |
 | the button `Panels` | `menu` | `menu`, dressed by `look::opens`, `look::item` and `look::apart` |
 | the options of a question, the workflow of a new run | `radio_group` | `radio_group` and `radio`, dressed by `look::option` |
 | the repository of a new run | `select` | `select`, dressed by `look::choice`, its trigger framed as `look::field` |
@@ -211,12 +211,13 @@ its panels scroll. The user pulls the line between two of them:
   user, else in `quiet`. A screen reader hears its name and what it does. A press opens the run: its row takes the
   ground `selected`, rounded, where the others take a veil under the pointer.
 - **The open run**: its heading, in `pages/run.rs`. First a small line in `quiet`, its repository and its subject, then
-  its workflow, such as `4thlabs/flow #12, workflow review`. Then what the run is called, its title, else its subject,
-  as the title of a page. Then what it does and for how long, as its row counts it, such as `Asks you a question, for 6
-  min`, in the tone of its status, as its mark: `attention` while it waits, `working` while it works, and `quiet`
-  otherwise. At its right are the button `Panels`, and what ends the run. On a compact window, these are above it, on
-  the line of the button `Runs`. With no run open, it says `Open a run to see it here.` A run that leaves the list
-  closes, and its story goes with it.
+  its workflow, such as `4thlabs/flow #12, workflow review`, with the button `Panels` and what ends the run at its
+  right: it goes to a second line beside them, and they stay where they are. On a compact window, the button `Runs` is
+  beside them, and the small line is below. Then, as wide as the column, what the run is called, its title, else its
+  subject, as the title of a page, and what it does and for how long, as its row counts it, such as `Asks you a
+  question, for 6 min`, in the tone of its status, as its mark: `attention` while it waits, `working` while it works,
+  and `quiet` otherwise. With no run open, it says `Open a run to see it here.` A run that leaves the list closes, and
+  its story goes with it.
 - **The map of the open run**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
   `pages/run/map.rs`. The map is made again only when the workflow of the open run changes or another run opens. It
   never widens its panel: wider than it, on a compact window or for a long workflow, it scrolls sideways within it. The
@@ -276,8 +277,8 @@ its panels scroll. The user pulls the line between two of them:
 ## The open run
 
 Below its heading, the parts of the open run come in this order, each in a file of its own in `pages/run/`: its
-questions or why it is paused, then its panels, which have [a section of their own](#the-panels-of-a-run). At the right
-of the heading are the button `Panels`, and what ends the run.
+questions or why it is paused, then its panels, which have [a section of their own](#the-panels-of-a-run). On the first
+line of the heading are the button `Panels`, and what ends the run.
 
 What waits for the user, the questions or the pause, folds into one line, `waiting.rs`, which still says it in
 `attention`: what the question asks, or how many there are, and why the run is paused. It shows whole at first, and is
@@ -348,17 +349,25 @@ The panels are in nsh's `dock_area`, each behind a tab, in groups that the user 
 - **The user lays them out.** They pull a tab to another place of its row, to another group, or to an edge of a group,
   which it splits; a place in `working` says where it would go. They pull the line between two groups, which looks as
   the one of two columns. On a touch screen, a long press takes a tab.
-- **They close a panel and open it again.** The tab of the panel that shows has a cross, `Close Story`, and with a
-  pointer so has the one under it. The button `Panels` opens a menu: each panel, with a mark while it is open, which a
-  press closes or opens. The map comes back on top, in a group of its own, and another panel in the group that has one
-  of the four others, else in the first group; it shows at once. The last panel open stays: its tab has no cross, and
-  its row in the menu takes no press. `Reset the layout` gives back the first layout, and the first widths of the
-  columns.
+- **They close a panel and open it again.** A group has one cross, `Close Story`, at the end of its row of tabs, which
+  closes the panel that shows. It stays there as the tabs scroll, and no tab holds it: a tab is its name alone, and none
+  moves as another one shows. The button `Panels` opens a menu: each panel, with a mark while it is open, which a press
+  closes or opens. The map comes back on top, in a group of its own, and another panel in the group that has one of the
+  four others, else in the first group; it shows at once. The last panel open stays: its group has no cross, and its row
+  in the menu takes no press. `Reset the layout` gives back the first layout, and the first widths of the columns.
+- **With the keyboard**, Tab goes from a tab to the next one, then to the cross: the arrow keys do nothing in the tabs
+  of nsh's dock. Once a key has closed a panel, the keys go on from the cross of the same group, or from the button
+  `Panels` when the group has none left.
+- **The heights that show** are those that the user gave, as long as the dock has the room, and `panels/room.rs` cuts
+  them where it has not, as in a lower window or under a question: a group with a height leaves 160 points to the last
+  one of its column, or half of the dock where it has less than 320. The same goes for groups side by side. The sizes
+  that the user chose stay the ones kept, and come back with the room.
 - **The layout is the one of every run.** Another run keeps the dock and the tabs that show, and each panel begins at
   its top.
 - **The layout is kept**, in nsh's storage, under `panels`, as the JSON that nsh makes of it, written as the user lets a
   tab or a line go. `layout.rs` reads it again. What is no such JSON, names a panel that flow does not know, has no
-  panel that shows, or has a size that is no number, is as if there were none: the UI begins with the first layout.
+  panel that shows, or has a size that is no number, is negative or is over 10,000 points, is as if there were none: the
+  UI begins with the first layout. nsh writes 0 for a group that takes what the others leave.
 - **In less than 600 points**, the dock takes its compact form, by itself: every panel in one row of tabs, which
   scrolls, and one panel shows. The layout is not lost: its groups come back with the room. nsh shows the first panel
   then, the map, until the user presses another tab.
@@ -370,8 +379,9 @@ The dock has 240 points of height at least: in a window too low for it, the colu
 
 nsh draws a panel again as it goes to another group, and as the dock takes its other form: its regions, such as a
 `dynamic` or an `each`, are made anew, and its views scroll from their top. So what must stay is in none of them:
-`dock::Shown` holds, for each panel and each run, what it reads of flow, what the user opened, `components::Opened`, and
-where it is scrolled, where it goes back.
+`dock::Shown` holds, for each panel and each run, what it reads of flow, what the user saw open, `components::Opened`,
+and where it is scrolled, where it goes back. A patch or a text that showed whole is among what they saw open: one that
+grew long since does not fold as it is drawn again.
 
 The stream feeds the story, as it reads the run open: [The story](#the-story) says how. `Changes` and `Findings` read
 flow on their own, beside what the stream feeds, by `pages/run/read.rs`, while someone can see them: as the panel shows,
@@ -655,7 +665,7 @@ src/ui/
   src/layout.rs       how the user laid out the window, in nsh's storage: the widths of the columns, and the panels of
                       the open run
   src/panels.rs       the panels of the open run, with no view: their names, their first layout, and where a closed one
-                      comes back
+                      comes back; in `panels/`, `room.rs`, the sizes that the room of the dock leaves them
   src/columns.rs      the columns, with no view: which ones show in the room of the window, and the widths they take
   src/shell.rs        the shell, with no logic of a page: nsh's resizable panels, one for each column
   src/pages/          the panes, one file each: `side.rs`, the side bar, with its places in `side/`; `list.rs`, the runs

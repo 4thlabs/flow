@@ -23,6 +23,15 @@ impl Opened {
         self.0.with(|open| open.contains(key))
     }
 
+    /// Keeps the region at `key` open: it shows, whether it folds or not.
+    pub(crate) fn open(self, key: &str) {
+        if !self.0.with_untracked(|open| open.contains(key)) {
+            self.0.update(|open| {
+                open.insert(key.to_owned());
+            });
+        }
+    }
+
     /// Opens the region at `key`, or folds it.
     pub(crate) fn toggle(self, key: &str) {
         self.0.update(|open| {

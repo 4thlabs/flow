@@ -15,6 +15,9 @@ const WIDTHS: &str = "widths";
 /// The key of the panels of the open run in the storage.
 const PANELS: &str = "panels";
 
+/// Larger than any window, in points.
+const MOST: f32 = 10_000.0;
+
 /// The layout of the window, which the views read.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Layout {
@@ -64,10 +67,10 @@ impl Layout {
 fn read_panels(kept: &str) -> Option<DockAreaLayout> {
     let state: DockAreaState = serde_json::from_str(kept).ok()?;
     let right = state.right_dock.as_ref();
-    let is_finite = has_finite_sizes(&state.center)
-        && right.is_none_or(|dock| dock.size().is_finite() && has_finite_sizes(dock.panel()));
+    let is_laid_out = has_sizes(&state.center)
+        && right.is_none_or(|dock| is_size(dock.size()) && has_sizes(dock.panel()));
 
-    if !is_finite || state.left_dock.is_some() || state.bottom_dock.is_some() {
+    if !is_laid_out || state.left_dock.is_some() || state.bottom_dock.is_some() {
         return None;
     }
 
@@ -87,12 +90,17 @@ fn read_panels(kept: &str) -> Option<DockAreaLayout> {
     Some(layout)
 }
 
-/// Whether every size under `state` is a number of points.
-fn has_finite_sizes(state: &PanelState) -> bool {
+/// Whether every size under `state` is one that a group can have.
+fn has_sizes(state: &PanelState) -> bool {
     let sizes = state.info.sizes().into_iter().flatten();
 
-    sizes.copied().all(|size: Points| size.is_finite())
-        && state.children.iter().all(has_finite_sizes)
+    sizes.copied().all(is_size) && state.children.iter().all(has_sizes)
+}
+
+/// Whether a part of a window can have this `size`. nsh writes 0 for a group that has none of its own, and takes what
+/// the others leave.
+fn is_size(size: Points) -> bool {
+    (0.0..=MOST).contains(&size.0)
 }
 
 /// The widths that the user gives the side bar and the runs, in points.

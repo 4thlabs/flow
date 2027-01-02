@@ -192,15 +192,19 @@ fn the_heading_of_the_open_run_says_where_it_is_what_it_is_called_and_what_it_do
     Ok(())
 }
 
-/// The heading gets narrower than what it takes beside `Stop`, on a phone and on a window of three narrow columns.
+/// What acts on the run is at the right of the first line, whatever this line says, and the title has the whole width
+/// below it: on a phone, on a window of two narrow columns and on a wide one.
 #[test]
-fn the_heading_of_the_open_run_stays_in_its_column() -> Result<(), String> {
-    for width in [390.0, 700.0] {
+fn the_heading_of_the_open_run_has_the_width_of_its_column() -> Result<(), String> {
+    let title =
+        "A title long enough to take the whole width of its column, and more than a line of it";
+    let repo = "an-organisation/a-repository-with-quite-a-long-name-of-its-own";
+
+    for width in [320.0, 390.0, 600.0, 700.0, WIDE] {
         let detail = detail_of(Status::Working, Vec::new());
-        let title =
-            "A title long enough to take the whole width of its column, and more than a line";
         let run = Run {
             title: Some(title.to_owned()),
+            repo: repo.to_owned(),
             ..detail.run.clone()
         };
         let mut app = start(
@@ -219,18 +223,40 @@ fn the_heading_of_the_open_run_stays_in_its_column() -> Result<(), String> {
 
         app.wait_for("role:button[Stop]")?;
 
-        let column = app.screen().layout("id:open")?.ok_or("no column")?.bounds;
+        let at = |part: &str| -> Result<Bounds<Points>, String> {
+            Ok(app.screen().layout(part)?.ok_or(part)?.bounds)
+        };
+        let column = at("id:open")?;
+        let (start, end) = (
+            column.left() + px(look::MARGIN),
+            column.right() - px(look::MARGIN),
+        );
+        let (place, stop) = (
+            at(&format!("text:{repo} #3, workflow review"))?,
+            at("role:button[Stop]")?,
+        );
+        let (named, panels) = (
+            at(&format!("id:open >> text:{title}"))?,
+            at("role:button[Panels]")?,
+        );
 
-        for part in ["text:4thlabs/flow #3, workflow review", "role:button[Stop]"] {
-            let at = app.screen().layout(part)?.ok_or(part)?.bounds;
-            let (left, right) = (at.origin.x.0, at.origin.x.0 + at.size.width.0);
-            let end = column.origin.x.0 + column.size.width.0 - look::MARGIN;
+        assert_eq!(stop.right(), end, "{width}");
+        assert_eq!(panels.top(), stop.top(), "{width}");
+        assert!(place.left() == start && place.right() <= end, "{width}");
+        assert_eq!(
+            (named.left(), named.size.width),
+            (start, end - start),
+            "{width}"
+        );
+        assert!(named.top() >= place.bottom().max(stop.bottom()), "{width}");
 
-            assert!(left >= column.origin.x.0, "{part} in {width}: {at:?}");
-            assert!(
-                right <= end + 0.5,
-                "{part} in {width}: {at:?}, of {column:?}"
-            );
+        // Alone, the place is below the way back: else it is beside the buttons, and never pushes them down.
+        if width < 600.0 {
+            assert!(place.top() >= stop.bottom(), "{width}: {place:?}");
+        } else {
+            assert!(place.right() <= panels.left(), "{width}: {place:?}");
+            assert!(place.top() >= stop.top(), "{width}");
+            assert!(stop.top() <= column.top() + px(look::TOP), "{width}");
         }
     }
 

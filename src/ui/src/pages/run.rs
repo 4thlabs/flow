@@ -50,8 +50,8 @@ pub(crate) struct Place {
 }
 
 /// The open run, or what to do while none is open, where `place` says, with what the user does with its questions,
-/// `asking`, and with its pause, `stuck`. Alone in a window, it has the way `back` at its top, and what acts on the run
-/// beside it, where the height matters: else, this is at the right of the heading.
+/// `asking`, and with its pause, `stuck`. What acts on the run is on its first line, beside where the run is, or beside
+/// the way `back` once it is alone in the window: its title has the whole width below.
 pub(crate) fn run(
     place: Place,
     back: ButtonElement,
@@ -63,47 +63,43 @@ pub(crate) fn run(
         is_compact,
         layout,
     } = place;
-    let area = component_ref::<DockArea>();
+    let (area, panels) = (component_ref::<DockArea>(), element_ref());
     let is_open = computed(|| store::open_run().is_some());
     let acts = view()
-        .row_start(1)
-        .col_start(2)
         .flex_row()
         .items_center()
+        .flex_shrink(0.0)
         .gap(px(8.0))
         .child(when(
             move || is_open.get(),
-            move || dock::menu(area, layout),
+            move || dock::menu(area, panels, layout),
         ))
         .child(end::end());
-    // The heading stays the same view in both places: nothing of it goes as the window changes.
-    let top = view()
-        .grid()
-        .grid_template_columns("minmax(0, 1fr) auto")
+    // Both forms are always there, one of them hidden: the way back is made once.
+    let only = move |compact: bool, shown: AnyElement| {
+        view()
+            .style_when(move || is_compact.get() != compact, |style| style.hidden())
+            .child(shown)
+    };
+    let line = view()
+        .flex_row()
         .items_start()
-        .gap_x(px(24.0))
-        .gap_y(px(10.0))
+        .gap(px(24.0))
+        .child(look::beside(
+            view()
+                .child(only(true, back.into_element()))
+                .child(only(false, dynamic(place_of).into_element())),
+        ))
+        .child(acts);
+    let top = view()
         .px(px(look::MARGIN))
         .pb(px(BELOW))
-        .child(
-            view()
-                .row_start(1)
-                .col_start(1)
-                .style_when(move || !is_compact.get(), |style| style.hidden())
-                .child(back),
-        )
-        .child(
-            view()
-                .row_start(move || if is_compact.get() { 2i16 } else { 1 })
-                .col_start(1)
-                .col_end(move || if is_compact.get() { 3i16 } else { 2 })
-                .min_w(px(0.0))
-                .child(dynamic(move || match store::open_run() {
-                    Some(run) => heading(&run).into_element(),
-                    None => look::aside("Open a run to see it here.").into_element(),
-                })),
-        )
-        .child(acts);
+        .child(line)
+        .child(only(
+            true,
+            view().mt(px(10.0)).child(dynamic(place_of)).into_element(),
+        ))
+        .child(dynamic(|| store::open_run().map(|run| heading(&run))));
 
     view()
         .flex_grow(1.0)
@@ -112,14 +108,20 @@ pub(crate) fn run(
         .child(paused::paused(stuck))
         .child(when(
             move || is_open.get(),
-            move || dock::dock(area, layout, is_seen),
+            move || dock::dock(area, panels, layout, is_seen),
         ))
 }
 
-/// The heading of the run: in `quiet`, its repository and its subject, then its workflow; what it is called, big; then
-/// what it does and for how long, in its tone.
-fn heading(run: &Run) -> impl IntoElement {
-    let place = format!("{} {}, workflow {}", run.repo, run.subject, run.workflow);
+/// Where the open run is, in `quiet`: its repository and its subject, then its workflow. Else what to do.
+fn place_of() -> Text {
+    look::aside(match store::open_run() {
+        Some(run) => format!("{} {}, workflow {}", run.repo, run.subject, run.workflow),
+        None => "Open a run to see it here.".to_owned(),
+    })
+}
+
+/// The heading of the run: what it is called, big, then what it does and for how long, in its tone.
+fn heading(run: &Run) -> impl IntoElement + use<> {
     let ink = colour(tone(&run.status));
     let now = {
         let run = run.clone();
@@ -131,7 +133,6 @@ fn heading(run: &Run) -> impl IntoElement {
     };
 
     view()
-        .child(look::aside(place))
         .child(look::title(called(run).to_owned()).mt(px(4.0)))
         .child(look::name(now).mt(px(look::NAMED)).text_color(ink))
 }

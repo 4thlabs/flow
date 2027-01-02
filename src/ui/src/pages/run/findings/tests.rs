@@ -106,6 +106,36 @@ fn a_text_that_the_user_opened_stays_open_when_a_report_comes() -> Result<(), St
     Ok(())
 }
 
+/// A text that the user reads grows past the characters that open folded: it stays open, drawn anew too.
+#[test]
+fn a_text_that_grows_while_it_shows_does_not_fold() -> Result<(), String> {
+    let issue = |aside: &str| {
+        let keys = [
+            ("id", "I1"),
+            ("level", "big"),
+            ("text", "Lost."),
+            ("aside", aside),
+        ];
+        let keys = keys.map(|(key, said)| (key, Said::Text(said.to_owned())));
+
+        vec![entry(1, Outcome::Done, vec![Point::new("issue", keys)])]
+    };
+    let long = "A long aside. ".repeat(30);
+    let mut app = reads(1440.0, vec![issue("Short."), issue(&long)]);
+
+    app.wait_for("text:aside: Short.")?;
+    app.press("label:Read again")?;
+    app.wait_until("the long one", Duration::from_secs(5), |screen| {
+        let texts = screen.texts();
+
+        texts.iter().any(|text| text.starts_with("aside: A long"))
+    })?;
+    app.press("label:Draw again")?;
+    aside_shows(&mut app)?;
+    assert!(app.shows("aside: press to fold it."));
+    Ok(())
+}
+
 /// Each text of a point wraps within the panel, a word with no space too, on a wide window and on a phone.
 #[test]
 fn a_long_text_wraps_within_the_tab() -> Result<(), String> {

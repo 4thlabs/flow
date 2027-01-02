@@ -60,7 +60,7 @@ pub(crate) struct Pressed {
     /// The path of the file open. It stays open as long as the branch changes it, whether the user pressed it or not: a
     /// new file that comes first does not take its place. The first one opens otherwise.
     open: Signal<Option<String>>,
-    /// The long patches that they opened, by the path of their file.
+    /// The patches that they saw open, by the path of their file: one that grew long since stays open.
     patches: Opened,
 }
 
@@ -159,7 +159,8 @@ fn list(changes: Memo<Changes>, open: Signal<Option<String>>) -> View {
         .flex_grow(1.0)
         .flex_shrink(1.0)
         .min_w(px(0.0))
-        .px(px(look::SIDE))
+        // The names start on the vertical of the heading.
+        .px(px(look::MARGIN - look::ROW))
         .py(px(14.0))
         .gap(px(2.0))
         .child(each(
@@ -333,11 +334,13 @@ fn filled(
                 is_several,
             );
 
-            // A patch that grows past it while it shows does not fold under the user.
-            match lines > LONG {
-                true => folded(patches, path, counted, shown, Fold::Pane).into_element(),
-                false => shown.into_element(),
+            if lines > LONG {
+                return folded(patches, path, counted, shown, Fold::Pane).into_element();
             }
+
+            // One that grows past it while it shows does not fold under the user, nor as the pane is made again.
+            patches.open(&path);
+            shown.into_element()
         }
     }
 }
