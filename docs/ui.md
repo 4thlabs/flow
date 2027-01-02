@@ -489,7 +489,7 @@ The panel `Changes` shows what the branch of the run changes against main, as `G
 
 The route bounds its answer, as it travels whole and the UI parses all of it: 500 entries at most in each list, a
 binary file named only, a file over 64 KiB of patch or 2,000 lines folded with its counts, and 1 MiB of patches in all.
-[The tools](workflow-format.md#the-tools) says why.
+[The tools](server.md#the-tools-and-the-routes) says why.
 
 The stream does not say when an agent commits, which it does during its turn, with no report: so while the run is at
 work, the panel reads the changes again every 10 seconds too, as long as someone can see it, unless a read is still

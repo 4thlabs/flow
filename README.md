@@ -199,7 +199,7 @@ follows the changes of the runs at `/api/events`, and reads what the branch of a
 `/api/runs/{run}/changes`. They answer your machine only, and a page of their own origin: a page of any site, open in
 your browser, can send to 127.0.0.1, but has no token. `origins = ["http://127.0.0.1:8790"]` in the
 settings names the pages of other origins that may call them too, such as the page of a server of development. The tools of the agents and their hooks
-take no token, and are no routes. [The tools](docs/workflow-format.md#the-tools) says each route.
+take no token, and are no routes. [The tools](docs/server.md#the-tools-and-the-routes) says each route.
 
 They also give a UI terminals, each with your shell, the one of `SHELL`, in the worktree of a run or in a folder that
 you name. The UI can close, reload or lose its connection, and finds a terminal again with at least the last MiB that it
@@ -396,7 +396,7 @@ keys.detail = "text?: What shows it."
   task as `failed`, and the prompt of `write` reads why in `last.publish.summary`. Green, it tells you, once, and waits
   for you to merge: the run then goes on. If you close the pull request, the run stops. flow reads no comment and no
   review. It knows GitHub, with the token of the settings.
-  [More on it](docs/workflow-format.md#the-pull-request-with-no-agent).
+  [More on it](docs/runs.md#the-pull-request-of-a-run).
 - **A kind of point has its rules**, under `[points.<kind>.check]`: each is a CEL expression on `point` that must
   hold, and its key tells the agent what it broke, for it to mend its report.
 
@@ -441,7 +441,10 @@ FLOW_WORKFLOW=<its folder> FLOW_RUNS=300 cargo test --release -p flow-core --tes
 
 ## Read more
 
-- [The design](docs/workflow-format.md): the format, the reports, the runs, and why they are so.
+- [The format of a workflow](docs/workflow-format.md): how one is written, and why it is so.
+- [The runs](docs/runs.md): how flow takes one through a workflow, its journal, its queue and its pull request.
+- [The agents](docs/agents.md): how flow starts one, writes to it and reads its conversation.
+- [The server](docs/server.md): the settings, the tools, the routes and their token.
 - [The page](docs/web.md): how to work on it, and its rules.
 - [The terminals](docs/terminals.md): what the UI gets of them, and when they end.
 - [The UI](docs/ui.md): its look, its theme, and how to work on it.
