@@ -293,6 +293,14 @@ impl Harness for Stage {
         }
     }
 
+    fn turn(&self, _: serde_json::Value) -> Result<Turn, serde_json::Error> {
+        unreachable!("the tests give the turn itself")
+    }
+
+    fn answer(&self, _: Option<String>) -> serde_json::Value {
+        unreachable!("the tests read the words themselves")
+    }
+
     fn read(
         &self,
         worktree: &Path,

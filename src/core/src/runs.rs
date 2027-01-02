@@ -25,7 +25,7 @@ use crate::run::{
     JOURNAL, KEPT, Opening, Run, RunError, Shown, Status, Talks, absolute, blocking, clean_unread,
     in_file, lock, new_folder_but, replace, was_over,
 };
-use crate::runner::{Host, Runner};
+use crate::runner::{Harness, Host, Runner};
 use crate::source_control::SourceControl;
 use crate::tickets::{TicketEdit, Tickets};
 use crate::turns::{Turn, Turns};
@@ -1090,6 +1090,12 @@ impl<H: Host, S: SourceControl, F: Forge> Runs<H, S, F> {
         tokio::fs::try_exists(&folder)
             .await
             .map_err(in_file(&folder))
+    }
+
+    /// The program of the agents, which reads what it told at the end of a turn, for [`Runs::turn_ended`], and writes the
+    /// answer.
+    pub fn harness(&self) -> &dyn Harness {
+        &*self.runner.harness
     }
 
     /// Takes the end of a turn of `conversation` in the run `name`, and gives what to tell its agent, if anything. `None`

@@ -106,8 +106,9 @@ pub struct Launch<'a> {
     pub conversation: &'a str,
     /// The folder it works in.
     pub worktree: &'a Path,
-    /// What to run, without the first prompt.
+    /// What to run, whole but for the first prompt.
     pub command: &'a Command,
-    /// The file of its first prompt, by its absolute path. Its text is given to the program when it starts.
+    /// The file of its first prompt, by its absolute path. The host adds its text to the command, as the
+    /// last argument.
     pub prompt: &'a Path,
 }

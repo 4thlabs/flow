@@ -374,8 +374,9 @@ What the maintainer said: {{all.maintainer}}
 flow reaches an agent only through a `Runner`, in `src/core/src/runner.rs`, which joins two traits:
 
 - **`Harness` is the program of an agent**: the command that starts it, in a new conversation or in one that it keeps,
-  and the reading of its conversations. It does not know where the program runs. `Claude` is the only one, in
-  `src/core/src/runner/harness/claude.rs`: what is particular to Claude Code is there.
+  what it tells at the end of a turn with what flow answers, and the reading of its conversations. It does not know
+  where the program runs. `Claude` is the only one, in `src/core/src/runner/harness/claude.rs`: what is particular
+  to Claude Code is there.
 - **`Host` is where that program runs**: start it, send it a message, tell whether it runs, whether it is at rest and
   when it ends, and stop it. It does not know which program it is. `Orca` is the only one, in
   `src/core/src/runner/host/orca.rs`: it runs each agent in a terminal, in the worktree of its run, through the program
@@ -625,8 +626,10 @@ Each tool is a route of the contract, in `src/api/src/api.rs`. There are two pat
 | `/agent/mcp` | the agents | `task_report`, `task_journal` |
 | `/mcp` | the maintainer | `workflows_list`, `workflows_show`, `runs_join`, `runs_parallel`, `runs_set_parallel`, `runs_start`, `runs_list`, `runs_show`, `runs_journal`, `runs_say`, `runs_restart`, `runs_stop`, `runs_clean`, `runs_tickets`, `runs_add_ticket`, `runs_change_ticket`, `runs_merged` |
 
-The hooks of the agents come to `/hooks/turns/<conversation>`, as a new agent may have the name of the one before it. They are declared as routes too, in `src/api/src/hooks.rs`, and
-are no tools: the agent does not see them.
+The program of an agent tells the end of its turns at `/hooks/turns/<conversation>`, as a new agent may have the name of
+the one before it. It is declared as a route too, in `src/api/src/hooks.rs`, and is no tool: the agent does not see it.
+What comes there and what flow answers are JSON in the form of that program, which its `Harness` reads and writes. What
+is not in that form is a 400.
 
 The tools of the user are the routes of `Api`, which are served under `/api` too, for a UI:
 
