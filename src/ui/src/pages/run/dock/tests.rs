@@ -602,7 +602,7 @@ fn another_run_keeps_the_layout_and_the_tabs_and_begins_at_its_top() -> Result<(
     let laid_out = places(&app)?;
 
     app.press(OTHER)?;
-    app.wait_for("text:write, at work, for 9 d")?;
+    app.wait_for("id:open >> text:/^write, at work,/")?;
     app.press("label:flow-3, Asks you a question")?;
     app.press("label:Change the runs")?;
     app.wait_for("text:Where does the token stay?")?;
@@ -616,7 +616,7 @@ fn another_run_keeps_the_layout_and_the_tabs_and_begins_at_its_top() -> Result<(
     app.press("label:new.rs")?;
     assert!(app.screen().selected("label:new.rs")?);
     app.press(OTHER)?;
-    app.wait_for("text:write, at work, for 9 d")?;
+    app.wait_for("id:open >> text:/^write, at work,/")?;
     app.wait_for("label:added.rs")?;
     assert!(app.screen().selected(&tab("Changes"))?);
     assert!(app.screen().selected("label:added.rs")?);
@@ -778,7 +778,7 @@ fn a_question_folded_keeps_the_answer_half_written() -> Result<(), String> {
 
         if width == WIDE {
             app.press(OTHER)?;
-            app.wait_for("text:write, at work, for 9 d")?;
+            app.wait_for("id:open >> text:/^write, at work,/")?;
             app.press("label:flow-3, Asks you a question")?;
             app.press("label:Change the runs")?;
             app.wait_for("id:question")?;
@@ -807,7 +807,7 @@ fn the_dock_keeps_a_height_in_a_low_window() -> Result<(), String> {
     let top = bounds(&app, "id:dock")?.top();
 
     app.wheel(
-        "text:Asks you a question, for 9 d",
+        "id:open >> text:/^Asks you a question,/",
         point(px(0.0), px(120.0)),
     )?;
     assert_eq!(bounds(&app, "id:dock")?.top(), top - px(120.0));
