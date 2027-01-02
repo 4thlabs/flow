@@ -6,12 +6,12 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::fmt;
 use std::io::{self, Cursor};
-use std::num::NonZeroU16;
 use std::os::unix::process::ExitStatusExt;
 use std::path::PathBuf;
 use std::process::ExitStatus;
 use std::time::Duration;
 
+use flow_api::{TerminalEnd, TerminalSize};
 use pty_process::{Command, OwnedReadPty, OwnedWritePty, Pty};
 use rustix::termios::{InputModes, OptionalActions, tcgetattr, tcsetattr};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -47,41 +47,6 @@ pub struct Program {
     /// The names of the variables of flow's environment that it does not get. It gets the others, with the `TERM` and
     /// the `COLORTERM` of the terminal, and without those that describe the terminal where flow was started.
     pub without: Vec<OsString>,
-}
-
-/// The size of a terminal, in cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct Size {
-    /// How many cells a line has.
-    pub columns: NonZeroU16,
-    /// How many lines it has.
-    pub rows: NonZeroU16,
-}
-
-impl From<Size> for pty_process::Size {
-    fn from(size: Size) -> Self {
-        Self::new(size.rows.get(), size.columns.get())
-    }
-}
-
-/// How the program of a terminal ended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum End {
-    /// On its own, with this code.
-    Code(i32),
-    /// By this signal.
-    Signal(i32),
-    /// The system did not let flow wait for it, or kill it: flow no longer holds it.
-    Lost,
-}
-
-impl From<ExitStatus> for End {
-    fn from(status: ExitStatus) -> Self {
-        let code = status.code().map(Self::Code);
-
-        code.or_else(|| status.signal().map(Self::Signal))
-            .unwrap_or(Self::Lost)
-    }
 }
 
 /// Why a terminal does not do what it is asked.
@@ -139,7 +104,7 @@ impl Terminal {
     /// # Panics
     ///
     /// Outside of a tokio runtime.
-    pub fn open(program: Program, size: Size) -> Result<Self, TerminalError> {
+    pub fn open(program: Program, size: TerminalSize) -> Result<Self, TerminalError> {
         let (pty, child) = start(&program, size).map_err(|error| {
             let error = match error {
                 pty_process::Error::Io(error) => error,
@@ -155,11 +120,11 @@ impl Terminal {
 
         tokio::spawn(async move {
             let end = match hold(pty, child, asked, written, &output).await {
-                Ok(status) => status.into(),
+                Ok(status) => end(status),
                 Err(error) => {
                     tracing::warn!("the program of a terminal is lost: {error}");
 
-                    End::Lost
+                    TerminalEnd::Lost
                 }
             };
 
@@ -200,7 +165,7 @@ impl Terminal {
     }
 
     /// Changes its size, which the system tells to the program. It does nothing once the program has ended.
-    pub fn resize(&self, size: Size) {
+    pub fn resize(&self, size: TerminalSize) {
         // It fails only once the program has ended.
         let _ = self.requests.send(Request::Resize(size));
     }
@@ -225,8 +190,14 @@ impl Terminal {
     }
 
     /// How its program ended, once it has.
-    pub fn end(&self) -> Option<End> {
+    pub fn end(&self) -> Option<TerminalEnd> {
         self.kept.borrow().end
+    }
+
+    /// Begins what [`Terminal::close`] does, and does not wait for it.
+    pub(crate) fn hang_up(&self) {
+        // It fails only once the program has ended.
+        let _ = self.requests.send(Request::Close);
     }
 
     /// Ends its program as the close of any terminal does, with `SIGHUP`, kills it when it has not ended after
@@ -236,8 +207,7 @@ impl Terminal {
     /// When flow itself was started with `SIGHUP` ignored, as by `nohup`, so does its program, as the system keeps it
     /// so: it is then killed after [`GRACE`], and a command that it started may stay.
     pub async fn close(&self) {
-        // It fails only once the program has ended.
-        let _ = self.requests.send(Request::Close);
+        self.hang_up();
 
         // An error is the end of the runtime, which kills the program.
         let _ = self.kept.clone().wait_for(|kept| kept.end.is_some()).await;
@@ -281,7 +251,7 @@ impl Output {
     }
 
     /// How the program ended, once it has: always so after [`Output::next`] gave `None`, unless flow is stopping.
-    pub fn end(&self) -> Option<End> {
+    pub fn end(&self) -> Option<TerminalEnd> {
         self.kept.borrow().end
     }
 }
@@ -315,7 +285,7 @@ struct Kept {
     /// The place of the first of `bytes`.
     first: u64,
     bytes: VecDeque<u8>,
-    end: Option<End>,
+    end: Option<TerminalEnd>,
 }
 
 impl Kept {
@@ -361,7 +331,7 @@ fn debug_places(f: &mut fmt::Formatter<'_>, name: &str, first: u64, next: u64) -
 
 /// What the task of a terminal is asked, and does at once.
 enum Request {
-    Resize(Size),
+    Resize(TerminalSize),
     Close,
 }
 
@@ -372,10 +342,10 @@ struct Write {
     done: oneshot::Sender<()>,
 }
 
-fn start(program: &Program, size: Size) -> pty_process::Result<(Pty, Child)> {
+fn start(program: &Program, size: TerminalSize) -> pty_process::Result<(Pty, Child)> {
     let (pty, pts) = pty_process::open()?;
 
-    pty.resize(size.into())?;
+    pty.resize(cells(size))?;
     erase_whole_characters(&pty)?;
 
     let mut command = Command::new(&program.name)
@@ -399,6 +369,10 @@ fn start(program: &Program, size: Size) -> pty_process::Result<(Pty, Child)> {
     Ok((pty, child))
 }
 
+fn cells(size: TerminalSize) -> pty_process::Size {
+    pty_process::Size::new(size.rows.get(), size.columns.get())
+}
+
 /// Has the system erase a whole character of UTF-8, not its last byte, where it edits the line itself, as for `cat`.
 fn erase_whole_characters(pty: &Pty) -> io::Result<()> {
     let mut modes = tcgetattr(pty)?;
@@ -406,6 +380,13 @@ fn erase_whole_characters(pty: &Pty) -> io::Result<()> {
     modes.input_modes |= InputModes::IUTF8;
     tcsetattr(pty, OptionalActions::Now, &modes)?;
     Ok(())
+}
+
+fn end(status: ExitStatus) -> TerminalEnd {
+    let code = status.code().map(TerminalEnd::Code);
+
+    code.or_else(|| status.signal().map(TerminalEnd::Signal))
+        .unwrap_or(TerminalEnd::Lost)
 }
 
 /// Holds a terminal, which nothing else does, until its program has ended, on its own or as it is asked to close.
@@ -437,7 +418,7 @@ async fn hold(
             }
             request = asked.recv() => match request {
                 Some(Request::Resize(size)) => {
-                    if let Err(error) = writer.resize(size.into()) {
+                    if let Err(error) = writer.resize(cells(size)) {
                         tracing::warn!("a terminal keeps its size: {error}");
                     }
                 }
@@ -497,16 +478,18 @@ async fn write(writer: &mut OwnedWritePty, writing: &mut Option<Write>) {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroU16;
+
     use tokio::time::Instant;
 
     use super::*;
 
     const SMALL: (u16, u16) = (80, 24);
 
-    fn size((columns, rows): (u16, u16)) -> Size {
+    fn size((columns, rows): (u16, u16)) -> TerminalSize {
         let cells = |count| NonZeroU16::new(count).expect("a size is not 0");
 
-        Size {
+        TerminalSize {
             columns: cells(columns),
             rows: cells(rows),
         }
@@ -585,8 +568,8 @@ mod tests {
             rest_as_text(&mut output).await,
             format!("{}\r\n40 100\r\nan argument\r\n", folder.display())
         );
-        assert_eq!(output.end(), Some(End::Code(3)));
-        assert_eq!(terminal.end(), Some(End::Code(3)));
+        assert_eq!(output.end(), Some(TerminalEnd::Code(3)));
+        assert_eq!(terminal.end(), Some(TerminalEnd::Code(3)));
     }
 
     #[tokio::test]
@@ -594,7 +577,7 @@ mod tests {
         let (_terminal, mut output) = open("kill -TERM $$");
 
         assert_eq!(rest(&mut output).await, b"");
-        assert_eq!(output.end(), Some(End::Signal(15)));
+        assert_eq!(output.end(), Some(TerminalEnd::Signal(15)));
     }
 
     #[tokio::test]
@@ -761,7 +744,7 @@ mod tests {
         let (written, ()) = tokio::join!(terminal.write(vec![b'a'; KEPT]), others);
 
         assert!(matches!(written, Err(TerminalError::Unread)));
-        assert_eq!(terminal.end(), Some(End::Signal(1)));
+        assert_eq!(terminal.end(), Some(TerminalEnd::Signal(1)));
     }
 
     #[tokio::test]
@@ -780,7 +763,7 @@ mod tests {
         assert_eq!(terminal.end(), None);
 
         terminal.close().await;
-        assert_eq!(terminal.end(), Some(End::Signal(1)));
+        assert_eq!(terminal.end(), Some(TerminalEnd::Signal(1)));
     }
 
     #[tokio::test]
@@ -790,7 +773,7 @@ mod tests {
         until(&mut output, "ready").await;
         terminal.close().await;
 
-        assert_eq!(terminal.end(), Some(End::Signal(1)));
+        assert_eq!(terminal.end(), Some(TerminalEnd::Signal(1)));
         assert_eq!(output.next().await, None);
 
         // Again, it does nothing, and nothing can be written.
@@ -800,7 +783,7 @@ mod tests {
             terminal.write(b"a".to_vec()).await,
             Err(TerminalError::Unread)
         ));
-        assert_eq!(terminal.end(), Some(End::Signal(1)));
+        assert_eq!(terminal.end(), Some(TerminalEnd::Signal(1)));
     }
 
     #[tokio::test]
@@ -811,7 +794,7 @@ mod tests {
         drop(terminal);
         rest(&mut output).await;
 
-        assert_eq!(output.end(), Some(End::Signal(1)));
+        assert_eq!(output.end(), Some(TerminalEnd::Signal(1)));
     }
 
     #[tokio::test]
@@ -826,7 +809,7 @@ mod tests {
 
         terminal.close().await;
 
-        assert_eq!(terminal.end(), Some(End::Signal(9)));
+        assert_eq!(terminal.end(), Some(TerminalEnd::Signal(9)));
         assert!(closes.elapsed() >= GRACE);
     }
 
@@ -837,7 +820,7 @@ mod tests {
             open("trap '' HUP; exec 3<&0; cat <&3 3<&- & echo done; exit 4");
 
         assert_eq!(rest(&mut output).await, b"done\r\n");
-        assert_eq!(output.end(), Some(End::Code(4)));
+        assert_eq!(output.end(), Some(TerminalEnd::Code(4)));
     }
 
     #[tokio::test]

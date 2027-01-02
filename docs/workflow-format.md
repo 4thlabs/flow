@@ -651,13 +651,16 @@ The tools of the user are the routes of `Api`, which are served under `/api` too
 | `GET /api/runs/{run}/conversations/{id}/events?from` | none: a conversation followed live, as server-sent events of parts, for a UI |
 | `GET /api/runs/{run}/changes` | none: what the branch of a run changes against main, as `Changes`, for a UI |
 | `GET /api/theme` | none: the theme of the settings, for a UI, in the group `Look` |
+| `GET /api/terminals`, `POST /api/terminals` | none: the terminals of the user, for a UI, in the group `Terminals`, and opens one |
+| `GET /api/terminals/{id}/output?from` | none: what a terminal prints, followed live, as server-sent events of `TerminalEvent` |
+| `POST /api/terminals/{id}/input`, `PUT /api/terminals/{id}/size`, `DELETE /api/terminals/{id}` | none: types in a terminal, changes its size, closes it |
 | `GET /api/workflows`, `GET /api/workflows/{workflow}` | `workflows_list`, `workflows_show` |
 
 The tools of the agents are the routes of `Agents`, which are served as tools only: an agent's request is no request of
 a browser, and needs no route.
 
 - **Each route of `Runs` takes flow's token**, over HTTP and over MCP, the stream too: `#[auth(Bearer)]` on the group.
-  So does the route of `Look`, the theme, which is no tool.
+  So do the route of `Look`, the theme, and those of `Terminals`, which are no tools.
   The session of the user sends it in a header of its MCP settings:
 
   ```bash
@@ -763,6 +766,32 @@ a browser, and needs no route.
   git's rename limit, a read that leaves out the folded files may pair as a rename two files that the list names apart:
   when a complete piece names no file of the list, or a file that expected a piece before the cut of the read got none,
   flow reads the patch once more with no file left out, as the list saw them. A file that still has none is folded.
+- **A terminal holds the shell of the user**, for a UI: the program of `SHELL`, or `/bin/sh`, with no argument, in the
+  worktree of a run, `{"run": "flow-12"}`, or in a folder, `{"folder": "/home/you/flow"}`, by its absolute path. It is a
+  pseudo-terminal, in `src/core/src/terminal.rs`, which knows neither the UI, the runs nor its program. It is no tool, of
+  the user's session or of an agent, as it runs any command of the user's.
+- **Its output is followed from a place**, the count of the bytes printed before it since its start. An event `output`
+  has the place of its first byte, and its bytes in base64, 64 KiB at most: the next one is at that place plus their
+  number. A client whose stream was cut, or a page that is loaded again, follows it again from there, and neither misses
+  a byte nor gets one twice. flow keeps the last MiB. From a place that is no longer kept, as for a client that is too
+  slow, which never holds back the program, it goes on from the first byte kept, and the place of the event says so.
+  The last event is `end`, with the code or the signal of the program. A terminal whose program ended stays in the list,
+  with its output, until the user closes it. A stream that ends with no `end` is the one of a flow that stops.
+- **A client types one request at a time**, and puts all that was typed meanwhile in the next one: two requests at once
+  come whole, but in any order. One carries 1 MiB at most, as any request to flow. It is answered once the terminal has
+  all of it, so a program that does not read makes the client wait, and nobody else.
+- **A terminal ends as any terminal is closed**: its program gets `SIGHUP`, and is killed when it has not ended after
+  5 s. So does each one when flow stops, all at once: none outlives flow, nothing of them is written on the disk, and
+  none is found again. flow looks for no other process: a command that ignores `SIGHUP` by its own choice stays. When
+  flow was started with `SIGHUP` ignored, as by `nohup`, its shells ignore it too: each is then killed after 5 s, and a
+  command that it had started may stay.
+- **Its shell gets the environment of flow, without its tokens**: neither `FLOW_TOKEN` nor the variable of `token_env` of
+  each forge, and without what describes the terminal where flow was started, such as `COLUMNS`. This is against a
+  mistake only, as for the agents: who has a shell in the name of the user can read the environment of flow itself.
+- **What is typed in a terminal and what it prints are never logged**, at any level, and a `Debug` of them shows how many
+  bytes there are, not which.
+- **Who has the token has a shell**, on both addresses: with `[ui]`, a machine that reaches the second one with the token
+  runs any command of the user's, as it could already have an agent do.
 - **A run says since when it is in its status**, or, while it works, since it began the task of its state, in `since`, in
   RFC 3339 to the second, as the journal says its times.
 - **A run says the task that its agent asked**, in `asked`, while that task is the one under way: once flow has acted

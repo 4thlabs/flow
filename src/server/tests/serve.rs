@@ -2057,8 +2057,8 @@ async fn each_route_of_the_runs_takes_the_token_over_http_and_mcp() {
         }
     }
 
-    // The routes of `Runs`, with the four of the conversations, the changes, and the theme.
-    assert_eq!(runs, 22);
+    // The routes of `Runs`, with the four of the conversations, the changes, the theme, and the six of the terminals.
+    assert_eq!(runs, 28);
 
     // With no `[ui]`, flow opens one address only.
     assert_eq!(flow.listening(), 1);

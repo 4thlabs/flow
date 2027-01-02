@@ -201,6 +201,12 @@ your browser, can send to 127.0.0.1, but has no token. `origins = ["http://127.0
 settings names the pages of other origins that may call them too, such as the page of a server of development. The tools of the agents and their hooks
 take no token, and are no routes. [The tools](docs/workflow-format.md#the-tools) says each route.
 
+They also give a UI terminals, each with your shell, the one of `SHELL`, in the worktree of a run or in a folder that you
+name. The UI can close, reload or lose its connection, and finds a terminal again as it was, with the last MiB that it
+printed. A terminal ends when you close it, or with flow: it gets `SIGHUP`, as from any terminal that is closed, and is
+killed after 5 s. Its shell does not get the variables that hold the token of flow or of a forge, nothing of it is
+logged, and it is no tool, for your session or for an agent. Whoever has the token has a shell on your machine.
+
 To reach these routes from another machine, `[ui]` in the settings gives them a second address, which serves them and
 the page alone, and where none answers without the token. Your session's tools, the agents' tools and their hooks stay
 on `listen`. Put that address behind a reverse proxy with TLS, which passes on the `Host` (nginx: `proxy_set_header

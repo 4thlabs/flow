@@ -14,7 +14,7 @@ use flow_api::{
 use flow_core::channel::OrcaMail;
 use flow_core::journal;
 use flow_core::runner::Orca;
-use flow_core::{Channel, Held, News, OrcaWorktrees, Runs};
+use flow_core::{Channel, Held, News, OrcaWorktrees, Runs, Terminals};
 use http::header::{HOST, ORIGIN};
 use http::request::Parts;
 use http::uri::Authority;
@@ -41,6 +41,8 @@ pub(crate) const MAINTAINER: &str = "/mcp";
 pub struct App {
     /// The runs, whose agents are in Orca.
     pub runs: Arc<Runs<Orca, OrcaWorktrees>>,
+    /// The terminals of the user.
+    pub terminals: Arc<Terminals>,
     /// The session of the maintainer.
     pub mail: OrcaMail,
     /// The language of the maintainer.
@@ -177,6 +179,7 @@ pub fn api(app: App) -> Router {
     Api::router(ApiServices {
         runs: app.clone(),
         look: app.clone(),
+        terminals: app.clone(),
         workflows: app,
     })
     .layer(from_fn_with_state(has_hash, says_the_token))
