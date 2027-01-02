@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use crate::journal::{Journal, MAINTAINER, What};
 use crate::run::{RunError, Talks, blocking, lock};
-use crate::runner::Runner;
+use crate::runner::{Host, Runner};
 
 /// The longest text of an entry, in bytes.
 pub const TEXT: usize = 16 * 1024;
@@ -153,8 +153,8 @@ pub(crate) struct Voices {
 /// # Errors
 ///
 /// When the runner cannot read it.
-async fn part<R: Runner>(
-    runner: &R,
+async fn part<H: Host>(
+    runner: &Runner<H>,
     worktree: &Path,
     id: Uuid,
     voices: Voices,
@@ -206,8 +206,8 @@ async fn users_words(voices: Voices) -> Vec<String> {
 /// It does nothing between two calls of [`Following::next`]: no task, no timer. With nobody reading, flow does no work
 /// for it.
 #[derive(Debug)]
-pub struct Following<R> {
-    runner: R,
+pub struct Following<H> {
+    runner: Runner<H>,
     worktree: PathBuf,
     id: Uuid,
     voices: Voices,
@@ -222,9 +222,9 @@ pub struct Following<R> {
     is_over: bool,
 }
 
-impl<R: Runner> Following<R> {
+impl<H: Host> Following<H> {
     pub(crate) fn new(
-        runner: R,
+        runner: Runner<H>,
         worktree: PathBuf,
         id: Uuid,
         voices: Voices,

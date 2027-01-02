@@ -1,4 +1,4 @@
-//! The file that Claude Code keeps of each conversation, read as a [`ConversationPart`], for any runner that starts it.
+//! The file that Claude Code keeps of each conversation, read as a [`ConversationPart`].
 //!
 //! The file holds a JSON object on each line, appended as the conversation goes, after a `--resume` and through a
 //! compaction too. Its form changes with the versions of Claude Code: only what a conversation shows is read, and a
@@ -17,9 +17,9 @@ use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::RunnerError;
 use crate::conversation::Reading;
 use crate::journal::{moment, read_moment};
+use crate::runner::RunnerError;
 
 /// What a part reads of the file at most, past its first line.
 const BUDGET: u64 = 256 * 1024;
@@ -55,19 +55,15 @@ const HIDDEN: [&str; 4] = [
 ///
 /// A [`RunnerError::Refused`] `no_such_place` when the place of `reading` is not the start of a line of the file, and a
 /// [`RunnerError::NoAnswer`] when the file cannot be read. A file that is not there yet gives an empty part.
-pub(crate) async fn read(
+pub(super) fn read(
     worktree: &Path,
     id: Uuid,
     reading: Reading,
 ) -> Result<ConversationPart, RunnerError> {
-    let worktree = worktree.to_owned();
-    let read = tokio::task::spawn_blocking(move || match config() {
-        Some(config) => read_in(&config, &worktree, id, reading),
+    match config() {
+        Some(config) => read_in(&config, worktree, id, reading),
         None => nothing(reading),
-    });
-
-    read.await
-        .map_err(|error| RunnerError::NoAnswer(format!("the conversation was not read: {error}")))?
+    }
 }
 
 /// The folder of Claude Code: `CLAUDE_CONFIG_DIR`, else `.claude` in the home folder.

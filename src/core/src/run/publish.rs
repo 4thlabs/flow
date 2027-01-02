@@ -10,7 +10,7 @@ use super::{Run, RunError};
 use crate::forge::{Forge, ForgeError, PullStatus};
 use crate::git;
 use crate::journal::{FLOW, What};
-use crate::runner::Runner;
+use crate::runner::Host;
 use crate::source_control::{SourceControl, SourceError};
 
 /// The time between two looks while the checks are not over.
@@ -87,7 +87,7 @@ impl Stay {
     }
 }
 
-impl<R: Runner, S: SourceControl, F: Forge> Run<R, S, F> {
+impl<H: Host, S: SourceControl, F: Forge> Run<H, S, F> {
     /// The task of the state, when no agent does it.
     pub(super) fn published(&self) -> Option<&str> {
         let workflow = &self.loaded.as_ref().ok()?.workflow;

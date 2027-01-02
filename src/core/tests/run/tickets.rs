@@ -544,7 +544,7 @@ async fn flow_does_not_start_when_the_file_of_the_tickets_is_wrong() {
     fs::write(place.path("runs/tickets.json"), "{").expect("it writes");
 
     let folder = place.path("runs");
-    let opened = Runs::open(stage.clone(), stage, place.0.path(), &folder, nobody(), 9).await;
+    let opened = Runs::open(stage.runner(), stage, place.0.path(), &folder, nobody(), 9).await;
     let error = opened.expect_err("it is wrong").to_string();
 
     assert!(error.contains("tickets.json"), "{error}");
@@ -1001,7 +1001,7 @@ async fn a_started_run_whose_workflow_is_wrong_keeps_flow_from_starting() {
         fs::write(place.path("workflow/workflow.toml"), "first = 1").expect("it writes");
 
         let folder = place.path("runs");
-        let opened = Runs::open(stage.clone(), stage, place.0.path(), &folder, nobody(), 9).await;
+        let opened = Runs::open(stage.runner(), stage, place.0.path(), &folder, nobody(), 9).await;
         let error = opened.expect_err("it is wrong").to_string();
 
         assert!(

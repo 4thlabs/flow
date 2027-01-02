@@ -58,7 +58,8 @@ All three pass before a commit, and the CI runs the same. The version is in the 
 builds the window of `flow-server`, its feature `window`, which needs GTK 4 on Linux: the CI has it. Without GTK, run
 the two without `--all-features`.
 
-After a change of `src/core/src/runner/orca.rs`, run its test in the real Orca too: it starts a Claude, for some seconds.
+After a change of `src/core/src/runner/host/orca.rs`, run its test in the real Orca too: it starts a Claude, for
+some seconds.
 
 ```bash
 cargo test -p flow-core --test orca -- --ignored

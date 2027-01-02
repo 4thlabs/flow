@@ -1,0 +1,52 @@
+{
+  "opening": {
+    "workflow": "workflow",
+    "repo": "4thlabs/flow",
+    "subject": "#12",
+    "brief": "#12",
+    "worktree": "ROOT/worktree",
+    "language": "French"
+  },
+  "worktree": "ROOT/worktree",
+  "state": "Mend",
+  "seen": 1,
+  "status": "working",
+  "since": {
+    "secs_since_epoch": 1798880953,
+    "nanos_since_epoch": 428634315
+  },
+  "queued": {
+    "secs_since_epoch": 1798880953,
+    "nanos_since_epoch": 389732082
+  },
+  "started": true,
+  "given": true,
+  "sessions": {
+    "writer": {
+      "name": "1-write",
+      "session": {
+        "handle": "ROOT/terminal",
+        "pane": "tab:leaf",
+        "incarnation": "agent",
+        "worktree": "ROOT/worktree"
+      }
+    }
+  },
+  "conversations": {
+    "writer": "113855d3-5cd8-48fd-b759-ff80be4123b2"
+  },
+  "began": [
+    {
+      "agent": "writer",
+      "id": "113855d3-5cd8-48fd-b759-ff80be4123b2",
+      "at": {
+        "secs_since_epoch": 1798880953,
+        "nanos_since_epoch": 413666696
+      },
+      "worktree": "ROOT/worktree"
+    }
+  ],
+  "starting": null,
+  "earlier": [],
+  "link": null
+}
