@@ -23,8 +23,13 @@ use self::passed::Passed;
 
 mod passed;
 
-/// The most that a terminal keeps of what its program printed, in bytes: its last ones.
+/// The least that a terminal keeps of what its program printed, in bytes: its last ones, or all of them when there are
+/// fewer.
 pub const KEPT: usize = 1024 * 1024;
+
+/// How much more than [`KEPT`] a terminal keeps before it lets the oldest bytes go, all at once. Were each byte printed
+/// to push one out, the first byte kept would be gone before who skips to it reads it.
+const AHEAD: usize = KEPT / 4;
 
 /// The most bytes of one [`Printed`].
 pub const PIECE: usize = 64 * 1024;
@@ -343,9 +348,14 @@ impl Kept {
         self.first + self.bytes.len() as u64
     }
 
-    /// Adds `bytes`, [`KEPT`] at most, and lets the oldest go past it.
+    /// Adds `bytes`, [`KEPT`] at most. Past [`AHEAD`] more than it, the oldest go, down to [`KEPT`].
     fn add(&mut self, bytes: &[u8]) {
-        let excess = (self.bytes.len() + bytes.len()).saturating_sub(KEPT);
+        let total = self.bytes.len() + bytes.len();
+        let excess = if total > KEPT + AHEAD {
+            total - KEPT
+        } else {
+            0
+        };
 
         for byte in self.bytes.drain(..excess) {
             self.passed.add(byte);
@@ -750,29 +760,64 @@ mod tests {
             slow.kept.changed().await.expect("the terminal is held");
         }
 
-        assert!(read < terminal.printed() - KEPT as u64);
+        // The program has ended: what is kept does not change any more.
+        let begins = terminal.kept.borrow().first;
+        let kept = terminal.printed() - begins;
+
+        assert!(read < begins);
+        assert!((KEPT as u64..=(KEPT + AHEAD) as u64).contains(&kept));
         assert_eq!(terminal.printed(), whole.len() as u64);
 
         let mut late = terminal.follow(0).expect("the start is a place");
 
         for output in [&mut slow, &mut late] {
             let (place, restore) = skipped(output).await;
-            let begins = whole.len() - KEPT;
 
-            assert_eq!(place, begins as u64);
+            assert_eq!(place, begins);
             assert_eq!(
                 String::from_utf8_lossy(&restore),
                 "\x1b[?1049h\x1b[?25h\x1b[?2004h\x1b[?1000l"
             );
             // Nothing else is skipped.
-            assert!(rest(output).await == whole[begins..], "it is not the end");
+            assert!(
+                rest(output).await == whole[whole.len() - kept as usize..],
+                "it is not all that is kept"
+            );
         }
 
         // The first byte kept is a place as any other.
-        let begins = terminal.printed() - KEPT as u64;
         let mut first = terminal.follow(begins).expect("a place");
 
         assert_eq!(printed(&mut first).await.expect("it is kept").place, begins);
+    }
+
+    #[tokio::test]
+    async fn who_skips_while_the_program_prints_reads_on() {
+        let (program, kept) = watch::channel(Kept::default());
+        let mut output = Output { kept, place: 0 };
+        let print = || program.send_modify(|kept| kept.add(&[b'a'; PIECE]));
+
+        while program.borrow().first == 0 {
+            print();
+        }
+
+        let mut skips = 0;
+
+        // The program prints a whole piece before each one that is read.
+        for _ in 0..100 {
+            if let Some(Piece::Skipped(Skipped { place, .. })) = output.next().await {
+                skips += 1;
+                print();
+
+                let next = printed(&mut output).await.expect("it is kept");
+
+                assert_eq!((next.place, next.bytes.len()), (place, PIECE));
+            }
+
+            print();
+        }
+
+        assert!(skips > 1, "it never skips again: {skips}");
     }
 
     #[test]
@@ -781,14 +826,17 @@ mod tests {
 
         for cut in 0..=set.len() {
             let mut kept = Kept::default();
+            // One byte past what is kept at most: this many go, and the last of them are the start of the sequence.
+            let gone = AHEAD + 1;
 
-            kept.add(set);
+            kept.add(&[&vec![b'b'; gone - cut], &set[..]].concat());
+            assert_eq!(kept.first, 0);
             kept.add(&vec![b'a'; KEPT - set.len() + cut]);
 
             let (one, other) = kept.bytes.as_slices();
             let read = [&kept.passed.restore(), one, other].concat();
 
-            assert_eq!(kept.first, cut as u64);
+            assert_eq!((kept.first, kept.bytes.len()), (gone as u64, KEPT));
             assert!(read.starts_with(b"\x1b[?1049ha"), "cut at {cut}");
         }
     }

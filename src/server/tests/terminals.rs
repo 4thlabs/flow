@@ -320,7 +320,8 @@ async fn a_page_loaded_again_skips_what_is_not_kept_and_gets_its_modes() {
         panic!("{first:?}");
     };
 
-    assert_eq!(place, printed - (1 << 20));
+    // At least the last MiB is kept, and a quarter more at most.
+    assert!((1 << 20..=5 << 18).contains(&(printed - place)));
     assert!(
         String::from_utf8_lossy(&restore.0).ends_with("\x1b[?1049h\x1b[?2004h"),
         "{}",

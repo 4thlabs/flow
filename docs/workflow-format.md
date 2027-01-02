@@ -776,13 +776,13 @@ a browser, and needs no route.
   a byte nor gets one twice. The last event is `end`, with the code or the signal of the program. A terminal whose
   program ended stays in the list, with its output, until the user closes it. A stream that ends with no `end` is the
   one of a flow that stops.
-- **flow keeps the last MiB of the output**, and the state of the modes that the rest left. From a place that is no
-  longer kept, as for a client that is too slow, which never holds back the program, an event `skipped` comes first: the
-  client resets its screen, writes the bytes of its `restore`, which count in no place, then goes on from its `place`,
-  the first byte kept. `restore` puts back each private mode, `ESC [ ? <n> h` or `l`, in its last state, as programs set
-  the other screen, the mouse or the paste between brackets at their start only, then gives the start of the sequence
-  that the limit cuts. It holds neither colours nor text: flow is no emulator. What a program in full screen showed
-  comes back when it draws it again, as at a change of its size: the same size sent again does nothing.
+- **flow keeps at least the last MiB of the output**, and the state of the modes that the rest left. From a place that
+  is no longer kept, as for a client that is too slow, which never holds back the program, an event `skipped` comes
+  first: the client resets its screen, writes the bytes of its `restore`, which count in no place, then goes on from its
+  `place`, the first byte kept. `restore` puts back each private mode, `ESC [ ? <n> h` or `l`, in its last state, as
+  programs set the other screen, the mouse or the paste between brackets at their start only, then gives the start of
+  the sequence that the limit cuts. It holds neither colours nor text: flow is no emulator. What a program in full
+  screen showed comes back when it draws it again, as at a change of its size: the same size sent again does nothing.
 - **A client does not answer what was asked before it came.** An emulator answers the questions of programs, such as
   where the cursor is, and an answer to one that has ended is typed in the shell. `printed`, in the list and at the
   opening, says how many bytes the program has printed: a client reads it, then follows the output, and lets go the
