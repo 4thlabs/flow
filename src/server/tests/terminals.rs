@@ -497,26 +497,43 @@ async fn a_shell_gets_no_token_and_nothing_of_the_terminal_of_flow() {
 
     place.add_settings("\n[forges.'github.com']\ntoken_env = 'FLOW_TEST_FORGE'\n");
 
-    let flow = place
-        .serve_with(&[
-            SHELL,
-            ("FLOW_TOKEN", "a"),
-            ("FLOW_TEST_FORGE", "b"),
-            ("FLOW_TEST_KEPT", "kept"),
-            ("COLUMNS", "200"),
-            ("LINES", "50"),
-            ("TERM_PROGRAM", "c"),
-            ("TERM_PROGRAM_VERSION", "d"),
-        ])
-        .await;
+    let without = [
+        "FLOW_TOKEN",
+        "FLOW_TEST_FORGE",
+        "COLUMNS",
+        "LINES",
+        "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION",
+        "ORCA_TERMINAL_HANDLE",
+        "ORCA_PANE_KEY",
+        "ORCA_TAB_ID",
+        "ORCA_WORKTREE_ID",
+        "ORCA_WORKSPACE_ID",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+    ];
+    let mut variables = vec![SHELL, ("FLOW_TEST_KEPT", "kept")];
+
+    variables.extend(without.map(|name| (name, "1")));
+
+    let flow = place.serve_with(&variables).await;
     let ui = flow.ui(&flow.token);
     let terminal = open(&ui, &place).await;
     let mut output = Followed::from(&ui, &terminal, None).await;
 
+    // The shell ends then: another count fails the test, rather than have it wait.
     type_line(
         &ui,
         &terminal,
-        "echo \"<$(env | grep -c -E '^(FLOW_TOKEN|FLOW_TEST_FORGE|COLUMNS|LINES|TERM_PROGRAM)')$FLOW_TEST_KEPT>\"",
+        &format!(
+            "echo \"<$(env | grep -c -E '^({})=')$FLOW_TEST_KEPT>\"; exit",
+            without.join("|")
+        ),
     )
     .await;
     output.until("<0kept>").await;

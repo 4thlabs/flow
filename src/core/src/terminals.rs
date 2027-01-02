@@ -14,6 +14,7 @@ use crate::runner::Host;
 use crate::runs::Runs;
 use crate::source_control::SourceControl;
 use crate::terminal::{Program, Terminal, TerminalError};
+use crate::{git, orca};
 
 /// The shell of a user whose environment names none.
 const SHELL: &str = "/bin/sh";
@@ -100,8 +101,13 @@ impl Opened {
 
 impl Terminals {
     /// No terminal yet. The shells get the environment of flow without the variables of these names, such as those that
-    /// hold a token.
-    pub fn new(without: Vec<OsString>) -> Self {
+    /// hold a token, and without those that tie a program to the terminal of Orca or to the repository where flow was
+    /// started: a command would act there, and not in the folder of its shell.
+    pub fn new(mut without: Vec<OsString>) -> Self {
+        let caller = orca::CALLER.iter().chain(&git::CALLER);
+
+        without.extend(caller.map(Into::into));
+
         Self {
             without,
             list: Mutex::default(),

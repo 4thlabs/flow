@@ -15,8 +15,8 @@ use crate::runner::RunnerError;
 /// The longest that a call of `orca` runs.
 pub(crate) const TIMEOUT: Duration = Duration::from_secs(60);
 
-/// What ties `orca` to the terminal that it is called from.
-const CALLER: [&str; 5] = [
+/// What ties `orca` to the terminal that it is called from: the shells of the user do not get it either.
+pub(crate) const CALLER: [&str; 5] = [
     "ORCA_TERMINAL_HANDLE",
     "ORCA_PANE_KEY",
     "ORCA_TAB_ID",

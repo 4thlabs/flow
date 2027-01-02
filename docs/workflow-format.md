@@ -796,8 +796,10 @@ a browser, and needs no route.
   flow was started with `SIGHUP` ignored, as by `nohup`, its shells ignore it too: each is then killed after 5 s, and a
   command that it had started may stay.
 - **Its shell gets the environment of flow, without its tokens**: neither `FLOW_TOKEN` nor the variable of `token_env` of
-  each forge, and without what describes the terminal where flow was started, such as `COLUMNS`. This is against a
-  mistake only, as for the agents: who has a shell in the name of the user can read the environment of flow itself.
+  each forge, and without what describes the terminal where flow was started, such as `COLUMNS`. Nor does it get what
+  ties a program to the terminal of Orca or to the git repository where flow was started, such as
+  `ORCA_TERMINAL_HANDLE` and `GIT_DIR`, which flow takes out of its own calls too. This is against a mistake only, as
+  for the agents: who has a shell in the name of the user can read the environment of flow itself.
 - **What is typed in a terminal and what it prints are never logged**, at any level, and a `Debug` of them shows how many
   bytes there are, not which.
 - **Who has the token has a shell**, on both addresses: with `[ui]`, a machine that reaches the second one with the token
