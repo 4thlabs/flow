@@ -11,15 +11,27 @@ The maintainer writes in French: answer in French. Code, comments, docs and comm
 
 ## Read first
 
-`README.md` says what flow does and how to use it. `docs/workflow-format.md` is the design: the decisions, the
-file, the report, the journal, the memory and the prompts. Read both before any change. When a decision changes, change them in the same commit.
+`README.md` says what flow does and how to use it. Each document of `docs/` has one subject. Read the ones that your
+change touches before it, and change them in the same commit when what they say changes:
+
+- `docs/workflow-format.md`: the format of a workflow, and nothing else. It holds what somebody who writes a workflow
+  reads: its file, its guards, its prompts, its points, its cases, and what an expression can read.
+- `docs/runs.md`: how flow takes a run through a workflow: the journal, the queue, the tickets, the worktree, the pull
+  request, and the words of the user.
+- `docs/agents.md`: how flow starts an agent, writes to it and reads its conversation.
+- `docs/server.md`: the settings, the tools, the routes and their token.
+- `docs/terminals.md`: the terminals that flow gives a UI.
+- `docs/ui.md`: the UI. `docs/web.md`: the page.
+
+A route, a tool, a setting, a screen or a behaviour of flow never goes in `docs/workflow-format.md`. A subject that none
+of them has gets a document of its own, with its line here.
 
 - **The engine names no workflow, state, task or guard.** What is particular to a loop goes in its TOML file or its
   prompts, never in Rust.
 - **The workflows of `workflows/` are examples, and the maintainer's own: flow does not depend on them.** A change of a
   workflow changes its folder only: its TOML, its prompts and its `cases.toml`. No test of the engine reads one: each
   writes its own small workflow, in `src/core/tests/fixtures/`, as `TRANSLATION` does.
-- **`docs/workflow-format.md` describes the format, for any workflow**: it names no workflow of `workflows/`, nor a
+- **`docs/workflow-format.md` is for any workflow**: it names no workflow of `workflows/`, nor a
   state, a task, a guard or a kind of point of one. Its examples take neutral names, as the workflow of the README
   does. What a workflow of `workflows/` does is in the README, and why in its TOML and its prompts.
 - **The skills of `.claude/skills/` are generic, as the engine is**: each is for any workflow, and names no state, task,
@@ -40,7 +52,7 @@ src/server/   flow-server: the program `flow`, which implements the contract on 
 src/ui/       flow-ui: the UI in nsh, native and web from one source
 src/map/      flow-map: the layout of a workflow as a metro map, a pure function that the UI draws
 workflows/    examples of workflows, and the maintainer's, each in its folder, and what they share: the texts of the agents
-docs/         the design and the coding rules
+docs/         the documents, one subject each, and the coding rules
 ```
 
 [quoll](https://github.com/4thlabs/quoll) makes the server's traits from the contract, and serves its routes as MCP
@@ -74,7 +86,7 @@ claude mcp add --scope user --transport http flow http://127.0.0.1:4170/mcp --he
 ```
 
 `token` prints the token, and the line `token_hash = ...` to put at the root of `flow.toml`: the tools of the runs take
-the token. The settings, `flow.toml`, are in "The tools" of the note. Then ask a session in Orca to join flow: it gets
+the token. The settings, `flow.toml`, are in `docs/server.md`. Then ask a session in Orca to join flow: it gets
 the questions.
 
 The window of the UI, built with `--features window`: `window flow.toml` serves the runs as `serve` does until it is

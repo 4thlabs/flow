@@ -2,8 +2,8 @@
 
 The page of flow is in `web/`: a Vite application in TypeScript 7, with React and its compiler, TanStack Router and
 Query, on the hooks that orval writes from the contract. Its stack is [Hangar](https://github.com/4thlabs/hangar)'s,
-and so are its rules, which this file gives in short. Why flow serves a page, and what it may read, is in "The page" of
-[the design](workflow-format.md#the-page).
+and so are its rules, which this file gives in short. Why flow serves a page, and what it may read, is in
+[the last section](#what-flow-serves-and-why).
 
 ## Work on it
 
@@ -84,3 +84,24 @@ Written by a tool, and not committed: `web/openapi.json`, `src/libs/api/generate
   `npm run lint:fix --prefix web` writes them, and Prettier sorts the imports.
 - **A test answers the page's calls at the network**, with orval's handlers through `network.use(...)`. A call that no
   handler answers fails it.
+
+## What flow serves, and why
+
+flow serves a page for a browser, in `web/`, when `page` names its folder. It draws each workflow: its states, the ways
+out of each one and their guards, and the tasks that are asked, with who asks them and how many times, as the files are
+now. flow does not start when that folder has no `index.html`, as before the page is built: it says so before it opens
+the runs.
+
+- **It reads the routes of the group `Workflows`**, which `Api` serves under `/api`, and which are tools of the user as
+  well. They take an optional token, as [The tools](server.md#the-tools-and-the-routes) says, and only read: the page
+  sends none, and a page of any site may send to them. It cannot read the answer, which has no CORS header. The tools
+  stay at `/mcp`, and refuse a browser.
+- **Its routes answer a `Host` of this machine only**, as every route under `/api`: `localhost`, or an address of
+  loopback. A site whose name was made to lead to 127.0.0.1 would be of the same origin as flow, and could read the
+  workflows and the paths that a refusal gives. Its `Host` is its own name, and it gets a 403.
+- **Its TypeScript is written from the contract**: the binary `openapi` of `flow-api` prints the OpenAPI
+  document of `Page`, and orval writes the hooks of TanStack Query from it. Neither is committed. `Page` is
+  only that document now, all `GET`, which a test holds: `Api` serves its routes.
+- **Its stack is Hangar's**: Vite, React with its compiler, TanStack Router and Query, Tailwind and shadcn, Paraglide
+  for the words, Vitest with msw, oxlint, ESLint and Prettier. React Flow draws the workflow, on the layout of dagre,
+  as mermaid does.
