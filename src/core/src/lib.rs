@@ -33,7 +33,7 @@ pub use problems::{Problem, Problems};
 pub use run::Run;
 pub use runner::Runner;
 pub use runs::{Failure, Held, Runs};
-pub use source_control::{Git, SourceControl};
+pub use source_control::{Git, OrcaWorktrees, SourceControl};
 pub use subject::{Brief, OpeningError, Subject, Title};
 pub use tickets::TicketEdit;
 pub use workflow::{Prompt, Workflow};
