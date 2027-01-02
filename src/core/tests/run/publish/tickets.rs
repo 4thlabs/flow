@@ -9,7 +9,7 @@ use super::*;
 async fn board(place: &Place, outside: &Outside, parallel: u32) -> (Stage, PublishedRuns) {
     let stage = Stage::default();
 
-    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+    outside.set(|world| world.worktree = Some(place.path("worktree")));
 
     let runs = runs(place, &stage, outside, nobody(), parallel).await;
 

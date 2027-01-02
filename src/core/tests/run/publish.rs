@@ -1,8 +1,7 @@
 //! Goes through runs with a task that no agent does, with a made-up source control and a made-up forge.
 
+use flow_core::Forge;
 use flow_core::forge::{ForgeError, PullStatus};
-use flow_core::source_control::{SourceError, UpToDate};
-use flow_core::{Forge, SourceControl};
 
 use super::*;
 
@@ -69,6 +68,10 @@ struct World {
     calls: Vec<String>,
     /// Whether there is something to push, the next time.
     is_ahead: bool,
+    /// The worktree that the source control makes.
+    worktree: Option<PathBuf>,
+    /// What was asked of it for the worktrees, apart from `calls`.
+    worktrees: Vec<String>,
     /// Why the source control refuses, or does not answer, until the test changes it.
     source: Option<SourceError>,
     /// Why the forge takes no pull request, until the test changes it.
@@ -81,6 +84,8 @@ impl Outside {
         let world = World {
             calls: Vec::new(),
             is_ahead: true,
+            worktree: None,
+            worktrees: Vec::new(),
             source: None,
             publish: None,
             status: Ok(PullStatus::Waiting),
@@ -136,6 +141,22 @@ impl Outside {
 }
 
 impl SourceControl for Outside {
+    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, SourceError> {
+        let mut world = self.world.lock().expect("the world");
+
+        world.worktrees.push(format!("make {repo} {name}"));
+        Ok(world.worktree.clone().expect("the test gives one"))
+    }
+
+    async fn remove_worktree(&self, _: &Path) -> Result<(), SourceError> {
+        self.set(|world| world.worktrees.push("remove".to_owned()));
+        Ok(())
+    }
+
+    async fn changes(&self, worktree: &Path) -> Result<Changes, ChangesError> {
+        Git::default().changes(worktree).await
+    }
+
     async fn bring_up_to_date(&self, worktree: &Path) -> Result<UpToDate, SourceError> {
         assert!(worktree.is_absolute(), "{}", worktree.display());
         self.call("bring".to_owned());
@@ -600,7 +621,7 @@ async fn a_run_may_begin_with_a_task_with_no_agent() {
         PUBLISHES.replace("first = \"Write\"", "first = \"Publish\""),
     )
     .expect("it writes");
-    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+    outside.set(|world| world.worktree = Some(place.path("worktree")));
 
     let opening = Opening {
         worktree: None,
@@ -617,7 +638,8 @@ async fn a_run_may_begin_with_a_task_with_no_agent() {
     let mut run = run.await.unwrap_or_else(|error| panic!("{error}"));
 
     run.launch().await.expect("it starts");
-    assert_eq!(stage.calls(), ["make 4thlabs/flow run"]);
+    outside.set(|world| assert_eq!(world.worktrees, ["make 4thlabs/flow run"]));
+    assert_eq!(stage.calls(), Vec::<String>::new());
     assert_eq!(*run.status(), Status::Waiting);
     look(&mut run).await;
     assert_eq!(outside.calls()[0], "bring");
@@ -892,7 +914,7 @@ async fn a_run_that_waits_leaves_its_place_and_goes_back_to_the_queue() {
     let queue = Arc::clone(&runs);
     let serves = tokio::spawn(async move { queue.serve().await });
 
-    stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
+    outside.set(|world| world.worktree = Some(place.path("worktree")));
 
     for subject in ["1", "2", "3"] {
         let opening = Opening {

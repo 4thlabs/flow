@@ -1,5 +1,6 @@
-//! [`Git`] on real repositories.
+//! [`Git`] on real repositories, and [`OrcaWorktrees`](flow_core::OrcaWorktrees) with a made-up Orca.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -9,6 +10,9 @@ use flow_core::source_control::{Git, SourceControl as _, SourceError, UpToDate};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpListener;
+
+#[path = "source_control/orca.rs"]
+mod orca;
 
 /// A bare `origin`, its clone `repo`, the worktree `work` of the clone on the branch `work`, and the clone `other` of
 /// someone else.
@@ -80,7 +84,34 @@ impl Place {
     }
 
     async fn bring(&self) -> Result<UpToDate, SourceError> {
-        Git.bring_up_to_date(&self.path("work")).await
+        Git::default().bring_up_to_date(&self.path("work")).await
+    }
+
+    /// git with the clone `repo`, under another case than the one that the tests ask.
+    fn source(&self) -> Git {
+        let repos = BTreeMap::from([("4thLabs/Flow".to_owned(), self.path("repo"))]);
+
+        Git::new(self.path("trees"), repos)
+    }
+
+    /// The worktree of `repo` on the new branch `flow-12`.
+    async fn made(&self) -> PathBuf {
+        let made = self.source().make_worktree("4thlabs/flow", "flow-12").await;
+
+        made.unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Why git does not remove `worktree`.
+    async fn stays(&self, worktree: &Path) -> String {
+        match self.source().remove_worktree(worktree).await {
+            Err(SourceError::Refused(why)) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// The branches of `repo`.
+    fn branches(&self) -> String {
+        git(&self.path("repo"), &["branch", "--format=%(refname:short)"])
     }
 
     async fn refusal(&self) -> String {
@@ -295,7 +326,7 @@ async fn a_worktree_on_no_branch_or_on_the_default_one_is_refused() {
 
     place.commit("repo", "work.txt", "work");
 
-    let on_main = Git.bring_up_to_date(&place.path("repo")).await;
+    let on_main = Git::default().bring_up_to_date(&place.path("repo")).await;
 
     assert!(
         matches!(&on_main, Err(SourceError::Refused(why)) if why.contains("`main`")),
@@ -455,4 +486,139 @@ async fn a_token_in_a_url_is_in_no_message() {
 
     assert!(!why.contains("a-made-up-token"), "{why}");
     assert!(why.contains(&format!("'http://{address}'")), "{why}");
+}
+
+#[tokio::test]
+async fn a_worktree_is_made_from_the_last_state_of_origin() {
+    let place = Place::new();
+
+    place.move_base("other.txt", "second");
+
+    let made = place.made().await;
+
+    // As Orca names them: the folder of the clone, then the run.
+    assert_eq!(made, place.path("trees/repo/flow-12"));
+    assert_eq!(git(&made, &["log", "--format=%s"]), "second\nfirst");
+    // With no branch that it follows.
+    assert_eq!(git(&made, &["status", "-sb"]), "## flow-12");
+}
+
+#[tokio::test]
+async fn a_repository_with_no_clone_is_refused() {
+    let place = Place::new();
+    let made = place.source().make_worktree("4thlabs/other", "x").await;
+
+    assert!(
+        matches!(&made, Err(SourceError::Refused(why)) if why.contains("4thlabs/other")),
+        "{made:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_name_that_is_taken_is_refused_as_git_says() {
+    let place = Place::new();
+    let source = place.source();
+
+    place.commit("work", "work.txt", "work");
+
+    let head = place.head();
+    let made = source.make_worktree("4thlabs/flow", "work").await;
+
+    assert!(
+        matches!(&made, Err(SourceError::Refused(why)) if why.contains("a branch named 'work' already exists")),
+        "{made:?}"
+    );
+    place.assert_is_as_before(&head);
+    assert!(!place.path("trees/repo/work").exists());
+}
+
+#[tokio::test]
+async fn a_worktree_with_changes_in_no_commit_stays() {
+    // Whatever the user set for their own `git status`.
+    for (file, untracked) in [
+        ("shared.txt", "normal"),
+        ("new.txt", "normal"),
+        ("new.txt", "no"),
+    ] {
+        let place = Place::new();
+
+        git(
+            &place.path("repo"),
+            &["config", "status.showUntrackedFiles", untracked],
+        );
+
+        let made = place.made().await;
+
+        fs::write(made.join(file), "changed").expect("it writes");
+
+        let why = place.stays(&made).await;
+
+        assert!(
+            why.contains("contains modified or untracked files"),
+            "{why}"
+        );
+        assert_eq!(
+            fs::read_to_string(made.join(file)).expect("it is there"),
+            "changed"
+        );
+        assert_eq!(place.branches(), "flow-12\nmain\nwork");
+    }
+}
+
+#[tokio::test]
+async fn a_branch_goes_with_its_worktree_only_when_it_is_merged() {
+    for is_merged in [true, false] {
+        let place = Place::new();
+        let made = place.made().await;
+
+        place.commit("trees/repo/flow-12", "work.txt", "work");
+
+        // The clone knows nothing of the merge, and its main is the one of before.
+        if is_merged {
+            git(
+                &place.path("other"),
+                &["pull", "--quiet", "../repo", "flow-12"],
+            );
+            git(
+                &place.path("other"),
+                &["push", "--quiet", "origin", "HEAD:main"],
+            );
+        }
+
+        assert_eq!(place.source().remove_worktree(&made).await, Ok(()));
+        assert!(!made.exists());
+
+        let left = match is_merged {
+            true => "main\nwork",
+            false => "flow-12\nmain\nwork",
+        };
+
+        assert_eq!(place.branches(), left);
+    }
+}
+
+#[tokio::test]
+async fn a_branch_stays_when_origin_does_not_answer() {
+    let place = Place::new();
+    let made = place.made().await;
+    let gone = place.path("gone").display().to_string();
+
+    git(&place.path("repo"), &["remote", "set-url", "origin", &gone]);
+
+    assert_eq!(place.source().remove_worktree(&made).await, Ok(()));
+    assert!(!made.exists());
+    assert_eq!(place.branches(), "flow-12\nmain\nwork");
+}
+
+/// An agent may check out another branch in its worktree: that one is not flow's.
+#[tokio::test]
+async fn a_branch_that_flow_did_not_make_stays() {
+    let place = Place::new();
+    let made = place.made().await;
+
+    git(&made, &["checkout", "--quiet", "-b", "other"]);
+
+    assert_eq!(place.source().remove_worktree(&made).await, Ok(()));
+    assert!(!made.exists());
+    assert_eq!(place.branches(), "main\nother\nwork");
 }

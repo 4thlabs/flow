@@ -14,9 +14,10 @@ use flow_api::{
 use flow_core::journal::{MAINTAINER, What};
 use flow_core::run::{Opening, RunError, Status};
 use flow_core::runner::{RunnerError, Start};
+use flow_core::source_control::{SourceError, UpToDate};
 use flow_core::turns::Turn;
 use flow_core::workflow::{Loaded, list};
-use flow_core::{ChangesError, Journal, News, Reading, Run, Runner, Runs};
+use flow_core::{ChangesError, Git, Journal, News, Reading, Run, Runner, Runs, SourceControl};
 use tempfile::TempDir;
 use tokio::sync::Notify;
 use tokio::sync::broadcast::Receiver;
@@ -76,7 +77,7 @@ keys = { text = "text: What was seen." }
 /// The most entries that a part of a conversation of the [`Stage`] holds.
 const PART: usize = 3;
 
-/// A runner whose agents do nothing. An agent is its number, from 1.
+/// A runner whose agents do nothing, and the source control of their runs. An agent is its number, from 1.
 #[derive(Debug, Clone, Default)]
 struct Stage {
     scene: Arc<Mutex<Scene>>,
@@ -233,28 +234,39 @@ fn words(text: &str) -> ConversationEvent {
     }
 }
 
-impl Runner for Stage {
-    type Session = u32;
-
-    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, RunnerError> {
+/// It makes one worktree, and reads the changes with git.
+impl SourceControl for Stage {
+    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, SourceError> {
         let mut scene = self.scene.lock().expect("the scene");
         let made = scene.worktree.clone();
 
         scene.calls.push(format!("make {repo} {name}"));
-        made.ok_or_else(|| RunnerError::NoAnswer("no such repository".to_owned()))
+        made.ok_or_else(|| SourceError::NoAnswer("no such repository".to_owned()))
     }
 
-    async fn remove_worktree(&self, worktree: &Path) -> Result<(), RunnerError> {
+    async fn remove_worktree(&self, worktree: &Path) -> Result<(), SourceError> {
         let mut scene = self.scene.lock().expect("the scene");
 
         assert_eq!(Some(worktree), scene.worktree.as_deref());
         scene.calls.push("remove".to_owned());
 
         match scene.is_dirty {
-            true => Err(RunnerError::NoAnswer("?? x".to_owned())),
+            true => Err(SourceError::Refused("?? x".to_owned())),
             false => Ok(()),
         }
     }
+
+    async fn changes(&self, worktree: &Path) -> Result<Changes, ChangesError> {
+        Git::default().changes(worktree).await
+    }
+
+    async fn bring_up_to_date(&self, _: &Path) -> Result<UpToDate, SourceError> {
+        unreachable!("its workflows publish nothing")
+    }
+}
+
+impl Runner for Stage {
+    type Session = u32;
 
     async fn start(&self, start: Start<'_>) -> Result<u32, RunnerError> {
         for path in [start.worktree, start.prompt] {
@@ -508,18 +520,31 @@ impl Place {
         }
     }
 
-    async fn start(&self, stage: &Stage) -> Result<Run<Stage>, RunError> {
+    async fn start(&self, stage: &Stage) -> Result<Run<Stage, Stage>, RunError> {
         let opening = self.opening();
 
-        let run = Run::create(stage.clone(), self.0.path(), self.path("run"), opening).await;
+        let run = Run::create(
+            stage.clone(),
+            stage.clone(),
+            self.0.path(),
+            self.path("run"),
+            opening,
+        )
+        .await;
         let mut run = run?;
 
         run.launch().await?;
         Ok(run)
     }
 
-    async fn reopen(&self, stage: &Stage) -> Run<Stage> {
-        let run = Run::open(stage.clone(), self.0.path(), self.path("run")).await;
+    async fn reopen(&self, stage: &Stage) -> Run<Stage, Stage> {
+        let run = Run::open(
+            stage.clone(),
+            stage.clone(),
+            self.0.path(),
+            self.path("run"),
+        )
+        .await;
 
         run.unwrap_or_else(|error| panic!("{error}"))
     }
@@ -575,7 +600,7 @@ fn question() -> Point {
 
 /// Gives the report of the task `task`, and lets the run act on it.
 async fn give(
-    run: &mut Run<Stage>,
+    run: &mut Run<Stage, Stage>,
     place: &Place,
     task: &str,
     outcome: Outcome,
@@ -595,7 +620,7 @@ async fn give(
 }
 
 /// The conversation that has the task.
-fn conversation(run: &Run<Stage>) -> String {
+fn conversation(run: &Run<Stage, Stage>) -> String {
     run.conversation().expect("an agent").to_owned()
 }
 
@@ -1143,7 +1168,14 @@ async fn a_process_that_a_cut_resume_left_is_stopped_before_the_next() {
 async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1175,7 +1207,14 @@ async fn a_process_that_a_cut_start_left_is_stopped_before_the_next() {
 async fn a_stop_stops_the_process_that_a_cut_start_left() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1195,7 +1234,14 @@ async fn a_stop_stops_the_process_that_a_cut_start_left() {
 async fn a_run_whose_cut_start_lost_its_worktree_is_stopped() {
     let (place, stage) = (Place::new(), Stage::default());
     let opening = place.opening();
-    let made = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let made = Run::create(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+    )
+    .await;
     let mut run = made.unwrap_or_else(|error| panic!("{error}"));
 
     cut(&stage, run.launch()).await;
@@ -1781,7 +1827,14 @@ async fn a_relative_folder_is_made_absolute() {
         worktree: Some(relative("worktree")),
         language: "French".to_owned(),
     };
-    let run = Run::create(stage.clone(), place.0.path(), relative("run"), opening).await;
+    let run = Run::create(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        relative("run"),
+        opening,
+    )
+    .await;
 
     let mut run = run.expect("it is made");
 
@@ -1800,7 +1853,15 @@ async fn runs_are_named_found_again_and_watched() {
         ..place.opening()
     };
     let open = async || {
-        let opened = Runs::open(stage.clone(), workflows, &folder, nobody(), 9).await;
+        let opened = Runs::open(
+            stage.clone(),
+            stage.clone(),
+            workflows,
+            &folder,
+            nobody(),
+            9,
+        )
+        .await;
 
         opened.expect("the folder")
     };
@@ -1886,7 +1947,15 @@ async fn runs_are_named_found_again_and_watched() {
     fs::remove_dir_all(folder.join("flow-12")).expect("it is there");
     fs::write(place.path("workflow").join("workflow.toml"), "").expect("it writes");
 
-    let error = Runs::open(stage.clone(), workflows, &folder, nobody(), 9).await;
+    let error = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        workflows,
+        &folder,
+        nobody(),
+        9,
+    )
+    .await;
     let error = error.expect_err("a run that is paused").to_string();
 
     assert!(
@@ -1901,7 +1970,7 @@ fn nobody() -> UnboundedSender<News> {
 }
 
 /// Puts a run in the queue, and starts it. Gives its name.
-async fn start(runs: &Runs<Stage>, opening: Opening) -> Result<String, RunError> {
+async fn start(runs: &Runs<Stage, Stage>, opening: Opening) -> Result<String, RunError> {
     let (name, held) = runs.queue(opening).await?;
 
     drop(held);
@@ -1910,7 +1979,7 @@ async fn start(runs: &Runs<Stage>, opening: Opening) -> Result<String, RunError>
 }
 
 /// Waits until the run `name` has no agent at work, and checks that it tells why.
-async fn is_paused(runs: &Runs<Stage>, name: &str) {
+async fn is_paused(runs: &Runs<Stage, Stage>, name: &str) {
     let mut at_work = runs.run(name).await.expect("it is there").at_work();
 
     at_work
@@ -1927,6 +1996,7 @@ async fn is_paused(runs: &Runs<Stage>, name: &str) {
 async fn a_run_sees_its_agent_end() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
+        stage.clone(),
         stage.clone(),
         place.0.path(),
         &place.path("runs"),
@@ -2094,7 +2164,7 @@ fn over() -> Turn {
 }
 
 /// What the agent of `run` is told when it ends a turn for good.
-async fn stops(run: &mut Run<Stage>) -> Option<String> {
+async fn stops(run: &mut Run<Stage, Stage>) -> Option<String> {
     let name = conversation(run);
 
     run.turn_ended(&name, over()).await.expect("it is taken")
@@ -2301,15 +2371,23 @@ async fn an_agent_that_asked_is_not_asked_by_a_second_look() {
 }
 
 /// The runs of `place`.
-async fn open(place: &Place, stage: &Stage) -> Runs<Stage> {
+async fn open(place: &Place, stage: &Stage) -> Runs<Stage, Stage> {
     let folder = place.path("runs");
-    let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let runs = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        nobody(),
+        9,
+    )
+    .await;
 
     runs.expect("the folder").0
 }
 
 /// flow stops: returns once nothing holds the run `name` any more, so that it can be opened again.
-async fn leave(runs: Runs<Stage>, name: &str) {
+async fn leave(runs: Runs<Stage, Stage>, name: &str) {
     let mut at_work = runs.run(name).await.expect("it is there").at_work();
 
     drop(runs);
@@ -2320,7 +2398,7 @@ async fn leave(runs: Runs<Stage>, name: &str) {
 
 /// The runs of `place`, with one whose agent stopped while flow was away. A first look at it waits for `goes_on`. Gives
 /// the name of the run and of the conversation too.
-async fn open_during_a_look(place: &Place, stage: &Stage) -> (Runs<Stage>, String, String) {
+async fn open_during_a_look(place: &Place, stage: &Stage) -> (Runs<Stage, Stage>, String, String) {
     let runs = open(place, stage).await;
     let name = start(&runs, place.opening()).await.expect("it starts");
     let writer = conversation(&runs.run(&name).await.expect("it is there"));
@@ -2596,12 +2674,19 @@ async fn the_queue_goes_on_when_there_is_a_place() {
     let (place, stage) = (Place::new(), Stage::default());
     let folder = place.path("runs");
     let open = async |parallel| {
-        let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), parallel);
+        let opened = Runs::open(
+            stage.clone(),
+            stage.clone(),
+            place.0.path(),
+            &folder,
+            nobody(),
+            parallel,
+        );
 
         opened.await.expect("the folder").0
     };
     let runs = open(2).await;
-    let states = async |runs: &Runs<Stage>| {
+    let states = async |runs: &Runs<Stage, Stage>| {
         let mut states = Vec::new();
 
         for name in ["flow-9", "flow-8", "flow-7", "flow-6"] {
@@ -2612,7 +2697,7 @@ async fn the_queue_goes_on_when_there_is_a_place() {
 
         states.join(", ")
     };
-    let act = async |runs: &Runs<Stage>, name: &str, outcome, points| {
+    let act = async |runs: &Runs<Stage, Stage>, name: &str, outcome, points| {
         let mut run = runs.run(name).await.expect("it is there");
 
         give(&mut run, &place, "write", outcome, points).await;
@@ -2705,7 +2790,15 @@ async fn the_queue_goes_on_alone() {
     let (place, stage) = (Place::new(), Stage::default());
     let folder = place.path("runs");
     let (tell, mut news) = unbounded_channel();
-    let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell, 0).await;
+    let runs = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        tell,
+        0,
+    )
+    .await;
     let runs = Arc::new(runs.expect("the folder").0);
     let queue = Arc::clone(&runs);
     let serves = tokio::spawn(async move { queue.serve().await });
@@ -2754,7 +2847,15 @@ async fn the_queue_goes_on_alone() {
 async fn no_run_leaves_the_queue_once_flow_stops() {
     let (place, stage) = (Place::new(), Stage::default());
     let folder = place.path("runs");
-    let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 2).await;
+    let runs = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        nobody(),
+        2,
+    )
+    .await;
     let (runs, _) = runs.expect("the folder");
 
     {
@@ -2796,7 +2897,15 @@ async fn flow_makes_the_worktree_and_removes_it_once_cleaned() {
         ..place.opening()
     };
     let folder = place.path("runs");
-    let runs = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let runs = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        nobody(),
+        9,
+    )
+    .await;
     let (runs, _) = runs.expect("the folder");
 
     // It is not made: the run is there, and tries again.
@@ -2966,7 +3075,15 @@ async fn a_run_that_flow_left_out_is_no_earlier_run() {
     fs::write(&journal, text + "not an entry\n").expect("it writes");
 
     let folder = place.path("runs");
-    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let opened = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        nobody(),
+        9,
+    )
+    .await;
     let (runs, left_out) = opened.expect("the folder");
     let left_out: Vec<&str> = left_out.iter().map(|(name, _)| name.as_str()).collect();
 
@@ -3150,7 +3267,14 @@ async fn an_ended_run_keeps_its_place_in_the_order_of_the_queue() {
     stage.scene.lock().expect("the scene").worktree = Some(place.path("worktree"));
 
     let folder = place.path("runs");
-    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 1);
+    let opened = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        nobody(),
+        1,
+    );
     let (runs, _) = opened.await.expect("the folder");
     let queue = async |subject: &str| {
         let opening = Opening {
@@ -3205,7 +3329,15 @@ async fn the_news_of_a_run_are_told_once() {
     let (place, stage) = (Place::new(), Stage::default());
     let (tell, mut news) = unbounded_channel();
     let folder = place.path("runs");
-    let runs = Runs::open(stage.clone(), place.0.path(), &folder, tell, 9).await;
+    let runs = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        tell,
+        9,
+    )
+    .await;
     let (runs, _) = runs.expect("the folder");
 
     start(&runs, place.opening()).await.expect("it starts");
@@ -3288,6 +3420,7 @@ async fn the_news_of_a_run_are_told_once() {
 async fn a_report_waits_for_the_start_of_its_run() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
+        stage.clone(),
         stage.clone(),
         place.0.path(),
         &place.path("runs"),
@@ -3514,6 +3647,7 @@ async fn an_ended_run_goes_on_in_its_worktree() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
         stage.clone(),
+        stage.clone(),
         place.0.path(),
         &place.path("runs"),
         nobody(),
@@ -3576,6 +3710,7 @@ async fn an_ended_run_does_not_take_back_a_worktree_of_another_run() {
     let (place, stage) = (Place::new(), Stage::default());
     let runs = Runs::open(
         stage.clone(),
+        stage.clone(),
         place.0.path(),
         &place.path("runs"),
         nobody(),
@@ -3625,7 +3760,14 @@ async fn a_worktree_that_is_gone_is_not_made_again() {
         (scene.worktree, scene.is_dirty) = (Some(place.path("worktree")), true);
     }
 
-    let run = Run::create(stage.clone(), place.0.path(), place.path("run"), opening).await;
+    let run = Run::create(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        place.path("run"),
+        opening,
+    )
+    .await;
     let mut run = run.expect("it is made");
 
     run.launch().await.expect("it starts");
@@ -3836,7 +3978,15 @@ async fn a_run_whose_workflow_is_gone_is_there_until_it_is_cleaned() {
     fs::rename(place.path("workflow"), place.path("other")).expect("it moves");
 
     let folder = place.path("runs");
-    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let opened = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        nobody(),
+        9,
+    )
+    .await;
     let (runs, left_out) = opened.expect("the folder");
 
     assert!(left_out.is_empty());
@@ -3901,7 +4051,15 @@ async fn a_run_that_flow_cannot_read_is_cleaned_all_the_same() {
     fs::write(place.path("runs/flow-12/run.json"), kept.to_string()).expect("it writes");
 
     let folder = place.path("runs");
-    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let opened = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        nobody(),
+        9,
+    )
+    .await;
     let (runs, left_out) = opened.expect("the folder");
 
     assert_eq!(left_out.len(), 1);
@@ -3918,9 +4076,56 @@ async fn a_run_that_flow_cannot_read_is_cleaned_all_the_same() {
     assert!(runs.clean(&name).await.is_none());
     drop(runs);
 
-    let opened = Runs::open(stage.clone(), place.0.path(), &folder, nobody(), 9).await;
+    let opened = Runs::open(
+        stage.clone(),
+        stage.clone(),
+        place.0.path(),
+        &folder,
+        nobody(),
+        9,
+    )
+    .await;
 
     assert!(opened.expect("the folder").1.is_empty());
+}
+
+/// A run that ended, `ended.json` and `ended.jsonl`, in the format that flow had while the runner made the worktrees,
+/// which did not change since: it opens, and its worktree goes when flow made it, not when the user gave it.
+#[tokio::test]
+async fn a_run_that_ended_before_is_cleaned() {
+    for is_given in [false, true] {
+        let (place, stage) = (Place::new(), Stage::default());
+        let worktree = place.path("worktree");
+        let given = match is_given {
+            true => serde_json::json!(worktree),
+            false => serde_json::Value::Null,
+        };
+        let kept = include_str!("run/ended.json")
+            .replace("GIVEN", &given.to_string())
+            .replace("ROOT", &place.0.path().display().to_string());
+        let run = place.path("runs/flow-12");
+
+        fs::create_dir_all(&run).expect("a folder");
+        fs::write(run.join("run.json"), kept).expect("it writes");
+        fs::write(run.join("journal.jsonl"), include_str!("run/ended.jsonl")).expect("it writes");
+        stage.scene.lock().expect("the scene").worktree = Some(worktree.clone());
+
+        let runs = open(&place, &stage).await;
+
+        assert_eq!(runs.waiting().await.len(), 1);
+
+        let cleaned = runs.clean("flow-12").await.expect("it is there");
+
+        cleaned.expect("it is cleaned");
+
+        let removed: &[&str] = match is_given {
+            true => &[],
+            false => &["remove"],
+        };
+
+        assert_eq!(stage.calls(), removed);
+        assert!(runs.names().is_empty());
+    }
 }
 
 #[test]
@@ -4206,7 +4411,7 @@ async fn the_agent_that_asked_does_not_report_for_the_task_asked() {
 }
 
 /// The task asked that the user sees of `run`.
-fn asked(run: &Run<Stage>) -> Option<String> {
+fn asked(run: &Run<Stage, Stage>) -> Option<String> {
     run.detail("flow-1").run.asked
 }
 
@@ -5309,7 +5514,7 @@ fn commit_all(worktree: &Path) {
 }
 
 /// The changes of the run `name`, which reads them.
-async fn changes(runs: &Runs<Stage>, name: &str) -> Result<Changes, ChangesError> {
+async fn changes(runs: &Runs<Stage, Stage>, name: &str) -> Result<Changes, ChangesError> {
     runs.changes_of(name).await.expect("it is there")
 }
 

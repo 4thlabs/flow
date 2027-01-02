@@ -1,20 +1,103 @@
-//! [`Git`], the source control that flow knows.
+//! [`Git`], the source control of git alone.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use flow_api::Changes;
 
 use super::{SourceControl, SourceError, UpToDate};
+use crate::changes::{self, ChangesError};
 use crate::git::{self, GitError, Ran, failed, run};
 use crate::tail::tail;
 
-/// git, whose remote is `origin`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Git;
+/// git, whose remote is `origin`. The default one knows no repository: it makes no worktree, and does the rest.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Git {
+    /// The folder of the worktrees that it makes.
+    worktrees: PathBuf,
+    /// The clone of each repository, by its name on the forge.
+    repos: BTreeMap<String, PathBuf>,
+}
 
 /// The most that flow reads of what a call of git prints here. Past it, git is stopped, and a rebase or a push would be
 /// cut halfway: none prints as much, even for many files.
 const PRINTED: usize = 8 * 1024 * 1024;
 
+impl Git {
+    /// Makes each worktree in `<worktrees>/<the folder of the clone>/`, from the clone that `repos` gives for the name of
+    /// its repository, such as `4thlabs/flow`.
+    pub fn new(worktrees: impl Into<PathBuf>, repos: BTreeMap<String, PathBuf>) -> Self {
+        Self {
+            worktrees: worktrees.into(),
+            repos,
+        }
+    }
+
+    /// The clone of `repo`, whose name has no case, as on a forge.
+    fn clone_of(&self, repo: &str) -> Result<PathBuf, SourceError> {
+        let mut repos = self.repos.iter();
+        let found = repos.find(|(name, _)| name.eq_ignore_ascii_case(repo));
+        let (_, clone) = found.ok_or_else(|| {
+            SourceError::Refused(format!("flow has no clone of the repository {repo}"))
+        })?;
+
+        absolute(clone)
+    }
+}
+
 impl SourceControl for Git {
+    async fn make_worktree(&self, repo: &str, name: &str) -> Result<PathBuf, SourceError> {
+        let clone = self.clone_of(repo)?;
+        let folder = clone.file_name().unwrap_or_default();
+        let worktree = absolute(&self.worktrees)?.join(folder).join(name);
+        let from = format!("origin/{}", last_state(&clone).await?);
+        let args = [
+            "worktree",
+            "add",
+            "--quiet",
+            "--no-track",
+            "-b",
+            name,
+            text(&worktree)?,
+            &from,
+        ];
+
+        ask(&clone, &args, SourceError::Refused).await?;
+        Ok(worktree)
+    }
+
+    async fn remove_worktree(&self, worktree: &Path) -> Result<(), SourceError> {
+        let args = ["rev-parse", "--path-format=absolute", "--git-common-dir"];
+        // Where git runs once the worktree is gone.
+        let repository = ask(worktree, &args, SourceError::Refused).await?;
+        let repository = Path::new(repository.trim_end_matches('\n'));
+        // With the setting `status.showUntrackedFiles` at `no`, git would remove a new file with the worktree, and say
+        // nothing.
+        let args = [
+            "-c",
+            "status.showUntrackedFiles=normal",
+            "worktree",
+            "remove",
+            text(worktree)?,
+        ];
+
+        ask(repository, &args, SourceError::Refused).await?;
+
+        // The branch has the name of the folder, as `make_worktree` gives one name to both. An agent may have checked out
+        // another one, which is not flow's to remove.
+        let name = worktree.file_name().unwrap_or_default().to_string_lossy();
+
+        if let Err(why) = remove_merged(repository, &name).await {
+            tracing::warn!("the branch {name} stays: {why}");
+        }
+
+        Ok(())
+    }
+
+    async fn changes(&self, worktree: &Path) -> Result<Changes, ChangesError> {
+        changes::read(worktree).await
+    }
+
     async fn bring_up_to_date(&self, worktree: &Path) -> Result<UpToDate, SourceError> {
         // An agent may have left the worktree in the middle of a rebase, which is then on no branch.
         let branch = git::branch(worktree)
@@ -35,6 +118,57 @@ impl SourceControl for Git {
             pushed,
         })
     }
+}
+
+/// Removes `branch` when the last state of the default branch of `origin` has all its work.
+async fn remove_merged(repository: &Path, branch: &str) -> Result<(), SourceError> {
+    let base = format!("origin/{}", last_state(repository).await?);
+    let full = format!("refs/heads/{branch}");
+    let args = ["merge-base", "--is-ancestor", &full, &base];
+    let ran = call(repository, &args)
+        .await
+        .map_err(|GitError(why)| SourceError::NoAnswer(why))?;
+
+    match ran.status.code() {
+        // `-d` would compare it with the `HEAD` of the clone, which may be old.
+        Some(0) => ask(repository, &["branch", "-D", branch], SourceError::Refused)
+            .await
+            .map(drop),
+        // It is not merged.
+        Some(1) => Ok(()),
+        _ => {
+            let GitError(why) = failed(repository, &args, &message(&ran));
+
+            Err(SourceError::Refused(why))
+        }
+    }
+}
+
+/// The default branch of `origin`, whose last state the repository at `folder` then has.
+async fn last_state(folder: &Path) -> Result<String, SourceError> {
+    let base = default_branch(folder).await?;
+
+    fetch(folder).await?;
+    Ok(base)
+}
+
+/// Gets the last state of the branches of `origin` in the repository at `folder`.
+pub(super) async fn fetch(folder: &Path) -> Result<(), SourceError> {
+    let args = ["fetch", "--quiet", "origin"];
+
+    ask(folder, &args, SourceError::NoAnswer).await.map(drop)
+}
+
+/// `path` from the root, as git runs in another folder than flow.
+fn absolute(path: &Path) -> Result<PathBuf, SourceError> {
+    std::path::absolute(path)
+        .map_err(|error| SourceError::Refused(format!("{}: {error}", path.display())))
+}
+
+/// `path` as an argument of git.
+fn text(path: &Path) -> Result<&str, SourceError> {
+    path.to_str()
+        .ok_or_else(|| SourceError::Refused(format!("{} is not UTF-8", path.display())))
 }
 
 /// Puts `branch` on the last state of the default branch of `origin`, and pushes it. Gives the default branch, and
@@ -215,7 +349,7 @@ fn message(ran: &Ran) -> String {
 }
 
 /// `text` with no user and no password in its URLs: git repeats the URL of a remote, and the user may be a token.
-fn without_passwords(text: &str) -> String {
+pub(super) fn without_passwords(text: &str) -> String {
     let mut parts = text.split("://");
     let mut kept = parts.next().unwrap_or_default().to_owned();
 

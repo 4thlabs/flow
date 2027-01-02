@@ -68,11 +68,6 @@ pub(crate) async fn head(worktree: &Path) -> Result<String, GitError> {
     git(worktree, &["rev-parse", "HEAD"]).await
 }
 
-/// Gets the last state of the branches of `origin` in the repository at `path`.
-pub(crate) async fn fetch(path: &Path) -> Result<(), GitError> {
-    git(path, &["fetch", "--quiet", "origin"]).await.map(drop)
-}
-
 /// The branch of `worktree`.
 pub(crate) async fn branch(worktree: &Path) -> Result<String, GitError> {
     let branch = git(worktree, &["branch", "--show-current"]).await?;
