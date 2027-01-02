@@ -12,6 +12,12 @@ const THREE: f32 = 900.0;
 /// The width that the open run, or the page of another section, always has beside another column.
 pub(crate) const OPEN: f32 = 300.0;
 
+/// The room that nsh leaves between two columns, where the line shows.
+const LINE: f32 = 1.0;
+
+/// Under this, two widths are the same one on the screen: nsh measures a column once it is laid out.
+const SAME: f32 = 0.5;
+
 /// A column of the shell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Column {
@@ -113,9 +119,125 @@ impl Width {
     }
 }
 
+/// The widths that show of the `kept` ones, for the columns that `show` at the left of the last one, in a window
+/// `wide`. Where the last one would get less than [`OPEN`], the runs give way first, down to their least, then the side
+/// bar.
+pub(crate) fn fitted(kept: Widths, show: &[Width], wide: f32) -> Widths {
+    let taken: f32 = show.iter().map(|width| width.of(kept) + LINE).sum();
+    let mut over = taken + OPEN - wide;
+    let mut fitted = kept;
+
+    for width in [Width::Runs, Width::Side] {
+        if over > 0.0 && show.contains(&width) {
+            let now = width.of(kept);
+
+            fitted = fitted.with(width, now - over);
+            over -= now - width.of(fitted);
+        }
+    }
+
+    fitted
+}
+
+/// The widths to keep once the user has pulled a line, which gives the columns that `show` the `sizes`, in their order.
+/// The column of the line takes its own. The other one keeps the width that the user chose for it, as long as what
+/// shows is the same: it only gave way to the window, and has that width again with the room.
+pub(crate) fn given(kept: Widths, show: &[Width], wide: f32, sizes: &[f32]) -> Widths {
+    let before = fitted(kept, show, wide);
+    let pulled: Vec<(Width, f32)> = show.iter().copied().zip(sizes.iter().copied()).collect();
+    let is_shown = |widths: Widths| {
+        let fitted = fitted(widths, show, wide);
+
+        pulled
+            .iter()
+            .all(|&(width, size)| (width.of(fitted) - size).abs() < SAME)
+    };
+    let Some(&(first, size)) = pulled
+        .iter()
+        .find(|&&(width, size)| (width.of(before) - size).abs() >= SAME)
+    else {
+        return kept;
+    };
+    let alone = kept.with(first, size);
+
+    if is_shown(alone) {
+        return alone;
+    }
+
+    pulled
+        .iter()
+        .fold(kept, |widths, &(width, size)| widths.with(width, size))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The widths of the side bar and of the runs.
+    fn widths(side: f32, runs: f32) -> Widths {
+        Widths { side, runs }
+    }
+
+    #[test]
+    fn the_runs_give_way_to_the_window_then_the_side_bar() {
+        let both = [Width::Side, Width::Runs];
+
+        for (kept, wide, shown) in [
+            (widths(224.0, 300.0), 1440.0, widths(224.0, 300.0)),
+            (widths(360.0, 520.0), 1182.0, widths(360.0, 520.0)),
+            (widths(360.0, 520.0), 1000.0, widths(360.0, 338.0)),
+            (widths(360.0, 520.0), 902.0, widths(360.0, 240.0)),
+            (widths(360.0, 300.0), 900.0, widths(358.0, 240.0)),
+        ] {
+            assert_eq!(fitted(kept, &both, wide), shown, "{kept:?} in {wide}");
+        }
+
+        // The one that shows alone beside the last column gives way, and the other stays.
+        let kept = widths(360.0, 520.0);
+
+        assert_eq!(
+            fitted(kept, &[Width::Runs], 700.0),
+            widths(360.0, 399.0),
+            "the runs"
+        );
+        assert_eq!(
+            fitted(kept, &[Width::Side], 600.0),
+            widths(299.0, 520.0),
+            "the side bar"
+        );
+    }
+
+    #[test]
+    fn a_line_pulled_keeps_what_the_user_chose_for_the_column_that_only_gave_way() {
+        let both = [Width::Side, Width::Runs];
+        let kept = widths(360.0, 520.0);
+
+        for (wide, sizes, to_keep) in [
+            // With the room for both, each one that changed is kept.
+            (1440.0, [300.0, 520.0], widths(300.0, 520.0)),
+            (1440.0, [360.0, 400.0], widths(360.0, 400.0)),
+            // The runs gave way: the side bar is pulled, and they keep the width chosen for them.
+            (900.0, [308.0, 290.0], widths(308.0, 520.0)),
+            (1000.0, [360.0, 278.0], widths(360.0, 278.0)),
+            // The line of the runs pushes the side bar once they are at their least: both show as they were left.
+            (1000.0, [300.0, 240.0], widths(300.0, 240.0)),
+            (1000.0, [360.0, 338.0], kept),
+        ] {
+            assert_eq!(given(kept, &both, wide, &sizes), to_keep, "{sizes:?}");
+        }
+
+        // What the side bar takes from the runs, where nothing gave way, they gave for good.
+        let kept = widths(224.0, 300.0);
+
+        assert_eq!(
+            given(kept, &both, 1440.0, &[264.0, 260.0]),
+            widths(264.0, 260.0)
+        );
+        assert_eq!(
+            given(kept, &[Width::Runs], 700.0, &[340.0]),
+            widths(224.0, 340.0)
+        );
+    }
 
     /// The side bar, the runs and the last column, as they show.
     fn shown(room: Room, at: Column, has_runs: bool) -> [bool; 3] {

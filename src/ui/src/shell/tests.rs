@@ -1907,6 +1907,45 @@ fn a_line_pulled_between_two_columns_gives_the_width_of_its_own() -> Result<(), 
     Ok(())
 }
 
+/// The window has no room for the widths kept: a column that gives way takes nothing back, and its line stays on its
+/// edge.
+#[test]
+fn the_line_of_a_window_with_no_room_for_the_widths_moves_its_own_column_alone()
+-> Result<(), String> {
+    let storage = keeping("360 520");
+    let mut app = opened_on(1_000.0, &storage)?;
+
+    assert_eq!(widths(&app)?, (360.0, 338.0));
+    pull(&mut app, 1, -60.0)?;
+    assert_eq!(widths(&app)?, (360.0, 278.0));
+
+    for (nth, column) in ["id:side", "id:runs"].into_iter().enumerate() {
+        let edge = app.screen().layout(column)?.ok_or("no column")?;
+        let line = app.screen().layout(&line(nth))?.ok_or("no line")?;
+        let (edge, middle) = (edge.bounds.right().0, line.bounds.center().x.0);
+
+        assert!((middle - edge).abs() <= 1.0, "{column}: {middle} on {edge}");
+    }
+
+    assert_eq!(widths(&opened_on(WIDE, &storage)?)?, (360.0, 278.0));
+    Ok(())
+}
+
+/// What the user chose for the runs is not what a narrow window left them.
+#[test]
+fn a_line_pulled_in_a_narrow_window_leaves_the_runs_the_width_chosen_for_them() -> Result<(), String>
+{
+    let storage = keeping("360 520");
+    let mut app = opened_on(900.0, &storage)?;
+
+    pull(&mut app, 0, -50.0)?;
+    assert_eq!(widths(&app)?, (308.0, 290.0));
+    app.set_viewport(size(px(WIDE), px(960.0)))?;
+    assert_eq!(widths(&app)?, (308.0, 520.0));
+    assert_eq!(widths(&opened_on(WIDE, &storage)?)?, (308.0, 520.0));
+    Ok(())
+}
+
 #[test]
 fn widths_that_cannot_be_read_are_the_first_ones() -> Result<(), String> {
     for kept in ["", "wide", "NaN 300", "inf 300", "20 300", "224 2000"] {
@@ -2057,10 +2096,31 @@ fn the_keys_follow_the_menu_in_the_place_of_the_runs() -> Result<(), String> {
         app.wait_for(shown)?;
     }
 
-    app.press_key("escape")?;
+    app.back()?;
     app.wait_for(MENU)?;
     app.press_key("enter")?;
     app.wait_for(RUNS)
+}
+
+/// Escape goes to what is above first: the dialog, then the side bar in the place of the runs. With nothing above,
+/// nsh's platforms go back on Escape, and the headless engine on `back` alone.
+#[test]
+fn escape_closes_the_dialog_before_the_menu_behind_it() -> Result<(), String> {
+    let mut app = asks_in(700.0)?;
+    let asked = "id:asked";
+
+    app.press(MENU)?;
+    app.wait_for(RUNS)?;
+    app.press("role:button[Stop]")?;
+    app.wait_for(asked)?;
+    app.press_key("escape")?;
+    app.wait_for_gone(asked, WAIT)?;
+    assert_eq!(beside(&app), [true, false, true]);
+
+    app.back()?;
+    app.wait_for(MENU)?;
+    assert_eq!(beside(&app), [false, true, true]);
+    Ok(())
 }
 
 /// The side bar is the same one in each section: the keys stay on the repository that they check, which opens the runs.
@@ -2217,7 +2277,7 @@ fn the_menu_takes_the_place_of_the_runs_until_something_is_chosen() -> Result<()
     }
 
     opened(&mut app)?;
-    app.press_key("escape")?;
+    app.back()?;
     app.wait_for(MENU)?;
     assert_eq!(beside(&app), [false, true, true]);
 

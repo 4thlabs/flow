@@ -8,7 +8,7 @@ use nsh_core::platform::{InputModality, Lifecycle};
 use nsh_core::prelude::*;
 
 use crate::act::Caller;
-use crate::columns::{self, Column, OPEN, Room, Width, shows};
+use crate::columns::{self, Column, OPEN, Room, Width, fitted, given, shows};
 use crate::components::{confirm, refusals, search, stream};
 use crate::kept::Kept;
 use crate::layout::Widths;
@@ -125,7 +125,11 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
 
     effect(move || {
         if is_folded.get() {
-            on_key("escape", move |_| go(Column::Runs));
+            // Escape goes back where nothing above takes it: a dialog, or a list that is open, closes first.
+            on_back_press(move || {
+                go(Column::Runs);
+                true
+            });
         }
     });
 
@@ -133,7 +137,17 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         true => Width::Runs,
         false => Width::Side,
     });
-    let sized = move |shown, width| resized(shown, width, room, widths);
+    // The widths of the columns that show at the left of the last one, in their order.
+    let of_columns = computed(move || {
+        let side = has_side.get().then(|| side_width.get());
+
+        side.into_iter()
+            .chain(has_list.get().then_some(Width::Runs))
+            .collect::<Vec<_>>()
+    });
+    let showing =
+        computed(move || of_columns.with(|show| fitted(widths.get(), show, window().width.0)));
+    let sized = move |shown, width| resized(shown, width, room, showing);
 
     // On a compact window, the way back from the last column: to the runs from the run open, else to the side bar.
     let back = move || match section.get() {
@@ -196,6 +210,14 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         .handle_style(look::hairline)
         .handle_thumb_class(look::THUMB)
         .handle_thumb_style(look::thumb)
+        .on_resize(move |sizes: &Vec<Points>| {
+            let sizes: Vec<f32> = sizes.iter().map(|size| size.0).collect();
+            let wide = window().width.0;
+            let to_keep = of_columns.with(|show| given(widths.get(), show, wide, &sizes));
+
+            widths.set(to_keep);
+            to_keep.keep();
+        })
         .child(sized(has_side, side_width).child(page(
             "side",
             scroll().scrollbar(look::bars_by_a_line()),
@@ -221,26 +243,19 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         .children(use_context::<Caller>().map(|caller| confirm(caller.asked())))
 }
 
-/// A panel that shows while it is `shown`, and whose `width` the user gives, among `widths`. On a window with the
-/// `room` of one column, it takes all of it. It hears of its own width alone, once the user has given it: nsh says
-/// nothing when the window changes it.
+/// A panel that shows while it is `shown`, as wide as its `width` among those `showing`, which the window has room for:
+/// nsh has none to take back. On a window with the `room` of one column, it takes all of it.
 fn resized(
     shown: Memo<bool>,
     width: Memo<Width>,
     room: Memo<Room>,
-    widths: Signal<Widths>,
+    showing: Memo<Widths>,
 ) -> ResizablePanelElement {
     resizable_panel()
         .visible(move || shown.get())
-        .size(move || Some(px(width.get().of(widths.get()))))
+        .size(move || Some(px(width.get().of(showing.get()))))
         .min_size(move || px(width.get().least()))
         .max_size(move || (room.get() != Room::One).then(|| px(width.get().most())))
-        .on_resize(move |points: &Points| {
-            let given = widths.get_untracked().with(width.get_untracked(), points.0);
-
-            widths.set(given);
-            given.keep();
-        })
 }
 
 /// What a column shows, named `id` for the tests: on `ground`, it scrolls on its own in `column`, and its `content`

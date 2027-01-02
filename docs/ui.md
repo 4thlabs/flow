@@ -141,9 +141,13 @@ Each column fills the height and scrolls on its own. The user pulls the line bet
 | the runs | 300 | 240 | 520 |
 | the last one | what the others leave | 300 | |
 
-- **nsh holds the limits**: a line pulled stops where a column has no more to give, and the two first columns shrink in
-  a window that has no room for their widths, which come back with the room. What the side bar takes, it takes from the
-  column beside it first: the runs, down to their least, then the open run.
+- **The widths give way to the window.** `columns::fitted` works out the ones that show, and nsh gets those: the last
+  column always has its 300 points. Where the widths chosen do not hold beside it, the runs give way first, down to 240,
+  then the side bar, down to 180, and both have their own again as the window grows.
+- **A line pulled stops where a column has no more to give.** What the side bar takes, it takes from the column beside
+  it first: the runs, down to their least, then the last one. `columns::given` says what is kept of it: the width of the
+  column whose line it is, and the one of the other column too if what shows would change without it. So runs that only
+  gave way to a narrow window keep the width that the user chose for them.
 - **The line** is a point in `line`, `look::hairline`, in the room that nsh leaves between two columns. Its thumb,
   `look::THUMB`, a pill in `quiet`, comes under the pointer, and is long and solid while the user pulls it or has the
   keys on it, where the left and the right arrow move it by 10 points. nsh gives one name to every line of a group:
@@ -256,12 +260,12 @@ Each column fills the height and scrolls on its own. The user pulls the line bet
 - **Between 600 and 900 points**, three columns do not hold: `Runs` shows the runs and the open run. A button `Menu`, at
   the top of the runs, shows the side bar in their place, as wide as them, so that the open run stays as it is: the line
   then gives the width of the runs. An entry of the menu, `New run` or a press that checks another repository closes it.
-  With nothing chosen, the button `Runs` at its top, the entry `Runs` and Escape go back to the runs. From `Menu` and
-  from `Runs`, a key goes on from one button to the other. An arrow key in the repositories keeps the side bar, from the
-  page of another section too, and so does a press on the repository already checked, which a radio does not report. It
-  closes as the window gets room for three columns, and a side bar shown alone on a compact window does not come there
-  as the window widens. The other sections keep the side bar beside their page, where a press on a repository shows its
-  runs.
+  With nothing chosen, the button `Runs` at its top, the entry `Runs` and Escape go back to the runs; nsh gives Escape
+  to what is above first, such as a dialog. From `Menu` and from `Runs`, a key goes on from one button to the other. An
+  arrow key in the repositories keeps the side bar, from the page of another section too, and so does a press on the
+  repository already checked, which a radio does not report. It closes as the window gets room for three columns, and a
+  side bar shown alone on a compact window does not come there as the window widens. The other sections keep the side
+  bar beside their page, where a press on a repository shows its runs.
 - **From 900 points**, `columns::room` has room for the three.
 - **On a compact window while the stream is not live**, the column that shows says it at its top, the runs, the run open
   and the page of each other section, as the side bar does at its bottom, with the same view, `components/stream.rs`:
