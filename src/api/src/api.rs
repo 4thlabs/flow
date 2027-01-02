@@ -178,8 +178,9 @@ quoll::api! {
         /// What a terminal prints, followed live from the place `from`, 0 when it is left out: what flow still keeps
         /// of it, its last MiB, at once, then the rest as it comes. A client whose stream was cut opens it again with
         /// the place after the last byte that it got: it neither misses a byte nor gets one twice. When that place is no
-        /// longer kept, as for a client that is too slow, the next event begins at the first byte that is, and its
-        /// place says so. The stream ends after the event `end`, which comes once the program has ended, and without
+        /// longer kept, as for a client that is too slow, an event `skipped` comes first, with the place of the first
+        /// byte that is, and the client resets its screen. What is before `printed`, which the list gives, was printed
+        /// before the client came: it lets go the answers of its emulator to it. The stream ends after the event `end`, which comes once the program has ended, and without
         /// it when flow stops. A place after the last byte printed is a 422.
         GET "/terminals/{id}/output?from={from}"
             => follow(id: String, from: Option<u64>) -> Events<TerminalEvent>;

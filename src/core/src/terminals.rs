@@ -92,6 +92,7 @@ impl Opened {
             folder: self.folder.display().to_string(),
             run: self.run.clone(),
             size: self.size,
+            printed: self.terminal.printed(),
             end: self.terminal.end(),
         }
     }

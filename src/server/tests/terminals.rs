@@ -91,6 +91,7 @@ impl Followed {
                 self.read.extend(bytes.0);
                 None
             }
+            TerminalEvent::Skipped { place, .. } => panic!("it skips to {place}"),
             TerminalEvent::End { end } => Some(end),
         }
     }
@@ -181,9 +182,19 @@ async fn a_terminal_is_left_and_found_again_then_closed() {
     // The page is loaded again.
     let ui = flow.ui(&flow.token);
 
+    let found = ui.terminals().list().await.expect("the list");
+    let [Terminal { printed, .. }] = found[..] else {
+        panic!("{found:?}");
+    };
+
+    // What was read was printed before.
+    assert!(printed >= next);
     assert_eq!(
-        ui.terminals().list().await.expect("the list"),
-        std::slice::from_ref(&terminal)
+        found,
+        [Terminal {
+            printed,
+            ..terminal.clone()
+        }]
     );
 
     let mut again = Followed::from(&ui, &terminal, Some(next)).await;
@@ -261,6 +272,7 @@ async fn a_shell_starts_in_the_worktree_of_a_run_and_its_end_is_told() {
     // It stays in the list, and is read, until it is closed.
     let ended = Terminal {
         size: size(120, 50),
+        printed: output.next,
         end: Some(TerminalEnd::Code(3)),
         ..terminal.clone()
     };
@@ -275,6 +287,56 @@ async fn a_shell_starts_in_the_worktree_of_a_run_and_its_end_is_told() {
     assert_eq!(status(write(&ui, &terminal, "x").await), 409);
     ui.terminals().close(id()).await.expect("it is taken away");
     assert_eq!(ui.terminals().list().await.expect("the list"), []);
+}
+
+#[tokio::test]
+async fn a_page_loaded_again_skips_what_is_not_kept_and_gets_its_modes() {
+    let place = Place::new();
+    let flow = place.serve_with(&[SHELL]).await;
+    let ui = flow.ui(&flow.token);
+    let terminal = open(&ui, &place).await;
+
+    assert_eq!(terminal.printed, 0);
+
+    // The program ends with the shell, which it replaces.
+    type_line(
+        &ui,
+        &terminal,
+        "exec sh -c \"printf '\\033[?1049h\\033[?2004l\\033[?2004h'; seq 1 300000\"",
+    )
+    .await;
+
+    let printed = loop {
+        let found = ui.terminals().list().await.expect("the list");
+
+        if found[0].end.is_some() {
+            break found[0].printed;
+        }
+    };
+    let follow = ui.terminals().follow(terminal.id.clone(), None).await;
+    let mut events = Box::pin(follow.expect("the stream"));
+    let first = events.next().await.expect("an event").expect("it reads");
+    let TerminalEvent::Skipped { place, restore } = first else {
+        panic!("{first:?}");
+    };
+
+    assert_eq!(place, printed - (1 << 20));
+    assert!(
+        String::from_utf8_lossy(&restore.0).ends_with("\x1b[?1049h\x1b[?2004h"),
+        "{}",
+        String::from_utf8_lossy(&restore.0).escape_debug()
+    );
+
+    // The rest comes as from any other place.
+    let mut output = Followed {
+        events,
+        read: Vec::new(),
+        next: place,
+    };
+
+    assert_eq!(output.end().await, TerminalEnd::Code(0));
+    assert_eq!(output.next, printed);
+    assert!(output.text().ends_with("299999\r\n300000\r\n"));
 }
 
 #[tokio::test]

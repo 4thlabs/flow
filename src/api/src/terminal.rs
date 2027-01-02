@@ -21,6 +21,10 @@ pub struct Terminal {
     pub run: Option<String>,
     /// Its size.
     pub size: TerminalSize,
+    /// How many bytes its program has printed. A client that comes reads it, then follows the output: what is before
+    /// this place was printed before it came. Its emulator answers no question that a program asked there, as one that
+    /// has ended may have, and the answer would be typed in the shell.
+    pub printed: u64,
     /// How its program ended, once it has. Its output is still there, until the terminal is closed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<TerminalEnd>,
@@ -75,10 +79,20 @@ pub enum TerminalEvent {
     /// Its program printed.
     Output {
         /// The place of the first of the bytes: how many were printed before it. What comes next is at this place plus
-        /// the number of the bytes: a greater one says that what is between them is no longer kept.
+        /// the number of the bytes, unless an event `skipped` comes before.
         place: u64,
         /// What it printed, 64 KiB at most, in base64. It may cut a character, or an escape sequence.
         bytes: TerminalBytes,
+    },
+    /// What comes next is no longer kept: the client resets its screen, writes `restore` in it, then goes on with the
+    /// events that follow.
+    Skipped {
+        /// The place of the first byte kept, where the next event begins.
+        place: u64,
+        /// What puts back the modes that the bytes before `place` left, such as the other screen, the mouse or the paste
+        /// between brackets, then the start of the escape sequence that `place` cuts, if any. In base64, and it counts in
+        /// no place. What the screen showed is not in it.
+        restore: TerminalBytes,
     },
     /// Its program ended, and all that it printed was given: the last event.
     End {
@@ -154,6 +168,25 @@ mod tests {
         let wrong = serde_json::from_str::<TerminalBytes>("\"a!\"").expect_err("no base64");
 
         assert!(!wrong.to_string().contains("33"), "{wrong}");
+    }
+
+    #[test]
+    fn a_skip_goes_through_json_and_its_bytes_are_in_no_debug() {
+        let event = TerminalEvent::Skipped {
+            place: 7,
+            restore: TerminalBytes(b"\x1b[?25l".to_vec()),
+        };
+        let json = serde_json::to_string(&event).expect("it is JSON");
+
+        assert_eq!(json, r#"{"kind":"skipped","place":7,"restore":"G1s/MjVs"}"#);
+        assert_eq!(
+            serde_json::from_str::<TerminalEvent>(&json).expect("it reads"),
+            event
+        );
+        assert_eq!(
+            format!("{event:?}"),
+            "Skipped { place: 7, restore: TerminalBytes(6 bytes) }"
+        );
     }
 
     #[test]

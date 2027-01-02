@@ -19,6 +19,10 @@ use tokio::process::Child;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::timeout;
 
+use self::passed::Passed;
+
+mod passed;
+
 /// The most that a terminal keeps of what its program printed, in bytes: its last ones.
 pub const KEPT: usize = 1024 * 1024;
 
@@ -170,14 +174,19 @@ impl Terminal {
         let _ = self.requests.send(Request::Resize(size));
     }
 
+    /// How many bytes its program has printed: the place after the last one.
+    pub fn printed(&self) -> u64 {
+        self.kept.borrow().next()
+    }
+
     /// Its output from a place: the count of the bytes printed before it, since the start of the program. From a place
-    /// that is no longer kept, it begins at the first byte that is.
+    /// that is no longer kept, it begins with a [`Skipped`].
     ///
     /// # Errors
     ///
     /// When the place is after the last byte printed.
     pub fn follow(&self, from: u64) -> Result<Output, TerminalError> {
-        let next = self.kept.borrow().next();
+        let next = self.printed();
 
         if from > next {
             return Err(TerminalError::Place { asked: from, next });
@@ -227,18 +236,27 @@ pub struct Output {
 
 impl Output {
     /// The next piece: at once while there is more, then once the program prints. It begins where the one before it
-    /// ends, but when that is no longer kept, as for who reads slower than the program prints: it is then the first
-    /// piece kept, and its place tells it. `None` after the last byte of a program that has ended: the close of the
-    /// terminal drops what was printed and not read yet. Dropped while it waits, it misses nothing.
-    pub async fn next(&mut self) -> Option<Printed> {
+    /// ends. When that is no longer kept, as for who reads slower than the program prints, a [`Skipped`] comes first.
+    /// `None` after the last byte of a program that has ended: the close of the terminal drops what was printed and not
+    /// read yet. Dropped while it waits, it misses nothing.
+    pub async fn next(&mut self) -> Option<Piece> {
         loop {
             {
                 let kept = self.kept.borrow_and_update();
 
+                if self.place < kept.first {
+                    self.place = kept.first;
+
+                    return Some(Piece::Skipped(Skipped {
+                        place: kept.first,
+                        restore: kept.passed.restore(),
+                    }));
+                }
+
                 if let Some(printed) = kept.piece(self.place) {
                     self.place = printed.next();
 
-                    return Some(printed);
+                    return Some(Piece::Printed(printed));
                 }
 
                 if kept.end.is_some() {
@@ -253,6 +271,35 @@ impl Output {
     /// How the program ended, once it has: always so after [`Output::next`] gave `None`, unless flow is stopping.
     pub fn end(&self) -> Option<TerminalEnd> {
         self.kept.borrow().end
+    }
+}
+
+/// What an [`Output`] gives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Piece {
+    /// What comes next is no longer kept.
+    Skipped(Skipped),
+    /// What comes next.
+    Printed(Printed),
+}
+
+/// The bytes before a place are no longer kept. Who shows the output resets its screen, writes `restore`, then goes on
+/// with what comes.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Skipped {
+    /// The place of the first byte kept, where the output goes on.
+    pub place: u64,
+    /// What puts back the private modes that the bytes before `place` left, such as the other screen or the mouse, then
+    /// the start of the escape sequence that `place` cuts, if it cuts one. They count in no place.
+    pub restore: Vec<u8>,
+}
+
+/// Its place only: the start of a sequence was printed.
+impl fmt::Debug for Skipped {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Skipped")
+            .field("place", &self.place)
+            .finish_non_exhaustive()
     }
 }
 
@@ -285,6 +332,8 @@ struct Kept {
     /// The place of the first of `bytes`.
     first: u64,
     bytes: VecDeque<u8>,
+    /// What is known of the bytes before `first`.
+    passed: Passed,
     end: Option<TerminalEnd>,
 }
 
@@ -298,14 +347,16 @@ impl Kept {
     fn add(&mut self, bytes: &[u8]) {
         let excess = (self.bytes.len() + bytes.len()).saturating_sub(KEPT);
 
-        self.bytes.drain(..excess);
+        for byte in self.bytes.drain(..excess) {
+            self.passed.add(byte);
+        }
+
         self.first += excess as u64;
         self.bytes.extend(bytes);
     }
 
-    /// The piece at `place`, or the first one when it is no longer kept. `None` when there is nothing after it.
+    /// The piece at `place`, which is not before `first`. `None` when there is nothing after it.
     fn piece(&self, place: u64) -> Option<Printed> {
-        let place = place.max(self.first);
         let begins = usize::try_from(place - self.first).expect("what is kept fits in the memory");
         let ends = self.bytes.len().min(begins + PIECE);
 
@@ -512,12 +563,28 @@ mod tests {
         (terminal, output)
     }
 
+    /// The next piece of `output`, which skips nothing.
+    async fn printed(output: &mut Output) -> Option<Printed> {
+        match output.next().await? {
+            Piece::Printed(printed) => Some(printed),
+            Piece::Skipped(skipped) => panic!("{skipped:?}"),
+        }
+    }
+
+    /// Where `output` goes on, and what to write before, when it skips to it.
+    async fn skipped(output: &mut Output) -> (u64, Vec<u8>) {
+        match output.next().await {
+            Some(Piece::Skipped(Skipped { place, restore })) => (place, restore),
+            other => panic!("it skips nothing: {other:?}"),
+        }
+    }
+
     /// Reads `output` until it holds `text`.
     async fn until(output: &mut Output, text: &str) {
         let mut read = Vec::new();
 
         while !String::from_utf8_lossy(&read).contains(text) {
-            let printed = output.next().await;
+            let printed = printed(output).await;
 
             read.extend(printed.expect("the program prints the text").bytes);
         }
@@ -528,7 +595,7 @@ mod tests {
         let mut read = Vec::new();
         let mut next = output.place;
 
-        while let Some(printed) = output.next().await {
+        while let Some(printed) = printed(output).await {
             assert_eq!(printed.place, next);
             assert!(printed.bytes.len() <= PIECE);
 
@@ -643,7 +710,7 @@ mod tests {
     #[tokio::test]
     async fn an_output_left_and_followed_again_is_whole() {
         let (terminal, mut output) = open("seq 1 10000; read line; seq 10001 50000");
-        let first = output.next().await.expect("the program prints");
+        let first = printed(&mut output).await.expect("the program prints");
         let mut again = terminal.follow(first.next()).expect("a place");
 
         // The rest comes while nobody follows from this place.
@@ -663,28 +730,67 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn who_is_too_late_goes_on_from_the_first_byte_kept() {
-        let (terminal, mut slow) = open("seq 1 300000");
-        let printed = numbers(300_000);
-        let first = slow.next().await.expect("the program prints");
+    async fn who_is_too_late_skips_to_the_first_byte_kept_with_the_modes_set_before_it() {
+        // The other screen stays, the cursor is hidden then shown, and the mouse is let go.
+        let set = "\x1b[?1049h\x1b[?25;1000h\x1b[?2004h\x1b[?1000l";
+        let (terminal, mut slow) = open(&format!("printf '{set}'; read line; seq 1 300000"));
+        let whole = [set.as_bytes(), b"\r\n", &numbers(300_000)].concat();
 
-        assert_eq!(first.place, 0);
+        until(&mut slow, "\x1b[?1000l").await;
 
-        // It reads to the end, while the slow one does not read, and holds nothing back.
+        let read = slow.place;
+
+        terminal
+            .write(b"\n".to_vec())
+            .await
+            .expect("the program reads");
+
+        // The program ends while the slow one does not read, and holds nothing back.
         while terminal.end().is_none() {
             slow.kept.changed().await.expect("the terminal is held");
         }
 
-        let begins = printed.len() - KEPT;
-        let next = slow.next().await.expect("there is more");
+        assert!(read < terminal.printed() - KEPT as u64);
+        assert_eq!(terminal.printed(), whole.len() as u64);
 
-        assert_eq!(next.place, begins as u64);
-
-        let read = [next.bytes, rest(&mut slow).await].concat();
         let mut late = terminal.follow(0).expect("the start is a place");
 
-        assert!(read == printed[begins..], "what is kept is not the end");
-        assert_eq!(late.next().await.expect("it is kept").place, begins as u64);
+        for output in [&mut slow, &mut late] {
+            let (place, restore) = skipped(output).await;
+            let begins = whole.len() - KEPT;
+
+            assert_eq!(place, begins as u64);
+            assert_eq!(
+                String::from_utf8_lossy(&restore),
+                "\x1b[?1049h\x1b[?25h\x1b[?2004h\x1b[?1000l"
+            );
+            // Nothing else is skipped.
+            assert!(rest(output).await == whole[begins..], "it is not the end");
+        }
+
+        // The first byte kept is a place as any other.
+        let begins = terminal.printed() - KEPT as u64;
+        let mut first = terminal.follow(begins).expect("a place");
+
+        assert_eq!(printed(&mut first).await.expect("it is kept").place, begins);
+    }
+
+    #[test]
+    fn a_sequence_that_the_limit_cuts_is_whole_for_who_reads_after_it() {
+        let set = b"\x1b[?1049h";
+
+        for cut in 0..=set.len() {
+            let mut kept = Kept::default();
+
+            kept.add(set);
+            kept.add(&vec![b'a'; KEPT - set.len() + cut]);
+
+            let (one, other) = kept.bytes.as_slices();
+            let read = [&kept.passed.restore(), one, other].concat();
+
+            assert_eq!(kept.first, cut as u64);
+            assert!(read.starts_with(b"\x1b[?1049ha"), "cut at {cut}");
+        }
     }
 
     #[tokio::test]
@@ -711,7 +817,7 @@ mod tests {
             let mut read = Vec::new();
 
             while read.len() < 2 * long(0).len() {
-                read.extend(output.next().await.expect("cat prints").bytes);
+                read.extend(printed(&mut output).await.expect("cat prints").bytes);
             }
 
             read
@@ -830,11 +936,16 @@ mod tests {
 
         rest(&mut output).await;
 
-        let debug = format!("{terminal:?} {output:?} {printed:?}");
+        let skipped = Skipped {
+            place: 7,
+            restore: b"secret".to_vec(),
+        };
+        let debug = format!("{terminal:?} {output:?} {printed:?} {skipped:?}");
 
         assert!(debug.contains("places: 0..8"), "{debug}");
+        // Its first two bytes, as a list shows them: one alone could be in the address of something.
         assert!(
-            !debug.contains("secret") && !debug.contains("115"),
+            !debug.contains("secret") && !debug.contains("115, 101"),
             "{debug}"
         );
     }

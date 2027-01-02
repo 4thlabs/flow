@@ -4,7 +4,7 @@ use flow_api::{
     NewTerminal, Terminal, TerminalBytes, TerminalEvent, TerminalSize, TerminalsServer,
 };
 use flow_core::TerminalsError;
-use flow_core::terminal::{Output, TerminalError};
+use flow_core::terminal::{Output, Piece, TerminalError};
 use futures_util::stream;
 use http::StatusCode;
 use quoll::{Bytes, Error, Events, Response, Result};
@@ -66,16 +66,19 @@ impl TerminalsServer for App {
 
 /// The next event of `output`, and what comes after it: nothing once the program has ended.
 async fn event(mut output: Output) -> Option<(TerminalEvent, Option<Output>)> {
-    if let Some(printed) = output.next().await {
-        let event = TerminalEvent::Output {
+    let event = match output.next().await {
+        Some(Piece::Printed(printed)) => TerminalEvent::Output {
             place: printed.place,
             bytes: TerminalBytes(printed.bytes),
-        };
+        },
+        Some(Piece::Skipped(skipped)) => TerminalEvent::Skipped {
+            place: skipped.place,
+            restore: TerminalBytes(skipped.restore),
+        },
+        None => return Some((TerminalEvent::End { end: output.end()? }, None)),
+    };
 
-        return Some((event, Some(output)));
-    }
-
-    Some((TerminalEvent::End { end: output.end()? }, None))
+    Some((event, Some(output)))
 }
 
 fn no_terminal(id: &str) -> Error {
