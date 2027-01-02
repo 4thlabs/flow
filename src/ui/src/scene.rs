@@ -1,5 +1,5 @@
-//! What the tests give the UI: made-up runs, workflows, changes, kinds of points and reports, and a scene that draws the
-//! shell on them, as the stream would give them, or a part alone.
+//! What the tests give the UI: made-up runs, workflows, changes, kinds of points and reports, and a scene that draws
+//! the shell on them, as the stream would give them, or a part alone.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -23,7 +23,7 @@ use nsh_testing::{Headless, windowed_root_with};
 use quoll::{Authenticate, Bearer, Error, Response, client, server};
 
 use crate::act::Caller;
-use crate::components::map;
+use crate::components::{Opened, Viewed, map};
 use crate::fonts;
 use crate::live::{self, Reader};
 use crate::look;
@@ -34,8 +34,10 @@ use crate::store::{self, Feed};
 use crate::theme::colour;
 
 mod places;
+mod zoom;
 
 pub(crate) use places::Places;
+pub(crate) use zoom::Zoom;
 
 /// A colour of the theme as the screen gives it, `0xRRGGBBAA`.
 pub(crate) fn packed(colour: Colour) -> u32 {
@@ -286,8 +288,8 @@ pub(crate) fn changes() -> Changes {
     }
 }
 
-/// Made-up kinds of points, with neutral names: `issue`, with an id, a level and texts, `note`, with no id, and `reply`,
-/// which names issues.
+/// Made-up kinds of points, with neutral names: `issue`, with an id, a level and texts, `note`, with no id, and
+/// `reply`, which names issues.
 pub(crate) fn kinds() -> Vec<WorkflowPoint> {
     let key = |name: &str, required: bool, form: Form| WorkflowKey {
         name: name.to_owned(),
@@ -454,11 +456,11 @@ pub(crate) struct SceneProps {
     pub(crate) workflows: Vec<WorkflowDetail>,
     /// A workflow whose map is drawn alone in place of the shell, with no run.
     pub(crate) alone: Option<WorkflowDetail>,
-    /// Changes of a branch, as its reads give them: the tab of the changes is drawn alone on the first ones, in place of
-    /// the shell, and a button `Read again` gives the next ones at each press.
+    /// Changes of a branch, as its reads give them: the panel of the changes is drawn alone on the first ones, in place
+    /// of the shell, and a button `Read again` gives the next ones at each press.
     pub(crate) changes: Vec<Changes>,
-    /// Kinds of points, and the entries of a journal, as its reads give them: the tab of the findings is drawn alone on
-    /// the first ones, in place of the shell, and a button `Read again` gives the next ones at each press.
+    /// Kinds of points, and the entries of a journal, as its reads give them: the panel of the findings is drawn alone
+    /// on the first ones, in place of the shell, and a button `Read again` gives the next ones at each press.
     pub(crate) points: (Vec<WorkflowPoint>, Vec<Vec<Entry>>),
     /// Whether the button `Register the fonts` is there, which registers the fonts of the UI as the app does at its
     /// start: until it is pressed, the text is in the platform's font.
@@ -481,8 +483,8 @@ pub(crate) struct SceneProps {
     pub(crate) follows: Option<Places>,
     /// Whether the made-up flow refuses each call that lists them, in order: past the last, it lists them.
     pub(crate) refuses: Vec<bool>,
-    /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the focus,
-    /// as a cut does not.
+    /// Whether a button `Change the stream` cuts the stream, and gives it back, at each press. It never takes the
+    /// focus, as a cut does not.
     pub(crate) cuts: bool,
     /// Whether these two buttons change it [`LATE`] after the press: a dialog, once open, covers them.
     pub(crate) late: bool,
@@ -584,16 +586,22 @@ impl Component for Scene {
         }
 
         let content = if let Some(workflow) = props.alone {
-            map(&workflow, || None).into_element()
+            map(&workflow, || None, Viewed::new()).into_element()
         } else if !props.changes.is_empty() {
-            read_again(props.changes, |changes| {
-                pages::changes(changes).into_element()
+            let pressed = pages::Pressed::new();
+
+            read_again(props.changes, move |changes| {
+                pages::changes(changes, pressed).into_element()
             })
         } else if !props.points.1.is_empty() {
             let (kinds, read) = props.points;
             let told = read.iter().map(|entries| fold(&kinds, entries)).collect();
 
-            read_again(told, |told| pages::findings(told).into_element())
+            let opened = Opened::new();
+
+            read_again(told, move |told| {
+                pages::findings(told, opened).into_element()
+            })
         } else {
             store::set_runs(props.runs);
 
@@ -681,23 +689,33 @@ impl Component for Scene {
 }
 
 /// What `drawn` makes of the first of `values`, in a scroll view as the column of the open run, above a button `Read
-/// again`, which gives the next one at each press, as another read of flow would.
+/// again`, which gives the next one at each press, as another read of flow would, and a button `Draw again`, which
+/// draws it anew, as the dock does where the user moves the panel.
 fn read_again<T: Clone + PartialEq + 'static>(
     values: Vec<T>,
-    drawn: impl FnOnce(Memo<T>) -> AnyElement,
+    drawn: impl Fn(Memo<T>) -> AnyElement + 'static,
 ) -> AnyElement {
-    let at = signal(0);
+    let (at, times) = (signal(0), signal(0));
     let last = values.len() - 1;
     let value = computed(move || values[at.get()].clone());
 
     view()
         .flex_1()
-        .child(scroll().test_id("open").flex_1().child(drawn(value)))
+        .child(scroll().test_id("open").flex_1().child(dynamic(move || {
+            times.get();
+            untracked(|| drawn(value))
+        })))
         .child(
             button()
                 .accessibility_label("Read again")
                 .on_press(move |_: &()| at.update(|at| *at = last.min(*at + 1)))
                 .child(text("Read again")),
+        )
+        .child(
+            button()
+                .accessibility_label("Draw again")
+                .on_press(move |_: &()| times.update(|times| *times += 1))
+                .child(text("Draw again")),
         )
         .into_element()
 }
@@ -800,14 +818,14 @@ fn made_up(
         .expect("a client of the made-up flow")
 }
 
-/// The engine's settings for the scene with `props`, in a window `width` wide and as high as the mock-up: 1440 is the
-/// width of the mock-up, and 480 one of a phone.
+/// The engine's settings for the scene with `props`, in a window `width` wide and 960 high: 1440 has room for every
+/// column, and 480 is one of a phone.
 pub(crate) fn config(width: f32, props: SceneProps) -> EngineConfig {
     let root = windowed_root_with::<Scene>(move || props.clone());
     let mut config = EngineConfig::new(root);
 
     config.viewport = size(px(width), px(960.0));
-    // A page, in a browser: the headless engine is an iOS by default, whose split view is the system's.
+    // A page, in a browser: the headless engine is a phone of iOS by default.
     config.environment.os = Os::Web;
     config.environment.idiom = Idiom::Desktop;
     config

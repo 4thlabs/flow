@@ -52,8 +52,8 @@ impl Reader {
     }
 }
 
-/// The client of flow, which sends `token`, and the theme of flow, once flow has answered it. Until then, the store says
-/// why it did not, and flow is called again after a wait.
+/// The client of flow, which sends `token`, and the theme of flow, once flow has answered it. Until then, the store
+/// says why it did not, and flow is called again after a wait.
 ///
 /// # Errors
 ///
@@ -226,8 +226,8 @@ async fn failed(api: &ApiClient, error: &quoll::Error) {
 
 /// Reads the run `name`, and keeps what flow shows of it, and its story, when it is the one open: gives it, or none
 /// when flow does not find it, and it leaves the list. A story that does not read keeps nothing else from being live.
-/// The run itself stays as it is among the runs: a read is no change of it, which would make its tabs read flow again,
-/// and the stream tells each change.
+/// The run itself stays as it is among the runs: a read is no change of it, which would make its panels read flow
+/// again, and the stream tells each change.
 ///
 /// # Errors
 ///

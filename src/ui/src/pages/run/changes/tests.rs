@@ -8,7 +8,7 @@ use nsh_testing::Headless;
 use crate::look::UNJOINED;
 use crate::scene::{SceneProps, adding, changes, file, start};
 
-/// The tab on `changes`, in a window as wide as the mock-up.
+/// The tab on `changes`, in a window with room for every column.
 fn on(changes: Changes) -> Headless {
     reads(vec![changes])
 }

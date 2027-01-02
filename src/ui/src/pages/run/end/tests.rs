@@ -11,7 +11,7 @@ use nsh_testing::{Headless, WAIT};
 use crate::scene::{LATE, SceneProps, config, run, shown, start};
 use crate::store::Feed;
 
-/// The width of the mock-up.
+/// The width of a window with room for every column.
 const WIDE: f32 = 1440.0;
 
 /// The scene, with the run open that does `status`, in the worktree `/work/flow-3`, its stream `feed`.

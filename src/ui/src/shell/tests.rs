@@ -1,12 +1,15 @@
 //! The shell on made-up runs, on nsh's headless engine.
 
+mod bars;
+
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use flow_api::{Colour, FileChange, Parallel, Run, RunDetail, Status, Theme, WorkflowSummary};
 use nsh_core::platform::Lifecycle;
 use nsh_core::prelude::*;
 use nsh_core::time::Clock;
-use nsh_testing::{DragOptions, Headless, WAIT};
+use nsh_testing::{DragOptions, Headless, MemoryStorage, WAIT};
 
 use crate::look;
 use crate::scene::{
@@ -191,15 +194,19 @@ fn the_heading_of_the_open_run_says_where_it_is_what_it_is_called_and_what_it_do
     Ok(())
 }
 
-/// The heading gets narrower than what it takes beside `Stop`, on a phone and on a window of three narrow columns.
+/// What acts on the run is at the right of the first line, whatever this line says, and the title has the whole width
+/// below it: on a phone, on a window of two narrow columns and on a wide one.
 #[test]
-fn the_heading_of_the_open_run_stays_in_its_column() -> Result<(), String> {
-    for width in [390.0, 700.0] {
+fn the_heading_of_the_open_run_has_the_width_of_its_column() -> Result<(), String> {
+    let title =
+        "A title long enough to take the whole width of its column, and more than a line of it";
+    let repo = "an-organisation/a-repository-with-quite-a-long-name-of-its-own";
+
+    for width in [320.0, 390.0, 600.0, 700.0, WIDE] {
         let detail = detail_of(Status::Working, Vec::new());
-        let title =
-            "A title long enough to take the whole width of its column, and more than a line";
         let run = Run {
             title: Some(title.to_owned()),
+            repo: repo.to_owned(),
             ..detail.run.clone()
         };
         let mut app = start(
@@ -218,18 +225,40 @@ fn the_heading_of_the_open_run_stays_in_its_column() -> Result<(), String> {
 
         app.wait_for("role:button[Stop]")?;
 
-        let column = app.screen().layout("id:open")?.ok_or("no column")?.bounds;
+        let at = |part: &str| -> Result<Bounds<Points>, String> {
+            Ok(app.screen().layout(part)?.ok_or(part)?.bounds)
+        };
+        let column = at("id:open")?;
+        let (start, end) = (
+            column.left() + px(look::MARGIN),
+            column.right() - px(look::MARGIN),
+        );
+        let (place, stop) = (
+            at(&format!("text:{repo} #3, workflow review"))?,
+            at("role:button[Stop]")?,
+        );
+        let (named, panels) = (
+            at(&format!("id:open >> text:{title}"))?,
+            at("role:button[Panels]")?,
+        );
 
-        for part in ["text:4thlabs/flow #3, workflow review", "role:button[Stop]"] {
-            let at = app.screen().layout(part)?.ok_or(part)?.bounds;
-            let (left, right) = (at.origin.x.0, at.origin.x.0 + at.size.width.0);
-            let end = column.origin.x.0 + column.size.width.0 - look::MARGIN;
+        assert_eq!(stop.right(), end, "{width}");
+        assert_eq!(panels.top(), stop.top(), "{width}");
+        assert!(place.left() == start && place.right() <= end, "{width}");
+        assert_eq!(
+            (named.left(), named.size.width),
+            (start, end - start),
+            "{width}"
+        );
+        assert!(named.top() >= place.bottom().max(stop.bottom()), "{width}");
 
-            assert!(left >= column.origin.x.0, "{part} in {width}: {at:?}");
-            assert!(
-                right <= end + 0.5,
-                "{part} in {width}: {at:?}, of {column:?}"
-            );
+        // Alone, the place is below the way back: else it is beside the buttons, and never pushes them down.
+        if width < 600.0 {
+            assert!(place.top() >= stop.bottom(), "{width}: {place:?}");
+        } else {
+            assert!(place.right() <= panels.left(), "{width}: {place:?}");
+            assert!(place.top() >= column.top() + px(10.0), "{width}");
+            assert!(stop.top() <= column.top() + px(look::TOP), "{width}");
         }
     }
 
@@ -436,7 +465,7 @@ fn no_place_shows_until_flow_says_them() -> Result<(), String> {
     Ok(())
 }
 
-/// The width of the mock-up, and one of a phone: compact, as it is below 600 points.
+/// The width of a window with room for every column, and one of a phone: compact, as it is below 600 points.
 const WIDE: f32 = 1440.0;
 const NARROW: f32 = 480.0;
 
@@ -1474,7 +1503,7 @@ fn the_buttons_take_nothing_while_a_call_is_on_its_way() -> Result<(), String> {
     app.wait_until("the second call", WAIT, |_| flow.asked() == ["5", "6"])
 }
 
-/// The wait after which the tab of the changes reads them again, while its run is at work.
+/// The wait after which the panel of the changes reads them again, while its run is at work.
 const AGAIN: Duration = Duration::from_secs(10);
 
 /// The run at work among the made-up ones, and how many times its changes were asked.
@@ -1588,7 +1617,7 @@ fn a_window_that_gets_narrow_on_the_list_stops_the_reads() -> Result<(), String>
     Ok(())
 }
 
-/// The open run goes as another section opens, with its tabs: they read nothing, on a wide window too.
+/// The open run goes as another section opens, with its panels: they read nothing, on a wide window too.
 #[test]
 fn another_section_stops_the_reads() -> Result<(), String> {
     let calls = Calls::default();
@@ -1804,32 +1833,16 @@ fn a_window_with_no_room_for_three_columns_shows_the_runs_and_the_open_run() -> 
     Ok(())
 }
 
-#[test]
-fn the_runs_pulled_wide_leave_its_width_to_the_open_run() -> Result<(), String> {
-    let mut app = asks_in(899.0)?;
-
-    app.drag(
-        "role:splitter >> nth=0",
-        point(px(500.0), px(0.0)),
-        DragOptions::default(),
-    )?;
-
-    for width in [899.0, 700.0, 600.0] {
-        app.set_viewport(size(px(width), px(960.0)))?;
-
-        let open = app.screen().layout("id:open")?.ok_or("no open run")?.bounds;
-
-        assert_eq!(open.size.width, px(300.0), "{width}");
-    }
-
-    Ok(())
+/// The line `nth` between two columns.
+fn line(nth: usize) -> String {
+    format!("role:splitter[Resize the columns] >> nth={nth}")
 }
 
-/// Pulls the line `nth` between two columns to the right, further than it goes.
-fn pull(app: &mut Headless, nth: usize) -> Result<(), String> {
+/// Pulls the line `nth` between two columns by `points` to the right.
+fn pull(app: &mut Headless, nth: usize, points: f32) -> Result<(), String> {
     app.drag(
-        &format!("role:splitter >> nth={nth}"),
-        point(px(1_200.0), px(0.0)),
+        &line(nth),
+        point(px(points), px(0.0)),
         DragOptions::default(),
     )
 }
@@ -1841,47 +1854,324 @@ fn wide(app: &Headless, id: &str) -> Result<f32, String> {
     Ok(layout.bounds.size.width.0)
 }
 
-/// Whichever line is pulled first, and as the window narrows.
+/// The shell in a window `width` wide, on the widths that `storage` keeps, as the UI opens again.
+fn opened_on(width: f32, storage: &Arc<MemoryStorage>) -> Result<Headless, String> {
+    let mut config = config(
+        width,
+        SceneProps {
+            runs: runs(),
+            listed: Some(listed()),
+            feed: Feed::Live,
+            ..SceneProps::default()
+        },
+    );
+
+    config.storage = Some(storage.clone());
+
+    let mut app = Headless::start(config).map_err(|why| why.to_string())?;
+
+    app.wait_for("id:runs")?;
+    Ok(app)
+}
+
+/// How wide the side bar and the runs are, once they show.
+fn widths(app: &Headless) -> Result<(f32, f32), String> {
+    Ok((wide(app, "id:side")?, wide(app, "id:runs")?))
+}
+
+/// A storage that keeps `kept` as the widths of the columns.
+fn keeping(kept: &str) -> Arc<MemoryStorage> {
+    MemoryStorage::new([("widths".to_owned(), kept.to_owned())])
+}
+
 #[test]
-fn the_side_bar_and_the_runs_pulled_wide_leave_its_width_to_the_open_run() -> Result<(), String> {
-    for lines in [[0, 1], [1, 0]] {
-        let mut app = asks_in(WIDE)?;
-        let before = (wide(&app, "id:side")?, wide(&app, "id:runs")?);
+fn a_line_pulled_gives_a_width_that_the_ui_finds_again() -> Result<(), String> {
+    let storage = MemoryStorage::new([]);
+    let mut app = opened_on(WIDE, &storage)?;
 
-        for line in lines {
-            pull(&mut app, line)?;
-            assert!(wide(&app, "id:open")? >= 300.0, "{lines:?}, {line}");
-        }
+    assert_eq!(widths(&app)?, (224.0, 300.0));
+    pull(&mut app, 1, 80.0)?;
+    assert_eq!(widths(&app)?, (224.0, 380.0));
+    assert_eq!(widths(&opened_on(WIDE, &storage)?)?, (224.0, 380.0));
 
-        assert!(wide(&app, "id:side")? > before.0 + 200.0, "{lines:?}");
-        assert!(wide(&app, "id:runs")? > before.1 + 200.0, "{lines:?}");
+    // What the side bar takes comes from the runs beside it.
+    pull(&mut app, 0, 50.0)?;
+    assert_eq!(widths(&app)?, (274.0, 330.0));
+    assert_eq!(widths(&opened_on(WIDE, &storage)?)?, (274.0, 330.0));
+    Ok(())
+}
 
-        for width in [WIDE, 1_000.0, 900.0, 899.0, 600.0, 900.0] {
-            app.set_viewport(size(px(width), px(960.0)))?;
-            assert_eq!(wide(&app, "id:open")?, 300.0, "{lines:?}, {width}");
+/// Only two columns show: each width is given to its own.
+#[test]
+fn a_line_pulled_between_two_columns_gives_the_width_of_its_own() -> Result<(), String> {
+    let storage = MemoryStorage::new([]);
+    let mut app = opened_on(700.0, &storage)?;
+
+    // The runs, then the side bar in their place, which is as wide.
+    pull(&mut app, 0, 40.0)?;
+    assert_eq!(wide(&app, "id:runs")?, 340.0);
+    app.press(MENU)?;
+    app.wait_for(RUNS)?;
+    assert_eq!(wide(&app, "id:side")?, 340.0);
+    pull(&mut app, 0, 10.0)?;
+    app.press(BACK)?;
+    app.wait_for(MENU)?;
+    assert_eq!(wide(&app, "id:runs")?, 350.0);
+
+    // The side bar beside a page has its own width.
+    app.press(MENU)?;
+    app.press("role:tab[Settings]")?;
+    app.wait_for("text:The token")?;
+    assert_eq!(wide(&app, "id:side")?, 224.0);
+    pull(&mut app, 0, -20.0)?;
+    assert_eq!(wide(&app, "id:side")?, 204.0);
+
+    // A window that narrows, to one column and back, gives nothing.
+    for width in [600.0, NARROW, 390.0, 900.0] {
+        app.set_viewport(size(px(width), px(960.0)))?;
+    }
+
+    assert_eq!(widths(&opened_on(WIDE, &storage)?)?, (204.0, 350.0));
+    Ok(())
+}
+
+/// The window has no room for the widths kept: a column that gives way takes nothing back, and its line stays on its
+/// edge.
+#[test]
+fn the_line_of_a_window_with_no_room_for_the_widths_moves_its_own_column_alone()
+-> Result<(), String> {
+    let storage = keeping("360 520");
+    let mut app = opened_on(1_000.0, &storage)?;
+
+    assert_eq!(widths(&app)?, (360.0, 338.0));
+    pull(&mut app, 1, -60.0)?;
+    assert_eq!(widths(&app)?, (360.0, 278.0));
+
+    for (nth, column) in ["id:side", "id:runs"].into_iter().enumerate() {
+        let edge = app.screen().layout(column)?.ok_or("no column")?;
+        let line = app.screen().layout(&line(nth))?.ok_or("no line")?;
+        let (edge, middle) = (edge.bounds.right().0, line.bounds.center().x.0);
+
+        assert!((middle - edge).abs() <= 1.0, "{column}: {middle} on {edge}");
+    }
+
+    assert_eq!(widths(&opened_on(WIDE, &storage)?)?, (360.0, 278.0));
+    Ok(())
+}
+
+/// What the user chose for the runs is not what a narrow window left them.
+#[test]
+fn a_line_pulled_in_a_narrow_window_leaves_the_runs_the_width_chosen_for_them() -> Result<(), String>
+{
+    let storage = keeping("360 520");
+    let mut app = opened_on(900.0, &storage)?;
+
+    pull(&mut app, 0, -50.0)?;
+    assert_eq!(widths(&app)?, (308.0, 290.0));
+    app.set_viewport(size(px(WIDE), px(960.0)))?;
+    assert_eq!(widths(&app)?, (308.0, 520.0));
+    assert_eq!(widths(&opened_on(WIDE, &storage)?)?, (308.0, 520.0));
+    Ok(())
+}
+
+#[test]
+fn widths_that_cannot_be_read_are_the_first_ones() -> Result<(), String> {
+    for kept in ["", "wide", "NaN 300", "inf 300", "20 300", "224 2000"] {
+        let app = opened_on(WIDE, &keeping(kept))?;
+
+        assert_eq!(widths(&app)?, (224.0, 300.0), "{kept:?}");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_line_says_what_it_moves_and_the_arrow_keys_move_it() -> Result<(), String> {
+    let storage = MemoryStorage::new([]);
+    let mut app = opened_on(700.0, &storage)?;
+
+    assert_eq!(app.screen().count("label:Resize the columns")?, 1);
+
+    // The line is the last stop of the keys, before the first one again.
+    app.press_key("shift+tab")?;
+    app.press_key("right")?;
+    assert_eq!(wide(&app, "id:runs")?, 310.0);
+    assert_eq!(widths(&opened_on(WIDE, &storage)?)?, (224.0, 310.0));
+    Ok(())
+}
+
+#[test]
+fn a_compact_window_has_no_line_and_its_column_takes_all_of_it() -> Result<(), String> {
+    for width in [390.0, NARROW, 599.0] {
+        let mut app = opened_on(width, &MemoryStorage::new([]))?;
+        let alone = |app: &Headless, id: &str| -> Result<(), String> {
+            assert_eq!(wide(app, id)?, width, "{id}");
+            assert_eq!(app.screen().count("role:splitter")?, 0, "{id}");
+            Ok(())
+        };
+
+        alone(&app, "id:runs")?;
+        app.press("label:flow-3, Asks you a question")?;
+        app.wait_for(BACK)?;
+        alone(&app, "id:open")?;
+        app.press(BACK)?;
+        app.press(MENU)?;
+        app.wait_for(RUNS)?;
+        alone(&app, "id:side")?;
+    }
+
+    Ok(())
+}
+
+/// Further than any line goes.
+const FAR: f32 = 230.0;
+
+/// Narrows the window of `app` to each of `widths`, where the last column keeps its least width, up to the edge.
+fn narrows(app: &mut Headless, widths: &[f32]) -> Result<(), String> {
+    for width in widths {
+        app.set_viewport(size(px(*width), px(960.0)))?;
+
+        let open = app.screen().layout("id:open")?.ok_or("no column")?.bounds;
+
+        assert!(open.size.width >= px(300.0), "{width}: {open:?}");
+        assert_eq!(open.right(), px(*width), "{width}");
+    }
+
+    Ok(())
+}
+
+/// Whichever line is pulled first, as far as it goes, and as the window narrows after.
+#[test]
+fn the_last_of_three_columns_keeps_its_width_whatever_is_pulled() -> Result<(), String> {
+    for width in [WIDE, 960.0, 900.0] {
+        for lines in [[0, 1], [1, 0]] {
+            let mut app = asks_in(width)?;
+
+            for line in lines {
+                pull(&mut app, line, FAR)?;
+                assert!(wide(&app, "id:open")? >= 300.0, "{width}: {lines:?}");
+            }
+
+            narrows(&mut app, &[width, 900.0, 700.0, 600.0])?;
         }
     }
 
     Ok(())
 }
 
-/// The side bar alone is pulled, then the window narrows.
 #[test]
-fn the_side_bar_pulled_wide_leaves_its_width_to_the_page_beside_it() -> Result<(), String> {
+fn the_last_of_two_columns_keeps_its_width_whatever_is_pulled() -> Result<(), String> {
+    for width in [700.0, 600.0] {
+        let mut app = asks_in(width)?;
+
+        pull(&mut app, 0, FAR)?;
+        narrows(&mut app, &[width, 600.0])?;
+    }
+
+    // The page of another section, beside the side bar.
+    for width in [WIDE, 700.0, 600.0] {
+        let mut app = asks_in(WIDE)?;
+
+        app.press("role:tab[Settings]")?;
+        app.wait_for("text:The token")?;
+        app.set_viewport(size(px(width), px(960.0)))?;
+        pull(&mut app, 0, FAR)?;
+        narrows(&mut app, &[width, 600.0])?;
+    }
+
+    Ok(())
+}
+
+#[test]
+fn the_keys_follow_the_menu_in_the_place_of_the_runs() -> Result<(), String> {
+    let mut app = asks_in(700.0)?;
+
+    app.press_key("tab")?;
+
+    for shown in [RUNS, MENU, RUNS] {
+        app.press_key("enter")?;
+        app.wait_for(shown)?;
+    }
+
+    app.back()?;
+    app.wait_for(MENU)?;
+    app.press_key("enter")?;
+    app.wait_for(RUNS)
+}
+
+/// Escape goes to what is above first: the dialog, then the side bar in the place of the runs. With nothing above,
+/// nsh's platforms go back on Escape, and the headless engine on `back` alone.
+#[test]
+fn escape_closes_the_dialog_before_the_menu_behind_it() -> Result<(), String> {
+    let mut app = asks_in(700.0)?;
+    let asked = "id:asked";
+
+    app.press(MENU)?;
+    app.wait_for(RUNS)?;
+    app.press("role:button[Stop]")?;
+    app.wait_for(asked)?;
+    app.press_key("escape")?;
+    app.wait_for_gone(asked, WAIT)?;
+    assert_eq!(beside(&app), [true, false, true]);
+
+    app.back()?;
+    app.wait_for(MENU)?;
+    assert_eq!(beside(&app), [false, true, true]);
+    Ok(())
+}
+
+/// The side bar is the same one in each section: the keys stay on the repository that they check, which opens the runs.
+#[test]
+fn the_arrows_go_through_the_repositories_from_another_section() -> Result<(), String> {
+    for width in [WIDE, 700.0] {
+        for section in ["role:tab[Workflows]", "role:tab[Settings]", NEW] {
+            let mut app = asks_in(width)?;
+
+            if width < 900.0 {
+                app.press(MENU)?;
+            }
+
+            app.press(section)?;
+            app.wait_for_gone(&format!("text:{ASKING}"), WAIT)?;
+
+            // Tab goes to New run, to the menu, then to the repositories, at the one checked.
+            for _ in 0..3 {
+                app.press_key("tab")?;
+            }
+
+            for repo in ["api", "flow"] {
+                app.press_key("down")?;
+                app.wait_until(repo, WAIT, |screen| {
+                    screen.selected(&format!("role:radio[{repo}]")) == Ok(true)
+                })?;
+            }
+
+            assert!(app.shows(ASKING), "{width}: {section}");
+            app.press_key("up")?;
+            app.wait_until("api again", WAIT, |screen| {
+                screen.selected("role:radio[api]") == Ok(true)
+            })?;
+        }
+    }
+
+    Ok(())
+}
+
+/// The menu too: an arrow opens the next section, and the next one after it.
+#[test]
+fn the_arrows_go_through_the_menu_on_a_wide_window() -> Result<(), String> {
     let mut app = asks_in(WIDE)?;
 
-    pull(&mut app, 0)?;
-    app.set_viewport(size(px(900.0), px(960.0)))?;
-    assert!(wide(&app, "id:open")? >= 300.0);
+    // Tab goes to New run, then to the menu, at the section open.
+    for _ in 0..2 {
+        app.press_key("tab")?;
+    }
 
-    // Another section has two columns.
-    app.press("role:tab[Settings]")?;
-    app.wait_for("text:The token")?;
-    pull(&mut app, 0)?;
-
-    for width in [900.0, 700.0, 600.0] {
-        app.set_viewport(size(px(width), px(960.0)))?;
-        assert_eq!(wide(&app, "id:open")?, 300.0, "{width}");
+    for section in ["Workflows", "Settings"] {
+        app.press_key("down")?;
+        app.wait_until(section, WAIT, |screen| {
+            screen.selected(&format!("role:tab[{section}]")) == Ok(true)
+        })?;
     }
 
     Ok(())
@@ -1984,7 +2274,7 @@ fn the_menu_takes_the_place_of_the_runs_until_something_is_chosen() -> Result<()
     }
 
     opened(&mut app)?;
-    app.press_key("escape")?;
+    app.back()?;
     app.wait_for(MENU)?;
     assert_eq!(beside(&app), [false, true, true]);
 

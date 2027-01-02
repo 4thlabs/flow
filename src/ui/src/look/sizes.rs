@@ -16,6 +16,11 @@ pub(super) const CORNER: f32 = 8.0;
 /// The height that a finger reaches.
 const FINGER: f32 = 44.0;
 
+/// The height that a press reaches: that of a finger on a touch screen, and no more than what is drawn with a pointer.
+pub(crate) fn finger() -> f32 {
+    if is_desktop() { 0.0 } else { FINGER }
+}
+
 /// The size of a control of one line, in points.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct Control {
@@ -30,11 +35,7 @@ pub(super) struct Control {
 impl Control {
     /// How far around it a press still reaches it: on a touch screen, what it lacks of the height of a finger.
     pub(super) fn slop(self) -> EdgeInsets {
-        let lacks = if is_desktop() {
-            0.0
-        } else {
-            (FINGER - self.height).max(0.0)
-        };
+        let lacks = (finger() - self.height).max(0.0);
 
         EdgeInsets::all(px(lacks / 2.0))
     }

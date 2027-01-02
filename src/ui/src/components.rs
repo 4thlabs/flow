@@ -10,9 +10,9 @@ mod search;
 mod stream;
 
 pub(crate) use confirm::{Asked, Words, confirm};
-pub(crate) use folded::folded;
+pub(crate) use folded::{Opened, folded};
 pub(crate) use listed::listed;
-pub(crate) use map::map;
+pub(crate) use map::{Viewed, map};
 pub(crate) use refusals::{refusals, refused};
 pub(crate) use search::search;
 pub(crate) use stream::stream;

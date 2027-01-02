@@ -37,7 +37,7 @@ fn a_window_on_a_flow_that_is_not_there_says_so_and_goes_live_once_it_is() -> Re
     let mut config = EngineConfig::new(Root::of::<flow_ui::App>());
 
     // A window of a desktop, as `flow window` opens on Linux, wide enough for the side bar: the headless engine is a
-    // phone of iOS by default, whose split view is the system's.
+    // phone of iOS by default.
     config.environment.os = Os::Linux;
     config.environment.idiom = Idiom::Desktop;
     config.viewport = size(px(1440.0), px(960.0));

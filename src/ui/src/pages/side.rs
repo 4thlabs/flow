@@ -1,13 +1,14 @@
-//! The side bar: the mark, the button that opens the start of a run, the menu of the sections of the page, the
+//! The side bar, below its mark: the button that opens the start of a run, the menu of the sections of the page, the
 //! repositories of the runs, which filter them, and at its bottom the places taken and the state of the stream.
 
 mod places;
 
-use nsh_base::{ColumnVisibility, radio_group, tabs};
+use nsh_base::{radio_group, tabs};
 use nsh_core::geometry::Axis;
-use nsh_core::platform::{InputModality, SizeClass};
+use nsh_core::platform::InputModality;
 use nsh_core::prelude::*;
 
+use crate::columns::{Column, Room};
 use crate::components::stream;
 use crate::look;
 use crate::runs::{repositories, waiting};
@@ -32,8 +33,8 @@ impl Section {
     /// The sections of the menu, in its order.
     const MENU: [Self; 3] = [Self::Runs, Self::Workflows, Self::Settings];
 
-    /// The name of its entry, or of its button.
-    fn name(self) -> &'static str {
+    /// The name of its entry, or of its button, and the title of its page.
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Runs => "Runs",
             Self::Workflows => "Workflows",
@@ -42,7 +43,7 @@ impl Section {
         }
     }
 
-    /// The path of its icon, in a box of 18 points, drawn with a line: those of the mock-up.
+    /// The path of its icon, in a box of 18 points, drawn with a line.
     fn icon(self) -> &'static str {
         match self {
             Self::Runs => "M2 5H16M2 9H16M2 13H10",
@@ -62,60 +63,36 @@ impl Section {
         }
     }
 
-    /// The column that shows it alone on a compact window: the runs, or its page, as the detail.
-    fn column(self) -> ColumnVisibility {
+    /// The column that shows it alone on a compact window: the runs, or its page, in the last column.
+    fn column(self) -> Column {
         match self {
-            Self::Runs => ColumnVisibility::DoubleColumn,
-            Self::Workflows | Self::Settings | Self::Start => ColumnVisibility::DetailOnly,
+            Self::Runs => Column::Runs,
+            Self::Workflows | Self::Settings | Self::Start => Column::Open,
         }
     }
 
     /// Opens it in `section`, and shows it in `column`, on a compact window.
-    fn open(self, section: Signal<Self>, column: Signal<ColumnVisibility>) {
+    fn open(self, section: Signal<Self>, column: Signal<Column>) {
         section.set(self);
         column.set(self.column());
     }
 }
 
-/// Where the side bar shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Place {
-    /// In its own column.
-    Column,
-    /// In the column of the runs, in their place, until the user chooses something in it or goes back to them.
-    Runs,
-}
-
-/// The side bar, which opens a section in `section` and checks the repository that filters the runs in `repo`, at its
-/// `place`. On a compact window, where it shows alone in `column`, a press on an entry of the menu, or on `New run`,
-/// shows its section. In the place of the runs, a button `Runs` and a press on a repository show them again too.
+/// The side bar, which opens a section in `section` and checks the repository that filters the runs in `repo`, in a
+/// window that has this `room`. On a compact window, where it shows alone in `column`, a press on an entry of the menu,
+/// or on `New run`, shows its section. In the place of the runs, a press on a repository shows them again too.
 pub(crate) fn side(
     section: Signal<Section>,
     repo: Signal<Option<String>>,
-    column: Signal<ColumnVisibility>,
-    place: Place,
+    column: Signal<Column>,
+    room: Memo<Room>,
 ) -> View {
-    let back = (place == Place::Runs).then(|| {
-        look::way("Runs", look::entry_inset())
-            .on_press(move |_: &()| column.set(ColumnVisibility::DoubleColumn))
-    });
-
-    look::lined_right()
-        // Alone in the window, it has no other column to be parted from, and nsh parts the one of the runs.
-        .style_with(move |style| {
-            if place == Place::Runs || horizontal_size_class() == SizeClass::Compact {
-                style.border_r(px(0.0))
-            } else {
-                style
-            }
-        })
+    view()
         .flex_grow(1.0)
         .gap(px(look::PARTS))
         .px(px(look::SIDE))
-        .pt(px(look::TOP))
+        .pt(px(look::BELOW_BAR))
         .pb(px(16.0))
-        .children(back)
-        .child(look::mark().mx(px(look::entry_inset())))
         .child(
             look::action(
                 |theme| theme.working,
@@ -125,7 +102,7 @@ pub(crate) fn side(
             .on_press(move |_: &()| Section::Start.open(section, column)),
         )
         .child(menu(section, column))
-        .child(filters(repo, section, column, place))
+        .child(filters(repo, section, column, room))
         .child(
             look::lined()
                 .mt(auto())
@@ -141,7 +118,7 @@ pub(crate) fn side(
 /// a compact window. nsh sends the press for the entry already open too, and for the one an arrow key moves the focus
 /// to, with nothing to tell them apart: on a compact window an arrow key opens the next section, as a tab opens its
 /// panel, and the button `Menu` is the way back. A radio has no press of its own, so this is the way from the side bar.
-fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl IntoElement {
+fn menu(section: Signal<Section>, column: Signal<Column>) -> impl IntoElement {
     let list = tabs()
         .orientation(Axis::Vertical)
         .accessibility_label("Menu")
@@ -165,25 +142,24 @@ fn menu(section: Signal<Section>, column: Signal<ColumnVisibility>) -> impl Into
 
 /// The repositories of the runs, nsh-base's radios: `All`, then each with its number of runs. A press, or an arrow key,
 /// checks one in `repo`, and opens the runs in `section`, which `column` shows. On a compact window the side bar stays.
-/// In the `place` of the runs, it stays for an arrow key, which goes through the repositories.
+/// With `room` for two columns, it stays for an arrow key, which goes through the repositories: in the place of the
+/// runs.
 fn filters(
     repo: Signal<Option<String>>,
     section: Signal<Section>,
-    column: Signal<ColumnVisibility>,
-    place: Place,
+    column: Signal<Column>,
+    room: Memo<Room>,
 ) -> impl IntoElement {
     let choose = move |chosen: Option<String>| {
-        repo.set(chosen);
-        section.set(Section::Runs);
-
-        let stays = match place {
-            Place::Column => untracked(horizontal_size_class) == SizeClass::Compact,
-            Place::Runs => input_modality() == Some(InputModality::Keyboard),
+        let stays = match room.get_untracked() {
+            Room::One => true,
+            Room::Two => input_modality() == Some(InputModality::Keyboard),
+            Room::Three => false,
         };
 
-        if !stays {
-            column.set(ColumnVisibility::DoubleColumn);
-        }
+        repo.set(chosen);
+        section.set(Section::Runs);
+        column.set(if stays { Column::Side } else { Column::Runs });
     };
 
     view()

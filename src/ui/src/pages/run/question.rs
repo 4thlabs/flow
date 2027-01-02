@@ -8,6 +8,7 @@ use crate::act::{self, Caller, Sending};
 use crate::kept::Kept;
 use crate::look;
 use crate::pages::run::paused::Unsent;
+use crate::pages::run::waiting::waiting;
 use crate::runs::{self, Reply};
 use crate::store;
 
@@ -23,6 +24,8 @@ pub(crate) struct Asking {
     replies: Signal<Vec<Reply>>,
     sending: Signal<Sending>,
     unsent: Unsent,
+    /// Whether the user has not folded them.
+    is_open: Signal<bool>,
 }
 
 /// What the open run asks, none while it asks nothing. The shell makes it, and keeps what the user does with each
@@ -50,6 +53,7 @@ pub(crate) fn asking(words: Kept<String, Unsent>) -> Memo<Option<Asking>> {
             questions,
             sending: signal(Sending::Not),
             unsent,
+            is_open: signal(true),
         }))
     })
 }
@@ -70,6 +74,7 @@ fn asks(asking: Asking) -> impl IntoElement {
         replies,
         sending,
         unsent,
+        is_open,
     } = asking;
     let caller = use_context::<Caller>();
     let words = {
@@ -99,11 +104,16 @@ fn asks(asking: Asking) -> impl IntoElement {
             caller.call(sending, move |api| unsent.say(api, name, words));
         }
     };
-    let last = questions.len() - 1;
-
-    look::waits()
-        .test_id("question")
-        .mt(px(12.0))
+    let (last, first) = (questions.len() - 1, runs::asked(&questions[0]).to_owned());
+    // One question is the title of its panel, and several have each their own below it.
+    let (title, brief) = match questions.len() {
+        1 => (first.clone(), first),
+        count => (
+            format!("{count} questions"),
+            format!("{count} questions: {first}"),
+        ),
+    };
+    let asked = view()
         .gap(px(look::PARTS))
         .children(questions.into_iter().enumerate().map(|(at, question)| {
             let button = (at == last).then(|| {
@@ -122,15 +132,18 @@ fn asks(asking: Asking) -> impl IntoElement {
                 .on_press(move |_: &()| send())
             });
 
-            one(&question, at, replies, send.clone(), button)
-        }))
+            one(&question, at, last > 0, replies, send.clone(), button)
+        }));
+
+    waiting("question", title, brief, is_open, asked)
 }
 
-/// The question `at`, in full: what it asks, its detail, its options, then the field for the user's own words, and
-/// `button` beside it.
+/// The question `at`, in full: what it asks, when it `has_title`, its detail, its options, then the field for the
+/// user's own words, and `button` beside it.
 fn one<Send: Fn() + 'static, Button: IntoElement>(
     question: &Point,
     at: usize,
+    has_title: bool,
     replies: Signal<Vec<Reply>>,
     send: Send,
     button: Option<Button>,
@@ -143,7 +156,7 @@ fn one<Send: Fn() + 'static, Button: IntoElement>(
         .child(
             view()
                 .gap(px(look::NAMED))
-                .child(look::heading(asked.clone()))
+                .children(has_title.then(|| look::heading(asked.clone())))
                 .children(
                     runs::detail(question)
                         .map(|detail| look::aside(detail.to_owned()).max_w(px(DETAIL))),

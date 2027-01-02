@@ -5,6 +5,8 @@ mod drawing;
 mod geometry;
 mod look;
 mod panel;
+mod place;
+mod sight;
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -13,14 +15,17 @@ use flow_api::{Run, Status, WorkflowDetail};
 use flow_map::{Map, Rect, Text, lay_out};
 use nsh_base::{PopoverEvent, button, popover};
 use nsh_core::element::FONT_SANS;
+use nsh_core::platform::InputModality;
 use nsh_core::prelude::*;
-use nsh_core::{LayoutCurve, LayoutTransition, TransformKind};
+use nsh_core::{EventKind, EventPayload, LayoutCurve, LayoutTransition, TransformKind};
 
 use crate::runs::{lit, tone};
 use crate::theme::colour;
 use drawing::{drawing, wire};
 use look::look;
 use panel::panel;
+use place::Place;
+pub(crate) use place::Viewed;
 
 /// How far the train reaches beyond the station of the run, on its left and its right, then above and below it.
 const HALO: (f32, f32) = (8.0, 8.0);
@@ -34,13 +39,15 @@ const RING: f32 = 18.0;
 /// How long the ring takes to grow and fade, in milliseconds.
 const RING_MS: f32 = 1800.0;
 
-/// The map of `workflow`, at its full size, in the middle of a view that scrolls sideways when it is wider: the lines
-/// on a canvas that says the map in words, and the stations and the stops above it. When the workflow cannot be laid
-/// out, it says why. It is laid out again when the font of the UI changes, as its boxes are measured in it.
+/// The map of `workflow`, as large as its place lets it, where the user zooms and moves it: the lines on a canvas that
+/// says the map in words, and the stations and the stops above it. When the workflow cannot be laid out, it says why.
+/// It is laid out again when the font of the UI changes, as its boxes are measured in it.
+///
+/// What the user did with it is in `viewed`, where a map made again for the same workflow finds it.
 ///
 /// `run` gives the run on the map, read again as it changes: a train around the station of its state, in the tone of
 /// what it does, and the stop of the task that it asked lit, its tie flowing. `|| None` draws the map alone.
-pub(crate) fn map<R>(workflow: &WorkflowDetail, run: R) -> impl IntoElement + use<R>
+pub(crate) fn map<R>(workflow: &WorkflowDetail, run: R, viewed: Viewed) -> impl IntoElement + use<R>
 where
     R: Fn() -> Option<Run> + Copy + 'static,
 {
@@ -59,15 +66,24 @@ where
             family.with(|family| lay_out(&workflow, |text, kind| look(kind).measure(family, text)));
 
         match laid_out {
-            Ok(map) => drawn(&map, &workflow, run).into_element(),
-            Err(error) => crate::look::aside(error.to_string()).into_element(),
+            Ok(map) => drawn(&map, &workflow, run, viewed).into_element(),
+            Err(error) => view()
+                .px(px(crate::look::MARGIN))
+                .py(px(crate::look::NAMED))
+                .child(crate::look::aside(error.to_string()))
+                .into_element(),
         }
     })
 }
 
 /// `map` of `workflow`, drawn with `run` on it: the canvas, the wire of the lit stop and the train, then a button for
 /// each station, whose press shows its state, and a view for each stop, where the map puts its box.
-fn drawn(map: &Map, workflow: &Rc<WorkflowDetail>, run: Memo<Option<Run>>) -> impl IntoElement {
+fn drawn(
+    map: &Map,
+    workflow: &Rc<WorkflowDetail>,
+    run: Memo<Option<Run>>,
+    viewed: Viewed,
+) -> impl IntoElement {
     let size = geometry::size(&map.size);
     let radius = px(map.radius);
     let words = map.words.clone();
@@ -102,9 +118,28 @@ fn drawn(map: &Map, workflow: &Rc<WorkflowDetail>, run: Memo<Option<Run>>) -> im
     });
 
     let text_ink = colour(|theme| theme.text);
-    // The station whose state is shown, if any: one at a time.
-    let shown = signal(None::<String>);
-    let stations = map.stations.iter().map(|station| {
+    let shown = viewed.open;
+    let place = Place::new(size, followed(map, &workflow.first, run), viewed);
+    let boxes: Vec<_> = (map.stations.iter())
+        .map(|station| geometry::bounds(&station.at))
+        .collect();
+    let opened = {
+        let stations: Vec<_> = (map.stations.iter().map(|station| station.state.clone()))
+            .zip(boxes.iter().copied())
+            .collect();
+
+        move || {
+            shown.with(|shown| {
+                let name = shown.as_ref()?;
+
+                (stations.iter())
+                    .find(|(state, _)| state == name)
+                    .map(|&(_, at)| at)
+            })
+        }
+    };
+    let reaches = computed(move || sight::reaches(&boxes, place.scale(), crate::look::finger()));
+    let stations = map.stations.iter().enumerate().map(|(i, station)| {
         let name = station.state.clone();
         let tone = {
             let name = name.clone();
@@ -124,33 +159,44 @@ fn drawn(map: &Map, workflow: &Rc<WorkflowDetail>, run: Memo<Option<Run>>) -> im
             move || shown.with(|shown| shown.as_ref() == Some(&name))
         };
 
-        view().absolute().left(at.origin.x).top(at.origin.y).child(
-            popover()
-                .open(move || Some(is_shown()))
-                .margin(px(8.0))
-                .offset(px(6.0))
-                .on_open_change(move |event: &PopoverEvent| {
-                    let PopoverEvent::OpenChange(open, _) = event else {
-                        return;
-                    };
+        view()
+            .absolute()
+            .left(at.origin.x)
+            .top(at.origin.y)
+            .on(EventKind::FocusIn, move |_: &EventPayload| {
+                if input_modality() == Some(InputModality::Keyboard) {
+                    place.reveal(at);
+                }
+            })
+            .child(
+                popover()
+                    .open(move || Some(is_shown()))
+                    .anchor(place.opened())
+                    .margin(px(8.0))
+                    .offset(px(6.0))
+                    .on_open_change(move |event: &PopoverEvent| {
+                        let PopoverEvent::OpenChange(open, _) = event else {
+                            return;
+                        };
 
-                    shown.update(|shown| {
-                        if *open {
-                            *shown = Some(name.clone());
-                        } else if shown.as_ref() == Some(&name) {
-                            *shown = None;
-                        }
-                    });
-                })
-                .trigger(
-                    look::station(
-                        named(button(), &station.at, &station.state, Text::Station),
-                        tone,
+                        shown.update(|shown| {
+                            if *open {
+                                *shown = Some(name.clone());
+                            } else if shown.as_ref() == Some(&name) {
+                                *shown = None;
+                            }
+                        });
+                    })
+                    .trigger(
+                        look::station(
+                            named(button(), &station.at, &station.state, Text::Station),
+                            tone,
+                        )
+                        .hit_slop(move || reaches.with(|reaches| reaches[i]))
+                        .accessibility_label(station.state.clone()),
                     )
-                    .accessibility_label(station.state.clone()),
-                )
-                .children(state.map(|state| panel(workflow, state))),
-        )
+                    .children(state.map(|state| panel(workflow, state))),
+            )
     });
     let stops = map.stops.iter().enumerate().map(|(i, stop)| {
         let on = move || lit_stop.get() == Some(i);
@@ -193,31 +239,52 @@ fn drawn(map: &Map, workflow: &Rc<WorkflowDetail>, run: Memo<Option<Run>>) -> im
         })
     });
 
-    // In the middle when it is narrower than its place, and from its left edge when it is wider.
-    view().items_center().child(
-        scroll()
-            .test_id("map")
-            .horizontal()
-            .max_w(relative(1.0))
+    place.holding(
+        view()
+            .test_id("drawn")
+            .relative()
+            .w(size.width)
+            .h(size.height)
             .child(
-                view()
-                    .test_id("drawn")
-                    .relative()
+                canvas(drawing(map))
                     .w(size.width)
                     .h(size.height)
-                    .child(
-                        canvas(drawing(map))
-                            .w(size.width)
-                            .h(size.height)
-                            .role(AccessibilityRole::Image)
-                            .label(label),
-                    )
-                    .child(wired)
-                    .child(train(map, run))
-                    .children(stations)
-                    .children(stops),
-            ),
+                    .role(AccessibilityRole::Image)
+                    .label(label),
+            )
+            .child(wired)
+            .child(train(map, run))
+            .children(stations)
+            .children(stops),
+        opened,
     )
+}
+
+/// The point of `map` that shows first when the whole is too small: the station of `run`, which it follows, else that
+/// of the state `first`.
+fn followed(map: &Map, first: &str, run: Memo<Option<Run>>) -> Memo<Point<Points>> {
+    let stations: Vec<_> = map
+        .stations
+        .iter()
+        .map(|station| {
+            let at = geometry::bounds(&station.at);
+
+            (station.state.clone(), at.center())
+        })
+        .collect();
+    let first = first.to_owned();
+
+    computed(move || {
+        let middle = |name: &str| {
+            (stations.iter())
+                .find(|(state, _)| state == name)
+                .map(|&(_, middle)| middle)
+        };
+
+        run.with(|run| run.as_ref().and_then(|run| middle(&run.state)))
+            .or_else(|| middle(&first))
+            .unwrap_or_default()
+    })
 }
 
 /// The train of `run`: a halo around the station of its state, in the tone of what it does, that slides to the next

@@ -20,6 +20,12 @@ pub(crate) const NAMED: f32 = 6.0;
 /// How far in a [`row`](super::row) what it shows starts: the title of a list takes it, to start on the same vertical.
 pub(crate) const ROW: f32 = 12.0 + EDGE;
 
+/// The space inside a surface, such as the [`waits`](super::waits) that has a place that scrolls: this place takes it,
+/// so that it cuts no ring of what it holds.
+pub(crate) fn inside() -> f32 {
+    sizes().surface
+}
+
 /// How far in an [`entry`](super::entry) of the side bar what it shows starts, as in a [`filter`](super::filter): what
 /// is beside them in the bar takes it, to start on the same vertical.
 pub(crate) fn entry_inset() -> f32 {

@@ -1,4 +1,4 @@
-//! The rules of the UI on the points of a run, with no view: what the tab of the findings shows of each kind of point
+//! The rules of the UI on the points of a run, with no view: what the panel of the findings shows of each kind of point
 //! that the workflow declares, from the finished reports of the journal, and what a value of a point says as one text.
 //! They name no kind and no key: all comes from the kinds, as flow gives them.
 
@@ -26,7 +26,7 @@ pub(crate) struct Told {
     pub(crate) points: Vec<Shown>,
 }
 
-/// A point as the tab shows it.
+/// A point as the panel shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Shown {
     /// The values of its keys of the form `OneOf`, in the order of the keys, each with its weight.
@@ -43,9 +43,9 @@ pub(crate) struct Shown {
     pub(crate) became: Vec<String>,
 }
 
-/// What the reports of `entries` told of each kind of `kinds`, in the order of the kinds. Only a finished report counts,
-/// as only its points are in the memory of the run. A kind with a key of the form `id` gives each point once, by its id,
-/// as the last report that told it gives it; a kind with none gives each of its points.
+/// What the reports of `entries` told of each kind of `kinds`, in the order of the kinds. Only a finished report
+/// counts, as only its points are in the memory of the run. A kind with a key of the form `id` gives each point once,
+/// by its id, as the last report that told it gives it; a kind with none gives each of its points.
 pub(crate) fn fold(kinds: &[WorkflowPoint], entries: &[Entry]) -> Vec<Told> {
     let told: Vec<(i64, &Point)> = entries
         .iter()
@@ -68,7 +68,7 @@ pub(crate) fn fold(kinds: &[WorkflowPoint], entries: &[Entry]) -> Vec<Told> {
         .collect()
 }
 
-/// The points of `kind` in `told`, each with the place of its report, as the tab shows them.
+/// The points of `kind` in `told`, each with the place of its report, as the panel shows them.
 fn points_of(kind: &WorkflowPoint, kinds: &[WorkflowPoint], told: &[(i64, &Point)]) -> Vec<Shown> {
     let own = told.iter().filter(|(_, point)| point.kind == kind.name);
     let id_key = kind.keys.iter().find(|key| key.form == Form::Id);

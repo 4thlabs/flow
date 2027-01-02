@@ -16,7 +16,7 @@ use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root_with};
 
 use super::AS_WRITTEN;
-use crate::scene::{SceneProps, changes, config, packed, run, says, shown, workflow};
+use crate::scene::{SceneProps, Zoom, changes, config, packed, run, runs, says, shown, workflow};
 use crate::store::Feed;
 
 /// A page in a browser, with a mouse or on a phone.
@@ -752,14 +752,26 @@ fn the_way_to_another_column_stays_in_its_own_above_the_texts_of_it() -> Result<
     Ok(())
 }
 
+/// How high the title bar of a column is, with a pointer.
+const BAR: f32 = 52.0;
+
+/// Whether what is at `node` is the upright scroll bar of what scrolls in `column`, from below its title bar to its
+/// end.
+fn is_bar(node: Bounds<Points>, column: Bounds<Points>) -> bool {
+    node.size.width == px(8.0)
+        && node.top() == column.top() + px(BAR)
+        && node.bottom() == column.bottom()
+        && node.left() > column.left()
+        && node.right() <= column.right()
+}
+
 /// Where the upright scroll bar of `column` ends, before the right edge of it.
 fn bar(app: &Headless, column: &str) -> Result<f32, String> {
     let column = bounds(app, column)?;
     let nodes = app.screen().layout_nodes();
     let bar = nodes
         .iter()
-        .filter(|node| node.bounds.size == size(px(8.0), column.size.height))
-        .find(|node| node.bounds.left() > column.left() && node.bounds.right() <= column.right())
+        .find(|node| is_bar(node.bounds, column))
         .ok_or("no bar")?;
 
     Ok((column.right() - bar.bounds.right()).0)
@@ -772,7 +784,10 @@ fn the_bar_of_a_column_is_beside_the_handle_that_resizes_it() -> Result<(), Stri
 
     for (column, handle) in [("id:side", "nth=0"), ("id:runs", "nth=1")] {
         let end = bar(&app, column)?;
-        let handle = bounds(&app, &format!("role:splitter >> {handle}"))?;
+        let handle = bounds(
+            &app,
+            &format!("role:splitter[Resize the columns] >> {handle}"),
+        )?;
         let under = (bounds(&app, column)?.right() - handle.left()).0;
 
         assert!(
@@ -791,10 +806,20 @@ fn one_line_parts_the_runs_from_the_open_run() -> Result<(), String> {
     let (app, given) = open_run(Idiom::Desktop)?;
     let (runs, open) = (bounds(&app, "id:runs")?, bounds(&app, "id:open")?);
 
-    // The point between them shows the ground below, in `line`: the runs have no line of their own beside it.
+    // The handle draws the point between them, in `line`: the runs have no line of their own beside it.
     assert_eq!((open.origin.x - runs.right()).0, 1.0);
 
     let given = given.lock().expect("no panic with them");
+    let drawn: Vec<u32> = app
+        .screen()
+        .layout_nodes()
+        .iter()
+        .filter(|node| node.bounds.left() == runs.right() && node.bounds.right() == open.left())
+        .filter_map(|node| Some(given.styles.get(&node.id)?.background_color.0))
+        .collect();
+
+    assert!(drawn.contains(&packed(Theme::default().line)), "{drawn:x?}");
+
     let lined = app
         .screen()
         .layout_nodes()
@@ -1024,32 +1049,69 @@ fn a_ring_shows_the_station_that_the_keyboard_is_on() -> Result<(), String> {
     Ok(())
 }
 
-/// A mouse whose wheel goes one way has nothing else to see the end of a wide map. The headless engine lets no step reach
-/// a view that has faded, so this reads what the bar takes.
+/// A mouse with no wheel has nothing else to see the end of a long column. The headless engine lets no step reach a
+/// view that has faded, so this reads what the bar takes.
 #[test]
 fn a_bar_that_has_faded_still_takes_the_mouse() -> Result<(), String> {
     let (mut app, given) = watched(
         Idiom::Desktop,
-        400.0,
+        WIDE,
         SceneProps {
-            alone: Some(workflow()),
+            runs: runs(),
             ..SceneProps::default()
         },
     )?;
 
-    app.wait_for("role:button[plan]")?;
+    app.wait_for("id:runs")?;
+    app.set_viewport(size(px(WIDE), px(300.0)))?;
 
-    let map = bounds(&app, "id:map")?;
+    let column = bounds(&app, "id:runs")?;
     let given = given.lock().expect("no panic with them");
     let bars: Vec<PointerEvents> = app
         .screen()
         .layout_nodes()
         .iter()
-        .filter(|node| node.bounds.size == size(map.size.width, px(8.0)))
-        .filter(|node| node.bounds.bottom() == map.bottom())
+        .filter(|node| is_bar(node.bounds, column))
         .filter_map(|node| Some(given.props.get(&node.id)?.pointer_events))
         .collect();
 
     assert_eq!(bars, [PointerEvents::Auto]);
+    Ok(())
+}
+
+/// A station is as small as the map, and a press as large as a finger.
+#[test]
+fn a_finger_reaches_44_points_of_a_station_of_a_small_map() -> Result<(), String> {
+    for idiom in DEVICES {
+        let (mut app, given) = watched(
+            idiom,
+            400.0,
+            SceneProps {
+                alone: Some(workflow()),
+                ..SceneProps::default()
+            },
+        )?;
+        let plan = "role:button[plan]";
+
+        app.wait_for(plan)?;
+
+        let zoom = Zoom::of(&mut app)?;
+        let height = bounds(&app, plan)?.size.height.0;
+        let given = given.lock().expect("no panic with them");
+        let reached = views(&app, plan)?
+            .iter()
+            .filter_map(|id| given.props.get(id))
+            .map(|props| height + props.hit_slop.top.0 + props.hit_slop.bottom.0)
+            .fold(0.0, f32::max);
+        let on_screen = reached * zoom.scale;
+
+        assert!(zoom.scale < 1.0, "{}", zoom.scale);
+
+        match idiom {
+            Idiom::Desktop => assert!(reached == height, "{reached}"),
+            _ => assert!((on_screen - FINGER).abs() < 0.5, "{on_screen}"),
+        }
+    }
+
     Ok(())
 }

@@ -4,16 +4,22 @@
 //! `examples/nsh-gallery-ui/look/button.ts` and `look/disclosure.tsx`.
 
 use flow_api::{Colour, Theme};
-use nsh_base::{ButtonElement, button};
+use nsh_base::{ButtonElement, ToolbarElement, button};
 use nsh_core::prelude::*;
 
 use super::finish::{DIMMED, Finish, PRESSED, clear, lit, ring, ringed, veil};
-use super::icon::drawn;
+use super::icon::{CLOSE, DOWN, LESS, MORE, PANELS, WHOLE, drawn};
 use super::sizes::{CORNER, Control, EDGE, sizes};
 use crate::theme::colour;
 
-/// A button of `size`, its ends round, with no ground and no edge: what it shows is in its middle. It is higher when the
-/// system makes its label larger.
+/// How far the buttons of a drawing are from the edges of its place.
+const NEAR: f32 = 10.0;
+
+/// How much of its icon a cross takes, its line included.
+const CROSS: f32 = 0.5;
+
+/// A button of `size`, its ends round, with no ground and no edge: what it shows is in its middle. It is higher when
+/// the system makes its label larger.
 fn pill(size: Control) -> ButtonElement {
     button()
         .flex_row()
@@ -89,6 +95,81 @@ pub(crate) fn quiet(label: impl IntoReactive<SharedString>) -> ButtonElement {
         .child(text(label))
 }
 
+/// The button of another action that an icon says, the one of the panels, named `name` for the screen readers: as wide
+/// as it is high, on the glass of [`quiet`].
+pub(crate) fn panels(name: &'static str) -> ButtonElement {
+    let size = Control {
+        pad: 0.0,
+        ..sizes().button
+    };
+
+    glazed(pill(size), clear())
+        .w(px(size.height))
+        .accessibility_label(name)
+        .text_color(colour(|theme| theme.text))
+        .child(drawn(PANELS, sizes().icon))
+}
+
+/// The button on no ground that closes what it is beside, a cross named `name` for the screen readers.
+pub(crate) fn close(name: impl Into<SharedString>) -> ButtonElement {
+    small_icon(CLOSE, name)
+}
+
+/// What a button of [`tools`] does to a drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tool {
+    /// Makes it smaller.
+    Out,
+    /// Makes it larger.
+    In,
+    /// Shows it whole.
+    Fit,
+}
+
+/// The button of [`tools`] that does `tool`, an icon named `name` for the screen readers.
+pub(crate) fn tool(tool: Tool, name: &'static str) -> ButtonElement {
+    let icon = match tool {
+        Tool::Out => LESS,
+        Tool::In => MORE,
+        Tool::Fit => WHOLE,
+    };
+
+    small_icon(icon, name)
+}
+
+/// The buttons of a drawing, each a [`tool`], on a capsule over it, in the corner of its place at the bottom right.
+pub(crate) fn tools(bar: ToolbarElement) -> ToolbarElement {
+    bar.absolute()
+        .right(px(NEAR))
+        .bottom(px(NEAR))
+        .flex_row()
+        .p(px(2.0))
+        .rounded_full()
+        .bg(colour(|theme| theme.panel))
+        .border(px(EDGE))
+        .border_color(colour(|theme| theme.line))
+}
+
+/// A small button on no ground, as wide as it is high: the icon along `path`, in `quiet`, named `name` for the screen
+/// readers.
+fn small_icon(path: &str, name: impl Into<SharedString>) -> ButtonElement {
+    let size = Control {
+        pad: 0.0,
+        ..sizes().small
+    };
+
+    bare(size)
+        .w(px(size.height))
+        .accessibility_label(name.into())
+        .text_color(colour(|theme| theme.quiet))
+        .child(drawn(path, sizes().icon))
+}
+
+/// How far from the edge of the button of [`close`] its cross is drawn.
+pub(super) fn ink_inset() -> f32 {
+    (sizes().small.height - CROSS * sizes().icon) / 2.0
+}
+
 /// Where a region folds, which gives the look of the button that shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fold {
@@ -124,4 +205,38 @@ pub(crate) fn fold(label: impl IntoReactive<SharedString>, fold: Fold) -> Button
             .text_color(colour(|theme| theme.quiet))
             .child(text(label)),
     }
+}
+
+/// The line at the top of a panel that folds: what it says is the caller's, and a mark at its end points up while the
+/// panel `is_open`, down else.
+pub(crate) fn folds(
+    is_open: impl Fn() -> bool + Copy + 'static,
+    said: impl IntoElement,
+) -> ButtonElement {
+    let sizes = sizes();
+    let text_ink = colour(|theme| theme.text);
+    let quiet = colour(|theme| theme.quiet);
+    let around = Control {
+        height: sizes.icon,
+        ..sizes.button
+    };
+
+    button()
+        .expanded(move || Some(is_open()))
+        .flex_row()
+        .items_center()
+        .gap(px(12.0))
+        .rounded(px(CORNER))
+        .hit_slop(around.slop())
+        .text_color(quiet)
+        .transition()
+        .hover(move |style| style.text_color(text_ink))
+        .active(|style| style.opacity(PRESSED))
+        .focus_visible(|style| ring(style, 4.0))
+        .child(view().flex_1().min_w(px(0.0)).child(said))
+        .child(
+            drawn(DOWN, sizes.icon)
+                .transition_transform()
+                .rotate(move || deg(if is_open() { 180.0 } else { 0.0 })),
+        )
 }

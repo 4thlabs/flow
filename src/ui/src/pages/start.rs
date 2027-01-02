@@ -114,7 +114,6 @@ pub(crate) fn start(form: Form) -> impl IntoElement {
         .test_id("start")
         .max_w(px(640.0))
         .gap(px(look::PARTS))
-        .child(look::title("New run"))
         .child(
             view()
                 .flex_row()

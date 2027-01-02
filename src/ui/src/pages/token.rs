@@ -1,5 +1,6 @@
 //! The page that asks for the token of flow, before a page that was not launched with it calls flow.
 
+use nsh_base::title_bar;
 use nsh_core::prelude::*;
 
 use crate::theme::colour;
@@ -12,12 +13,14 @@ pub(crate) fn token() -> impl IntoElement {
 
     look::root()
         .items_center()
-        .px(px(look::MARGIN))
-        .py(px(look::TOP))
+        // It holds nothing: it keeps the page below the buttons of the window, and takes no room elsewhere.
+        .child(title_bar().self_stretch())
         .child(
             view()
                 .w_full()
-                .max_w(px(560.0))
+                .max_w(px(560.0 + 2.0 * look::MARGIN))
+                .px(px(look::MARGIN))
+                .py(px(look::TOP))
                 .gap(px(look::PARTS))
                 .child(look::mark())
                 .child(look::aside(

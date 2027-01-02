@@ -12,7 +12,7 @@ use crate::runs::new_run;
 use crate::scene::{Calls, SceneProps, run, runs, start};
 use crate::store::Feed;
 
-/// The width of the mock-up.
+/// The width of a window with room for every column.
 const WIDE: f32 = 1440.0;
 
 /// What a made-up flow lists: two workflows it takes, and one it refuses.
