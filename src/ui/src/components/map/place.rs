@@ -3,17 +3,18 @@
 
 use nsh_base::toolbar;
 use nsh_core::element::{ClaimRequest, ResponderEvent, TouchClaim};
+use nsh_core::input::PRESS_SLOP;
 use nsh_core::prelude::*;
-use nsh_core::{Cursor, PointerEvents, PointerType, TouchEvent, TouchPhase, WheelEvent};
+use nsh_core::{
+    Cursor, KeyEvent, PinchEvent, PinchPhase, PointerEvents, PointerType, TouchEvent, TouchPhase,
+    WheelEvent,
+};
 
 use super::sight::{Frame, LEAST, MOST, Sight, is_largest};
 use crate::look::{self, Tool};
 
 /// How much one press on a button zooms.
 const STEP: f32 = 1.25;
-
-/// How far the mouse goes before it pulls the map, in points: under it, it presses what is there.
-const PULL: f32 = 4.0;
 
 /// What is shown of a map, and by whom.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,16 +45,29 @@ impl Viewed {
     }
 }
 
-/// What a place knows of the gestures on it.
+/// A move of the map that flow asked for, until it ends.
+#[derive(Debug, Clone, Copy)]
+struct Going {
+    to: Sight,
+    /// What the map shows once it is there.
+    held: Held,
+    /// Whether the user made a gesture on the way, which may take the map elsewhere.
+    is_cut: bool,
+}
+
+/// What a place knows of the moves of its map.
 #[derive(Debug, Default)]
 struct Moves {
-    /// Whether the user moves the map, and not flow: the scroll view says where it is for both.
-    by_user: bool,
+    /// Where flow takes the map. The scroll view says where the map is, and not who moves it: any other move is the
+    /// user's, those that no event tells too, such as the search of a browser.
+    going: Option<Going>,
+    /// Whether a touchpad pinches the map.
+    is_pinched: bool,
     /// How many fingers are down.
     fingers: usize,
     /// Whether the last pointer that went down is a mouse.
     is_mouse: bool,
-    /// Where the scroll view is, and its zoom.
+    /// Where the scroll view is, and its zoom: 0 until it says it, and once it may have lost its place.
     offset: Point<Points>,
     scale: f32,
     /// Where it was as the mouse began to pull the map.
@@ -66,6 +80,7 @@ pub(super) struct Place {
     map: Size<Points>,
     point: Memo<Point<Points>>,
     held: Signal<Held>,
+    open: Signal<Option<String>>,
     /// The size of the place, while it shows.
     size: Signal<Option<Size<Points>>>,
     /// Whether it shows what it should, and not yet the corner of the map at its full size.
@@ -84,6 +99,7 @@ impl Place {
             map,
             point,
             held: viewed.held,
+            open: viewed.open,
             size: signal(None),
             is_ready: signal(false),
             is_pulled: signal(false),
@@ -132,11 +148,21 @@ impl Place {
 
     /// Takes the scroll view to what it should show.
     fn show(self, animated: bool) {
-        let Some((_, sight)) = untracked(|| self.sight()) else {
+        let Some((frame, sight)) = untracked(|| self.sight()) else {
             return;
         };
+        let held = self.held.get_untracked();
 
-        self.moves.with(|moves| moves.by_user = false);
+        self.moves.with(|moves| {
+            // A platform may say nothing of a map that is already there.
+            let is_there = Frame::is_same(frame.at(moves.offset, moves.scale), sight);
+
+            moves.going = (moves.going.is_some() || !is_there).then_some(Going {
+                to: sight,
+                held,
+                is_cut: false,
+            });
+        });
         self.scrolled.zoom_to(
             sight.scale,
             Some(sight.centre),
@@ -157,27 +183,60 @@ impl Place {
 
         if self.size.get_untracked() != size {
             self.size.set(size);
+
+            if size.is_none() {
+                self.moves.with(|moves| moves.scale = 0.0);
+            }
+
             self.show(false);
         }
     }
 
+    /// The user made a gesture on the map. What it moves while flow takes the map somewhere is theirs, unless the map
+    /// still gets there: a gesture that moved nothing leaves it to flow.
+    fn cut(self) {
+        self.moves.with(|moves| {
+            if let Some(going) = &mut moves.going {
+                going.is_cut = true;
+            }
+        });
+    }
+
     /// The scroll view moved: the user keeps the map where they moved it.
     fn scrolled(self, event: &ScrollEvent) {
-        let (by_user, is_held) = self.moves.with(|moves| {
+        let (going, is_held) = self.moves.with(|moves| {
             moves.offset = event.offset;
             moves.scale = event.zoom_scale;
-            (moves.by_user, moves.fingers > 0)
+            (moves.going, moves.fingers > 0 || moves.is_pinched)
         });
         let Some((frame, shown)) = untracked(|| self.sight()) else {
             return;
         };
 
         // As the place changes, the scroll view may say where it is before the map is taken where it should be.
-        if !by_user || event.size != frame.place {
+        if event.size != frame.place {
             return;
         }
 
-        let sight = frame.within(frame.at(event.offset, event.zoom_scale));
+        let at = frame.at(event.offset, event.zoom_scale);
+
+        if let Some(going) = going {
+            if Frame::is_same(at, going.to) {
+                self.moves.with(|moves| moves.going = None);
+
+                if self.held.get_untracked() != going.held {
+                    self.held.set(going.held);
+                }
+
+                return;
+            }
+
+            if !going.is_cut {
+                return;
+            }
+        }
+
+        let sight = frame.within(at);
 
         if !Frame::is_same(sight, shown) {
             self.held.set(Held::User(sight));
@@ -191,7 +250,12 @@ impl Place {
     /// Brings back a map that the user made smaller than whole. nsh takes the limits of a zoom once, and the smallest
     /// one follows the size of the place.
     fn settle(self) {
-        let scale = self.moves.with(|moves| moves.scale);
+        let (scale, going) = self.moves.with(|moves| (moves.scale, moves.going));
+
+        if going.is_some_and(|going| !going.is_cut) {
+            return;
+        }
+
         let is_smaller = untracked(|| self.sight()).is_some_and(|(frame, sight)| {
             frame.is_whole(sight) && !Frame::is_same(Sight { scale, ..sight }, sight)
         });
@@ -230,24 +294,37 @@ impl Place {
         self.moves.with(|moves| {
             moves.is_mouse = is_mouse;
             moves.fingers = down;
-
-            // nsh moves the map with the fingers, and the mouse moves it once it pulls it.
-            if event.phase == TouchPhase::Start && !is_mouse {
-                moves.by_user = true;
-            }
         });
+
+        // One finger alone may only press: the scroll view says when it drags.
+        if down > 1 {
+            self.cut();
+        }
 
         if is_over && down == 0 && !is_mouse {
             self.settle();
         }
     }
 
-    /// Whether the mouse pulls the map, and no longer presses what is under it.
+    /// A touchpad pinches the map, where the platform does not say it as a wheel with Ctrl: the scroll view zooms, and
+    /// the map is told of it only.
+    fn pinched(self, event: &PinchEvent) {
+        let is_over = event.phase == PinchPhase::End;
+
+        self.cut();
+        self.moves.with(|moves| moves.is_pinched = !is_over);
+
+        if is_over {
+            self.settle();
+        }
+    }
+
+    /// Whether the mouse pulls the map, and no longer presses what is under it: nsh ends the press beyond that length.
     fn is_pull(self, event: &ResponderEvent) -> bool {
         let moved = event.gesture.delta;
 
         self.moves.with(|moves| moves.is_mouse)
-            && moved.x.0.hypot(moved.y.0) >= PULL
+            && moved.x.0.hypot(moved.y.0) > PRESS_SLOP.0
             && untracked(|| self.is_part())
     }
 
@@ -264,13 +341,24 @@ impl Place {
         content: impl IntoElement,
         opened: impl Fn() -> Option<Bounds<Points>> + 'static,
     ) -> View {
-        let by_user = move || self.moves.with(|moves| moves.by_user = true);
-        let over = computed(move || {
-            opened()
-                .zip(self.sight())
-                .map(|(part, (frame, sight))| frame.on_place(sight, part))
-                .unwrap_or_default()
+        // None while no state is open, and while the place is hidden.
+        let station = computed(move || {
+            let (part, (frame, sight)) = opened().zip(self.sight())?;
+
+            Some((frame.on_place(sight, part), frame.place))
         });
+        let over = computed(move || station.get().map(|(at, _)| at).unwrap_or_default());
+
+        effect(move || {
+            let is_out = station
+                .get()
+                .is_some_and(|(at, place)| !at.intersects(&Bounds::new(Point::default(), place)));
+
+            if is_out {
+                self.open.set(None);
+            }
+        });
+
         let scrolls = scroll()
             .test_id("map")
             .element_ref(&self.scrolled)
@@ -287,8 +375,10 @@ impl Place {
             })
             .on_layout(move |bounds: &Bounds<Points>| self.laid_out(bounds.size))
             .on_scroll(move |event: &ScrollEvent| self.scrolled(event))
-            .on_scroll_drag_start(move |_: &Point<Points>| by_user())
-            .on_wheel(move |_: &WheelEvent| by_user())
+            .on_scroll_drag_start(move |_: &Point<Points>| self.cut())
+            .on_wheel(move |_: &WheelEvent| self.cut())
+            .on_pinch(move |event: &PinchEvent| self.pinched(event))
+            .on_key_down(move |_: &KeyEvent| self.cut())
             .on_touch(move |event: &TouchEvent| self.touched(event))
             .claim_touches(TouchClaim::on_move().ask(move |request: &ClaimRequest| {
                 if self.is_pull(&request.event) {
@@ -297,7 +387,7 @@ impl Place {
             }))
             .keep_touches(true)
             .on_responder_grant(move |_: &ResponderEvent| {
-                by_user();
+                self.cut();
                 self.moves.with(|moves| moves.from = moves.offset);
                 self.is_pulled.set(true);
             })

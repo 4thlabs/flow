@@ -630,10 +630,11 @@ map out again once the font is registered.
   state: its task and its agent, with how the agent runs, or that the state ends the run; its ways out, in the order
   they are tried, each with its guard whole in Overpass Mono, or `otherwise`; and the tasks that its task may ask, with
   how many times and what each is for. It is a `look::panel`, over the page, its text in `text` and `quiet`. One state
-  is shown at a time, and the map keeps which: a second press on its station, Escape, or a press outside it closes it.
-  On a desktop, a press on another station shows that one; on a touch screen, it only closes the one shown. At any scale
-  of the map, the state has its own size, in the window, and a finger reaches 44 points of a station, or half of what
-  parts it from the next one.
+  is shown at a time, and the map keeps which: a second press on its station, Escape, or a press outside it closes it,
+  and so does a move of the map that takes the whole station out of view. A map that is hidden keeps it. On a desktop, a
+  press on another station shows that one; on a touch screen, it only closes the one shown. At any scale of the map, the
+  state has its own size, in the window, and a finger reaches 44 points of a station, or half of what parts it from the
+  next one.
 - **A screen reader reads it in words**, the words that `lay_out` gives, then where the run is: `<name> is at <state>,
   <what it does>`, and `, with <task>` while a stop is lit. The drawing is one image with them as its label. The
   stops and the train are hidden from it, as the words say them.
@@ -645,11 +646,16 @@ and its glide, draws the texts and the lines at the scale on the screen, and is 
 
 - nsh takes the limits of a zoom as the view is made, and the smallest one is the whole map, which follows the panel. A
   map that the user makes smaller than that is taken back: at once with the wheel, and as the fingers lift.
-- No mouse moves the content of a scroll view: a pull claims the pointer 4 points after it went down, which ends the
-  press on what is under it, and scrolls the view.
+- No mouse moves the content of a scroll view: a pull claims the pointer once it is more than 10 points from where it
+  went down, and scrolls the view. It is where nsh ends the press on what is under it, so that the mouse presses a
+  station or pulls the map, and never both.
 - nsh places what goes beside a view without the space that a scroll view leaves around a smaller content. So the state
   of a station goes beside a view over that station, out of the scroll view, which draws nothing.
-- The view says where it is, whoever moved it. What the user holds is kept only when a gesture of theirs began it.
+- The view says where it is, and not who moved it. flow knows its own moves, from where it asks for one until the map is
+  there: any other move is the user's, and stays. So a pinch, the arrow keys, a screen reader and the search of a
+  browser all count, with no list of them. A gesture on the way may take the map elsewhere, and then the map is the
+  user's from there. When the map still gets to where flow takes it, as after a tap, it goes on with its run. A panel of
+  another size is a move of flow.
 
 `components/map/sight.rs` computes the scale and the point in the middle, with no view. What the user holds and the
 station whose state is open are in `components::Viewed`, made once for a run and its panel.

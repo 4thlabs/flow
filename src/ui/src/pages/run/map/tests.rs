@@ -1,11 +1,12 @@
 //! The map of the open run, on nsh's headless engine.
 
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use flow_api::{Colour, Run, Status, Theme, WorkflowDetail};
 use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
-use nsh_core::{Command, MountItem, NodeId};
+use nsh_core::{Command, MountItem, NodeId, PinchPhase};
 use nsh_testing::{DragOptions, Headless, TouchAction, TouchPointer};
 
 use crate::runs::doing;
@@ -467,32 +468,259 @@ fn a_map_is_at_once_where_it_begins_and_glides_from_there_unless_asked_for_less_
     Ok(())
 }
 
-#[test]
-fn a_mouse_pulls_the_map_from_a_station_and_opens_nothing() -> Result<(), String> {
+/// The map of a run that goes from `step-4` to `step-6`, then to `step-8`.
+fn on_its_way(idiom: Idiom) -> Result<(Headless, Zoom), String> {
+    let then = ["step-6", "step-8"].map(|state| vec![at_step("flow-2", state)]);
     let mut app = in_a_row_then(
         vec![at_step("flow-2", "step-4")],
-        Vec::new(),
+        then.to_vec(),
+        idiom,
+        900.0,
+    )?;
+    let zoom = Zoom::of(&mut app)?;
+
+    Ok((app, zoom))
+}
+
+/// The run goes to its next state.
+fn goes_on(app: &mut Headless) -> Result<(), String> {
+    app.press("label:Change the runs")?;
+    app.settle();
+    Ok(())
+}
+
+#[test]
+fn a_pinch_of_a_touchpad_zooms_the_map_which_stays_there() -> Result<(), String> {
+    let (mut app, mut zoom) = on_its_way(Idiom::Desktop)?;
+
+    zoom.touchpad(&mut app, PinchPhase::Start);
+    zoom.pinched(&mut app, 1.3)?;
+    zoom.touchpad(&mut app, PinchPhase::End);
+
+    let before = on_screen(&app, &zoom, "step-4")?;
+
+    goes_on(&mut app)?;
+    zoom.follow(&mut app)?;
+    assert_eq!(zoom.scale, 1.3);
+    assert_eq!(on_screen(&app, &zoom, "step-4")?, before);
+
+    // Smaller than whole, it comes back once the fingers lift, and not before.
+    zoom.touchpad(&mut app, PinchPhase::Start);
+    zoom.pinched(&mut app, 0.1)?;
+    assert_eq!(zoom.scale, 0.1);
+
+    zoom.touchpad(&mut app, PinchPhase::End);
+    zoom.follow(&mut app)?;
+
+    let (map, place) = Zoom::sizes(&app)?;
+
+    assert!((zoom.scale - place.width / map.width).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
+fn a_move_that_no_event_tells_is_the_one_of_the_user() -> Result<(), String> {
+    let (mut app, mut zoom) = on_its_way(Idiom::Desktop)?;
+
+    zoom.slid(&mut app, point(px(-80.0), px(0.0)))?;
+
+    let middle = |app: &Headless, zoom: &Zoom| -> Result<f32, String> {
+        let (_, place) = Zoom::sizes(app)?;
+        let station = on_screen(app, zoom, "step-4")?.center();
+
+        Ok((station.x - place.width / 2.0).0 / zoom.scale)
+    };
+    let before = middle(&app, &zoom)?;
+
+    // Around the same point, and not the one where flow left it.
+    app.press("role:button[Zoom in]")?;
+    zoom.follow(&mut app)?;
+    assert!((middle(&app, &zoom)? - before).abs() <= 1.0);
+
+    goes_on(&mut app)?;
+    zoom.follow(&mut app)?;
+    assert!((middle(&app, &zoom)? - before).abs() <= 1.0);
+    Ok(())
+}
+
+#[test]
+fn a_tap_or_a_wheel_that_moves_nothing_lets_the_map_go_on_with_its_run() -> Result<(), String> {
+    for idiom in [Idiom::Phone, Idiom::Desktop] {
+        let (mut app, mut zoom) = on_its_way(idiom)?;
+
+        goes_on(&mut app)?;
+        zoom.halfway(&mut app)?;
+
+        if idiom == Idiom::Phone {
+            let down = TouchAction::Down {
+                target: "id:map".to_owned(),
+                position: Some(point(px(20.0), px(20.0))),
+            };
+
+            app.touch(&[TouchPointer::new(1, vec![down, TouchAction::Up])])?;
+        } else {
+            zoom.turned(&mut app)?;
+        }
+
+        zoom.halfway(&mut app)?;
+        zoom.follow(&mut app)?;
+        assert!(in_the_middle(&app, on_screen(&app, &zoom, "step-6")?)?);
+
+        goes_on(&mut app)?;
+        zoom.follow(&mut app)?;
+        assert!(in_the_middle(&app, on_screen(&app, &zoom, "step-8")?)?);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_tap_does_not_hurry_the_map_that_becomes_whole() -> Result<(), String> {
+    let (mut app, mut zoom) = on_its_way(Idiom::Phone)?;
+
+    app.press("role:button[Fit the map]")?;
+    zoom.halfway(&mut app)?;
+    app.clear_commands();
+
+    let down = TouchAction::Down {
+        target: "id:map".to_owned(),
+        position: Some(point(px(20.0), px(20.0))),
+    };
+
+    app.touch(&[TouchPointer::new(1, vec![down, TouchAction::Up])])?;
+    assert!(glides(&app).is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_move_after_the_map_was_sent_where_it_is_already_is_the_one_of_the_user() -> Result<(), String>
+{
+    // The first two states show at the same place, the start of the map, and a platform says nothing of no move.
+    let then = ["step-2", "step-8"].map(|state| vec![at_step("flow-2", state)]);
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-1")],
+        then.to_vec(),
         Idiom::Desktop,
         900.0,
     )?;
     let mut zoom = Zoom::of(&mut app)?;
-    let before = on_screen(&app, &zoom, "step-4")?.left();
-    let by = point(px(-60.0), px(0.0));
 
-    app.drag("label:step-4", by, DragOptions::default())?;
+    goes_on(&mut app)?;
+    assert_eq!(glides(&app), [true]);
+    app.clear_commands();
+    zoom.slid(&mut app, point(px(80.0), px(0.0)))?;
+
+    let before = on_screen(&app, &zoom, "step-4")?;
+
+    goes_on(&mut app)?;
     zoom.follow(&mut app)?;
+    assert_eq!(on_screen(&app, &zoom, "step-4")?, before);
+    Ok(())
+}
 
-    let after = on_screen(&app, &zoom, "step-4")?.left();
+#[test]
+fn a_map_that_lost_its_place_while_hidden_goes_back_there() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-4")],
+        vec![vec![at_step("flow-2", "step-6")]],
+        Idiom::Phone,
+        390.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
 
-    // What the mouse went before it pulled the map is not in its move.
-    assert!(
-        (px(-60.0)..=px(-40.0)).contains(&(after - before)),
-        "{before:?} {after:?}"
-    );
-    assert_eq!(app.screen().count("id:panel")?, 0);
+    app.press("role:tab[Story]")?;
+    app.press("role:tab[Map]")?;
+
+    // The platform says so once the map has its room again, and before it goes where it is sent.
+    zoom.slid(&mut app, point(px(-2000.0), px(0.0)))?;
+    assert!(in_the_middle(&app, on_screen(&app, &zoom, "step-4")?)?);
+
+    goes_on(&mut app)?;
+    zoom.follow(&mut app)?;
+    assert!(in_the_middle(&app, on_screen(&app, &zoom, "step-6")?)?);
+    Ok(())
+}
+
+#[test]
+fn a_gesture_takes_the_map_from_where_it_was_going() -> Result<(), String> {
+    for is_key in [true, false] {
+        let (mut app, mut zoom) = on_its_way(Idiom::Desktop)?;
+
+        goes_on(&mut app)?;
+        zoom.halfway(&mut app)?;
+        app.clear_commands();
+
+        if is_key {
+            zoom.arrow(&mut app);
+        } else {
+            zoom.touchpad(&mut app, PinchPhase::Start);
+            zoom.touchpad(&mut app, PinchPhase::End);
+        }
+
+        zoom.slid(&mut app, point(px(-60.0), px(0.0)))?;
+
+        let before = on_screen(&app, &zoom, "step-4")?;
+
+        goes_on(&mut app)?;
+        zoom.follow(&mut app)?;
+        assert_eq!(on_screen(&app, &zoom, "step-4")?, before, "{is_key}");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_mouse_presses_a_station_or_pulls_the_map_and_never_both() -> Result<(), String> {
+    // How far the mouse goes, in steps of 10 points at most, whether it still presses, and how far the map goes, which
+    // begins with the step after the one that ends the press.
+    for (by, is_press, moves) in [
+        (5.0, true, 0.0..=0.0),
+        (8.0, true, 0.0..=0.0),
+        (10.5, false, 0.0..=0.0),
+        (21.0, false, 5.0..=21.0),
+        (60.0, false, 40.0..=60.0),
+    ] {
+        let (mut app, mut zoom) = on_its_way(Idiom::Desktop)?;
+        let before = on_screen(&app, &zoom, "step-4")?.left();
+
+        app.drag(
+            "label:step-4",
+            point(px(-by), px(0.0)),
+            DragOptions::default(),
+        )?;
+        zoom.follow(&mut app)?;
+
+        let moved = (before - on_screen(&app, &zoom, "step-4")?.left()).0;
+        let states = app.screen().count("id:panel")?;
+
+        assert!(moves.contains(&moved), "{by}: {moved}");
+        assert_eq!(states, usize::from(is_press), "{by}");
+    }
+
+    Ok(())
+}
+
+#[test]
+fn the_state_of_a_station_closes_once_the_station_is_out_of_view() -> Result<(), String> {
+    let (mut app, mut zoom) = on_its_way(Idiom::Desktop)?;
 
     app.press("label:step-4")?;
     app.wait_for("id:panel")?;
+
+    let station = on_screen(&app, &zoom, "step-4")?;
+
+    // A part of it is still there.
+    zoom.moved(&mut app, point(station.right() - px(5.0), px(0.0)))?;
+    assert_eq!(app.screen().count("id:panel")?, 1);
+
+    zoom.moved(&mut app, point(px(10.0), px(0.0)))?;
+    app.wait_until("no state", Duration::from_secs(5), |screen| {
+        screen.count("id:panel") == Ok(0)
+    })?;
+
+    // It does not open again as its station comes back.
+    zoom.moved(&mut app, point(px(-60.0), px(0.0)))?;
+    assert_eq!(app.screen().count("id:panel")?, 0);
     Ok(())
 }
 

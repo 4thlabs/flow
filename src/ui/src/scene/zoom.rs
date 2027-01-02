@@ -2,7 +2,7 @@
 //! the platforms: this does what they do of the commands that the map gives, and of the gestures of the user.
 
 use nsh_core::prelude::*;
-use nsh_core::{Command, NodeId};
+use nsh_core::{Command, EventKind, EventPayload, KeyEvent, NodeId, PinchEvent, PinchPhase};
 use nsh_testing::Headless;
 
 /// Where the map of a scene is in its place, as a platform would show it.
@@ -104,9 +104,60 @@ impl Zoom {
         self.follow(app)
     }
 
+    /// What a touchpad says of its pinch, where the platform has one.
+    pub(crate) fn touchpad(&self, app: &mut Headless, phase: PinchPhase) {
+        let mut pinch = PinchEvent::default();
+
+        pinch.phase = phase;
+        self.tells(app, EventKind::Pinch, EventPayload::Pinch(pinch));
+    }
+
+    /// The user presses an arrow on a station, which the platform tells before it moves the map.
+    pub(crate) fn arrow(&self, app: &mut Headless) {
+        let mut key = KeyEvent::default();
+
+        key.key = "ArrowRight".into();
+        self.tells(app, EventKind::KeyDown, EventPayload::Key(key));
+    }
+
+    /// The platform tells `event` to the map.
+    fn tells(&self, app: &mut Headless, event: EventKind, payload: EventPayload) {
+        app.engine()
+            .control()
+            .dispatch_event(self.view, event, payload);
+        app.settle();
+    }
+
+    /// The map goes half of the way to where it was told to go last, and is still on it.
+    pub(crate) fn halfway(&mut self, app: &mut Headless) -> Result<(), String> {
+        let (_, place) = Self::sizes(app)?;
+        let to = (app.screen().commands().iter().rev())
+            .find_map(|(id, command)| match command {
+                Command::ZoomTo { scale, center, .. } if *id == self.view => {
+                    Some((*scale, *center))
+                }
+                _ => None,
+            })
+            .ok_or("the map goes nowhere")?;
+        let (scale, center) = (to.0, to.1.ok_or("the map is zoomed around no point")?);
+        let end = point(
+            center.x * scale - place.width / 2.0,
+            center.y * scale - place.height / 2.0,
+        );
+
+        self.scale = (self.scale + scale) / 2.0;
+        self.offset = (self.offset + end) / 2.0;
+        self.tell(app)
+    }
+
     /// The user moves the map by `by`, with the wheel.
     pub(crate) fn moved(&mut self, app: &mut Headless, by: Point<Points>) -> Result<(), String> {
         self.turned(app)?;
+        self.slid(app, by)
+    }
+
+    /// The map moves by `by`, and nothing says why, as when a browser finds a text on it.
+    pub(crate) fn slid(&mut self, app: &mut Headless, by: Point<Points>) -> Result<(), String> {
         self.offset += by;
         self.tell(app)?;
         self.follow(app)
@@ -143,7 +194,7 @@ impl Zoom {
     }
 
     /// Turns the wheel over the map, by nothing: the map hears who moves it, and the engine does not move it itself.
-    fn turned(&self, app: &mut Headless) -> Result<(), String> {
+    pub(crate) fn turned(&self, app: &mut Headless) -> Result<(), String> {
         app.wheel("id:map", Point::default())
     }
 
