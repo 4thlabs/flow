@@ -57,7 +57,7 @@ pub(crate) fn run(
     back: ButtonElement,
     asking: Memo<Option<Asking>>,
     stuck: Memo<Option<Stuck>>,
-) -> impl IntoElement {
+) -> (View, View) {
     let Place {
         is_seen,
         is_compact,
@@ -85,23 +85,23 @@ pub(crate) fn run(
         .flex_row()
         .items_start()
         .gap(px(24.0))
-        .child(look::beside(
-            view()
-                .child(only(true, back.into_element()))
-                .child(only(false, dynamic(place_of).into_element())),
-        ))
-        .child(acts);
+        .child(
+            look::bar_line(
+                view()
+                    .child(only(true, back.into_element()))
+                    .child(only(false, dynamic(place_of).into_element())),
+            )
+            .flex_1()
+            .min_w(px(0.0)),
+        )
+        .child(look::bar_line(acts).flex_shrink(0.0));
     let top = view()
         .px(px(look::MARGIN))
         .pb(px(BELOW))
-        .child(line)
-        .child(only(
-            true,
-            view().mt(px(10.0)).child(dynamic(place_of)).into_element(),
-        ))
+        .child(only(true, dynamic(place_of).into_element()))
         .child(dynamic(|| store::open_run().map(|run| heading(&run))));
 
-    view()
+    let below = view()
         .flex_grow(1.0)
         .child(top)
         .child(question::question(asking))
@@ -109,7 +109,9 @@ pub(crate) fn run(
         .child(when(
             move || is_open.get(),
             move || dock::dock(area, panels, layout, is_seen),
-        ))
+        ));
+
+    (line, below)
 }
 
 /// Where the open run is, in `quiet`: its repository and its subject, then its workflow. Else what to do.

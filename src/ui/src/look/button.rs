@@ -12,16 +12,6 @@ use super::icon::{CLOSE, DOWN, LESS, MORE, PANELS, WHOLE, drawn};
 use super::sizes::{CORNER, Control, EDGE, sizes};
 use crate::theme::colour;
 
-/// What is at the left of buttons, on their line: `said` is in its middle, and goes lower when it takes more lines.
-pub(crate) fn beside(said: impl IntoElement) -> View {
-    view()
-        .flex_1()
-        .min_w(px(0.0))
-        .min_h(px(sizes().button.height))
-        .justify_center()
-        .child(said)
-}
-
 /// How far the buttons of a drawing are from the edges of its place.
 const NEAR: f32 = 10.0;
 

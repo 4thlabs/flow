@@ -1,6 +1,7 @@
 //! The root of the UI, and its window.
 
 use flow_api::{ApiClient, Theme};
+use nsh_core::desktop::{TitleBarOptions, TitleBarStyle, WindowAttributes};
 use nsh_core::element::desktop::window as app_window;
 use nsh_core::prelude::*;
 
@@ -19,7 +20,21 @@ pub fn App() -> impl IntoElement {
     clock::tick();
 
     // One declaration everywhere: off the desktops, `window()` shows its content in the app's one surface.
-    app_window().id("main").content(root)
+    app_window().id("main").attributes(own_bar()).content(root)
+}
+
+/// A window whose title bar is the first line of its columns, `look::bar`: the system draws its buttons alone, in the
+/// middle of that line. Its title stays the one of the app.
+fn own_bar() -> WindowAttributes {
+    let mut bar = TitleBarOptions::default();
+
+    bar.style = TitleBarStyle::Hidden;
+    bar.height = Some(px(look::bar_height()));
+
+    let mut attributes = WindowAttributes::default();
+
+    attributes.title_bar = Some(bar);
+    attributes
 }
 
 /// The token page, the shell while flow is called, or the shell live.

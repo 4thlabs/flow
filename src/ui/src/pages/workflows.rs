@@ -9,14 +9,10 @@ use crate::theme::colour;
 
 /// The page, on what flow lists of its workflows.
 pub(crate) fn workflows() -> impl IntoElement {
-    view()
-        .max_w(px(860.0))
-        .gap(px(look::PARTS))
-        .child(look::title("Workflows"))
-        .child(
-            listed(|workflows| view().children(workflows.into_iter().map(workflow)))
-                .gap(px(look::PARTS)),
-        )
+    view().max_w(px(860.0)).gap(px(look::PARTS)).child(
+        listed(|workflows| view().children(workflows.into_iter().map(workflow)))
+            .gap(px(look::PARTS)),
+    )
 }
 
 /// A workflow, over a line: its name, then what it is for, in `quiet`, then why flow refuses it, in full, in

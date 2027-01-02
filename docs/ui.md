@@ -100,6 +100,7 @@ each module of `look/` says from which files. They are under the Apache License 
 | a station of the map, the state it shows | `button`, `popover` | `button` and `popover`, in `components/map.rs` |
 | the place of the map | `scroll`, which zooms | `scroll`, in `components/map/place.rs` |
 | the buttons of the map | `toolbar`, `button` | `toolbar`, dressed by `look::tools`, and three `button`, by `look::tool` |
+| the first line of a column | `title_bar` | `title_bar`, dressed by `look::bar` |
 | the panels of the open run | `dock_area` | `dock_area`, dressed by `look::dock`, `look::tab`, `look::close` and `look::dragged`, in `pages/run/dock.rs` |
 | the button `Panels` | `menu` | `menu`, dressed by `look::opens`, `look::item` and `look::apart` |
 | the options of a question, the workflow of a new run | `radio_group` | `radio_group` and `radio`, dressed by `look::option` |
@@ -137,8 +138,8 @@ the section changes, and the open run stays where it was scrolled as the window 
 one column at a time on a narrow window, is not used: its columns are given once, so a section with no column of the
 runs would make them all again.
 
-Each column fills the height and scrolls on its own; the one of the open run does only in a window too low for it, as
-its panels scroll. The user pulls the line between two of them:
+Each column fills the height, its first line on top, and scrolls on its own below it; the one of the open run does only
+in a window too low for it, as its panels scroll. The user pulls the line between two of them:
 
 | Column | To begin with | At least | At most |
 | --- | --- | --- | --- |
@@ -162,8 +163,26 @@ its panels scroll. The user pulls the line between two of them:
   nothing. Two widths that cannot be read, or that the user could not give, are as if there were none. A storage that
   refuses them is a warning in the log, and the widths hold until the UI closes.
 
+**The first line of each column is the title bar of the window**, nsh's `title_bar`, dressed by `look::bar`:
+
+- It holds the mark `flow` in the side bar, the search in the runs, and where the run is with its buttons in the open
+  run, or the title of the page of another section. Where a window has no room for every column, the way to another one,
+  `Menu` or `Runs`, comes first: above the mark and the search, above the title of a page, and in the place of where the
+  run is on a compact window.
+- It does not scroll with its column: the window moves by it, and nothing passes under the buttons of the window.
+- Its lines are as high as a field, `look::bar_line`, with 10 points above and below, so the first ones of the columns
+  are on one axis, in a page as in a window.
+- The window hides the bar of the system, `app.rs`, and keeps its buttons, in the middle of that line, as it gives the
+  system the height of a bar. Each bar steps aside of them by itself, where it meets them, at the left on macOS and at
+  the right on Windows, and as the desktop says on Linux.
+- A press between its controls moves the window, and the buttons and the field take theirs. So does the line between two
+  columns, which is over their edges.
+- In a browser and on a touch screen, it is a row like any other, at the same height.
+- A page with no column, the one of the token, has an empty bar above it in a window, and nothing elsewhere.
+- The title that the system shows of the window is the one of the app, `flow`.
+
 - **The side bar**, on `well`, a pane of its own, `pages/side.rs`. From the top:
-  - the mark `flow`;
+  - the mark `flow`, in its bar;
   - `New run`, a button filled with `working`, its `+` drawn as the icon of an entry, in `ground`: it opens the page
     that starts a run. That page is a section of the page too, but no entry of the menu: none is open then;
   - the menu, nsh's `tabs`, upright: an entry for each section of the page, which opens it, `Runs`, `Workflows`, then
@@ -717,8 +736,8 @@ src/ui/
                       `changes.rs`, its changes, with the patch of a file in `changes/`; `findings.rs`, its findings;
                       `details.rs`, its details
   src/look.rs         the look of nsh's components, each written once from the theme, in `look/`: `sizes.rs`, the two
-                      sizes; `finish.rs`, the glass, the veil, the ring and the shadow; then `button.rs`, `field.rs`,
-                      `choice.rs`, `row.rs`, `dock.rs`, `menu.rs`, `text.rs`, `surface.rs`, `overlay.rs`,
+                      sizes; `finish.rs`, the glass, the veil, the ring and the shadow; then `bar.rs`, `button.rs`,
+                      `field.rs`, `choice.rs`, `row.rs`, `dock.rs`, `menu.rs`, `text.rs`, `surface.rs`, `overlay.rs`,
                       `handle.rs`, `space.rs`, `icon.rs` and `diff.rs`; `dress.rs`, what nsh draws by itself
   src/runs.rs         the rules on the runs, with no view: the groups, the search, the repositories and what shows of
                       them, the runs that wait, the places taken, what a run is called, what its row says, its age,

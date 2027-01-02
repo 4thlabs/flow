@@ -11,15 +11,11 @@ use crate::{address, token};
 /// The page: `Runs at once`, then `The token`, which a window launched with its client does not show: it has no token
 /// of its own to forget.
 pub(crate) fn settings() -> impl IntoElement {
-    view()
-        .max_w(px(720.0))
-        .gap(px(look::PARTS))
-        .child(look::title("Settings"))
-        .child(
-            view()
-                .child(parallel())
-                .children((!address::launched()).then(the_token)),
-        )
+    view().max_w(px(720.0)).gap(px(look::PARTS)).child(
+        view()
+            .child(parallel())
+            .children((!address::launched()).then(the_token)),
+    )
 }
 
 /// A setting over a line: its `name` and what it is, in `quiet`, then what changes it, `control`.

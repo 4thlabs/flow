@@ -1,5 +1,7 @@
 //! The shell on made-up runs, on nsh's headless engine.
 
+mod bars;
+
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -255,7 +257,7 @@ fn the_heading_of_the_open_run_has_the_width_of_its_column() -> Result<(), Strin
             assert!(place.top() >= stop.bottom(), "{width}: {place:?}");
         } else {
             assert!(place.right() <= panels.left(), "{width}: {place:?}");
-            assert!(place.top() >= stop.top(), "{width}");
+            assert!(place.top() >= column.top() + px(10.0), "{width}");
             assert!(stop.top() <= column.top() + px(look::TOP), "{width}");
         }
     }

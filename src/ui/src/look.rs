@@ -5,6 +5,7 @@
 //! Every style is made of the colours of the theme, `finish`, at the sizes of the device, `sizes`. They are those of
 //! nsh's gallery: the modules that take them say from which of its files.
 
+mod bar;
 mod button;
 mod choice;
 mod diff;
@@ -24,9 +25,8 @@ mod surface;
 mod tests;
 mod text;
 
-pub(crate) use button::{
-    Fold, Tool, action, beside, close, fold, folds, panels, quiet, tool, tools, way,
-};
+pub(crate) use bar::{BELOW_BAR, bar, bar_height, bar_line};
+pub(crate) use button::{Fold, Tool, action, close, fold, folds, panels, quiet, tool, tools, way};
 pub(crate) use choice::{filter, option};
 pub(crate) use diff::{diff, diff_head, diff_inset};
 pub(crate) use dock::{bar_end, dock, dragged, tab};

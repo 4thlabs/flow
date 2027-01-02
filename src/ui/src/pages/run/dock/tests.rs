@@ -465,7 +465,7 @@ fn the_chat_keeps_its_place_and_shows_nowhere() -> Result<(), String> {
         pull(
             &mut app,
             if width == WIDE { "Findings" } else { "Map" },
-            point(dock.right() - px(2.0), dock.center().y),
+            point(dock.right() - px(2.0), dock.bottom() - px(100.0)),
         )?;
         choose(&mut app, "Changes")?;
         app.press(PANELS)?;

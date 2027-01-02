@@ -752,14 +752,26 @@ fn the_way_to_another_column_stays_in_its_own_above_the_texts_of_it() -> Result<
     Ok(())
 }
 
+/// How high the title bar of a column is, with a pointer.
+const BAR: f32 = 52.0;
+
+/// Whether what is at `node` is the upright scroll bar of what scrolls in `column`, from below its title bar to its
+/// end.
+fn is_bar(node: Bounds<Points>, column: Bounds<Points>) -> bool {
+    node.size.width == px(8.0)
+        && node.top() == column.top() + px(BAR)
+        && node.bottom() == column.bottom()
+        && node.left() > column.left()
+        && node.right() <= column.right()
+}
+
 /// Where the upright scroll bar of `column` ends, before the right edge of it.
 fn bar(app: &Headless, column: &str) -> Result<f32, String> {
     let column = bounds(app, column)?;
     let nodes = app.screen().layout_nodes();
     let bar = nodes
         .iter()
-        .filter(|node| node.bounds.size == size(px(8.0), column.size.height))
-        .find(|node| node.bounds.left() > column.left() && node.bounds.right() <= column.right())
+        .find(|node| is_bar(node.bounds, column))
         .ok_or("no bar")?;
 
     Ok((column.right() - bar.bounds.right()).0)
@@ -1059,8 +1071,7 @@ fn a_bar_that_has_faded_still_takes_the_mouse() -> Result<(), String> {
         .screen()
         .layout_nodes()
         .iter()
-        .filter(|node| node.bounds.size == size(px(8.0), column.size.height))
-        .filter(|node| column.contains(&node.bounds.center()))
+        .filter(|node| is_bar(node.bounds, column))
         .filter_map(|node| Some(given.props.get(&node.id)?.pointer_events))
         .collect();
 

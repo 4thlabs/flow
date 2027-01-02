@@ -1,9 +1,9 @@
-//! The side bar: the mark, the button that opens the start of a run, the menu of the sections of the page, the
+//! The side bar, below its mark: the button that opens the start of a run, the menu of the sections of the page, the
 //! repositories of the runs, which filter them, and at its bottom the places taken and the state of the stream.
 
 mod places;
 
-use nsh_base::{ButtonElement, radio_group, tabs};
+use nsh_base::{radio_group, tabs};
 use nsh_core::geometry::Axis;
 use nsh_core::platform::InputModality;
 use nsh_core::prelude::*;
@@ -33,8 +33,8 @@ impl Section {
     /// The sections of the menu, in its order.
     const MENU: [Self; 3] = [Self::Runs, Self::Workflows, Self::Settings];
 
-    /// The name of its entry, or of its button.
-    fn name(self) -> &'static str {
+    /// The name of its entry, or of its button, and the title of its page.
+    pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Runs => "Runs",
             Self::Workflows => "Workflows",
@@ -80,23 +80,19 @@ impl Section {
 
 /// The side bar, which opens a section in `section` and checks the repository that filters the runs in `repo`, in a
 /// window that has this `room`. On a compact window, where it shows alone in `column`, a press on an entry of the menu,
-/// or on `New run`, shows its section. In the place of the runs, `back`, at its top, and a press on a repository show
-/// them again too.
+/// or on `New run`, shows its section. In the place of the runs, a press on a repository shows them again too.
 pub(crate) fn side(
     section: Signal<Section>,
     repo: Signal<Option<String>>,
     column: Signal<Column>,
     room: Memo<Room>,
-    back: ButtonElement,
 ) -> View {
     view()
         .flex_grow(1.0)
         .gap(px(look::PARTS))
         .px(px(look::SIDE))
-        .pt(px(look::TOP))
+        .pt(px(look::BELOW_BAR))
         .pb(px(16.0))
-        .child(back)
-        .child(look::mark().mx(px(look::entry_inset())))
         .child(
             look::action(
                 |theme| theme.working,

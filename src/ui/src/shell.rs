@@ -3,7 +3,7 @@
 //! room of the window says which ones show: every one, two, or one at a time on a compact window, where a button goes
 //! from one to the next. None is made again as the window changes, so that what the user did in it stays.
 
-use nsh_base::{ResizablePanelElement, h_resizable, resizable_panel};
+use nsh_base::{ResizablePanelElement, TitleBarElement, h_resizable, resizable_panel};
 use nsh_core::platform::{InputModality, Lifecycle};
 use nsh_core::prelude::*;
 
@@ -160,34 +160,56 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
     };
     let back_to_runs = look::way("Runs", look::entry_inset())
         .element_ref(&to_runs)
-        .style_when(move || !is_folded.get(), |style| style.hidden())
         .on_press(move |_: &()| go(Column::Runs));
+    let side_bar = view()
+        .child(
+            look::bar_line(back_to_runs)
+                .style_when(move || !is_folded.get(), |style| style.hidden()),
+        )
+        .child(look::bar_line(look::mark().mx(px(look::entry_inset()))));
+    let runs_bar = view()
+        .child(when(
+            move || room.get() != Room::Three,
+            move || {
+                look::bar_line(
+                    look::way("Menu", look::ROW)
+                        .element_ref(&to_side)
+                        .on_press(move |_: &()| go(Column::Side)),
+                )
+                .mb(px(look::NAMED))
+            },
+        ))
+        .child(search(typed));
     let runs = view()
         .flex_grow(1.0)
         .gap(px(look::PARTS))
         .px(px(look::SIDE))
-        .pt(px(look::TOP))
+        .pt(px(look::BELOW_BAR))
         .pb(px(look::MARGIN))
         .child(when(
             move || room.get() != Room::Three && is_cut(),
             || view().px(px(look::ROW)).child(stream()),
         ))
-        .child(when(
-            move || room.get() != Room::Three,
-            move || {
-                look::way("Menu", look::ROW)
-                    .element_ref(&to_side)
-                    .on_press(move |_: &()| go(Column::Side))
-            },
-        ))
-        .child(search(typed))
         .child(list(typed, repo, column));
     // Each section has a page of its own, which begins at its top. The one of the runs is as high as the window, and
     // its parts scroll on their own, from one edge of the column to the other.
     let open = dynamic(move || {
-        let is_run = section.get() == Section::Runs;
-        let margin = if is_run { 0.0 } else { look::MARGIN };
-        let shown = match section.get() {
+        let name = section.get().name();
+        // The bar of a page, which its title is in, and what is below it.
+        let titled = |shown: AnyElement| {
+            let bar = view()
+                .child(when(compact, move || look::bar_line(back())))
+                .child(look::bar_line(look::title(name)));
+
+            (
+                bar,
+                view()
+                    .px(px(look::MARGIN))
+                    .pt(px(look::BELOW_BAR))
+                    .child(shown),
+            )
+        };
+        let (bar, shown) = match section.get() {
             Section::Runs => {
                 let place = Place {
                     is_seen,
@@ -195,26 +217,25 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
                     layout,
                 };
 
-                run(place, back(), asked, paused).into_element()
+                run(place, back(), asked, paused)
             }
-            Section::Start => start(new).into_element(),
-            Section::Workflows => workflows().into_element(),
-            Section::Settings => settings().into_element(),
+            Section::Start => titled(start(new).into_element()),
+            Section::Workflows => titled(workflows().into_element()),
+            Section::Settings => titled(settings().into_element()),
         };
-        let stream = move || view().px(px(look::MARGIN - margin)).child(stream());
+        let stream = || view().px(px(look::MARGIN)).child(stream());
+        let is_run = section.get() == Section::Runs;
 
         page(
             "open",
+            look::bar(look::MARGIN, bar),
             scroll(),
             colour(|theme| theme.ground),
             view()
                 .flex_grow(1.0)
-                .px(px(margin))
-                .pt(px(look::TOP))
-                .pb(px(margin))
+                .pb(px(if is_run { 0.0 } else { look::MARGIN }))
                 .gap(px(12.0))
                 .child(when(cut, stream))
-                .child(when(move || compact() && !is_run, back))
                 .child(shown),
         )
     });
@@ -233,12 +254,14 @@ pub(crate) fn shell(at: At) -> impl IntoElement {
         })
         .child(sized(has_side, side_width).child(page(
             "side",
+            look::bar(look::SIDE, side_bar),
             scroll().scrollbar(look::bars_by_a_line()),
             colour(|theme| theme.well),
-            side(section, repo, column, room, back_to_runs),
+            side(section, repo, column, room),
         )))
         .child(sized(has_list, computed(|| Width::Runs)).child(page(
             "runs",
+            look::bar(look::SIDE, runs_bar),
             scroll().scrollbar(look::bars_by_a_line()),
             colour(|theme| theme.ground),
             runs,
@@ -271,15 +294,22 @@ fn resized(
         .max_size(move || (room.get() != Room::One).then(|| px(width.get().most())))
 }
 
-/// What a column shows, named `id` for the tests: on `ground`, it scrolls on its own in `column`, and its `content`
-/// grows to its height at least.
-fn page(id: &str, column: Scroll, ground: AdaptiveColor, content: View) -> Scroll {
-    column
+/// What a column shows, named `id` for the tests: on `ground`, its `bar`, which stays on top, then its `content`, which
+/// scrolls on its own in `column` and grows to the height left at least.
+fn page(
+    id: &str,
+    bar: TitleBarElement,
+    column: Scroll,
+    ground: AdaptiveColor,
+    content: View,
+) -> View {
+    view()
         .test_id(id)
         .flex_1()
         .bg(ground)
         .text_color(colour(|theme| theme.text))
-        .child(content)
+        .child(bar)
+        .child(column.flex_1().child(content))
 }
 
 #[cfg(test)]
