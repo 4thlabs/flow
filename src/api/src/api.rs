@@ -2,11 +2,12 @@
 //! whose description is its doc: one handler for both. Those of `Agents` are the tools of the agents only. `Page` is the
 //! document that the page of a browser is written from.
 
-use quoll::Events;
+use quoll::{Bytes, Events};
 
 use crate::{
-    Change, Changes, Conversation, ConversationPart, JournalPart, NewRun, NewTicket, Parallel,
-    Report, Run, RunDetail, Theme, Ticket, TicketChange, WorkflowDetail, WorkflowSummary,
+    Change, Changes, Conversation, ConversationPart, JournalPart, NewRun, NewTerminal, NewTicket,
+    Parallel, Report, Run, RunDetail, Terminal, TerminalEvent, TerminalSize, Theme, Ticket,
+    TicketChange, WorkflowDetail, WorkflowSummary,
 };
 
 /// The header that says the run of an agent, in its calls and in its hooks. flow writes it in the settings of the agent,
@@ -162,6 +163,37 @@ quoll::api! {
         /// The theme of the settings: its colours, and flow's for each name that it leaves out. The UI draws with
         /// flow's until it has read it.
         GET "/theme" => theme() -> Theme;
+    }
+
+    /// The terminals of flow, each with the shell of the user in it, for the UI: no tool, as a terminal runs any command
+    /// of the user's. What goes through one is never logged.
+    #[auth(Bearer)]
+    pub group Terminals {
+        /// Every terminal, in the order in which they were opened. One whose program ended stays, with its output, until
+        /// it is closed.
+        GET "/terminals" => list() -> Vec<Terminal>;
+        /// Opens a terminal, with the program of `SHELL` in it, in the worktree of a run or in a folder. A run that is
+        /// not there is a 404, one with no worktree a 409, and a path that is not the absolute one of a folder a 422.
+        POST "/terminals" => open(terminal: NewTerminal) -> Terminal;
+        /// What a terminal prints, followed live from the place `from`, 0 when it is left out: what flow still keeps of
+        /// it, at least its last MiB, at once, then the rest as it comes. A client whose stream was cut opens it again
+        /// with the place after the last byte that it got: it neither misses a byte nor gets one twice. When that place
+        /// is no longer kept, as for a client that is too slow, an event `skipped` comes first, with the place of the
+        /// first byte that is, and the client resets its screen. What is before `printed`, which the list gives, was
+        /// printed before the client came: it lets go the answers of its emulator to it. The stream ends after the
+        /// event `end`, which comes once the program has ended, and without it when flow stops. A place after the last
+        /// byte printed is a 422.
+        GET "/terminals/{id}/output?from={from}"
+            => follow(id: String, from: Option<u64>) -> Events<TerminalEvent>;
+        /// Types bytes in a terminal, 1 MiB at most, and answers once the terminal has them all: a program that does not
+        /// read makes it wait. Two requests at once come whole, but in any order: a client sends one at a time, with all
+        /// that was typed meanwhile in the next one. A program that no longer reads its terminal is a 409.
+        POST "/terminals/{id}/input" => write(id: String, bytes: Bytes);
+        /// Changes the size of a terminal, and tells its program. Once it has ended, only the list changes.
+        PUT "/terminals/{id}/size" => resize(id: String, size: TerminalSize);
+        /// Closes a terminal: its program gets `SIGHUP`, and is killed when it has not ended after 5 s. It answers once
+        /// the program has ended, and the terminal has left the list, with its output.
+        DELETE "/terminals/{id}" => close(id: String);
     }
 }
 

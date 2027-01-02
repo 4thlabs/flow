@@ -201,6 +201,13 @@ your browser, can send to 127.0.0.1, but has no token. `origins = ["http://127.0
 settings names the pages of other origins that may call them too, such as the page of a server of development. The tools of the agents and their hooks
 take no token, and are no routes. [The tools](docs/workflow-format.md#the-tools) says each route.
 
+They also give a UI terminals, each with your shell, the one of `SHELL`, in the worktree of a run or in a folder that
+you name. The UI can close, reload or lose its connection, and finds a terminal again with at least the last MiB that it
+printed, and in the modes that its program had set. A terminal ends when you close it, or with flow: it gets `SIGHUP`,
+as from any terminal that is closed, and is killed after 5 s. Its shell does not get the variables that hold the token
+of flow or of a forge, nothing of it is logged, and it is no tool, for your session or for an agent. Whoever has the
+token has a shell on your machine. [More on them](docs/terminals.md).
+
 To reach these routes from another machine, `[ui]` in the settings gives them a second address, which serves them and
 the page alone, and where none answers without the token. Your session's tools, the agents' tools and their hooks stay
 on `listen`. Put that address behind a reverse proxy with TLS, which passes on the `Host` (nginx: `proxy_set_header
@@ -436,5 +443,6 @@ FLOW_WORKFLOW=<its folder> FLOW_RUNS=300 cargo test --release -p flow-core --tes
 
 - [The design](docs/workflow-format.md): the format, the reports, the runs, and why they are so.
 - [The page](docs/web.md): how to work on it, and its rules.
+- [The terminals](docs/terminals.md): what the UI gets of them, and when they end.
 - [The UI](docs/ui.md): its look, its theme, and how to work on it.
 - [The coding rules](docs/CODING_RULES.md), and [the guide of the agents](AGENTS.md) that work on this repository.

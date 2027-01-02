@@ -11,13 +11,13 @@ use axum::Router;
 use flow_api::{Api, ApiClient};
 use flow_core::channel::OrcaMail;
 use flow_core::runner::{Claude, Orca};
-use flow_core::{Forges, OrcaWorktrees, Runner, Runs};
+use flow_core::{Forges, OrcaWorktrees, Runner, Runs, Terminals};
 use quoll::client;
 use tokio::net::TcpListener;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
-use crate::{App, Settings};
+use crate::{App, FLOW_TOKEN, Settings};
 
 /// The file of the folder of the runs that the flow which has them holds locked.
 const LOCK: &str = "flow.lock";
@@ -28,6 +28,7 @@ pub struct Flow {
     /// What the routes are served on, which the window of the process is given too.
     app: App,
     runs: Arc<Runs<Orca, OrcaWorktrees>>,
+    terminals: Arc<Terminals>,
     url: String,
     listener: TcpListener,
     router: Router,
@@ -63,6 +64,10 @@ impl Flow {
             format!("{url}{}", crate::TURNS),
         );
         let runner = Runner::new(claude, Orca::new(settings.orca));
+        // The tokens that flow has are not for the shells of the user.
+        let tokens = settings.forges.values().map(|forge| &forge.token_env);
+        let tokens = tokens.map(Into::into).chain([FLOW_TOKEN.into()]).collect();
+        let terminals = Arc::new(Terminals::new(tokens));
         let forges = settings
             .forges
             .into_iter()
@@ -82,6 +87,7 @@ impl Flow {
         let runs = Arc::new(runs);
         let app = App {
             runs: Arc::clone(&runs),
+            terminals: Arc::clone(&terminals),
             mail: mail.clone(),
             language: settings.language,
             token: settings.token_hash,
@@ -102,6 +108,7 @@ impl Flow {
         Ok(Self {
             app,
             runs,
+            terminals,
             url,
             listener,
             router,
@@ -132,8 +139,9 @@ impl Flow {
     }
 
     /// Serves the runs until flow is told to stop, then closes them, and only then lets another flow have them. The
-    /// agents go on without it, and it finds them again at its next start. Ctrl-C and `SIGTERM` stop it, and so does
-    /// `stop` when it is given, once it is `true` or its sender is dropped, as when the window of the process closes.
+    /// agents go on without it, and it finds them again at its next start. The terminals of the user end with it. Ctrl-C
+    /// and `SIGTERM` stop it, and so does `stop` when it is given, once it is `true` or its sender is dropped, as when the
+    /// window of the process closes.
     ///
     /// # Errors
     ///
@@ -142,6 +150,7 @@ impl Flow {
         let Self {
             app: _,
             runs,
+            terminals,
             url,
             listener,
             router,
@@ -192,7 +201,7 @@ impl Flow {
         let served = tokio::try_join!(server().serve_on(listener, router), ui);
 
         // Closed even when an address failed, and only then given to another flow.
-        runs.close().await;
+        tokio::join!(runs.close(), terminals.close_all());
         drop(lock);
         served?;
         Ok(())

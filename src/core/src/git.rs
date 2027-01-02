@@ -35,8 +35,8 @@ impl fmt::Display for GitError {
 impl Error for GitError {}
 
 /// What makes git answer for another repository than the one of the folder, as in a hook, or read a pathspec otherwise
-/// than with its magic: [`EXCLUDE`] would then name no file.
-const CALLER: [&str; 7] = [
+/// than with its magic: [`EXCLUDE`] would then name no file. The shells of the user do not get it either.
+pub(crate) const CALLER: [&str; 7] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_INDEX_FILE",
