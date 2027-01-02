@@ -18,6 +18,9 @@ pub(super) const LESS: &str = "M3.6 9H14.4";
 /// One more.
 pub(super) const MORE: &str = "M9 3.6V14.4M3.6 9H14.4";
 
+/// The whole of a drawing: the corners around it.
+pub(super) const WHOLE: &str = "M3.5 6.75V5A1.5 1.5 0 0 1 5 3.5H6.75M11.25 3.5H13A1.5 1.5 0 0 1 14.5 5V6.75M14.5 11.25V13A1.5 1.5 0 0 1 13 14.5H11.25M6.75 14.5H5A1.5 1.5 0 0 1 3.5 13V11.25";
+
 /// What closes a panel.
 pub(super) const CLOSE: &str = "M5.25 5.25 12.75 12.75M12.75 5.25 5.25 12.75";
 

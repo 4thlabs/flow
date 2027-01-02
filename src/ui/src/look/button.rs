@@ -4,11 +4,11 @@
 //! `examples/nsh-gallery-ui/look/button.ts` and `look/disclosure.tsx`.
 
 use flow_api::{Colour, Theme};
-use nsh_base::{ButtonElement, button};
+use nsh_base::{ButtonElement, ToolbarElement, button};
 use nsh_core::prelude::*;
 
 use super::finish::{DIMMED, Finish, PRESSED, clear, lit, ring, ringed, veil};
-use super::icon::{CLOSE, DOWN, PANELS, drawn};
+use super::icon::{CLOSE, DOWN, LESS, MORE, PANELS, WHOLE, drawn};
 use super::sizes::{CORNER, Control, EDGE, sizes};
 use crate::theme::colour;
 
@@ -21,6 +21,9 @@ pub(crate) fn beside(said: impl IntoElement) -> View {
         .justify_center()
         .child(said)
 }
+
+/// How far the buttons of a drawing are from the edges of its place.
+const NEAR: f32 = 10.0;
 
 /// How much of its icon a cross takes, its line included.
 const CROSS: f32 = 0.5;
@@ -119,6 +122,47 @@ pub(crate) fn panels(name: &'static str) -> ButtonElement {
 
 /// The button on no ground that closes what it is beside, a cross named `name` for the screen readers.
 pub(crate) fn close(name: impl Into<SharedString>) -> ButtonElement {
+    small_icon(CLOSE, name)
+}
+
+/// What a button of [`tools`] does to a drawing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tool {
+    /// Makes it smaller.
+    Out,
+    /// Makes it larger.
+    In,
+    /// Shows it whole.
+    Fit,
+}
+
+/// The button of [`tools`] that does `tool`, an icon named `name` for the screen readers.
+pub(crate) fn tool(tool: Tool, name: &'static str) -> ButtonElement {
+    let icon = match tool {
+        Tool::Out => LESS,
+        Tool::In => MORE,
+        Tool::Fit => WHOLE,
+    };
+
+    small_icon(icon, name)
+}
+
+/// The buttons of a drawing, each a [`tool`], on a capsule over it, in the corner of its place at the bottom right.
+pub(crate) fn tools(bar: ToolbarElement) -> ToolbarElement {
+    bar.absolute()
+        .right(px(NEAR))
+        .bottom(px(NEAR))
+        .flex_row()
+        .p(px(2.0))
+        .rounded_full()
+        .bg(colour(|theme| theme.panel))
+        .border(px(EDGE))
+        .border_color(colour(|theme| theme.line))
+}
+
+/// A small button on no ground, as wide as it is high: the icon along `path`, in `quiet`, named `name` for the screen
+/// readers.
+fn small_icon(path: &str, name: impl Into<SharedString>) -> ButtonElement {
     let size = Control {
         pad: 0.0,
         ..sizes().small
@@ -128,7 +172,7 @@ pub(crate) fn close(name: impl Into<SharedString>) -> ButtonElement {
         .w(px(size.height))
         .accessibility_label(name.into())
         .text_color(colour(|theme| theme.quiet))
-        .child(drawn(CLOSE, sizes().icon))
+        .child(drawn(path, sizes().icon))
 }
 
 /// How far from the edge of the button of [`close`] its cross is drawn.

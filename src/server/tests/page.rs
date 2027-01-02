@@ -488,7 +488,8 @@ fn a_patch_that_the_user_reads_stays_at_its_place_as_the_changes_are_read_again(
     page.wait_for("text:+600: press to show it.")?;
     page.press("text:+600: press to show it.")?;
     page.wait_for("text:line 1")?;
-    page.wheel("id:patch", point(px(0.0), px(5_800.0)))?;
+    // Over a line in view: the patch goes on below the window.
+    page.wheel("text:line 2", point(px(0.0), px(5_800.0)))?;
     page.wait_for("text:line 300")?;
 
     let before = top(&page)?;

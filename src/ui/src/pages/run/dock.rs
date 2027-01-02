@@ -18,7 +18,7 @@ use super::details::details;
 use super::findings::findings;
 use super::map::map;
 use super::story::story;
-use crate::components::Opened;
+use crate::components::{Opened, Viewed};
 use crate::layout::Layout;
 use crate::panels::{self, Panel};
 use crate::{look, store};
@@ -153,11 +153,12 @@ fn named(tab: &DockTab) -> &'static str {
 
 /// What a panel shows of a run: it is drawn again as nsh places the panel elsewhere, where the user moves it or as the
 /// dock takes its other form. All that outlives this is held here: the reads of flow, what the user opened, and where
-/// the panel is scrolled.
+/// the panel is scrolled, or the map is moved and zoomed.
 #[derive(Clone)]
 struct Shown {
     draw: Rc<dyn Fn() -> AnyElement>,
-    at: Signal<Point<Points>>,
+    /// Where it is scrolled. None for the map, which the user moves in its own way.
+    at: Option<Signal<Point<Points>>>,
 }
 
 /// The same content, not one that draws the same.
@@ -171,8 +172,9 @@ impl Shown {
     /// What `panel` shows of `run`, from its top. It reads flow while `is_read`.
     fn new(panel: Panel, run: Run, is_read: Memo<bool>) -> Self {
         let opened = Opened::new();
+        let viewed = Viewed::new();
         let draw: Rc<dyn Fn() -> AnyElement> = match panel {
-            Panel::Map => Rc::new(|| map().into_element()),
+            Panel::Map => Rc::new(move || map(viewed).into_element()),
             Panel::Story => Rc::new(move || story(opened)),
             Panel::Changes => Rc::new(changes(run, is_read)),
             Panel::Findings => Rc::new(findings(run, is_read)),
@@ -182,12 +184,13 @@ impl Shown {
 
         Self {
             draw,
-            at: signal(Point::default()),
+            at: (panel != Panel::Map).then(|| signal(Point::default())),
         }
     }
 }
 
-/// What `panel` shows of the run named `run`, made again for another one alone, in a place that scrolls on its own.
+/// What `panel` shows of the run named `run`, made again for another one alone, in a place that the user
+/// moves on its own.
 ///
 /// nsh keeps each panel, one that does not show too, hidden, and says which one a group has in front: not which group
 /// shows, where one alone does, on a compact window or while it takes the whole dock. A panel hidden takes no room, in
@@ -221,8 +224,10 @@ fn content(panel: Panel, run: Memo<Option<String>>, is_seen: Memo<bool>) -> View
 
 /// What `shown` draws, where the user scrolled it: nsh scrolls a new view from its top, and one that it hid may have
 /// lost its place, so that it goes back there as it takes its room.
-fn placed(shown: Shown) -> Scroll {
+fn placed(shown: Shown) -> AnyElement {
     let Shown { draw, at } = shown;
+    let Some(at) = at else { return draw() };
+
     let scrolled = element_ref();
     let has_room = Cell::new(false);
 
@@ -242,6 +247,7 @@ fn placed(shown: Shown) -> Scroll {
             }
         })
         .child(draw())
+        .into_element()
 }
 
 /// The button `Panels`, `trigger`, which opens the menu of the panels of `area`: each one, with a mark while it is

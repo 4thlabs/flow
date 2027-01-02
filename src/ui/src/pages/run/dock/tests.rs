@@ -8,7 +8,9 @@ use nsh_core::prelude::*;
 use nsh_testing::{DragOptions, Headless, MemoryStorage};
 
 use crate::panels::Panel;
-use crate::scene::{Calls, SceneProps, adding, changes, config, file, question, runs, says, shown};
+use crate::scene::{
+    Calls, SceneProps, Zoom, adding, changes, config, file, question, runs, says, shown, workflow,
+};
 use crate::store::Feed;
 
 /// The windows of the two forms of the dock: the columns leave it its room, or less than its compact form takes.
@@ -672,6 +674,59 @@ fn a_panel_stays_where_it_is_scrolled() -> Result<(), String> {
 }
 
 #[test]
+fn the_map_stays_where_the_user_put_it_with_its_station_open() -> Result<(), String> {
+    let props = SceneProps {
+        workflows: vec![workflow()],
+        ..props()
+    };
+    let mut app = scene(WIDE, &empty(), props)?;
+    let mut zoom = Zoom::of(&mut app)?;
+
+    zoom.zoomed(&mut app, 1.7)?;
+    zoom.moved(&mut app, point(px(30.0), px(20.0)))?;
+
+    let middle = |app: &Headless, zoom: &Zoom| -> Result<Point<Points>, String> {
+        let (_, place) = Zoom::sizes(app)?;
+        let corner = zoom.on_screen(app, "id:drawn")?.origin;
+
+        Ok(point(
+            (place.width / 2.0 - corner.x) / zoom.scale,
+            (place.height / 2.0 - corner.y) / zoom.scale,
+        ))
+    };
+    let before = middle(&app, &zoom)?;
+    let is_kept = |app: &Headless, zoom: &Zoom| -> Result<bool, String> {
+        let moved = middle(app, zoom)? - before;
+
+        // In a place as large, the same point is in its middle: the map ends sooner in a larger one.
+        Ok(zoom.scale == 1.7 && moved.x.abs() <= px(1.0))
+    };
+
+    assert!(is_kept(&app, &zoom)?);
+
+    // In the group of the others.
+    let details = bounds(&app, &tab("Details"))?;
+
+    pull(
+        &mut app,
+        "Map",
+        point(details.right() + px(60.0), details.center().y),
+    )?;
+    assert_eq!(rows(&app)?.len(), 1);
+    zoom.follow(&mut app)?;
+    assert!(is_kept(&app, &zoom)?);
+
+    // In the other form of the dock, as the window changes: nothing is pressed, which would close the state.
+    app.press("label:check")?;
+    app.wait_for("id:panel >> text:check")?;
+    app.set_viewport(size(px(COMPACT), px(HIGH)))?;
+    zoom.follow(&mut app)?;
+    assert!(is_kept(&app, &zoom)?);
+    assert!(app.screen().matches("id:panel >> text:check")?);
+    Ok(())
+}
+
+#[test]
 fn the_details_say_what_flow_knows_of_the_run() -> Result<(), String> {
     let mut app = opened(WIDE, &empty())?;
 
@@ -874,7 +929,7 @@ fn a_map_pulled_high_gives_way_to_a_lower_window() -> Result<(), String> {
     let high = bounds(&app, "id:dock")?.size.height.0;
 
     pull_line(&mut app, 250.0)?;
-    assert_eq!(map_height(&app)?, 455.0);
+    assert_eq!(map_height(&app)?, 551.0);
 
     let kept = storage.entries();
 
@@ -917,7 +972,7 @@ fn a_map_pulled_high_gives_way_to_a_lower_window() -> Result<(), String> {
     app.set_viewport(size(px(WIDE), px(HIGH)))?;
     assert_eq!(bounds(&app, "id:dock")?.size.height.0, high);
     app.press(&tab("Story"))?;
-    assert_eq!(map_height(&app)?, 455.0);
+    assert_eq!(map_height(&app)?, 551.0);
     Ok(())
 }
 

@@ -23,7 +23,7 @@ use nsh_testing::{Headless, windowed_root_with};
 use quoll::{Authenticate, Bearer, Error, Response, client, server};
 
 use crate::act::Caller;
-use crate::components::{Opened, map};
+use crate::components::{Opened, Viewed, map};
 use crate::fonts;
 use crate::live::{self, Reader};
 use crate::look;
@@ -34,8 +34,10 @@ use crate::store::{self, Feed};
 use crate::theme::colour;
 
 mod places;
+mod zoom;
 
 pub(crate) use places::Places;
+pub(crate) use zoom::Zoom;
 
 /// A colour of the theme as the screen gives it, `0xRRGGBBAA`.
 pub(crate) fn packed(colour: Colour) -> u32 {
@@ -584,7 +586,7 @@ impl Component for Scene {
         }
 
         let content = if let Some(workflow) = props.alone {
-            map(&workflow, || None).into_element()
+            map(&workflow, || None, Viewed::new()).into_element()
         } else if !props.changes.is_empty() {
             let pressed = pages::Pressed::new();
 

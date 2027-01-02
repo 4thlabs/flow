@@ -3,12 +3,13 @@
 use std::sync::{Arc, Mutex};
 
 use flow_api::{Colour, Run, Status, Theme, WorkflowDetail};
+use nsh_core::platform::Idiom;
 use nsh_core::prelude::*;
-use nsh_core::{MountItem, NodeId};
-use nsh_testing::Headless;
+use nsh_core::{Command, MountItem, NodeId};
+use nsh_testing::{DragOptions, Headless, TouchAction, TouchPointer};
 
 use crate::runs::doing;
-use crate::scene::{SceneProps, packed, row, run, start, workflow};
+use crate::scene::{SceneProps, Zoom, config, packed, row, run, start, workflow};
 use crate::store::Feed;
 
 /// The shell with `run`, opened, and `workflows`, in a window of `width` by `height`.
@@ -52,27 +53,31 @@ fn in_a_row() -> Run {
     }
 }
 
-/// Whether the station `name` is within the width of the map's scroll, as far as it is on the screen.
-fn in_view(app: &Headless, name: &str) -> Result<bool, String> {
-    let screen = app.screen();
-    let map = screen.layout("id:map")?.ok_or("no map")?.bounds;
-    let station = screen
-        .layout(&format!("id:map >> text:/^{name}$/"))?
-        .ok_or("no station")?
-        .bounds;
-
-    Ok(station.left() >= map.left() && station.right() <= map.right())
+/// The box of the station `name` on the screen, from the corner of the place of the map.
+fn on_screen(app: &Headless, zoom: &Zoom, name: &str) -> Result<Bounds<Points>, String> {
+    zoom.on_screen(app, &station(app, name)?)
 }
 
-/// Scrolls the map to its end, and says whether the station `name` was out of view before, and is in view after.
-fn scrolled_into_view(app: &mut Headless, name: &str) -> Result<(), String> {
-    assert!(!in_view(app, name)?, "{name} is in view before the scroll");
-    app.scroll("id:map", px(5000.0))?;
-    assert!(
-        in_view(app, name)?,
-        "{name} is not in view after the scroll"
-    );
-    Ok(())
+/// Whether `part` is within the place of the map, to half a point.
+fn in_view(app: &Headless, part: Bounds<Points>) -> Result<bool, String> {
+    let (_, place) = Zoom::sizes(app)?;
+
+    Ok(part.left() >= px(-0.5)
+        && part.top() >= px(-0.5)
+        && part.right() <= place.width + px(0.5)
+        && part.bottom() <= place.height + px(0.5))
+}
+
+/// Whether the middle of `part` is in the middle of the place of the map, to a point, along its width.
+fn in_the_middle(app: &Headless, part: Bounds<Points>) -> Result<bool, String> {
+    let (_, place) = Zoom::sizes(app)?;
+
+    Ok((part.center().x - place.width / 2.0).abs() <= px(1.0))
+}
+
+/// Whether the button `name` takes presses.
+fn is_on(app: &Headless, name: &str) -> Result<bool, String> {
+    app.screen().enabled(&format!("role:button[{name}]"))
 }
 
 #[test]
@@ -107,33 +112,6 @@ fn an_open_run_whose_workflow_is_not_known_shows_no_map() -> Result<(), String> 
 }
 
 #[test]
-fn on_a_phone_the_map_scrolls_sideways() -> Result<(), String> {
-    let mut app = opened(
-        run("flow-2", "#2", Status::Working),
-        vec![workflow()],
-        390.0,
-        844.0,
-    )?;
-
-    app.wait_for("text:merged")?;
-
-    let node = app
-        .screen()
-        .layout_nodes()
-        .into_iter()
-        .find(|node| node.test_id.as_deref() == Some("map"))
-        .ok_or("no map")?;
-    let content = node
-        .scroll
-        .and_then(|scroll| scroll.content_size)
-        .ok_or("no content size")?;
-
-    assert!(node.bounds.size.width < content.width);
-    assert_eq!(drawn(&app)?.left(), node.bounds.left(), "cut on its left");
-    scrolled_into_view(&mut app, "merged")
-}
-
-#[test]
 fn on_a_compact_window_the_way_back_then_the_heading_then_the_map_show_within_its_column()
 -> Result<(), String> {
     let app = opened(in_a_row(), vec![row(10)], 480.0, 960.0)?;
@@ -152,67 +130,8 @@ fn on_a_compact_window_the_way_back_then_the_heading_then_the_map_show_within_it
 
     assert!(back.bottom() <= heading.top(), "{back:?} {heading:?}");
     assert!(heading.bottom() <= map.top(), "{heading:?} {map:?}");
-    // The row of ten states is wider than the window: the map scrolls within the column.
     assert!(map.right() <= px(480.0), "{map:?}");
-    assert!(drawn(&app)?.size.width > map.size.width);
     Ok(())
-}
-
-/// Where the map is drawn, in the window.
-fn drawn(app: &Headless) -> Result<Bounds<Points>, String> {
-    Ok(app.screen().layout("id:drawn")?.ok_or("no drawing")?.bounds)
-}
-
-#[test]
-fn a_map_narrower_than_its_view_is_in_its_middle() -> Result<(), String> {
-    let mut app = opened(
-        run("flow-2", "#2", Status::Working),
-        vec![workflow()],
-        1440.0,
-        1080.0,
-    )?;
-
-    app.wait_for("text:merged")?;
-
-    let nodes = app.screen().layout_nodes();
-    let map = nodes
-        .iter()
-        .find(|node| node.test_id.as_deref() == Some("map"))
-        .ok_or("no map")?;
-    let place = nodes
-        .iter()
-        .find(|node| node.id == map.parent)
-        .ok_or("no place")?
-        .bounds;
-    let map = map.bounds;
-
-    assert!(map.size.width < place.size.width);
-    assert!(
-        (map.left() - place.left() - (place.right() - map.right()))
-            .0
-            .abs()
-            <= 1.0,
-        "{map:?} in {place:?}"
-    );
-    Ok(())
-}
-
-#[test]
-fn a_row_of_ten_states_is_drawn_at_full_size_at_1280_and_scrolls() -> Result<(), String> {
-    let mut app = opened(in_a_row(), vec![row(10)], 1280.0, 800.0)?;
-
-    app.wait_for("text:step-10")?;
-
-    for name in ["step-1", "step-10"] {
-        assert_eq!(
-            app.screen()
-                .span_style(&format!("id:map >> text:/^{name}$/"))?
-                .font_size,
-            px(16.0)
-        );
-    }
-
-    scrolled_into_view(&mut app, "step-10")
 }
 
 /// The made-up run `flow-2`, at `state`, doing `status`, its agent having asked `search`.
@@ -247,6 +166,430 @@ fn train_at(app: &Headless, name: &str) -> Result<bool, String> {
         && train.origin.y == station.origin.y - px(8.0)
         && train.size.width == station.size.width + px(16.0)
         && train.size.height == station.size.height + px(16.0))
+}
+
+/// The run at work at `state` of a row of ten states, which no panel of the tests shows whole with texts to read.
+fn at_step(name: &str, state: &str) -> Run {
+    Run {
+        workflow: "row".to_owned(),
+        state: state.to_owned(),
+        ..run(name, "#2", Status::Working)
+    }
+}
+
+/// The scene of the runs of a row of ten states, whose first one is open, with the button that gives it `then`.
+fn in_a_row_then(
+    runs: Vec<Run>,
+    then: Vec<Vec<Run>>,
+    idiom: Idiom,
+    width: f32,
+) -> Result<Headless, String> {
+    let open = runs.first().ok_or("no run")?;
+    let label = format!("label:{}, {}", open.name, doing(open));
+    let mut config = config(
+        width,
+        SceneProps {
+            runs,
+            then,
+            feed: Feed::Live,
+            workflows: vec![row(10)],
+            ..SceneProps::default()
+        },
+    );
+
+    config.environment.idiom = idiom;
+
+    let mut app = Headless::start(config).map_err(|why| why.to_string())?;
+
+    app.wait_for(&label)?;
+    app.press(&label)?;
+    app.wait_for("id:map")?;
+    app.settle();
+    Ok(app)
+}
+
+#[test]
+fn a_map_is_whole_in_the_middle_of_a_wide_a_narrow_and_a_low_panel() -> Result<(), String> {
+    for (width, height) in [(1440.0, 1080.0), (1000.0, 900.0), (1440.0, 560.0)] {
+        let mut app = opened(at_step("flow-2", "step-2"), vec![row(4)], width, height)?;
+        let app = &mut app;
+        let zoom = Zoom::of(app)?;
+        let (map, place) = Zoom::sizes(app)?;
+        let drawn = zoom.on_screen(app, "id:drawn")?;
+        let fits = (place.width / map.width).min(place.height / map.height);
+
+        assert!(
+            (zoom.scale - fits.min(1.0)).abs() < 0.001,
+            "{width}: {}",
+            zoom.scale
+        );
+        assert!(in_view(app, drawn)?, "{width}: {drawn:?}");
+        assert!(in_the_middle(app, drawn)?, "{width}: {drawn:?}");
+        assert!(!is_on(app, "Zoom out")? && !is_on(app, "Fit the map")?);
+        assert!(is_on(app, "Zoom in")?);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_map_too_small_to_read_shows_the_station_of_the_run_and_follows_it() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-4")],
+        vec![
+            vec![at_step("flow-2", "step-6")],
+            vec![at_step("flow-2", "step-10")],
+        ],
+        Idiom::Desktop,
+        900.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+
+    assert_eq!(zoom.scale, 0.65);
+    assert!(in_the_middle(&app, on_screen(&app, &zoom, "step-4")?)?);
+    assert!(is_on(&app, "Zoom out")? && is_on(&app, "Fit the map")?);
+
+    app.press("label:Change the runs")?;
+    app.settle();
+    zoom.follow(&mut app)?;
+    assert!(in_the_middle(&app, on_screen(&app, &zoom, "step-6")?)?);
+
+    // The last one is at the edge of the map, which leaves no empty space beyond it.
+    app.press("label:Change the runs")?;
+    app.settle();
+    zoom.follow(&mut app)?;
+
+    let drawn = zoom.on_screen(&app, "id:drawn")?;
+    let (_, place) = Zoom::sizes(&app)?;
+
+    assert!(in_view(&app, on_screen(&app, &zoom, "step-10")?)?);
+    assert!((drawn.right() - place.width).abs() <= px(0.5), "{drawn:?}");
+    Ok(())
+}
+
+#[test]
+fn the_buttons_zoom_between_the_whole_map_and_twice_its_size() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-4")],
+        Vec::new(),
+        Idiom::Desktop,
+        900.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+    let middle = on_screen(&app, &zoom, "step-4")?.center();
+
+    app.press("role:button[Zoom in]")?;
+    zoom.follow(&mut app)?;
+    assert!(zoom.scale > 0.65);
+
+    // Around the middle of the place.
+    let after = on_screen(&app, &zoom, "step-4")?.center();
+
+    assert!((after.x - middle.x).abs() <= px(1.0), "{after:?}");
+
+    for _ in 0..12 {
+        if is_on(&app, "Zoom in")? {
+            app.press("role:button[Zoom in]")?;
+            zoom.follow(&mut app)?;
+        }
+    }
+
+    assert_eq!(zoom.scale, 2.0);
+    assert!(!is_on(&app, "Zoom in")? && is_on(&app, "Zoom out")?);
+
+    app.press("role:button[Fit the map]")?;
+    zoom.follow(&mut app)?;
+    assert!(in_view(&app, zoom.on_screen(&app, "id:drawn")?)?);
+    assert!(!is_on(&app, "Zoom out")? && !is_on(&app, "Fit the map")?);
+
+    app.press("role:button[Zoom in]")?;
+    app.press("role:button[Zoom out]")?;
+    zoom.follow(&mut app)?;
+    assert!(!is_on(&app, "Zoom out")? && is_on(&app, "Zoom in")?);
+    Ok(())
+}
+
+#[test]
+fn the_whole_map_stays_whole_as_its_panel_changes() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-4")],
+        Vec::new(),
+        Idiom::Desktop,
+        900.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+
+    app.press("role:button[Fit the map]")?;
+    zoom.follow(&mut app)?;
+
+    let narrow = zoom.scale;
+
+    for width in [1440.0, 900.0] {
+        app.set_viewport(size(px(width), px(900.0)))?;
+        zoom.follow(&mut app)?;
+
+        let (map, place) = Zoom::sizes(&app)?;
+
+        assert!((zoom.scale - place.width / map.width).abs() < 0.001);
+        assert!(in_view(&app, zoom.on_screen(&app, "id:drawn")?)?);
+    }
+
+    assert!((zoom.scale - narrow).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
+fn a_map_that_the_user_moved_stays_there_and_another_run_begins_again() -> Result<(), String> {
+    let first = vec![at_step("flow-2", "step-4"), at_step("flow-3", "step-4")];
+    let then = vec![at_step("flow-2", "step-8"), at_step("flow-3", "step-4")];
+    let mut app = in_a_row_then(first, vec![then], Idiom::Desktop, 900.0)?;
+    let mut zoom = Zoom::of(&mut app)?;
+
+    zoom.zoomed(&mut app, 1.3)?;
+    zoom.moved(&mut app, point(px(-40.0), px(0.0)))?;
+
+    let before = on_screen(&app, &zoom, "step-4")?;
+
+    app.press("label:Change the runs")?;
+    app.settle();
+    zoom.follow(&mut app)?;
+    assert_eq!(zoom.scale, 1.3);
+    assert_eq!(on_screen(&app, &zoom, "step-4")?, before);
+
+    // A panel of another size keeps the middle of what it showed.
+    let middle = |app: &Headless, zoom: &Zoom| -> Result<f32, String> {
+        let (_, place) = Zoom::sizes(app)?;
+
+        Ok((on_screen(app, zoom, "step-4")?.center().x - place.width / 2.0).0)
+    };
+    let from_the_middle = middle(&app, &zoom)?;
+
+    app.set_viewport(size(px(1000.0), px(900.0)))?;
+    zoom.follow(&mut app)?;
+    assert_eq!(zoom.scale, 1.3);
+    assert!((middle(&app, &zoom)? - from_the_middle).abs() <= 1.0);
+
+    app.press("label:flow-3, step-4, at work")?;
+    app.settle();
+
+    let zoom = Zoom::of(&mut app)?;
+
+    assert_eq!(zoom.scale, 0.65);
+    assert!(in_the_middle(&app, on_screen(&app, &zoom, "step-4")?)?);
+    Ok(())
+}
+
+#[test]
+fn a_map_made_smaller_than_whole_comes_back() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-4")],
+        Vec::new(),
+        Idiom::Desktop,
+        900.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+
+    zoom.zoomed(&mut app, 0.1)?;
+
+    let (map, place) = Zoom::sizes(&app)?;
+
+    assert!((zoom.scale - place.width / map.width).abs() < 0.001);
+    Ok(())
+}
+
+#[test]
+fn a_pinch_goes_under_the_whole_map_until_the_fingers_lift() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-4")],
+        Vec::new(),
+        Idiom::Phone,
+        390.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+    let finger = |id: u32, x: f32| {
+        let down = TouchAction::Down {
+            target: "id:map".to_owned(),
+            position: Some(point(px(x), px(40.0))),
+        };
+
+        TouchPointer::new(id, vec![down])
+    };
+    let lifted = |id: u32| TouchPointer::new(id, vec![TouchAction::Up]);
+
+    app.touch(&[finger(1, 100.0), finger(2, 200.0)])?;
+    zoom.pinched(&mut app, 0.1)?;
+    assert_eq!(zoom.scale, 0.1);
+
+    app.touch(&[lifted(1)])?;
+    zoom.follow(&mut app)?;
+    assert_eq!(zoom.scale, 0.1);
+
+    app.touch(&[lifted(2)])?;
+    zoom.follow(&mut app)?;
+
+    let (map, place) = Zoom::sizes(&app)?;
+
+    assert!((zoom.scale - place.width / map.width).abs() < 0.001);
+
+    // The user chose it: the map goes nowhere else.
+    assert!(!is_on(&app, "Fit the map")?);
+    Ok(())
+}
+
+/// The moves of the map that `app` asked for since its commands were cleared, and whether each one glides.
+fn glides(app: &Headless) -> Vec<bool> {
+    (app.screen().commands().iter())
+        .filter_map(|(_, command)| match command {
+            Command::ZoomTo { animated, .. } => Some(*animated),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_map_is_at_once_where_it_begins_and_glides_from_there_unless_asked_for_less_motion()
+-> Result<(), String> {
+    for reduce_motion in [false, true] {
+        let mut app = in_a_row_then(
+            vec![at_step("flow-2", "step-4")],
+            Vec::new(),
+            Idiom::Desktop,
+            900.0,
+        )?;
+
+        assert_eq!(glides(&app), [false]);
+        app.set_environment("reduce motion", |env| env.reduce_motion = reduce_motion)?;
+        app.clear_commands();
+        app.press("role:button[Zoom in]")?;
+        assert_eq!(glides(&app), [!reduce_motion]);
+    }
+
+    Ok(())
+}
+
+#[test]
+fn a_mouse_pulls_the_map_from_a_station_and_opens_nothing() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-4")],
+        Vec::new(),
+        Idiom::Desktop,
+        900.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+    let before = on_screen(&app, &zoom, "step-4")?.left();
+    let by = point(px(-60.0), px(0.0));
+
+    app.drag("label:step-4", by, DragOptions::default())?;
+    zoom.follow(&mut app)?;
+
+    let after = on_screen(&app, &zoom, "step-4")?.left();
+
+    // What the mouse went before it pulled the map is not in its move.
+    assert!(
+        (px(-60.0)..=px(-40.0)).contains(&(after - before)),
+        "{before:?} {after:?}"
+    );
+    assert_eq!(app.screen().count("id:panel")?, 0);
+
+    app.press("label:step-4")?;
+    app.wait_for("id:panel")?;
+    Ok(())
+}
+
+#[test]
+fn the_state_of_a_station_is_beside_it_at_any_scale() -> Result<(), String> {
+    // The map is smaller than its panel, with space around it.
+    let mut app = opened(
+        run("flow-2", "#2", Status::Working),
+        vec![workflow()],
+        1440.0,
+        960.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+
+    for scale in [None, Some(1.4)] {
+        if let Some(scale) = scale {
+            zoom.zoomed(&mut app, scale)?;
+        }
+
+        app.press("label:check")?;
+        app.wait_for("id:panel")?;
+
+        let place = app.screen().layout("id:map")?.ok_or("no map")?.bounds;
+        let state = app.screen().layout("id:panel")?.ok_or("no state")?.bounds - place.origin;
+        let station = on_screen(&app, &zoom, "check")?;
+        let below = (state.top() - station.bottom()).0;
+        let aside = (state.center().x - station.center().x).0;
+
+        // A map that moved by less than a point is where it was.
+        assert!((below - 6.0).abs() < 2.0, "{scale:?}: {below}");
+        assert!(aside.abs() < 2.0, "{scale:?}: {aside}");
+        app.press_key("escape")?;
+    }
+
+    Ok(())
+}
+
+/// Presses Tab until the station `name` is in view.
+fn tab_to(app: &mut Headless, zoom: &mut Zoom, name: &str) -> Result<(), String> {
+    for _ in 0..60 {
+        if in_view(app, on_screen(app, zoom, name)?)? {
+            return Ok(());
+        }
+
+        app.press_key("tab")?;
+        zoom.follow(app)?;
+    }
+
+    Err(format!("{name} never comes into view"))
+}
+
+#[test]
+fn the_keyboard_brings_a_station_into_view() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-1")],
+        Vec::new(),
+        Idiom::Desktop,
+        900.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+
+    assert!(!in_view(&app, on_screen(&app, &zoom, "step-9")?)?);
+    tab_to(&mut app, &mut zoom, "step-9")?;
+    assert_eq!(zoom.scale, 0.65);
+
+    // It is the one that the keys are on.
+    app.press_key("enter")?;
+    app.wait_for("id:panel >> text:step-9")?;
+    Ok(())
+}
+
+#[test]
+fn the_keys_stay_on_the_buttons_of_the_map() -> Result<(), String> {
+    let mut app = in_a_row_then(
+        vec![at_step("flow-2", "step-1")],
+        Vec::new(),
+        Idiom::Desktop,
+        900.0,
+    )?;
+    let mut zoom = Zoom::of(&mut app)?;
+
+    // The bar is after the last station, and the arrows go along it.
+    tab_to(&mut app, &mut zoom, "step-10")?;
+    app.press_key("tab")?;
+    app.press_key("right")?;
+    app.press_key("right")?;
+    app.press_key("enter")?;
+    zoom.follow(&mut app)?;
+    assert!(!is_on(&app, "Fit the map")?);
+
+    // `Fit the map` does nothing more: the keys are on the one that zooms in.
+    let whole = zoom.scale;
+
+    app.press_key("enter")?;
+    zoom.follow(&mut app)?;
+    assert!(zoom.scale > whole, "{whole}");
+    Ok(())
 }
 
 /// The ground of the view `selector`, `0xRRGGBBAA`.

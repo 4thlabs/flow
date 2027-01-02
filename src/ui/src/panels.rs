@@ -10,7 +10,7 @@ use nsh_core::prelude::*;
 pub(crate) use room::{fitted, given};
 
 /// How high the map is at first, and as it comes back, its tab included.
-const MAP: f32 = 204.0;
+const MAP: f32 = 300.0;
 
 /// How wide the place of the chat is, at the right of the other panels.
 const CHAT: f32 = 320.0;

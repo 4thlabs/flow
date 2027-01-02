@@ -98,6 +98,8 @@ each module of `look/` says from which files. They are under the Apache License 
 | the runs at once | `button` | two `button`, dressed by `look::step`, around flow's count, in the one field of `look::stepper`: `number_input` is a field that takes keys |
 | a refusal of flow | `toast_stack` | `toast_stack` and `toast`, in `components/refusals.rs` |
 | a station of the map, the state it shows | `button`, `popover` | `button` and `popover`, in `components/map.rs` |
+| the place of the map | `scroll`, which zooms | `scroll`, in `components/map/place.rs` |
+| the buttons of the map | `toolbar`, `button` | `toolbar`, dressed by `look::tools`, and three `button`, by `look::tool` |
 | the panels of the open run | `dock_area` | `dock_area`, dressed by `look::dock`, `look::tab`, `look::close` and `look::dragged`, in `pages/run/dock.rs` |
 | the button `Panels` | `menu` | `menu`, dressed by `look::opens`, `look::item` and `look::apart` |
 | the options of a question, the workflow of a new run | `radio_group` | `radio_group` and `radio`, dressed by `look::option` |
@@ -219,9 +221,8 @@ its panels scroll. The user pulls the line between two of them:
   and `quiet` otherwise. With no run open, it says `Open a run to see it here.` A run that leaves the list closes, and
   its story goes with it.
 - **The map of the open run**: the map of the run's workflow, with the run on it, once the UI knows the workflow, in
-  `pages/run/map.rs`. The map is made again only when the workflow of the open run changes or another run opens. It
-  never widens its panel: wider than it, on a compact window or for a long workflow, it scrolls sideways within it. The
-  map of a workflow alone, with no run, is the same component, with no train.
+  `pages/run/map.rs`. The map is made again only when the workflow of the open run changes or another run opens, and it
+  never widens its panel. The map of a workflow alone, with no run, is the same component, with no train.
 - **The panels of the open run**, in nsh's dock, `pages/run/dock.rs`, while a run is open: they take the whole width of
   the column, and all the height that the heading and the questions leave. [The panels of a run](#the-panels-of-a-run)
   says how the user lays them out, and what each one shows.
@@ -344,7 +345,7 @@ no old question while it is read.
 The panels are in nsh's `dock_area`, each behind a tab, in groups that the user arranges: `Map`, `Story`, `Changes`,
 `Findings` and `Details`. `panels.rs` says what they are, with no view, and `pages/run/dock.rs` places them.
 
-- **The first layout** has the map on top, alone in its group, 204 points high, and below it a group of the others,
+- **The first layout** has the map on top, alone in its group, 300 points high, and below it a group of the others,
   which shows the story.
 - **The user lays them out.** They pull a tab to another place of its row, to another group, or to an edge of a group,
   which it splits; a place in `working` says where it would go. They pull the line between two groups, which looks as
@@ -380,8 +381,8 @@ The dock has 240 points of height at least: in a window too low for it, the colu
 nsh draws a panel again as it goes to another group, and as the dock takes its other form: its regions, such as a
 `dynamic` or an `each`, are made anew, and its views scroll from their top. So what must stay is in none of them:
 `dock::Shown` holds, for each panel and each run, what it reads of flow, what the user saw open, `components::Opened`,
-and where it is scrolled, where it goes back. A patch or a text that showed whole is among what they saw open: one that
-grew long since does not fold as it is drawn again.
+and where it is scrolled, where it goes back, or what they did with the map, `components::Viewed`. A patch or a text
+that showed whole is among what they saw open: one that grew long since does not fold as it is drawn again.
 
 The stream feeds the story, as it reads the run open: [The story](#the-story) says how. `Changes` and `Findings` read
 flow on their own, beside what the stream feeds, by `pages/run/read.rs`, while someone can see them: as the panel shows,
@@ -582,8 +583,19 @@ map out again once the font is registered.
 - **The tasks that a state may ask are stops** on the left of its station: a box in `panel`, 30 px high, with an inner
   edge in `edge` and its name in `quiet`, 14 px at the weight 700. A dotted line in `edge`, 2.5 px wide, ties it to its
   station.
-- **It is drawn at its full size, never scaled**, in the middle of its place. When it is wider, on a phone or for a
-  long workflow, it scrolls sideways, from its left edge.
+- **It fits its place at first**: the whole map, in the middle, as large as the place takes, and its full size at most.
+  The margin of 24 points that flow-map leaves around the stations is the one of the place too. When its smallest text
+  would be under 9 points, which is a scale of 0.65, the map stops at that scale and has the station of the run in its
+  middle, or the first one with no run, as far as it goes with no empty space at an edge. It follows the run to its next
+  station.
+- **The user zooms it and moves it**, from the whole map to twice its full size. Three buttons are over its corner at
+  the bottom right: `Zoom out`, `Zoom in`, a quarter larger each time around the middle, and `Fit the map`. Each one is
+  off while it would do nothing. With the fingers, a pinch and a drag. With the mouse, a pull of the map, whose cursor
+  says that it takes one, the wheel, and the wheel with Ctrl or Cmd, as a pinch on a touchpad, which zooms around the
+  pointer. A pull that begins on a station does not open it. A station that Tab reaches comes into view.
+- **Once moved or zoomed, it stays there**: neither the run nor a panel of another size takes it elsewhere, and the same
+  point stays in the middle of the panel. `Fit the map` shows the whole map, which stays whole as its panel changes,
+  even where its texts are too small. Another run, and the next UI, begin again.
 - **The train is the run on the map**: a halo around the station of its state, 8 px beyond it on each side, in the
   tone of what the run does at 0.32 opacity. The tone is `working` while the run works, `attention` while it waits for
   the user, asking, paused or ready, and `quiet` otherwise. The station of the run takes the tone as its ground, its
@@ -600,11 +612,28 @@ map out again once the font is registered.
   they are tried, each with its guard whole in Overpass Mono, or `otherwise`; and the tasks that its task may ask, with
   how many times and what each is for. It is a `look::panel`, over the page, its text in `text` and `quiet`. One state
   is shown at a time, and the map keeps which: a second press on its station, Escape, or a press outside it closes it.
-  On a desktop, a press on another station shows that one; on a touch screen, it only closes the one shown.
+  On a desktop, a press on another station shows that one; on a touch screen, it only closes the one shown. At any scale
+  of the map, the state has its own size, in the window, and a finger reaches 44 points of a station, or half of what
+  parts it from the next one.
 - **A screen reader reads it in words**, the words that `lay_out` gives, then where the run is: `<name> is at <state>,
   <what it does>`, and `, with <task>` while a stop is lit. The drawing is one image with them as its label. The
   stops and the train are hidden from it, as the words say them.
 - **A workflow that cannot be laid out** shows why, in `quiet`, in place of its map.
+
+The place of the map is nsh's `scroll`, which zooms its content: it takes the pinch, the drag of the fingers, the wheel
+and its glide, draws the texts and the lines at the scale on the screen, and is told where to go by `zoom_to`.
+`components/map/place.rs` adds what it lacks:
+
+- nsh takes the limits of a zoom as the view is made, and the smallest one is the whole map, which follows the panel. A
+  map that the user makes smaller than that is taken back: at once with the wheel, and as the fingers lift.
+- No mouse moves the content of a scroll view: a pull claims the pointer 4 points after it went down, which ends the
+  press on what is under it, and scrolls the view.
+- nsh places what goes beside a view without the space that a scroll view leaves around a smaller content. So the state
+  of a station goes beside a view over that station, out of the scroll view, which draws nothing.
+- The view says where it is, whoever moved it. What the user holds is kept only when a gesture of theirs began it.
+
+`components/map/sight.rs` computes the scale and the point in the middle, with no view. What the user holds and the
+station whose state is open are in `components::Viewed`, made once for a run and its panel.
 
 ## The theme
 
@@ -679,7 +708,8 @@ src/ui/
                       and the colours and the corners of its parts;
                       `geometry.rs`, the one place that converts flow-map's points, sizes and boxes to nsh's;
                       `drawing.rs`, its lines, its ties and the wire on canvases; `panel.rs`, what a press on a
-                      station shows
+                      station shows; `place.rs`, where it is zoomed and moved, and its buttons; `sight.rs`, what a
+                      place shows of it, with no view
   src/pages/run/      the parts of the open run under its heading: `end.rs`, what ends it; `question.rs`, its
                       questions; `paused.rs`, why it is paused; `waiting.rs`, the panel of both, which folds;
                       `dock.rs`, its panels and the button that opens them; `map.rs`, the map of its workflow;
@@ -790,8 +820,10 @@ engine.
 
 The headless engine measures every family alike, each character 0.55 of the size of its font. The test that the map is
 measured again in the fonts of the UI starts the scene from `scene::config` with an engine of its own, a tenth wider in
-Inter. The headless engine is a phone: the tests of a press on a station, which goes on to what is under it on a
-desktop only, start the scene from `scene::config` on Linux, in the desktop idiom.
+Inter. It leaves the zoom of a scroll view to the platforms: `scene::Zoom` does of the commands of the map what they do,
+makes the gestures of the user, and says where a station is on the screen. The headless engine is a phone: the tests of
+a press on a station, which goes on to what is under it on a desktop only, start the scene from `scene::config` on
+Linux, in the desktop idiom.
 
 The code for the web is linked with this lint, with flow-map, which the UI draws, and without `--all-targets`, as
 nsh's headless engine is not built for the web:

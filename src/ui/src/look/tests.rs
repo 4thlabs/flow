@@ -16,7 +16,7 @@ use nsh_engine::EngineConfig;
 use nsh_testing::{Headless, windowed_root_with};
 
 use super::AS_WRITTEN;
-use crate::scene::{SceneProps, changes, config, packed, run, says, shown, workflow};
+use crate::scene::{SceneProps, Zoom, changes, config, packed, run, runs, says, shown, workflow};
 use crate::store::Feed;
 
 /// A page in a browser, with a mouse or on a phone.
@@ -1037,32 +1037,70 @@ fn a_ring_shows_the_station_that_the_keyboard_is_on() -> Result<(), String> {
     Ok(())
 }
 
-/// A mouse whose wheel goes one way has nothing else to see the end of a wide map. The headless engine lets no step
-/// reach a view that has faded, so this reads what the bar takes.
+/// A mouse with no wheel has nothing else to see the end of a long column. The headless engine lets no step reach a
+/// view that has faded, so this reads what the bar takes.
 #[test]
 fn a_bar_that_has_faded_still_takes_the_mouse() -> Result<(), String> {
     let (mut app, given) = watched(
         Idiom::Desktop,
-        400.0,
+        WIDE,
         SceneProps {
-            alone: Some(workflow()),
+            runs: runs(),
             ..SceneProps::default()
         },
     )?;
 
-    app.wait_for("role:button[plan]")?;
+    app.wait_for("id:runs")?;
+    app.set_viewport(size(px(WIDE), px(300.0)))?;
 
-    let map = bounds(&app, "id:map")?;
+    let column = bounds(&app, "id:runs")?;
     let given = given.lock().expect("no panic with them");
     let bars: Vec<PointerEvents> = app
         .screen()
         .layout_nodes()
         .iter()
-        .filter(|node| node.bounds.size == size(map.size.width, px(8.0)))
-        .filter(|node| node.bounds.bottom() == map.bottom())
+        .filter(|node| node.bounds.size == size(px(8.0), column.size.height))
+        .filter(|node| column.contains(&node.bounds.center()))
         .filter_map(|node| Some(given.props.get(&node.id)?.pointer_events))
         .collect();
 
     assert_eq!(bars, [PointerEvents::Auto]);
+    Ok(())
+}
+
+/// A station is as small as the map, and a press as large as a finger.
+#[test]
+fn a_finger_reaches_44_points_of_a_station_of_a_small_map() -> Result<(), String> {
+    for idiom in DEVICES {
+        let (mut app, given) = watched(
+            idiom,
+            400.0,
+            SceneProps {
+                alone: Some(workflow()),
+                ..SceneProps::default()
+            },
+        )?;
+        let plan = "role:button[plan]";
+
+        app.wait_for(plan)?;
+
+        let zoom = Zoom::of(&mut app)?;
+        let height = bounds(&app, plan)?.size.height.0;
+        let given = given.lock().expect("no panic with them");
+        let reached = views(&app, plan)?
+            .iter()
+            .filter_map(|id| given.props.get(id))
+            .map(|props| height + props.hit_slop.top.0 + props.hit_slop.bottom.0)
+            .fold(0.0, f32::max);
+        let on_screen = reached * zoom.scale;
+
+        assert!(zoom.scale < 1.0, "{}", zoom.scale);
+
+        match idiom {
+            Idiom::Desktop => assert!(reached == height, "{reached}"),
+            _ => assert!((on_screen - FINGER).abs() < 0.5, "{on_screen}"),
+        }
+    }
+
     Ok(())
 }
